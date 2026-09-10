@@ -13,6 +13,12 @@
  * reserves, so every club still has cover for injuries and rotation.
  *
  * Like club setup, this can only happen once.
+ *
+ * The save itself is ONE database call: the replace_squad() function claims
+ * the one-time slot, deletes the old squad and inserts the new one as a
+ * single all-or-nothing unit. If any part fails, all of it is undone and the
+ * manager can simply try again. The whole squad is built here first, before
+ * the database is touched at all.
  */
 
 import { NextResponse } from 'next/server'
@@ -208,34 +214,7 @@ export async function POST(request: Request) {
       }
     }
 
-    // ---- claim the one-time slot BEFORE touching any players -------------
-    // If this update matches nothing, another request got here first and we
-    // must not delete a squad it has already built.
-    const { data: claimed, error: claimErr } = await supabaseAdmin
-      .from('clubs')
-      .update({ squad_selected_at: new Date().toISOString() })
-      .eq('id', club.id)
-      .is('squad_selected_at', null)
-      .select('id')
-
-    if (claimErr) throw new Error(`Could not save your squad: ${claimErr.message}`)
-
-    if (!claimed || claimed.length === 0) {
-      return NextResponse.json(
-        { ok: false, error: 'You have already picked your squad.' },
-        { status: 400 },
-      )
-    }
-
-    // ---- out with the AI squad -------------------------------------------
-    const { error: deleteErr } = await supabaseAdmin
-      .from('players')
-      .delete()
-      .eq('club_id', club.id)
-
-    if (deleteErr) throw new Error(`Could not clear the old squad: ${deleteErr.message}`)
-
-    // ---- in with theirs, plus 7 automatic reserves ------------------------
+    // ---- build the whole new squad BEFORE touching the database ----------
     const tier = TIERS.includes(club.league_tier ?? '')
       ? (club.league_tier as Tier)
       : 'Bronze'
@@ -270,20 +249,42 @@ export async function POST(request: Request) {
 
     const withRoles = assignRoles(squad)
 
-    const { error: insertErr } = await supabaseAdmin
-      .from('players')
-      .insert(withRoles)
-
-    if (insertErr) {
+    if (withRoles.length !== SQUAD_SIZE) {
       throw new Error(
-        `Could not save your squad: ${insertErr.message}. Your club now has no players -- contact support.`,
+        `Built ${withRoles.length} players instead of ${SQUAD_SIZE}. Nothing was changed.`,
+      )
+    }
+
+    // ---- save: ONE all-or-nothing database call ---------------------------
+    // replace_squad() claims the one-time slot, deletes the AI squad and
+    // inserts this one. If any part fails, all of it is undone.
+    const { data: inserted, error: saveErr } = await supabaseAdmin.rpc(
+      'replace_squad',
+      { p_club_id: club.id, p_players: withRoles },
+    )
+
+    if (saveErr) {
+      if (saveErr.message.includes('ALREADY_SELECTED')) {
+        return NextResponse.json(
+          { ok: false, error: 'You have already picked your squad.' },
+          { status: 400 },
+        )
+      }
+      throw new Error(
+        `Could not save your squad: ${saveErr.message}. Nothing was changed -- try again.`,
+      )
+    }
+
+    if (inserted !== SQUAD_SIZE) {
+      throw new Error(
+        `Saved ${inserted} players instead of ${SQUAD_SIZE}. Contact support.`,
       )
     }
 
     return NextResponse.json({
       ok: true,
       clubName: club.name,
-      squadSize: withRoles.length,
+      squadSize: inserted,
       picked: chosen.length,
       autoFilled: extras.length,
     })
