@@ -1,0 +1,235 @@
+/**
+ * Club Empire — Dashboard data
+ *
+ * GET /api/dashboard
+ *   header: Authorization: Bearer <access token>
+ *
+ * Everything the dashboard shows, in one request: the club, its standing,
+ * the next fixture and the last few results. One round trip rather than six,
+ * which matters on a phone on patchy data.
+ */
+
+import { NextResponse } from 'next/server'
+import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+
+export async function GET(request: Request) {
+  try {
+    const header = request.headers.get('authorization') ?? ''
+    const token = header.toLowerCase().startsWith('bearer ')
+      ? header.slice(7).trim()
+      : ''
+
+    if (!token) {
+      return NextResponse.json(
+        { ok: false, error: 'You are not signed in.' },
+        { status: 401 },
+      )
+    }
+
+    const { data: userData, error: userErr } =
+      await supabaseAdmin.auth.getUser(token)
+
+    if (userErr || !userData?.user) {
+      return NextResponse.json(
+        { ok: false, error: 'Your session has expired. Sign in again.' },
+        { status: 401 },
+      )
+    }
+
+    const managerId = userData.user.id
+
+    // ---- manager ---------------------------------------------------------
+    const { data: manager, error: managerErr } = await supabaseAdmin
+      .from('managers')
+      .select('id, username, coins, cash_balance')
+      .eq('id', managerId)
+      .maybeSingle()
+
+    if (managerErr) throw new Error(`Could not read your account: ${managerErr.message}`)
+    if (!manager) {
+      return NextResponse.json(
+        { ok: false, error: 'Your account has no manager record.' },
+        { status: 400 },
+      )
+    }
+
+    // ---- club ------------------------------------------------------------
+    const { data: club, error: clubErr } = await supabaseAdmin
+      .from('clubs')
+      .select(
+        'id, name, league_tier, badge_color, selected_formation, selected_tactic, setup_completed_at, squad_selected_at',
+      )
+      .eq('claimed_by', managerId)
+      .maybeSingle()
+
+    if (clubErr) throw new Error(`Could not read your club: ${clubErr.message}`)
+
+    if (!club) {
+      return NextResponse.json({
+        ok: true,
+        manager,
+        club: null,
+        league: null,
+        standing: null,
+        position: null,
+        nextMatch: null,
+        recent: [],
+        squadSize: 0,
+      })
+    }
+
+    // ---- squad size ------------------------------------------------------
+    const { count: squadSize } = await supabaseAdmin
+      .from('players')
+      .select('id', { count: 'exact', head: true })
+      .eq('club_id', club.id)
+
+    // ---- league and standing ---------------------------------------------
+    const { data: membership } = await supabaseAdmin
+      .from('league_clubs')
+      .select('league_id, played, won, drawn, lost, goals_for, goals_against, points')
+      .eq('club_id', club.id)
+      .maybeSingle()
+
+    let league = null
+    let position: number | null = null
+
+    if (membership) {
+      const { data: leagueRow } = await supabaseAdmin
+        .from('leagues')
+        .select('id, name, tier')
+        .eq('id', membership.league_id)
+        .maybeSingle()
+
+      league = leagueRow ?? null
+
+      // Work the position out from the whole table rather than storing it.
+      // A stored position goes stale the moment any other club plays.
+      const { data: table } = await supabaseAdmin
+        .from('league_clubs')
+        .select('club_id, points, goals_for, goals_against')
+        .eq('league_id', membership.league_id)
+
+      if (table && table.length > 0) {
+        // Club names are needed as the final tiebreaker so this agrees with
+        // /table. Without it, clubs level on everything come back in
+        // whatever order Postgres happens to return, and the position on
+        // this screen can differ from the table -- or change on refresh.
+        const { data: named } = await supabaseAdmin
+          .from('clubs')
+          .select('id, name')
+          .in('id', table.map((r) => r.club_id))
+
+        const nameOf = new Map((named ?? []).map((c) => [c.id, c.name]))
+
+        const sorted = [...table].sort((a, b) => {
+          if (b.points !== a.points) return b.points - a.points
+          const aGd = a.goals_for - a.goals_against
+          const bGd = b.goals_for - b.goals_against
+          if (bGd !== aGd) return bGd - aGd
+          if (b.goals_for !== a.goals_for) return b.goals_for - a.goals_for
+          return (nameOf.get(a.club_id) ?? '').localeCompare(
+            nameOf.get(b.club_id) ?? '',
+          )
+        })
+        const idx = sorted.findIndex((r) => r.club_id === club.id)
+        position = idx >= 0 ? idx + 1 : null
+      }
+    }
+
+    // ---- fixtures --------------------------------------------------------
+    const { data: upcoming } = await supabaseAdmin
+      .from('matches')
+      .select('id, round, match_date, status, home_club_id, away_club_id')
+      .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
+      .eq('status', 'scheduled')
+      .order('match_date', { ascending: true })
+      .limit(1)
+
+    const { data: played } = await supabaseAdmin
+      .from('matches')
+      .select(
+        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score',
+      )
+      .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
+      .eq('status', 'completed')
+      .order('match_date', { ascending: false })
+      .limit(5)
+
+    // ---- name the opponents ----------------------------------------------
+    const involved = [...(upcoming ?? []), ...(played ?? [])]
+    const otherIds = Array.from(
+      new Set(
+        involved.flatMap((m) =>
+          [m.home_club_id, m.away_club_id].filter((id) => id !== club.id),
+        ),
+      ),
+    )
+
+    const names = new Map<string, string>()
+    if (otherIds.length > 0) {
+      const { data: others } = await supabaseAdmin
+        .from('clubs')
+        .select('id, name')
+        .in('id', otherIds)
+
+      for (const o of others ?? []) names.set(o.id, o.name)
+    }
+
+    function describe(m: {
+      id: string
+      round: number | null
+      match_date: string | null
+      home_club_id: string
+      away_club_id: string
+      home_score?: number | null
+      away_score?: number | null
+    }) {
+      const atHome = m.home_club_id === club!.id
+      const opponentId = atHome ? m.away_club_id : m.home_club_id
+      const us = atHome ? m.home_score : m.away_score
+      const them = atHome ? m.away_score : m.home_score
+
+      let outcome: 'W' | 'D' | 'L' | null = null
+      if (typeof us === 'number' && typeof them === 'number') {
+        outcome = us > them ? 'W' : us === them ? 'D' : 'L'
+      }
+
+      return {
+        id: m.id,
+        round: m.round,
+        kickoff: m.match_date,
+        atHome,
+        opponent: names.get(opponentId) ?? 'Unknown club',
+        us: us ?? null,
+        them: them ?? null,
+        outcome,
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      manager,
+      club,
+      league,
+      standing: membership
+        ? {
+            played: membership.played,
+            won: membership.won,
+            drawn: membership.drawn,
+            lost: membership.lost,
+            goals_for: membership.goals_for,
+            goals_against: membership.goals_against,
+            points: membership.points,
+          }
+        : null,
+      position,
+      squadSize: squadSize ?? 0,
+      nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
+      recent: (played ?? []).map(describe),
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not load your dashboard.'
+    return NextResponse.json({ ok: false, error: message }, { status: 400 })
+  }
+}
