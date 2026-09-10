@@ -67,7 +67,7 @@ export async function GET(request: Request) {
     const { data: club, error: clubErr } = await supabaseAdmin
       .from('clubs')
       .select(
-        'id, name, league_tier, badge_color, home_kit_color, away_kit_color, selected_formation, selected_tactic, setup_completed_at',
+        'id, name, league_tier, badge_color, home_kit_color, away_kit_color, selected_formation, selected_tactic, setup_completed_at, squad_selected_at',
       )
       .eq('claimed_by', managerId)
       .maybeSingle()

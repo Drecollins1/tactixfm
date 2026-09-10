@@ -38,6 +38,7 @@ export interface Club {
   selected_formation: string | null
   selected_tactic: string | null
   setup_completed_at: string | null
+  squad_selected_at: string | null
 }
 
 export interface League {

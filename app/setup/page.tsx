@@ -7,7 +7,8 @@
  * itself. requireAuth sends signed-out visitors to /login.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 
@@ -23,6 +24,15 @@ export default function SetupPage() {
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const router = useRouter()
+
+  // Setup is one-time. Once done, send the manager on: squad selection
+  // if they have not picked yet, otherwise the dashboard.
+  useEffect(() => {
+    if (loading || !club || !club.setup_completed_at) return
+    router.replace(club.squad_selected_at ? '/dashboard' : '/squad/select')
+  }, [loading, club, router])
 
   async function save() {
     setBusy(true)
@@ -92,7 +102,7 @@ export default function SetupPage() {
           <section>
             <h1 className="ce-title">{club.name}.</h1>
             <p className="ce-lede">
-              Your club is set up. The name is fixed from here.
+              Your club is set up. Taking you on now.
             </p>
 
             <dl className="ce-sheet">
