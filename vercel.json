@@ -4,6 +4,10 @@
     {
       "path": "/api/simulate-due",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/rollover",
+      "schedule": "*/5 * * * *"
     }
   ]
 }
