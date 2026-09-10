@@ -15,6 +15,7 @@
  */
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { supabase } from '../../lib/supabase'
 
 interface SignupSuccess {
@@ -106,6 +107,13 @@ export default function SignupPage() {
                 the login page to continue.
               </p>
             )}
+
+            <Link
+              className="ce-go"
+              href={done.signedIn ? '/setup' : '/login'}
+            >
+              {done.signedIn ? 'Name your club' : 'Go to login'}
+            </Link>
           </section>
         ) : (
           <section>
@@ -272,6 +280,7 @@ const css = `
 }
 
 .ce-go:disabled { opacity: 0.55; cursor: default; }
+a.ce-go { display: block; text-align: center; text-decoration: none; box-sizing: border-box; }
 
 .ce-go:focus-visible { outline: 2px solid var(--cream); outline-offset: 3px; }
 

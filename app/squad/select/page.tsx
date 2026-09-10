@@ -11,6 +11,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 
@@ -159,6 +160,9 @@ export default function SquadPage() {
               {clubName} has {saved.squadSize} players. Your 18 picks, plus 7
               reserves added automatically.
             </p>
+            <Link className="ce-go" href="/dashboard">
+              Go to my club
+            </Link>
           </section>
         ) : alreadySelected ? (
           <section>
@@ -166,6 +170,9 @@ export default function SquadPage() {
             <p className="ce-lede">
               {clubName} has its squad. You cannot pick again.
             </p>
+            <Link className="ce-go" href="/dashboard">
+              Go to my club
+            </Link>
           </section>
         ) : (
           <section>
@@ -411,6 +418,7 @@ const css = `
 }
 
 .ce-go:disabled { opacity: 0.4; cursor: default; }
+a.ce-go { display: block; text-align: center; text-decoration: none; box-sizing: border-box; }
 
 .ce-go:focus-visible { outline: 2px solid var(--cream); outline-offset: 3px; }
 
