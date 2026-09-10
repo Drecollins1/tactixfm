@@ -1,9 +1,10 @@
 /**
  * Club Empire — Play the matches that are due
  *
- * POST /api/simulate-due
+ * GET  /api/simulate-due   -- called by Vercel's scheduler (every minute)
+ * POST /api/simulate-due   -- called by hand (catch-up.js, curl)
  *   header: Authorization: Bearer <CRON_SECRET>
- *   body:   { limit?: number, leagueId?: string }
+ *   body (POST only): { limit?: number, leagueId?: string }
  *
  * Plays every scheduled match whose kickoff has passed, oldest first, so
  * AI-versus-AI games happen without anyone pressing a button.
@@ -11,16 +12,29 @@
  * Deliberately batched. Each match is a call to the match engine, and 380 of
  * them in one request would time out long before it finished. The response
  * says how many are still waiting, so the caller can come back for more.
+ *
+ * Matches are played ONE AT A TIME on purpose. Playing several at once risks
+ * two matches updating the same club's league-table row at the same moment,
+ * with one update overwriting the other.
  */
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { playMatch } from '../../../lib/playMatch'
 
+// Allow up to 60 seconds. The engine on Render sleeps when idle, and the
+// first match after it wakes takes 12-15 seconds.
+export const maxDuration = 60
+
 const DEFAULT_LIMIT = 5
 const MAX_LIMIT = 20
 
-export async function POST(request: Request) {
+// Stop STARTING new matches after this long, so a slow match cannot run past
+// maxDuration and be cut off halfway. Anything left is picked up next run.
+const TIME_BUDGET_MS = 40_000
+
+/** Returns an error response if the secret is missing or wrong, else null. */
+function checkSecret(request: Request): NextResponse | null {
   const secret = process.env.CRON_SECRET
 
   if (!secret) {
@@ -39,14 +53,34 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'Not allowed.' }, { status: 401 })
   }
 
-  try {
-    const body = await request.json().catch(() => null)
-    const limit = Math.min(
-      Math.max(Number(body?.limit) || DEFAULT_LIMIT, 1),
-      MAX_LIMIT,
-    )
-    const leagueId = body?.leagueId ? String(body.leagueId) : null
+  return null
+}
 
+// Vercel's scheduler knocks with GET and sends CRON_SECRET automatically.
+export async function GET(request: Request) {
+  const denied = checkSecret(request)
+  if (denied) return denied
+  return run(MAX_LIMIT, null)
+}
+
+export async function POST(request: Request) {
+  const denied = checkSecret(request)
+  if (denied) return denied
+
+  const body = await request.json().catch(() => null)
+  const limit = Math.min(
+    Math.max(Number(body?.limit) || DEFAULT_LIMIT, 1),
+    MAX_LIMIT,
+  )
+  const leagueId = body?.leagueId ? String(body.leagueId) : null
+
+  return run(limit, leagueId)
+}
+
+async function run(limit: number, leagueId: string | null) {
+  const started = Date.now()
+
+  try {
     const now = new Date().toISOString()
 
     let query = supabaseAdmin
@@ -65,8 +99,14 @@ export async function POST(request: Request) {
 
     const played: unknown[] = []
     const failed: { matchId: string; error: string }[] = []
+    let stoppedEarly = false
 
     for (const row of due ?? []) {
+      if (Date.now() - started > TIME_BUDGET_MS) {
+        stoppedEarly = true
+        break
+      }
+
       try {
         played.push(await playMatch(row.id))
       } catch (err) {
@@ -78,13 +118,16 @@ export async function POST(request: Request) {
       }
     }
 
-    const remaining = Math.max((count ?? 0) - (due?.length ?? 0), 0)
+    const attempted = played.length + failed.length
+    const remaining = Math.max((count ?? 0) - attempted, 0)
 
     return NextResponse.json({
       ok: true,
       played: played.length,
       failed: failed.length,
       remaining,
+      stoppedEarly,
+      seconds: Math.round((Date.now() - started) / 1000),
       results: played,
       errors: failed,
     })
