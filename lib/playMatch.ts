@@ -13,16 +13,21 @@
  * completed and adds the points to the league table, in one all-or-nothing
  * step with no read-then-write race.
  *
+ * The match engine now runs inside the app (lib/engine), not on Render, so a
+ * match plays instantly with no sleeping server to wake.
+ *
  * There is deliberately no permission check in here. Whoever calls it has
  * already decided the caller is allowed to.
  */
 
 import { supabaseAdmin } from './supabaseAdmin'
-
-const ENGINE = 'https://club-empire-engine.onrender.com/api/simulate-match'
+import { simulateMatch } from './engine/match-engine'
+import type { Team, Tactic, Position } from './engine/types'
 
 /** Real seconds per match minute while a match is live. */
 export const SECONDS_PER_MINUTE = 5
+
+const TACTICS: Tactic[] = ['attacking', 'balanced', 'defensive', 'counter']
 
 // the engine's own limits, checked here so we fail with a clear message
 const MIN_PLAYERS = 3
@@ -56,14 +61,17 @@ export interface PlayedMatch {
 
 export class MatchError extends Error {}
 
-function toEngineTeam(club: DbClub, players: DbPlayer[]) {
+function toEngineTeam(club: DbClub, players: DbPlayer[]): Team {
+  const tactic = TACTICS.includes(club.selected_tactic as Tactic)
+    ? (club.selected_tactic as Tactic)
+    : 'balanced'
   return {
     name: club.name,
     formation: club.selected_formation ?? '4-4-2',
-    tactic: club.selected_tactic ?? 'balanced',
+    tactic,
     players: players.map((p) => ({
       name: p.name,
-      position: p.position,
+      position: p.position as Position,
       rating: p.overall_rating,
     })),
   }
@@ -167,24 +175,11 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
       if (problem) throw new MatchError(problem)
     }
 
-    // ---- play it ----------------------------------------------------------
-    const res = await fetch(ENGINE, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        homeTeam: toEngineTeam(home, homePlayers as DbPlayer[]),
-        awayTeam: toEngineTeam(away, awayPlayers as DbPlayer[]),
-      }),
-    })
-
-    if (!res.ok) {
-      const detail = await res.text()
-      throw new MatchError(
-        `The match engine refused the request: ${detail.slice(0, 300)}`,
-      )
-    }
-
-    const result = await res.json()
+    // ---- play it (the engine runs right here, in the app) ------------------
+    const result = simulateMatch(
+      toEngineTeam(home, homePlayers as DbPlayer[]),
+      toEngineTeam(away, awayPlayers as DbPlayer[]),
+    )
     const homeScore = Number(result.homeScore)
     const awayScore = Number(result.awayScore)
 

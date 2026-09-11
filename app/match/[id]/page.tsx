@@ -804,6 +804,12 @@ function spot(e: MatchEvent | null): [number, number] {
       return [right ? W - 12 : 12, rnd() < 0.5 ? 12 : H - 12]
     case 'offside':
       return [right ? W - 170 : 170, y]
+    case 'attack':
+      // build-up play in the other team's half
+      return [right ? W - 230 : 230, y]
+    case 'tackle':
+      // the team that won the ball, in its own half
+      return [right ? 200 : W - 200, y]
     case 'foul':
     case 'yellow_card':
     case 'red_card':
