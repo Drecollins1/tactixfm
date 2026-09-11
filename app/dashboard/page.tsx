@@ -213,11 +213,8 @@ export default function DashboardPage() {
             <dd>{squadSize} players</dd>
           </div>
           <div className="ce-row">
-            <dt>Setup</dt>
-            <dd>
-              {club.selected_formation ?? '4-4-2'} &middot;{' '}
-              {club.selected_tactic ?? 'balanced'}
-            </dd>
+            <dt>Tactic</dt>
+            <dd>{club.selected_tactic ?? 'balanced'}</dd>
           </div>
           <div className="ce-row">
             <dt>Coins</dt>

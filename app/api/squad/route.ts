@@ -1,11 +1,21 @@
 /**
  * Club Empire — Squad
  *
- * GET  /api/squad   -> the manager's 25 players, plus formation and tactic
- * POST /api/squad   -> save formation and/or tactic
+ * GET  /api/squad   -> the manager's players, plus formation and tactic
+ * POST /api/squad   -> save the tactic, and/or the Starting XI
+ *   body: { tactic?: string, formation?: string, startingXI?: string[] }
  *
  * Both identify the manager from the access token, never from the request,
  * so nobody can read or change another club's setup.
+ *
+ * STARTING XI (chat 39): the manager picks 11 players. The rules are checked
+ * here with clear messages, and again inside the set_lineup() database
+ * function, which changes every player's role in ONE statement -- so a club
+ * can never be left half-saved with no valid XI. The bench is the best 7 of
+ * the rest (the bench has no effect on matches yet; there are no substitutes).
+ *
+ * Formation is still accepted and stored, but the match engine does not use
+ * it yet, so the squad page does not offer it for now.
  */
 
 import { NextResponse } from 'next/server'
@@ -17,6 +27,21 @@ export const FORMATIONS = [
 ]
 
 export const TACTICS = ['attacking', 'balanced', 'defensive', 'counter']
+
+const XI_SIZE = 11
+const BENCH_SIZE = 7
+
+/**
+ * The shape every Starting XI must have. Matches every formation in the list,
+ * and stops a side of ten forwards: the engine rates each position group by
+ * its average, and a group left empty would borrow the whole XI's average.
+ */
+const XI_RULES = [
+  { label: 'goalkeeper', positions: ['GK'], min: 1, max: 1 },
+  { label: 'defenders', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'], min: 3, max: 5 },
+  { label: 'midfielders', positions: ['CDM', 'CM', 'CAM', 'LM', 'RM'], min: 2, max: 6 },
+  { label: 'forwards', positions: ['ST', 'CF', 'LW', 'RW'], min: 1, max: 3 },
+]
 
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
@@ -78,6 +103,7 @@ export async function GET(request: Request) {
       players: players ?? [],
       formations: FORMATIONS,
       tactics: TACTICS,
+      xiRules: XI_RULES,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not load your squad.'
@@ -95,8 +121,11 @@ export async function POST(request: Request) {
     const body = await request.json().catch(() => null)
     const formation = body?.formation ? String(body.formation) : null
     const tactic = body?.tactic ? String(body.tactic) : null
+    const startingXI: string[] | null = Array.isArray(body?.startingXI)
+      ? body.startingXI.map((x: unknown) => String(x))
+      : null
 
-    if (!formation && !tactic) {
+    if (!formation && !tactic && !startingXI) {
       return NextResponse.json(
         { ok: false, error: 'Nothing to save.' },
         { status: 400 },
@@ -117,29 +146,112 @@ export async function POST(request: Request) {
       )
     }
 
-    const update: Record<string, string> = {}
-    if (formation) update.selected_formation = formation
-    if (tactic) update.selected_tactic = tactic
-
-    const { data: saved, error: saveErr } = await supabaseAdmin
+    const { data: club, error: clubErr } = await supabaseAdmin
       .from('clubs')
-      .update(update)
+      .select('id')
       .eq('claimed_by', who.managerId)
-      .select('selected_formation, selected_tactic')
+      .maybeSingle()
 
-    if (saveErr) throw new Error(`Could not save: ${saveErr.message}`)
+    if (clubErr) throw new Error(`Could not read your club: ${clubErr.message}`)
 
-    if (!saved || saved.length === 0) {
+    if (!club) {
       return NextResponse.json(
         { ok: false, error: 'You have not claimed a club yet.' },
         { status: 400 },
       )
     }
 
+    // ---- Starting XI ------------------------------------------------------
+    if (startingXI) {
+      const unique = Array.from(new Set(startingXI))
+      if (unique.length !== XI_SIZE) {
+        return NextResponse.json(
+          { ok: false, error: `Pick exactly ${XI_SIZE} different players.` },
+          { status: 400 },
+        )
+      }
+
+      const { data: squad, error: squadErr } = await supabaseAdmin
+        .from('players')
+        .select('id, position, overall_rating')
+        .eq('club_id', club.id)
+
+      if (squadErr) throw new Error(`Could not read your squad: ${squadErr.message}`)
+
+      const byId = new Map((squad ?? []).map((p) => [p.id as string, p]))
+      const chosen = unique.map((id) => byId.get(id))
+
+      if (chosen.some((p) => !p)) {
+        return NextResponse.json(
+          { ok: false, error: 'One of those players is not in your squad.' },
+          { status: 400 },
+        )
+      }
+
+      for (const rule of XI_RULES) {
+        const n = chosen.filter((p) => rule.positions.includes(p!.position)).length
+        if (n < rule.min || n > rule.max) {
+          const want =
+            rule.min === rule.max
+              ? `exactly ${rule.min}`
+              : `between ${rule.min} and ${rule.max}`
+          return NextResponse.json(
+            {
+              ok: false,
+              error: `Your Starting XI needs ${want} ${rule.label}. You have ${n}.`,
+            },
+            { status: 400 },
+          )
+        }
+      }
+
+      // the bench is the best 7 of everyone else
+      const xiSet = new Set(unique)
+      const bench = (squad ?? [])
+        .filter((p) => !xiSet.has(p.id as string))
+        .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
+        .slice(0, BENCH_SIZE)
+        .map((p) => p.id as string)
+
+      const { error: lineupErr } = await supabaseAdmin.rpc('set_lineup', {
+        p_club_id: club.id,
+        p_xi: unique,
+        p_bench: bench,
+      })
+
+      if (lineupErr) {
+        throw new Error(
+          `Could not save your Starting XI: ${lineupErr.message.replace('BAD_LINEUP: ', '')}. Nothing was changed.`,
+        )
+      }
+    }
+
+    // ---- tactic (and formation, still stored) --------------------------------
+    const update: Record<string, string> = {}
+    if (formation) update.selected_formation = formation
+    if (tactic) update.selected_tactic = tactic
+
+    let savedFormation: string | null = null
+    let savedTactic: string | null = null
+
+    if (Object.keys(update).length > 0) {
+      const { data: saved, error: saveErr } = await supabaseAdmin
+        .from('clubs')
+        .update(update)
+        .eq('id', club.id)
+        .select('selected_formation, selected_tactic')
+
+      if (saveErr) throw new Error(`Could not save: ${saveErr.message}`)
+
+      savedFormation = saved?.[0]?.selected_formation ?? null
+      savedTactic = saved?.[0]?.selected_tactic ?? null
+    }
+
     return NextResponse.json({
       ok: true,
-      formation: saved[0].selected_formation,
-      tactic: saved[0].selected_tactic,
+      formation: savedFormation,
+      tactic: savedTactic,
+      lineupSaved: Boolean(startingXI),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not save.'
