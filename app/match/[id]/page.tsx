@@ -139,8 +139,8 @@ export default function MatchPage() {
     setRevealAt(Date.now())
   }, [revealed])
 
-  // the GOAL banner
-  const [banner, setBanner] = useState<MatchEvent | null>(null)
+  // the GOAL banner: keyed to the goal itself, so every goal gets its own
+  const [banner, setBanner] = useState<{ ev: MatchEvent; at: number } | null>(null)
   const goalsSeen = useRef<number | null>(null)
 
   const load = useCallback(async () => {
@@ -339,17 +339,26 @@ export default function MatchPage() {
       return
     }
     if (goalCount > goalsSeen.current && lastGoal) {
-      setBanner(lastGoal)
+      goalsSeen.current = goalCount
+      setBanner({ ev: lastGoal, at: Date.now() })
       if (sound && audio.current) roar(audio.current)
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate([200, 100, 200])
       }
-      const t = setTimeout(() => setBanner(null), 3500)
-      goalsSeen.current = goalCount
-      return () => clearTimeout(t)
     }
-    goalsSeen.current = goalCount
   }, [animating, goalCount, lastGoal, sound])
+
+  // take the banner away 3.5s after it appeared (a later goal replaces it)
+  useEffect(() => {
+    if (!banner) return
+    const left = banner.at + 3500 - Date.now()
+    if (left <= 0) {
+      setBanner(null)
+      return
+    }
+    const t = setTimeout(() => setBanner(null), left)
+    return () => clearTimeout(t)
+  }, [banner])
 
   // ---- keep the screen awake while the match is live ----------------------
   useEffect(() => {
@@ -474,11 +483,11 @@ export default function MatchPage() {
       <style>{css}</style>
 
       {banner && (
-        <div className="ce-goal" role="status" aria-live="assertive">
+        <div className="ce-goal" key={`${banner.at}`} role="status" aria-live="assertive">
           <strong>GOAL!</strong>
           <span>
-            {banner.player ? `${banner.player} · ` : ''}
-            {clubOf(banner) ?? ''}
+            {banner.ev.player ? `${banner.ev.player} · ` : ''}
+            {clubOf(banner.ev) ?? ''}
           </span>
         </div>
       )}
@@ -536,6 +545,7 @@ export default function MatchPage() {
                   prevAt={prevAt}
                   nextAt={nextAt}
                   now={now}
+                  restartUntil={banner ? banner.at + 3000 : 0}
                   homeColor={homeKit}
                   awayColor={awayKit}
                 />
@@ -611,6 +621,7 @@ export default function MatchPage() {
                       prevAt={prevAt}
                       nextAt={nextAt}
                       now={now}
+                      restartUntil={banner ? banner.at + 3000 : 0}
                       homeColor={homeKit}
                       awayColor={awayKit}
                     />
@@ -715,6 +726,8 @@ interface PitchProps {
   prevAt: number
   nextAt: number
   now: number
+  /** while this is in the future, everyone stands at their kickoff spots */
+  restartUntil: number
   homeColor: string
   awayColor: string
 }
@@ -794,13 +807,13 @@ function spot(e: MatchEvent | null): [number, number] {
  * builds up through midfield, and arrives at the next moment's spot just as
  * that moment appears on screen.
  */
-function Pitch({ prev, next, prevAt, nextAt, now, homeColor, awayColor }: PitchProps) {
+function Pitch({ prev, next, prevAt, nextAt, now, restartUntil, homeColor, awayColor }: PitchProps) {
   const a = spot(prev)
   let ball: [number, number] = a
 
-  const scored =
-    prev !== null && ['goal', 'own_goal', 'penalty_goal'].includes(prev.type)
-  let restart = false
+  // after a goal: back to the centre for the restart
+  let restart = Date.now() < restartUntil
+  const scored = prev !== null && ['goal', 'own_goal', 'penalty_goal'].includes(prev.type)
 
   if (next && nextAt > prevAt) {
     const b = spot(next)
@@ -822,24 +835,37 @@ function Pitch({ prev, next, prevAt, nextAt, now, homeColor, awayColor }: PitchP
 
   // a little life in the ball and the players, steady within each 1.6s step
   const wob = seeded(Math.floor(now / 1600))
-  if (!restart) {
+  if (restart) ball = [MID_X, MID_Y]
+  else {
     ball = [
       clampN(ball[0] + (wob() - 0.5) * 16, 10, W - 10),
       clampN(ball[1] + (wob() - 0.5) * 16, 10, H - 10),
     ]
   }
 
-  // both teams shift with the ball, keeping their shape (none at a restart)
-  const shift = restart ? 0 : (ball[0] - MID_X) * 0.35
+  // The team stretches and squeezes rather than sliding as one block: the
+  // keeper barely moves, defenders hold back, forwards push on, and each
+  // player drifts a little on his own.
+  const pull = restart ? 0 : (ball[0] - MID_X)
+  const drift = restart ? 0 : (ball[1] - MID_Y)
+
+  /** how much each shirt follows the ball, by line: GK, DEF, MID, FWD */
+  const FOLLOW_X = [0.06, 0.26, 0.42, 0.58]
+  const FOLLOW_Y = [0.12, 0.22, 0.3, 0.34]
+  const lineOf = (i: number) => (i === 0 ? 0 : i <= 4 ? 1 : i <= 8 ? 2 : 3)
 
   function team(home: boolean) {
     return SHAPE.map(([x, y], i) => {
-      const keeper = i === 0
+      const line = lineOf(i)
       const bx = home ? x : W - x
-      const jx = restart ? 0 : (wob() - 0.5) * 18
-      const jy = restart ? 0 : (wob() - 0.5) * 18
-      const px = clampN(bx + (keeper ? shift * 0.15 : shift) + jx, 16, W - 16)
-      const py = clampN(y + (restart ? 0 : (ball[1] - MID_Y) * (keeper ? 0.2 : 0.25)) + jy, 16, H - 16)
+      // each player has his own small habits, steady for the whole match
+      const own = seeded(i * 131 + (home ? 7 : 4001))
+      const ownX = 0.85 + own() * 0.3
+      const ownY = 0.85 + own() * 0.3
+      const jx = restart ? 0 : (wob() - 0.5) * 22
+      const jy = restart ? 0 : (wob() - 0.5) * 22
+      const px = clampN(bx + pull * FOLLOW_X[line] * ownX * (home ? 1 : 1) + jx, 16, W - 16)
+      const py = clampN(y + drift * FOLLOW_Y[line] * ownY + jy, 16, H - 16)
       return (
         <g
           key={`${home ? 'h' : 'a'}${i}`}
