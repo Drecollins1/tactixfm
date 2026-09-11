@@ -111,6 +111,12 @@ export default function MatchPage() {
   const [speed, setSpeed] = useState(1)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
+  // when the replay last revealed a moment (drives the pitch in a replay)
+  const [revealAt, setRevealAt] = useState(0)
+  useEffect(() => {
+    setRevealAt(Date.now())
+  }, [revealed])
+
   // the GOAL banner
   const [banner, setBanner] = useState<MatchEvent | null>(null)
   const goalsSeen = useRef<number | null>(null)
@@ -257,6 +263,24 @@ export default function MatchPage() {
 
   const latest = (isLive || replaying) && shown.length > 0 ? shown[shown.length - 1] : null
 
+  // the last few moments, newest first. The engine records everything in the
+  // same match minute together (a goal, then a foul), so showing only the
+  // last one could hide a goal.
+  const recent = isLive || replaying ? shown.slice(-3).reverse() : []
+
+  // the pitch timeline: the moment on screen, and the one coming next
+  const nextEvent = isLive || replaying ? events[shown.length] ?? null : null
+  const prevAt = replaying
+    ? revealAt
+    : latest && Number.isFinite(kickoffMs)
+      ? kickoffMs + Number(latest.minute) * MS_PER_MINUTE
+      : now
+  const nextAt = replaying
+    ? revealAt + TICK_MS / speed
+    : nextEvent && Number.isFinite(kickoffMs)
+      ? kickoffMs + Number(nextEvent.minute) * MS_PER_MINUTE
+      : prevAt
+
   // ---- GOAL banner: when a new goal is revealed, live or in a replay -------
   const goalEvents = shown.filter((e) => GOAL_TYPES.includes(e.type))
   const goalCount = goalEvents.length
@@ -321,6 +345,9 @@ export default function MatchPage() {
     }
   }, [isLive])
 
+  /** Some engine lines start with their own minute ("12' — ..."); the page already shows it. */
+  const say = (e: MatchEvent) => e.commentary.replace(/^\s*\d+'\s*[—–-]\s*/, '')
+
   const clubOf = (e: MatchEvent) =>
     e.team === 'home' ? homeName : e.team === 'away' ? awayName : null
 
@@ -344,7 +371,7 @@ export default function MatchPage() {
             <span className={e.type === 'red_card' ? 'ce-card red' : 'ce-card yellow'} />
           )}
           {club && <span className={ours ? 'ce-club ours' : 'ce-club'}>{club}</span>}
-          {e.commentary}
+          {say(e)}
         </span>
       </li>
     )
@@ -429,31 +456,16 @@ export default function MatchPage() {
                 </div>
 
                 <Pitch
-                  last={latest}
+                  prev={latest}
+                  next={nextEvent}
+                  prevAt={prevAt}
+                  nextAt={nextAt}
                   now={now}
                   homeColor={homeKit}
                   awayColor={awayKit}
                 />
 
-                {latest && (
-                  <p className="ce-latest">
-                    {(latest.type === 'yellow_card' || latest.type === 'red_card') && (
-                      <span
-                        className={latest.type === 'red_card' ? 'ce-card red' : 'ce-card yellow'}
-                      />
-                    )}
-                    {clubOf(latest) && (
-                      <span
-                        className={
-                          mine !== null && latest.team === mine ? 'ce-club ours' : 'ce-club'
-                        }
-                      >
-                        {clubOf(latest)}
-                      </span>
-                    )}
-                    {latest.commentary}
-                  </p>
-                )}
+                {recent.length > 0 && <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>}
 
                 {shown.length === 0 && <p className="ce-lede">The teams are coming out.</p>}
 
@@ -493,18 +505,24 @@ export default function MatchPage() {
                   ))}
                 </div>
 
-                {events.length === 0 ? (
-                  <p className="ce-lede">No commentary was recorded.</p>
-                ) : replaying ? (
+                {replaying && (
                   <>
-                    <Pitch last={latest} now={now} homeColor={homeKit} awayColor={awayKit} />
-                    {latest && <p className="ce-latest">{latest.commentary}</p>}
+                    <Pitch
+                      prev={latest}
+                      next={nextEvent}
+                      prevAt={prevAt}
+                      nextAt={nextAt}
+                      now={now}
+                      homeColor={homeKit}
+                      awayColor={awayKit}
+                    />
+                    {recent.length > 0 && (
+                      <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
+                    )}
                     <p className="ce-lede">
                       {shown.length} of {events.length} moments.
                     </p>
                   </>
-                ) : (
-                  feed()
                 )}
 
                 {stats && !replaying && (
@@ -521,6 +539,15 @@ export default function MatchPage() {
                         ))}
                       </tbody>
                     </table>
+                  </>
+                )}
+
+                {!replaying && events.length > 0 && (
+                  <>
+                    <button className="ce-ghost ce-all" onClick={() => setShowAll((v) => !v)}>
+                      {showAll ? 'Hide commentary' : 'Commentary'}
+                    </button>
+                    {showAll && feed()}
                   </>
                 )}
               </>
@@ -543,7 +570,10 @@ export default function MatchPage() {
 // ---------------------------------------------------------------- the pitch
 
 interface PitchProps {
-  last: MatchEvent | null
+  prev: MatchEvent | null
+  next: MatchEvent | null
+  prevAt: number
+  nextAt: number
   now: number
   homeColor: string
   awayColor: string
@@ -562,7 +592,7 @@ const SHAPE: [number, number][] = [
   [360, 170], [360, 270],
 ]
 
-/** Small seeded random, so every re-render of the same moment looks the same. */
+/** Small seeded random, so the same moment always lands in the same spot. */
 function seeded(seed: number) {
   let t = seed >>> 0
   return () => {
@@ -573,13 +603,22 @@ function seeded(seed: number) {
   }
 }
 
-const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+function keyOf(e: MatchEvent) {
+  let h = 7
+  const k = `${e.minute}|${e.type}|${e.player ?? ''}|${e.team ?? ''}`
+  for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) >>> 0
+  return h
+}
 
-/** Where the ball should be for a moment. Home attacks to the right. */
-function ballFor(e: MatchEvent, rnd: () => number): [number, number] {
-  const side = e.team
-  const right = side === 'home'
-  const y = MID_Y + (rnd() - 0.5) * 140
+const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+/** Where on the pitch a moment happens. Home attacks to the right. */
+function spot(e: MatchEvent | null): [number, number] {
+  if (!e || e.team === null) return [MID_X, MID_Y]
+  const rnd = seeded(keyOf(e))
+  const right = e.team === 'home'
+  const y = MID_Y + (rnd() - 0.5) * 160
   switch (e.type) {
     case 'goal':
     case 'own_goal':
@@ -589,7 +628,7 @@ function ballFor(e: MatchEvent, rnd: () => number): [number, number] {
     case 'shot_missed':
     case 'shot_blocked':
     case 'penalty_missed':
-      return [right ? W - 80 : 80, y]
+      return [right ? W - 85 : 85, y]
     case 'corner':
       return [right ? W - 12 : 12, rnd() < 0.5 ? 12 : H - 12]
     case 'offside':
@@ -597,37 +636,39 @@ function ballFor(e: MatchEvent, rnd: () => number): [number, number] {
     case 'foul':
     case 'yellow_card':
     case 'red_card':
-      // the team given the foul or card was defending
-      return [right ? 220 : W - 220, y]
+      // the team given the foul or card was defending, deep in its own half
+      return [right ? 200 : W - 200, y]
     default:
       return [MID_X, MID_Y]
   }
 }
 
-function Pitch({ last, now, homeColor, awayColor }: PitchProps) {
-  // when did the latest moment appear? fresh moments put the ball exactly there
-  const [since, setSince] = useState(() => Date.now())
-  const lastKey = last ? `${last.minute}-${last.type}-${last.player ?? ''}` : 'none'
-  useEffect(() => {
-    setSince(Date.now())
-  }, [lastKey])
+/**
+ * The ball follows the real events: it holds where the last moment happened,
+ * builds up through midfield, and arrives at the next moment's spot just as
+ * that moment appears on screen.
+ */
+function Pitch({ prev, next, prevAt, nextAt, now, homeColor, awayColor }: PitchProps) {
+  const a = spot(prev)
+  let ball: [number, number] = a
 
-  const bucket = Math.floor(now / 1600)
-  const rnd = seeded(bucket * 7919 + lastKey.length * 131)
-
-  let ball: [number, number]
-  if (!last || last.type === 'kickoff' || last.type === 'half_time' || last.type === 'full_time') {
-    ball = [MID_X, MID_Y]
-  } else if (now - since < 3000) {
-    ball = ballFor(last, seeded(lastKey.length * 977 + last.minute))
-  } else {
-    // between moments: the ball moves about, drifting towards whoever last attacked
-    const lean = last.team === 'home' ? 90 : last.team === 'away' ? -90 : 0
-    ball = [
-      clampN(MID_X + lean + (rnd() - 0.5) * 300, 60, W - 60),
-      clampN(MID_Y + (rnd() - 0.5) * 280, 40, H - 40),
-    ]
+  if (next && nextAt > prevAt) {
+    const b = spot(next)
+    const t = clampN((now - prevAt) / (nextAt - prevAt), 0, 1)
+    const r = seeded(keyOf(next) + 17)
+    const dir = next.team === 'home' ? 1 : next.team === 'away' ? -1 : 0
+    const m: [number, number] = [MID_X + dir * 70, MID_Y + (r() - 0.5) * 200]
+    if (t < 0.2) ball = a
+    else if (t < 0.6) ball = [lerp(a[0], m[0], (t - 0.2) / 0.4), lerp(a[1], m[1], (t - 0.2) / 0.4)]
+    else ball = [lerp(m[0], b[0], (t - 0.6) / 0.4), lerp(m[1], b[1], (t - 0.6) / 0.4)]
   }
+
+  // a little life in the ball and the players, steady within each 1.6s step
+  const wob = seeded(Math.floor(now / 1600))
+  ball = [
+    clampN(ball[0] + (wob() - 0.5) * 16, 10, W - 10),
+    clampN(ball[1] + (wob() - 0.5) * 16, 10, H - 10),
+  ]
 
   // both teams shift with the ball, keeping their shape
   const shift = (ball[0] - MID_X) * 0.35
@@ -636,8 +677,8 @@ function Pitch({ last, now, homeColor, awayColor }: PitchProps) {
     return SHAPE.map(([x, y], i) => {
       const keeper = i === 0
       const bx = home ? x : W - x
-      const jx = (rnd() - 0.5) * 20
-      const jy = (rnd() - 0.5) * 20
+      const jx = (wob() - 0.5) * 18
+      const jy = (wob() - 0.5) * 18
       const px = clampN(bx + (keeper ? shift * 0.15 : shift) + jx, 16, W - 16)
       const py = clampN(y + (ball[1] - MID_Y) * (keeper ? 0.2 : 0.25) + jy, 16, H - 16)
       return (
@@ -676,7 +717,6 @@ function Pitch({ last, now, homeColor, awayColor }: PitchProps) {
     </svg>
   )
 }
-
 
 const css = `
 @import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
@@ -971,4 +1011,7 @@ const css = `
 }
 
 .ce-all { margin: 0 0 1.25rem; }
+.ce-recent { margin: 0 0 1rem; }
+
+.ce-recent li:first-child { background: var(--raised); }
 `
