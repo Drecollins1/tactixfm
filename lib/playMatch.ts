@@ -7,7 +7,8 @@
  *
  * LIVE MATCHES (chat 39): the engine plays the whole match at kickoff, but
  * the result is saved as status 'live', not 'completed'. The match page then
- * reveals the commentary in real time -- one match minute every 5 seconds,
+ * reveals the commentary in real time -- one match minute every 4 seconds
+ * (a 6-minute match; was 5 seconds until chat 39),
  * counted from the scheduled kickoff -- and the score is hidden everywhere
  * else. At full_time_at the finish_matches() database function marks it
  * completed and adds the points to the league table, in one all-or-nothing
@@ -25,7 +26,7 @@ import { simulateMatch } from './engine/match-engine'
 import type { Team, Tactic, Position } from './engine/types'
 
 /** Real seconds per match minute while a match is live. */
-export const SECONDS_PER_MINUTE = 5
+export const SECONDS_PER_MINUTE = 4
 
 const TACTICS: Tactic[] = ['attacking', 'balanced', 'defensive', 'counter']
 

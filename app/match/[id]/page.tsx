@@ -5,8 +5,9 @@
  *
  * The scoreline, the commentary, and the stats.
  *
- * LIVE (chat 39): the whole match is played at kickoff, but while it is live
- * this page reveals it in real time -- one match minute every 5 seconds,
+ * LIVE (chat 39): the whole match is played at kickoff, but the SERVER keeps
+ * it: this page asks /api/match every 2 seconds and is given only the moments
+ * whose time has come -- one match minute every 4 seconds (a 6-minute match),
  * counted from the scheduled kickoff. The score is built only from goals
  * already shown, and the stats stay hidden until full time. Everyone
  * watching sees the same moment, whenever they open the page.
@@ -42,11 +43,15 @@ const TICK_MS = 5000
 
 const SPEEDS = [1, 2, 4]
 
-/** Real milliseconds per match minute while live. Matches lib/playMatch.ts. */
-const MS_PER_MINUTE = 5000
+/** Real milliseconds per match minute while live (6-minute matches). The server
+ *  sends its own value too; this is only the starting guess. */
+const DEFAULT_MS_PER_MINUTE = 4000
+
+/** How often to ask the server for new moments while a match is live. */
+const POLL_LIVE_MS = 2000
 
 /** While waiting for a due match to be kicked off, re-check this often. */
-const RECHECK_MS = 15000
+const RECHECK_MS = 3000
 
 const GOAL_TYPES = ['goal', 'own_goal', 'penalty_goal']
 
@@ -105,8 +110,11 @@ export default function MatchPage() {
   const [homeKit, setHomeKit] = useState('#1F7A4D')
   const [awayKit, setAwayKit] = useState('#EDE7D9')
   const [showAll, setShowAll] = useState(false)
-  const [leagueId, setLeagueId] = useState<string | null>(null)
-  const [places, setPlaces] = useState<Record<string, { pos: number; pts: number }>>({})
+  const [places, setPlaces] = useState<{ id: string; name: string; pos: number; pts: number }[]>([])
+  const [hint, setHint] = useState<{ team: 'home' | 'away' | null; at: number } | null>(null)
+  const [msPerMinute, setMsPerMinute] = useState(DEFAULT_MS_PER_MINUTE)
+  // the phone's clock is corrected to the server's, so everyone is in step
+  const offset = useRef(0)
   const [sound, setSound] = useState(false)
   const audio = useRef<AudioContext | null>(null)
   const [homeScore, setHomeScore] = useState<number | null>(null)
@@ -139,49 +147,42 @@ export default function MatchPage() {
     if (!matchId) return
 
     try {
-      const { data: match, error: matchErr } = await supabase
-        .from('matches')
-        .select(
-          'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, commentary, match_stats, full_time_at, league_id',
-        )
-        .eq('id', matchId)
-        .maybeSingle()
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) return
 
-      if (matchErr) {
-        setError(`Could not load the match: ${matchErr.message}`)
+      const res = await fetch(`/api/match?id=${encodeURIComponent(matchId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      })
+      const body = await res.json()
+
+      if (!body.ok) {
+        setError(body.error ?? 'Could not load the match.')
         return
       }
 
-      if (!match) {
-        setError('That match does not exist.')
-        return
-      }
+      offset.current = Number(body.serverNow) - Date.now()
+      const m = body.match
 
-      const { data: clubs } = await supabase
-        .from('clubs')
-        .select('id, name, home_kit_color, away_kit_color')
-        .in('id', [match.home_club_id, match.away_club_id])
-
-      const nameOf = new Map((clubs ?? []).map((c) => [c.id, c.name]))
-      const homeClub = (clubs ?? []).find((c) => c.id === match.home_club_id)
-      const awayClub = (clubs ?? []).find((c) => c.id === match.away_club_id)
-      setHomeKit(homeClub?.home_kit_color ?? '#1F7A4D')
-      setAwayKit(awayClub?.away_kit_color ?? '#EDE7D9')
-
-      setHomeId(match.home_club_id)
-      setAwayId(match.away_club_id)
-      setLeagueId(match.league_id ?? null)
-      setHomeName(nameOf.get(match.home_club_id) ?? 'Unknown club')
-      setAwayName(nameOf.get(match.away_club_id) ?? 'Unknown club')
-      setHomeScore(match.home_score)
-      setAwayScore(match.away_score)
-      setStatus(match.status)
-      setRound(match.round)
-      setKickoff(match.match_date)
-      setFullTimeAt(match.full_time_at ?? null)
-      setEvents((match.commentary ?? []) as MatchEvent[])
-      setStats((match.match_stats ?? null) as { home: SideStats; away: SideStats } | null)
-      setNow(Date.now())
+      setHomeId(m.homeId)
+      setAwayId(m.awayId)
+      setHomeName(m.homeName)
+      setAwayName(m.awayName)
+      setHomeKit(m.homeKit)
+      setAwayKit(m.awayKit)
+      setStatus(m.status)
+      setRound(m.round)
+      setKickoff(m.kickoff)
+      setFullTimeAt(m.fullTimeAt)
+      setMsPerMinute(Number(body.msPerMinute) || DEFAULT_MS_PER_MINUTE)
+      setHomeScore(body.score?.home ?? null)
+      setAwayScore(body.score?.away ?? null)
+      setEvents((body.events ?? []) as MatchEvent[])
+      setStats((body.stats ?? null) as { home: SideStats; away: SideStats } | null)
+      setHint(body.next ?? null)
+      setPlaces(body.places ?? [])
+      setNow(Date.now() + offset.current)
     } catch {
       setError('Could not reach the server. Check your connection.')
     } finally {
@@ -192,33 +193,6 @@ export default function MatchPage() {
   useEffect(() => {
     if (!authLoading && signedIn) load()
   }, [authLoading, signedIn, load])
-
-  // both clubs' league positions, worked out the same way as the table page
-  const loadPlaces = useCallback(async (lid: string) => {
-    const { data: rows } = await supabase
-      .from('league_clubs')
-      .select('club_id, played, points, goals_for, goals_against')
-      .eq('league_id', lid)
-    if (!rows || rows.length === 0) return
-    const { data: named } = await supabase
-      .from('clubs')
-      .select('id, name')
-      .in('id', rows.map((r) => r.club_id))
-    const nameOf = new Map((named ?? []).map((c) => [c.id, c.name]))
-    const sorted = [...rows].sort((x, y) => {
-      if ((y.points ?? 0) !== (x.points ?? 0)) return (y.points ?? 0) - (x.points ?? 0)
-      const xg = (x.goals_for ?? 0) - (x.goals_against ?? 0)
-      const yg = (y.goals_for ?? 0) - (y.goals_against ?? 0)
-      if (yg !== xg) return yg - xg
-      if ((y.goals_for ?? 0) !== (x.goals_for ?? 0)) return (y.goals_for ?? 0) - (x.goals_for ?? 0)
-      return (nameOf.get(x.club_id) ?? '').localeCompare(nameOf.get(y.club_id) ?? '')
-    })
-    const out: Record<string, { pos: number; pts: number }> = {}
-    sorted.forEach((r, i) => {
-      out[r.club_id] = { pos: i + 1, pts: r.points ?? 0 }
-    })
-    setPlaces(out)
-  }, [])
 
   // ---- where are we in the match? ---------------------------------------
   const kickoffMs = kickoff ? new Date(kickoff).getTime() : NaN
@@ -233,22 +207,18 @@ export default function MatchPage() {
     Number.isFinite(kickoffMs) &&
     kickoffMs <= now
 
-  // at full time the scheduler adds the points within a minute; look again then
+  // live: ask the server for new moments every 2 seconds. After full time,
+  // keep asking (more slowly) until the table has been updated.
   useEffect(() => {
-    if (status !== 'live' || !Number.isFinite(fullTimeMs)) return
-    const wait = Math.max(fullTimeMs - Date.now(), 0) + 65000
-    const t = setTimeout(() => load(), wait)
-    return () => clearTimeout(t)
-  }, [status, fullTimeMs, load])
-
-  useEffect(() => {
-    if (status === 'completed' && leagueId) loadPlaces(leagueId)
-  }, [status, leagueId, loadPlaces])
+    if (status !== 'live') return
+    const t = setInterval(() => load(), isLive ? POLL_LIVE_MS : 5000)
+    return () => clearInterval(t)
+  }, [status, isLive, load])
 
   // tick the clock once a second while something is happening
   useEffect(() => {
     if (!isLive && !awaitingKickoff && revealed === null) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
+    const t = setInterval(() => setNow(Date.now() + offset.current), 500)
     return () => clearInterval(t)
   }, [isLive, awaitingKickoff, revealed])
 
@@ -312,7 +282,7 @@ export default function MatchPage() {
   }
 
   const liveMinute = Number.isFinite(kickoffMs)
-    ? Math.max(0, Math.floor((now - kickoffMs) / MS_PER_MINUTE))
+    ? Math.max(0, Math.floor((now - kickoffMs) / msPerMinute))
     : 0
 
   const replaying = isOver && revealed !== null
@@ -338,17 +308,19 @@ export default function MatchPage() {
   const recent = isLive || replaying ? shown.slice(-3).reverse() : []
 
   // the pitch timeline: the moment on screen, and the one coming next
-  const nextEvent = isLive || replaying ? events[shown.length] ?? null : null
+  // In a replay the page has every moment. Live, the server only says which
+  // side attacks next and when, so the ball builds towards that side's attack.
+  const nextEvent: MatchEvent | null = replaying
+    ? events[shown.length] ?? null
+    : isLive && hint
+      ? { minute: 0, type: 'attack', team: hint.team, player: null, commentary: '' }
+      : null
   const prevAt = replaying
     ? revealAt
     : latest && Number.isFinite(kickoffMs)
-      ? kickoffMs + Number(latest.minute) * MS_PER_MINUTE
+      ? kickoffMs + Number(latest.minute) * msPerMinute
       : now
-  const nextAt = replaying
-    ? revealAt + TICK_MS / speed
-    : nextEvent && Number.isFinite(kickoffMs)
-      ? kickoffMs + Number(nextEvent.minute) * MS_PER_MINUTE
-      : prevAt
+  const nextAt = replaying ? revealAt + TICK_MS / speed : isLive && hint ? hint.at : prevAt
 
   // ---- GOAL banner: when a new goal is revealed, live or in a replay -------
   const goalEvents = shown.filter((e) => GOAL_TYPES.includes(e.type))
@@ -610,16 +582,13 @@ export default function MatchPage() {
 
                 {!replaying && (
                   <div className="ce-after">
-                    {status === 'completed' && homeId && awayId && places[homeId] && places[awayId] ? (
+                    {status === 'completed' && places.length > 0 ? (
                       <div className="ce-places">
-                        {[
-                          { id: homeId, name: homeName },
-                          { id: awayId, name: awayName },
-                        ].map((c) => (
+                        {places.map((c) => (
                           <div key={c.id} className={club?.id === c.id ? 'ce-place ours' : 'ce-place'}>
                             <span className="ce-place-name">{c.name}</span>
-                            <b>{ordinal(places[c.id].pos)}</b>
-                            <span className="ce-place-pts">{places[c.id].pts} pts</span>
+                            <b>{ordinal(c.pos)}</b>
+                            <span className="ce-place-pts">{c.pts} pts</span>
                           </div>
                         ))}
                       </div>
