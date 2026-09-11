@@ -23,7 +23,14 @@
  *     and the latest moment, instead of a growing list. The engine does not
  *     track player positions, so the dots are an animation DRIVEN BY THE REAL
  *     EVENTS: shots head for goal, corners go to the flag, goals hit the net,
- *     and both teams shift with the ball in between.
+ *     and both teams shift with the ball in between. After a goal, everyone
+ *     resets to the centre for the restart.
+ *   - "Sound on" plays a crowd roar for every goal (phones only allow sound
+ *     after a tap on the page, hence the button)
+ *   - shots, corners, offsides, fouls and cards are counted from the events
+ *     themselves, so the stats always match the commentary (the engine's own
+ *     counts put offsides into the other team's corners)
+ *   - at full time: both clubs' league positions, and the coins you earned
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -52,6 +59,7 @@ interface MatchEvent {
 }
 
 interface SideStats {
+  offsides: number
   shots: number
   shotsOnTarget: number
   possession: number
@@ -76,6 +84,7 @@ const STAT_ROWS: { key: keyof SideStats; label: string }[] = [
   { key: 'shots', label: 'Shots' },
   { key: 'shotsOnTarget', label: 'On target' },
   { key: 'corners', label: 'Corners' },
+  { key: 'offsides', label: 'Offsides' },
   { key: 'fouls', label: 'Fouls' },
   { key: 'yellowCards', label: 'Yellow cards' },
   { key: 'redCards', label: 'Red cards' },
@@ -92,9 +101,14 @@ export default function MatchPage() {
   const [homeName, setHomeName] = useState('')
   const [awayName, setAwayName] = useState('')
   const [homeId, setHomeId] = useState<string | null>(null)
+  const [awayId, setAwayId] = useState<string | null>(null)
   const [homeKit, setHomeKit] = useState('#1F7A4D')
   const [awayKit, setAwayKit] = useState('#EDE7D9')
   const [showAll, setShowAll] = useState(false)
+  const [leagueId, setLeagueId] = useState<string | null>(null)
+  const [places, setPlaces] = useState<Record<string, { pos: number; pts: number }>>({})
+  const [sound, setSound] = useState(false)
+  const audio = useRef<AudioContext | null>(null)
   const [homeScore, setHomeScore] = useState<number | null>(null)
   const [awayScore, setAwayScore] = useState<number | null>(null)
   const [status, setStatus] = useState('')
@@ -128,7 +142,7 @@ export default function MatchPage() {
       const { data: match, error: matchErr } = await supabase
         .from('matches')
         .select(
-          'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, commentary, match_stats, full_time_at',
+          'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, commentary, match_stats, full_time_at, league_id',
         )
         .eq('id', matchId)
         .maybeSingle()
@@ -155,6 +169,8 @@ export default function MatchPage() {
       setAwayKit(awayClub?.away_kit_color ?? '#EDE7D9')
 
       setHomeId(match.home_club_id)
+      setAwayId(match.away_club_id)
+      setLeagueId(match.league_id ?? null)
       setHomeName(nameOf.get(match.home_club_id) ?? 'Unknown club')
       setAwayName(nameOf.get(match.away_club_id) ?? 'Unknown club')
       setHomeScore(match.home_score)
@@ -177,6 +193,33 @@ export default function MatchPage() {
     if (!authLoading && signedIn) load()
   }, [authLoading, signedIn, load])
 
+  // both clubs' league positions, worked out the same way as the table page
+  const loadPlaces = useCallback(async (lid: string) => {
+    const { data: rows } = await supabase
+      .from('league_clubs')
+      .select('club_id, played, points, goals_for, goals_against')
+      .eq('league_id', lid)
+    if (!rows || rows.length === 0) return
+    const { data: named } = await supabase
+      .from('clubs')
+      .select('id, name')
+      .in('id', rows.map((r) => r.club_id))
+    const nameOf = new Map((named ?? []).map((c) => [c.id, c.name]))
+    const sorted = [...rows].sort((x, y) => {
+      if ((y.points ?? 0) !== (x.points ?? 0)) return (y.points ?? 0) - (x.points ?? 0)
+      const xg = (x.goals_for ?? 0) - (x.goals_against ?? 0)
+      const yg = (y.goals_for ?? 0) - (y.goals_against ?? 0)
+      if (yg !== xg) return yg - xg
+      if ((y.goals_for ?? 0) !== (x.goals_for ?? 0)) return (y.goals_for ?? 0) - (x.goals_for ?? 0)
+      return (nameOf.get(x.club_id) ?? '').localeCompare(nameOf.get(y.club_id) ?? '')
+    })
+    const out: Record<string, { pos: number; pts: number }> = {}
+    sorted.forEach((r, i) => {
+      out[r.club_id] = { pos: i + 1, pts: r.points ?? 0 }
+    })
+    setPlaces(out)
+  }, [])
+
   // ---- where are we in the match? ---------------------------------------
   const kickoffMs = kickoff ? new Date(kickoff).getTime() : NaN
   const fullTimeMs = fullTimeAt ? new Date(fullTimeAt).getTime() : NaN
@@ -189,6 +232,18 @@ export default function MatchPage() {
     (status === 'scheduled' || status === 'in_progress') &&
     Number.isFinite(kickoffMs) &&
     kickoffMs <= now
+
+  // at full time the scheduler adds the points within a minute; look again then
+  useEffect(() => {
+    if (status !== 'live' || !Number.isFinite(fullTimeMs)) return
+    const wait = Math.max(fullTimeMs - Date.now(), 0) + 65000
+    const t = setTimeout(() => load(), wait)
+    return () => clearTimeout(t)
+  }, [status, fullTimeMs, load])
+
+  useEffect(() => {
+    if (status === 'completed' && leagueId) loadPlaces(leagueId)
+  }, [status, leagueId, loadPlaces])
 
   // tick the clock once a second while something is happening
   useEffect(() => {
@@ -224,6 +279,20 @@ export default function MatchPage() {
         return next
       })
     }, TICK_MS / pace)
+  }
+
+  function toggleSound() {
+    if (!sound) {
+      // created inside the tap, which is what phones require before playing sound
+      const Ctx =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (Ctx) {
+        if (!audio.current) audio.current = new Ctx()
+        audio.current.resume().catch(() => {})
+      }
+    }
+    setSound((v) => !v)
   }
 
   function startReplay() {
@@ -299,6 +368,7 @@ export default function MatchPage() {
     }
     if (goalCount > goalsSeen.current && lastGoal) {
       setBanner(lastGoal)
+      if (sound && audio.current) roar(audio.current)
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate([200, 100, 200])
       }
@@ -307,7 +377,7 @@ export default function MatchPage() {
       return () => clearTimeout(t)
     }
     goalsSeen.current = goalCount
-  }, [animating, goalCount, lastGoal])
+  }, [animating, goalCount, lastGoal, sound])
 
   // ---- keep the screen awake while the match is live ----------------------
   useEffect(() => {
@@ -359,6 +429,36 @@ export default function MatchPage() {
   const secondHalf = breakAt >= 0 ? shown.slice(breakAt + 1) : []
 
   const mine = club?.id && homeId ? (club.id === homeId ? 'home' : 'away') : null
+
+  // stats counted from the events, so they always match the commentary
+  function tally(side: 'home' | 'away'): SideStats {
+    const mineEv = events.filter((e) => e.team === side)
+    const count = (types: string[]) => mineEv.filter((e) => types.includes(e.type)).length
+    return {
+      possession: stats?.[side]?.possession ?? 50,
+      shots: count(['goal', 'penalty_goal', 'shot_saved', 'shot_missed', 'shot_blocked', 'penalty_missed']),
+      shotsOnTarget: count(['goal', 'penalty_goal', 'shot_saved']),
+      corners: count(['corner']),
+      offsides: count(['offside']),
+      fouls: count(['foul']),
+      yellowCards: count(['yellow_card']),
+      redCards: count(['red_card']),
+    }
+  }
+  const homeTally = tally('home')
+  const awayTally = tally('away')
+
+  // what the manager's own club earned from this result
+  const myScore = mine === 'home' ? homeScore : mine === 'away' ? awayScore : null
+  const theirScore = mine === 'home' ? awayScore : mine === 'away' ? homeScore : null
+  const earned =
+    myScore === null || theirScore === null
+      ? null
+      : myScore > theirScore
+        ? 1500
+        : myScore === theirScore
+          ? 500
+          : 0
 
   function item(e: MatchEvent, key: string) {
     const club = clubOf(e)
@@ -453,6 +553,9 @@ export default function MatchPage() {
                 <div className="ce-livebar">
                   <span className="ce-livetag">LIVE</span>
                   <span>{liveMinute}&rsquo;</span>
+                  <button className={sound ? 'ce-sound on' : 'ce-sound'} onClick={toggleSound}>
+                    {sound ? 'Sound on' : 'Sound off'}
+                  </button>
                 </div>
 
                 <Pitch
@@ -505,6 +608,32 @@ export default function MatchPage() {
                   ))}
                 </div>
 
+                {!replaying && (
+                  <div className="ce-after">
+                    {status === 'completed' && homeId && awayId && places[homeId] && places[awayId] ? (
+                      <div className="ce-places">
+                        {[
+                          { id: homeId, name: homeName },
+                          { id: awayId, name: awayName },
+                        ].map((c) => (
+                          <div key={c.id} className={club?.id === c.id ? 'ce-place ours' : 'ce-place'}>
+                            <span className="ce-place-name">{c.name}</span>
+                            <b>{ordinal(places[c.id].pos)}</b>
+                            <span className="ce-place-pts">{places[c.id].pts} pts</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : status === 'live' ? (
+                      <p className="ce-note">Updating the league table&hellip;</p>
+                    ) : null}
+                    {earned !== null && (
+                      <p className={earned > 0 ? 'ce-earned' : 'ce-note'}>
+                        {earned > 0 ? `+${earned.toLocaleString('en-GB')} coins earned` : 'No coins for a loss.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {replaying && (
                   <>
                     <Pitch
@@ -525,16 +654,16 @@ export default function MatchPage() {
                   </>
                 )}
 
-                {stats && !replaying && (
+                {events.length > 0 && !replaying && (
                   <>
                     <h2 className="ce-h2">Match stats</h2>
                     <table className="ce-stats">
                       <tbody>
                         {STAT_ROWS.map((row) => (
                           <tr key={row.key}>
-                            <td className="num">{stats.home?.[row.key] ?? 0}</td>
+                            <td className="num">{homeTally[row.key]}</td>
                             <th>{row.label}</th>
-                            <td className="num">{stats.away?.[row.key] ?? 0}</td>
+                            <td className="num">{awayTally[row.key]}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -565,6 +694,48 @@ export default function MatchPage() {
       </div>
     </main>
   )
+}
+
+// ---------------------------------------------------------------- helpers
+
+function ordinal(n: number) {
+  const v = n % 100
+  if (v >= 11 && v <= 13) return `${n}th`
+  return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
+}
+
+/**
+ * A crowd roar, made on the phone itself (no sound file to download):
+ * shaped noise that swells and fades over about three seconds.
+ */
+function roar(ctx: AudioContext) {
+  const seconds = 3.2
+  const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+
+  const noise = ctx.createBufferSource()
+  noise.buffer = buffer
+
+  const band = ctx.createBiquadFilter()
+  band.type = 'bandpass'
+  band.frequency.value = 900
+  band.Q.value = 0.6
+
+  const low = ctx.createBiquadFilter()
+  low.type = 'lowpass'
+  low.frequency.value = 2400
+
+  const gain = ctx.createGain()
+  const t = ctx.currentTime
+  gain.gain.setValueAtTime(0.0001, t)
+  gain.gain.exponentialRampToValueAtTime(0.9, t + 0.35)
+  gain.gain.setValueAtTime(0.9, t + 1.4)
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds)
+
+  noise.connect(band).connect(low).connect(gain).connect(ctx.destination)
+  noise.start(t)
+  noise.stop(t + seconds)
 }
 
 // ---------------------------------------------------------------- the pitch
@@ -652,35 +823,48 @@ function Pitch({ prev, next, prevAt, nextAt, now, homeColor, awayColor }: PitchP
   const a = spot(prev)
   let ball: [number, number] = a
 
+  const scored =
+    prev !== null && ['goal', 'own_goal', 'penalty_goal'].includes(prev.type)
+  let restart = false
+
   if (next && nextAt > prevAt) {
     const b = spot(next)
     const t = clampN((now - prevAt) / (nextAt - prevAt), 0, 1)
     const r = seeded(keyOf(next) + 17)
     const dir = next.team === 'home' ? 1 : next.team === 'away' ? -1 : 0
     const m: [number, number] = [MID_X + dir * 70, MID_Y + (r() - 0.5) * 200]
-    if (t < 0.2) ball = a
-    else if (t < 0.6) ball = [lerp(a[0], m[0], (t - 0.2) / 0.4), lerp(a[1], m[1], (t - 0.2) / 0.4)]
-    else ball = [lerp(m[0], b[0], (t - 0.6) / 0.4), lerp(m[1], b[1], (t - 0.6) / 0.4)]
+    if (scored && t >= 0.2 && t < 0.5) {
+      // after a goal: everyone back to the centre for the restart
+      ball = [MID_X, MID_Y]
+      restart = true
+    } else if (t < 0.2) ball = a
+    else if (t < 0.6) {
+      const from: [number, number] = scored ? [MID_X, MID_Y] : a
+      const k = scored ? (t - 0.5) / 0.1 : (t - 0.2) / 0.4
+      ball = [lerp(from[0], m[0], clampN(k, 0, 1)), lerp(from[1], m[1], clampN(k, 0, 1))]
+    } else ball = [lerp(m[0], b[0], (t - 0.6) / 0.4), lerp(m[1], b[1], (t - 0.6) / 0.4)]
   }
 
   // a little life in the ball and the players, steady within each 1.6s step
   const wob = seeded(Math.floor(now / 1600))
-  ball = [
-    clampN(ball[0] + (wob() - 0.5) * 16, 10, W - 10),
-    clampN(ball[1] + (wob() - 0.5) * 16, 10, H - 10),
-  ]
+  if (!restart) {
+    ball = [
+      clampN(ball[0] + (wob() - 0.5) * 16, 10, W - 10),
+      clampN(ball[1] + (wob() - 0.5) * 16, 10, H - 10),
+    ]
+  }
 
-  // both teams shift with the ball, keeping their shape
-  const shift = (ball[0] - MID_X) * 0.35
+  // both teams shift with the ball, keeping their shape (none at a restart)
+  const shift = restart ? 0 : (ball[0] - MID_X) * 0.35
 
   function team(home: boolean) {
     return SHAPE.map(([x, y], i) => {
       const keeper = i === 0
       const bx = home ? x : W - x
-      const jx = (wob() - 0.5) * 18
-      const jy = (wob() - 0.5) * 18
+      const jx = restart ? 0 : (wob() - 0.5) * 18
+      const jy = restart ? 0 : (wob() - 0.5) * 18
       const px = clampN(bx + (keeper ? shift * 0.15 : shift) + jx, 16, W - 16)
-      const py = clampN(y + (ball[1] - MID_Y) * (keeper ? 0.2 : 0.25) + jy, 16, H - 16)
+      const py = clampN(y + (restart ? 0 : (ball[1] - MID_Y) * (keeper ? 0.2 : 0.25)) + jy, 16, H - 16)
       return (
         <g
           key={`${home ? 'h' : 'a'}${i}`}
@@ -1014,4 +1198,48 @@ const css = `
 .ce-recent { margin: 0 0 1rem; }
 
 .ce-recent li:first-child { background: var(--raised); }
+.ce-sound {
+  margin-left: auto;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.85rem;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0.3rem 0.6rem;
+  cursor: pointer;
+}
+
+.ce-sound.on { color: var(--lamp); border-color: var(--lamp); }
+
+.ce-after { margin: 0 0 1.5rem; }
+
+.ce-places { display: flex; flex-direction: column; gap: 0.35rem; margin: 0 0 0.75rem; }
+
+.ce-place {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+}
+
+.ce-place.ours { border-color: var(--lamp); }
+
+.ce-place-name { flex: 1; font-weight: 700; }
+
+.ce-place b { font-size: 1.2rem; }
+
+.ce-place-pts { color: var(--muted); font-weight: 600; min-width: 3.5rem; text-align: right; }
+
+.ce-earned {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  background: var(--raised);
+  border-left: 2px solid #2E7D52;
+  font-weight: 500;
+}
 `
