@@ -12,7 +12,18 @@
  * watching sees the same moment, whenever they open the page.
  *
  * A finished match shows its commentary in full straight away. "Watch it
- * back" replays it one moment at a time.
+ * back" replays it one moment at a time, at 1x, 2x or 4x speed.
+ *
+ * From Ola's walkthrough (chat 39):
+ *   - every moment is labelled with the club it belongs to, cards are shown
+ *     in their colour, and your own club's moments stand out
+ *   - a big GOAL banner flashes up (and the phone buzzes) when a goal lands
+ *   - the screen is kept awake while a match is live (where the phone allows)
+ *   - while live (and in a replay) the page shows a green pitch with 22 dots
+ *     and the latest moment, instead of a growing list. The engine does not
+ *     track player positions, so the dots are an animation DRIVEN BY THE REAL
+ *     EVENTS: shots head for goal, corners go to the flag, goals hit the net,
+ *     and both teams shift with the ball in between.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -21,6 +32,8 @@ import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 
 const TICK_MS = 5000
+
+const SPEEDS = [1, 2, 4]
 
 /** Real milliseconds per match minute while live. Matches lib/playMatch.ts. */
 const MS_PER_MINUTE = 5000
@@ -79,6 +92,9 @@ export default function MatchPage() {
   const [homeName, setHomeName] = useState('')
   const [awayName, setAwayName] = useState('')
   const [homeId, setHomeId] = useState<string | null>(null)
+  const [homeKit, setHomeKit] = useState('#1F7A4D')
+  const [awayKit, setAwayKit] = useState('#EDE7D9')
+  const [showAll, setShowAll] = useState(false)
   const [homeScore, setHomeScore] = useState<number | null>(null)
   const [awayScore, setAwayScore] = useState<number | null>(null)
   const [status, setStatus] = useState('')
@@ -92,7 +108,12 @@ export default function MatchPage() {
 
   // replay of a finished match: how many events are on screen, null = all
   const [revealed, setRevealed] = useState<number | null>(null)
+  const [speed, setSpeed] = useState(1)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // the GOAL banner
+  const [banner, setBanner] = useState<MatchEvent | null>(null)
+  const goalsSeen = useRef<number | null>(null)
 
   const load = useCallback(async () => {
     if (!matchId) return
@@ -118,10 +139,14 @@ export default function MatchPage() {
 
       const { data: clubs } = await supabase
         .from('clubs')
-        .select('id, name')
+        .select('id, name, home_kit_color, away_kit_color')
         .in('id', [match.home_club_id, match.away_club_id])
 
       const nameOf = new Map((clubs ?? []).map((c) => [c.id, c.name]))
+      const homeClub = (clubs ?? []).find((c) => c.id === match.home_club_id)
+      const awayClub = (clubs ?? []).find((c) => c.id === match.away_club_id)
+      setHomeKit(homeClub?.home_kit_color ?? '#1F7A4D')
+      setAwayKit(awayClub?.away_kit_color ?? '#EDE7D9')
 
       setHomeId(match.home_club_id)
       setHomeName(nameOf.get(match.home_club_id) ?? 'Unknown club')
@@ -161,10 +186,10 @@ export default function MatchPage() {
 
   // tick the clock once a second while something is happening
   useEffect(() => {
-    if (!isLive && !awaitingKickoff) return
+    if (!isLive && !awaitingKickoff && revealed === null) return
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
-  }, [isLive, awaitingKickoff])
+  }, [isLive, awaitingKickoff, revealed])
 
   // a due match that has not been kicked off yet: check again shortly
   useEffect(() => {
@@ -180,9 +205,9 @@ export default function MatchPage() {
     }
   }, [])
 
-  function startReplay() {
+  function runReplay(from: number, pace: number) {
     if (timer.current) clearInterval(timer.current)
-    setRevealed(0)
+    setRevealed(from)
     timer.current = setInterval(() => {
       setRevealed((n) => {
         const next = (n ?? 0) + 1
@@ -192,7 +217,18 @@ export default function MatchPage() {
         }
         return next
       })
-    }, TICK_MS)
+    }, TICK_MS / pace)
+  }
+
+  function startReplay() {
+    goalsSeen.current = 0
+    runReplay(0, speed)
+  }
+
+  function changeSpeed(next: number) {
+    setSpeed(next)
+    // keep going from where the replay has got to, at the new pace
+    if (revealed !== null) runReplay(revealed, next)
   }
 
   function stopReplay() {
@@ -219,7 +255,74 @@ export default function MatchPage() {
   const showHome = isLive || replaying ? countGoals('home') : homeScore ?? 0
   const showAway = isLive || replaying ? countGoals('away') : awayScore ?? 0
 
-  const latest = isLive && shown.length > 0 ? shown[shown.length - 1] : null
+  const latest = (isLive || replaying) && shown.length > 0 ? shown[shown.length - 1] : null
+
+  // ---- GOAL banner: when a new goal is revealed, live or in a replay -------
+  const goalEvents = shown.filter((e) => GOAL_TYPES.includes(e.type))
+  const goalCount = goalEvents.length
+  const lastGoal = goalCount > 0 ? goalEvents[goalCount - 1] : null
+  const animating = isLive || replaying
+
+  useEffect(() => {
+    if (!animating) {
+      goalsSeen.current = null
+      return
+    }
+    // the first reading after opening the page is a baseline, not a new goal
+    if (goalsSeen.current === null) {
+      goalsSeen.current = goalCount
+      return
+    }
+    if (goalCount > goalsSeen.current && lastGoal) {
+      setBanner(lastGoal)
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate([200, 100, 200])
+      }
+      const t = setTimeout(() => setBanner(null), 3500)
+      goalsSeen.current = goalCount
+      return () => clearTimeout(t)
+    }
+    goalsSeen.current = goalCount
+  }, [animating, goalCount, lastGoal])
+
+  // ---- keep the screen awake while the match is live ----------------------
+  useEffect(() => {
+    if (!isLive) return
+    type Lock = { release: () => Promise<void> }
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (kind: 'screen') => Promise<Lock> }
+    }
+    if (!nav.wakeLock) return
+
+    let lock: Lock | null = null
+    let cancelled = false
+
+    const grab = () => {
+      nav.wakeLock
+        ?.request('screen')
+        .then((l) => {
+          if (cancelled) l.release().catch(() => {})
+          else lock = l
+        })
+        .catch(() => {})
+    }
+
+    // phones drop the lock when the page is hidden; take it again on return
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') grab()
+    }
+
+    grab()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', onVisible)
+      lock?.release().catch(() => {})
+    }
+  }, [isLive])
+
+  const clubOf = (e: MatchEvent) =>
+    e.team === 'home' ? homeName : e.team === 'away' ? awayName : null
 
   // Split on the half-time whistle, not on minute 45. First-half stoppage
   // time is played as minutes 46 onward, so splitting by minute number puts
@@ -230,29 +333,36 @@ export default function MatchPage() {
 
   const mine = club?.id && homeId ? (club.id === homeId ? 'home' : 'away') : null
 
+  function item(e: MatchEvent, key: string) {
+    const club = clubOf(e)
+    const ours = mine !== null && e.team === mine
+    return (
+      <li key={key} className={`t-${e.type}${ours ? ' ours' : ''}`}>
+        <span className="ce-min">{e.minute}&rsquo;</span>
+        <span className="ce-text">
+          {(e.type === 'yellow_card' || e.type === 'red_card') && (
+            <span className={e.type === 'red_card' ? 'ce-card red' : 'ce-card yellow'} />
+          )}
+          {club && <span className={ours ? 'ce-club ours' : 'ce-club'}>{club}</span>}
+          {e.commentary}
+        </span>
+      </li>
+    )
+  }
+
   function feed() {
     return (
       <>
         <h2 className="ce-h2">First half</h2>
         <ul className="ce-feed">
-          {firstHalf.map((e, i) => (
-            <li key={`1-${i}`} className={`t-${e.type}`}>
-              <span className="ce-min">{e.minute}&rsquo;</span>
-              <span className="ce-text">{e.commentary}</span>
-            </li>
-          ))}
+          {firstHalf.map((e, i) => item(e, `1-${i}`))}
         </ul>
 
         {(secondHalf.length > 0 || (!replaying && !isLive)) && (
           <>
             <h2 className="ce-h2">Second half</h2>
             <ul className="ce-feed">
-              {secondHalf.map((e, i) => (
-                <li key={`2-${i}`} className={`t-${e.type}`}>
-                  <span className="ce-min">{e.minute}&rsquo;</span>
-                  <span className="ce-text">{e.commentary}</span>
-                </li>
-              ))}
+              {secondHalf.map((e, i) => item(e, `2-${i}`))}
             </ul>
           </>
         )}
@@ -263,6 +373,16 @@ export default function MatchPage() {
   return (
     <main className="ce-page">
       <style>{css}</style>
+
+      {banner && (
+        <div className="ce-goal" role="status" aria-live="assertive">
+          <strong>GOAL!</strong>
+          <span>
+            {banner.player ? `${banner.player} · ` : ''}
+            {clubOf(banner) ?? ''}
+          </span>
+        </div>
+      )}
 
       <div className="ce-frame">
         <p className="ce-mark">Club Empire</p>
@@ -308,13 +428,42 @@ export default function MatchPage() {
                   <span>{liveMinute}&rsquo;</span>
                 </div>
 
-                {latest && <p className="ce-latest">{latest.commentary}</p>}
+                <Pitch
+                  last={latest}
+                  now={now}
+                  homeColor={homeKit}
+                  awayColor={awayKit}
+                />
 
-                {shown.length === 0 ? (
-                  <p className="ce-lede">The teams are coming out.</p>
-                ) : (
-                  feed()
+                {latest && (
+                  <p className="ce-latest">
+                    {(latest.type === 'yellow_card' || latest.type === 'red_card') && (
+                      <span
+                        className={latest.type === 'red_card' ? 'ce-card red' : 'ce-card yellow'}
+                      />
+                    )}
+                    {clubOf(latest) && (
+                      <span
+                        className={
+                          mine !== null && latest.team === mine ? 'ce-club ours' : 'ce-club'
+                        }
+                      >
+                        {clubOf(latest)}
+                      </span>
+                    )}
+                    {latest.commentary}
+                  </p>
                 )}
+
+                {shown.length === 0 && <p className="ce-lede">The teams are coming out.</p>}
+
+                {shown.length > 0 && (
+                  <button className="ce-ghost ce-all" onClick={() => setShowAll((v) => !v)}>
+                    {showAll ? 'Hide commentary' : 'Show all commentary'}
+                  </button>
+                )}
+
+                {showAll && feed()}
 
                 <p className="ce-lede">
                   Stats appear at full time.
@@ -332,19 +481,30 @@ export default function MatchPage() {
                       Watch it back
                     </button>
                   )}
+                  {SPEEDS.map((x) => (
+                    <button
+                      key={x}
+                      className={speed === x ? 'ce-speed on' : 'ce-speed'}
+                      onClick={() => changeSpeed(x)}
+                      aria-pressed={speed === x}
+                    >
+                      {x}&times;
+                    </button>
+                  ))}
                 </div>
 
                 {events.length === 0 ? (
                   <p className="ce-lede">No commentary was recorded.</p>
-                ) : (
+                ) : replaying ? (
                   <>
-                    {feed()}
-                    {replaying && (
-                      <p className="ce-lede">
-                        {shown.length} of {events.length} moments.
-                      </p>
-                    )}
+                    <Pitch last={latest} now={now} homeColor={homeKit} awayColor={awayKit} />
+                    {latest && <p className="ce-latest">{latest.commentary}</p>}
+                    <p className="ce-lede">
+                      {shown.length} of {events.length} moments.
+                    </p>
                   </>
+                ) : (
+                  feed()
                 )}
 
                 {stats && !replaying && (
@@ -379,6 +539,144 @@ export default function MatchPage() {
     </main>
   )
 }
+
+// ---------------------------------------------------------------- the pitch
+
+interface PitchProps {
+  last: MatchEvent | null
+  now: number
+  homeColor: string
+  awayColor: string
+}
+
+const W = 680
+const H = 440
+const MID_X = W / 2
+const MID_Y = H / 2
+
+/** 4-4-2 for the home side, attacking right. The away side is the mirror. */
+const SHAPE: [number, number][] = [
+  [40, 220],
+  [130, 70], [130, 170], [130, 270], [130, 370],
+  [255, 70], [255, 170], [255, 270], [255, 370],
+  [360, 170], [360, 270],
+]
+
+/** Small seeded random, so every re-render of the same moment looks the same. */
+function seeded(seed: number) {
+  let t = seed >>> 0
+  return () => {
+    t += 0x6d2b79f5
+    let r = Math.imul(t ^ (t >>> 15), 1 | t)
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r)
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+
+/** Where the ball should be for a moment. Home attacks to the right. */
+function ballFor(e: MatchEvent, rnd: () => number): [number, number] {
+  const side = e.team
+  const right = side === 'home'
+  const y = MID_Y + (rnd() - 0.5) * 140
+  switch (e.type) {
+    case 'goal':
+    case 'own_goal':
+    case 'penalty_goal':
+      return [right ? W - 14 : 14, MID_Y + (rnd() - 0.5) * 30]
+    case 'shot_saved':
+    case 'shot_missed':
+    case 'shot_blocked':
+    case 'penalty_missed':
+      return [right ? W - 80 : 80, y]
+    case 'corner':
+      return [right ? W - 12 : 12, rnd() < 0.5 ? 12 : H - 12]
+    case 'offside':
+      return [right ? W - 170 : 170, y]
+    case 'foul':
+    case 'yellow_card':
+    case 'red_card':
+      // the team given the foul or card was defending
+      return [right ? 220 : W - 220, y]
+    default:
+      return [MID_X, MID_Y]
+  }
+}
+
+function Pitch({ last, now, homeColor, awayColor }: PitchProps) {
+  // when did the latest moment appear? fresh moments put the ball exactly there
+  const [since, setSince] = useState(() => Date.now())
+  const lastKey = last ? `${last.minute}-${last.type}-${last.player ?? ''}` : 'none'
+  useEffect(() => {
+    setSince(Date.now())
+  }, [lastKey])
+
+  const bucket = Math.floor(now / 1600)
+  const rnd = seeded(bucket * 7919 + lastKey.length * 131)
+
+  let ball: [number, number]
+  if (!last || last.type === 'kickoff' || last.type === 'half_time' || last.type === 'full_time') {
+    ball = [MID_X, MID_Y]
+  } else if (now - since < 3000) {
+    ball = ballFor(last, seeded(lastKey.length * 977 + last.minute))
+  } else {
+    // between moments: the ball moves about, drifting towards whoever last attacked
+    const lean = last.team === 'home' ? 90 : last.team === 'away' ? -90 : 0
+    ball = [
+      clampN(MID_X + lean + (rnd() - 0.5) * 300, 60, W - 60),
+      clampN(MID_Y + (rnd() - 0.5) * 280, 40, H - 40),
+    ]
+  }
+
+  // both teams shift with the ball, keeping their shape
+  const shift = (ball[0] - MID_X) * 0.35
+
+  function team(home: boolean) {
+    return SHAPE.map(([x, y], i) => {
+      const keeper = i === 0
+      const bx = home ? x : W - x
+      const jx = (rnd() - 0.5) * 20
+      const jy = (rnd() - 0.5) * 20
+      const px = clampN(bx + (keeper ? shift * 0.15 : shift) + jx, 16, W - 16)
+      const py = clampN(y + (ball[1] - MID_Y) * (keeper ? 0.2 : 0.25) + jy, 16, H - 16)
+      return (
+        <g
+          key={`${home ? 'h' : 'a'}${i}`}
+          style={{ transform: `translate(${px}px, ${py}px)`, transition: 'transform 1.4s ease-in-out' }}
+        >
+          <circle r="11" fill={home ? homeColor : awayColor} stroke="#0B1712" strokeWidth="2.5" />
+        </g>
+      )
+    })
+  }
+
+  return (
+    <svg className="ce-pitch" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="The match, drawn from the live commentary">
+      <rect x="0" y="0" width={W} height={H} fill="#2E7D3A" />
+      {Array.from({ length: 8 }, (_, i) => (
+        <rect key={i} x={i * (W / 8)} y="0" width={W / 16} height={H} fill="#2A7335" />
+      ))}
+      <g fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="2">
+        <rect x="6" y="6" width={W - 12} height={H - 12} />
+        <line x1={MID_X} y1="6" x2={MID_X} y2={H - 6} />
+        <circle cx={MID_X} cy={MID_Y} r="55" />
+        <rect x="6" y={MID_Y - 110} width="100" height="220" />
+        <rect x={W - 106} y={MID_Y - 110} width="100" height="220" />
+        <rect x="6" y={MID_Y - 45} width="36" height="90" />
+        <rect x={W - 42} y={MID_Y - 45} width="36" height="90" />
+        <rect x="0" y={MID_Y - 30} width="6" height="60" />
+        <rect x={W - 6} y={MID_Y - 30} width="6" height="60" />
+      </g>
+      {team(true)}
+      {team(false)}
+      <g style={{ transform: `translate(${ball[0]}px, ${ball[1]}px)`, transition: 'transform 1s ease-in-out' }}>
+        <circle r="7" fill="#FFFFFF" stroke="#0B1712" strokeWidth="2" />
+      </g>
+    </svg>
+  )
+}
+
 
 const css = `
 @import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
@@ -574,4 +872,103 @@ const css = `
   font-size: 0.95rem;
   line-height: 1.5;
 }
+.ce-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+
+.ce-speed {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0.5rem 0.7rem;
+  cursor: pointer;
+}
+
+.ce-speed.on { color: var(--lamp); border-color: var(--lamp); }
+
+.ce-club {
+  display: inline-block;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.75rem;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0 0.35rem;
+  margin-right: 0.45rem;
+  vertical-align: 0.1em;
+}
+
+.ce-club.ours { color: var(--lamp); border-color: var(--lamp); }
+
+.ce-feed li.ours { border-left: 2px solid var(--lamp); padding-left: 0.5rem; }
+
+.ce-card {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.85rem;
+  border-radius: 1px;
+  margin-right: 0.45rem;
+  vertical-align: -0.05em;
+}
+
+.ce-card.yellow { background: #F2C12E; }
+.ce-card.red { background: #D93A2B; }
+
+@keyframes ce-goal-in {
+  0% { transform: translate(-50%, -50%) scale(0.6); opacity: 0; }
+  15% { transform: translate(-50%, -50%) scale(1.08); opacity: 1; }
+  25% { transform: translate(-50%, -50%) scale(1); }
+  85% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes ce-goal-pulse {
+  0%, 100% { background: #1E8E4E; }
+  50% { background: #2DBE6C; }
+}
+
+.ce-goal {
+  position: fixed;
+  left: 50%;
+  top: 40%;
+  z-index: 50;
+  transform: translate(-50%, -50%);
+  min-width: 16rem;
+  max-width: 90vw;
+  text-align: center;
+  padding: 1.25rem 1.5rem;
+  border-radius: 4px;
+  background: #1E8E4E;
+  color: #fff;
+  box-shadow: 0 0 0 4px rgba(46, 190, 108, 0.35);
+  animation: ce-goal-in 3.5s ease-out forwards, ce-goal-pulse 0.5s ease-in-out 6;
+  pointer-events: none;
+}
+
+.ce-goal strong {
+  display: block;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 3rem;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+.ce-goal span { display: block; margin-top: 0.4rem; font-size: 1rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-goal { animation: none; }
+}
+.ce-pitch {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+  margin: 0 0 1rem;
+}
+
+.ce-all { margin: 0 0 1.25rem; }
 `

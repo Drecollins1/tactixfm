@@ -3,15 +3,20 @@
 /**
  * Club Empire — Squad  (/squad)
  *
- * The permanent squad screen: who is in the side, and how they play.
+ * Three sections: Starting XI, Bench, Reserves.
  *
- * STARTING XI (chat 39): tap players to put them in or take them out of the
- * Starting XI, then save. Only the Starting XI plays; the bench is filled
- * automatically with the best 7 of the rest (no substitutes exist yet).
+ * Changing the side (chat 39, from Ola's walkthrough):
+ *   1. Tap a player -- he is highlighted, nothing moves.
+ *   2. Tap another -- a side-by-side comparison appears.
+ *   3. If one is in the Starting XI and the other is not, "Swap" saves it.
+ * The comparison shows what the match engine actually uses today: overall
+ * rating (the decider) and position, plus age and potential. Detailed
+ * attributes are not shown because the engine does not use them yet.
  *
- * The formation picker is hidden for now: the match engine does not use
- * formation yet, and a control that does nothing would mislead managers.
+ * The bench fills itself with the best 7 of the rest after every change;
+ * managers will choose it themselves once substitutes exist.
  *
+ * The formation picker is hidden: the engine does not use formation yet.
  * The one-time player pick lives at /squad/select, not here.
  */
 
@@ -27,10 +32,6 @@ interface Player {
   squad_role: string | null
   overall_rating: number
   potential_rating: number
-  pace: number
-  shooting: number
-  passing: number
-  defending: number
 }
 
 interface XiRule {
@@ -39,8 +40,6 @@ interface XiRule {
   min: number
   max: number
 }
-
-const XI_SIZE = 11
 
 const POSITION_ORDER = [
   'GK', 'CB', 'LB', 'RB', 'LWB', 'RWB',
@@ -55,11 +54,7 @@ function byPosition(a: Player, b: Player) {
   return b.overall_rating - a.overall_rating
 }
 
-function sameSet(a: Set<string>, b: Set<string>) {
-  if (a.size !== b.size) return false
-  for (const x of a) if (!b.has(x)) return false
-  return true
-}
+const roleOf = (p: Player) => p.squad_role ?? 'Reserve'
 
 export default function SquadPage() {
   const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
@@ -72,8 +67,8 @@ export default function SquadPage() {
   const [tactic, setTactic] = useState('balanced')
   const [savedTactic, setSavedTactic] = useState('balanced')
   const [rules, setRules] = useState<XiRule[]>([])
-  const [xi, setXi] = useState<Set<string>>(new Set())
-  const [savedXi, setSavedXi] = useState<Set<string>>(new Set())
+  const [first, setFirst] = useState<string | null>(null)
+  const [second, setSecond] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
@@ -94,20 +89,13 @@ export default function SquadPage() {
         return
       }
 
-      const list = (body.players ?? []) as Player[]
-      const current = new Set(
-        list.filter((p) => p.squad_role === 'Starting XI').map((p) => p.id),
-      )
-
       setClubName(body.club.name)
       setSquadPicked(body.club.squadPicked)
       setTactic(body.club.tactic)
       setSavedTactic(body.club.tactic)
       setTactics(body.tactics ?? [])
       setRules((body.xiRules ?? []) as XiRule[])
-      setPlayers(list)
-      setXi(current)
-      setSavedXi(new Set(current))
+      setPlayers((body.players ?? []) as Player[])
     } catch {
       setError('Could not reach the server. Check your connection.')
     } finally {
@@ -128,7 +116,7 @@ export default function SquadPage() {
       const token = data.session?.access_token
       if (!token) {
         setError('Your session has expired. Sign in again.')
-        return
+        return false
       }
 
       const res = await fetch('/api/squad', {
@@ -143,78 +131,99 @@ export default function SquadPage() {
       const body = await res.json()
       if (!body.ok) {
         setError(body.error ?? 'Could not save.')
-        return
+        return false
       }
 
       // re-read from the server rather than trusting what we sent
       await load()
       setFlash(done)
+      return true
     } catch {
       setError('Could not reach the server. Check your connection.')
+      return false
     } finally {
       setBusy(false)
     }
   }
 
-  function toggle(id: string) {
-    setFlash(null)
+  function tap(id: string) {
     setError(null)
-    setXi((current) => {
-      const next = new Set(current)
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        if (next.size >= XI_SIZE) {
-          setError('Your Starting XI is full. Take someone out first.')
-          return current
-        }
-        next.add(id)
-      }
-      return next
-    })
+    setFlash(null)
+    if (first === id) {
+      // tapping the highlighted player again clears everything
+      setFirst(null)
+      setSecond(null)
+    } else if (!first) {
+      setFirst(id)
+    } else if (second === id) {
+      setSecond(null)
+    } else {
+      setSecond(id)
+    }
   }
 
-  // ---- how the chosen XI measures up -----------------------------------
-  const chosen = players.filter((p) => xi.has(p.id))
-  const counts = rules.map((r) => {
-    const n = chosen.filter((p) => r.positions.includes(p.position)).length
-    return { ...r, n, ok: n >= r.min && n <= r.max }
-  })
-  const problem =
-    xi.size !== XI_SIZE
-      ? `Pick ${XI_SIZE} players (${xi.size} picked).`
-      : counts.find((c) => !c.ok)
-        ? (() => {
-            const c = counts.find((x) => !x.ok)!
-            const want = c.min === c.max ? `exactly ${c.min}` : `${c.min} to ${c.max}`
-            return `Needs ${want} ${c.label}.`
-          })()
-        : null
+  function clear() {
+    setFirst(null)
+    setSecond(null)
+  }
 
-  const xiChanged = !sameSet(xi, savedXi)
+  const a = players.find((p) => p.id === first) ?? null
+  const b = players.find((p) => p.id === second) ?? null
+
+  const aIn = a ? roleOf(a) === 'Starting XI' : false
+  const bIn = b ? roleOf(b) === 'Starting XI' : false
+  const canSwap = Boolean(a && b && aIn !== bIn)
+
+  // what the Starting XI would look like after the swap, checked before saving
+  function swapProblem(): string | null {
+    if (!a || !b || aIn === bIn) return null
+    const leaving = aIn ? a : b
+    const joining = aIn ? b : a
+    const next = players.filter((p) => roleOf(p) === 'Starting XI' && p.id !== leaving.id)
+    next.push(joining)
+    for (const r of rules) {
+      const n = next.filter((p) => r.positions.includes(p.position)).length
+      if (n < r.min || n > r.max) {
+        const want = r.min === r.max ? `exactly ${r.min}` : `${r.min} to ${r.max}`
+        return `That would leave ${n} ${r.label} in your XI (needs ${want}).`
+      }
+    }
+    return null
+  }
+
+  const problem = swapProblem()
+
+  async function swap() {
+    if (!a || !b || !canSwap || problem) return
+    const leaving = aIn ? a : b
+    const joining = aIn ? b : a
+    const xi = players
+      .filter((p) => roleOf(p) === 'Starting XI' && p.id !== leaving.id)
+      .map((p) => p.id)
+    xi.push(joining.id)
+    const ok = await post({ startingXI: xi }, `${joining.name} is in. ${leaving.name} is out.`)
+    if (ok) clear()
+  }
+
   const tacticChanged = tactic !== savedTactic
 
-  const inXi = players.filter((p) => xi.has(p.id)).sort(byPosition)
-  const others = players.filter((p) => !xi.has(p.id)).sort(byPosition)
+  const xi = players.filter((p) => roleOf(p) === 'Starting XI').sort(byPosition)
+  const bench = players.filter((p) => roleOf(p) === 'Bench').sort(byPosition)
+  const reserves = players.filter((p) => roleOf(p) === 'Reserve').sort(byPosition)
 
   function row(p: Player) {
-    const on = xi.has(p.id)
-    const savedRole = p.squad_role ?? 'Reserve'
+    const picked = p.id === first || p.id === second
+    const inXi = roleOf(p) === 'Starting XI'
     return (
       <li key={p.id} className="pick">
         <button
-          className={on ? 'ce-row on' : 'ce-row'}
-          onClick={() => toggle(p.id)}
-          aria-pressed={on}
+          className={picked ? 'ce-row picked' : inXi ? 'ce-row on' : 'ce-row'}
+          onClick={() => tap(p.id)}
+          aria-pressed={picked}
         >
           <span className="ce-pos">{p.position}</span>
           <span className="ce-name">
-            <span>
-              {p.name}
-              {!on && savedRole !== 'Starting XI' && (
-                <span className="ce-tag">{savedRole}</span>
-              )}
-            </span>
+            <span>{p.name}</span>
             <small>{p.age} yrs</small>
           </span>
           <span className="ce-rating">
@@ -223,6 +232,23 @@ export default function SquadPage() {
           </span>
         </button>
       </li>
+    )
+  }
+
+  function card(p: Player, other: Player | null) {
+    const better = other ? p.overall_rating > other.overall_rating : false
+    return (
+      <div className="ce-card">
+        <b>{p.name}</b>
+        <div className={better ? 'big better' : 'big'}>{p.overall_rating}</div>
+        <small>
+          {p.position} &middot; {p.age} yrs
+          <br />
+          Potential {p.potential_rating}
+          <br />
+          {roleOf(p)}
+        </small>
+      </div>
     )
   }
 
@@ -273,22 +299,47 @@ export default function SquadPage() {
               {busy ? 'Saving' : tacticChanged ? 'Save tactic' : 'Tactic saved'}
             </button>
 
-            <h2 className="ce-h2">
-              Starting XI <span>{xi.size}/{XI_SIZE}</span>
-            </h2>
-
-            <p className="ce-note">
-              Tap a player to put them in or take them out. Only the Starting XI
-              plays. The bench fills itself with your best 7 of the rest.
-            </p>
-
-            <div className="ce-counts">
-              {counts.map((c) => (
-                <span key={c.label} className={c.ok ? 'ce-count' : 'ce-count bad'}>
-                  {c.label} {c.n}
-                </span>
-              ))}
-            </div>
+            {a ? (
+              <div className="ce-compare">
+                {b ? (
+                  <>
+                    <div className="ce-compare-grid">
+                      {card(a, b)}
+                      {card(b, a)}
+                    </div>
+                    <p className="ce-note">
+                      {problem ??
+                        (canSwap
+                          ? 'Overall rating decides matches. Swap them?'
+                          : 'Both are ' + (aIn ? 'in' : 'out of') + ' your Starting XI, so there is nothing to swap.')}
+                    </p>
+                    <div className="ce-compare-actions">
+                      <button onClick={clear}>Cancel</button>
+                      <button
+                        className="primary"
+                        onClick={swap}
+                        disabled={!canSwap || problem !== null || busy}
+                      >
+                        {busy ? 'Saving' : 'Swap'}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="ce-note">
+                      {a.name} selected. Now tap another player to compare.
+                    </p>
+                    <div className="ce-compare-actions">
+                      <button onClick={clear}>Cancel</button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <p className="ce-note">
+                Tap a player, then another, to compare them and swap.
+              </p>
+            )}
 
             {error && (
               <p className="ce-error" role="alert">
@@ -297,24 +348,24 @@ export default function SquadPage() {
             )}
             {flash && <p className="ce-flash">{flash}</p>}
 
-            <button
-              className="ce-go"
-              onClick={() => post({ startingXI: Array.from(xi) }, 'Starting XI saved.')}
-              disabled={!xiChanged || problem !== null || busy}
-            >
-              {busy
-                ? 'Saving'
-                : !xiChanged
-                  ? 'Starting XI saved'
-                  : problem ?? 'Save Starting XI'}
-            </button>
-
-            <ul className="ce-list">{inXi.map(row)}</ul>
+            <h2 className="ce-h2">
+              Starting XI <span>{xi.length}</span>
+            </h2>
+            <ul className="ce-list">{xi.map(row)}</ul>
 
             <h2 className="ce-h2">
-              Bench and reserves <span>{others.length}</span>
+              Bench <span>{bench.length}</span>
             </h2>
-            <ul className="ce-list">{others.map(row)}</ul>
+            <p className="ce-note">
+              Your best 7 not in the XI. You will choose the bench yourself once
+              substitutes arrive.
+            </p>
+            <ul className="ce-list">{bench.map(row)}</ul>
+
+            <h2 className="ce-h2">
+              Reserves <span>{reserves.length}</span>
+            </h2>
+            <ul className="ce-list">{reserves.map(row)}</ul>
           </>
         )}
       </div>
@@ -546,4 +597,56 @@ const css = `
   padding: 0.05rem 0.35rem;
   margin-left: 0.4rem;
 }
+.ce-compare {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--raised);
+  border: 1px solid var(--lamp);
+  border-radius: 2px;
+  padding: 0.85rem;
+  margin: 0 0 1.25rem;
+}
+
+.ce-compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+
+.ce-card { border: 1px solid var(--rule); border-radius: 2px; padding: 0.6rem; }
+
+.ce-card b {
+  display: block;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 1.05rem;
+}
+
+.ce-card .big {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 2rem;
+  line-height: 1.1;
+}
+
+.ce-card .big.better { color: var(--lamp); }
+
+.ce-card small { display: block; color: var(--muted); font-size: 0.8rem; line-height: 1.5; }
+
+.ce-compare-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+
+.ce-compare-actions button {
+  flex: 1;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  padding: 0.6rem;
+  border-radius: 2px;
+  cursor: pointer;
+  border: 1px solid var(--rule);
+  background: transparent;
+  color: var(--cream);
+}
+
+.ce-compare-actions button.primary { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
+
+.ce-compare-actions button:disabled { opacity: 0.4; cursor: default; }
+
+.ce-row.picked { background: var(--raised); border-left-color: var(--lamp); outline: 1px dashed var(--lamp); outline-offset: -1px; }
 `

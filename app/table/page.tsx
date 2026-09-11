@@ -3,13 +3,17 @@
 /**
  * Club Empire — League table  (/table)
  *
- * Reads straight from Supabase in the browser. clubs, league_clubs and
- * leagues all have public read policies, and a league table is public
+ * Reads straight from Supabase in the browser. clubs, league_clubs, leagues
+ * and matches all have public read policies, and a league table is public
  * information anyway -- no need to route it through the server.
  *
- * The manager's own club is highlighted, and the promotion and relegation
- * lines are drawn, because "am I going up or down" is the question people
- * actually open a table to answer.
+ * Promotion and relegation shading follows the real rollover rules (chat 39):
+ *   - only clubs with a manager can move; AI clubs never do
+ *   - a manager only moves if their own squad was in place before the
+ *     season's first kickoff -- otherwise they are marked "New manager"
+ *   - Bronze has no relegation, Elite has no promotion
+ * Before any match is played, positions show as a dash: the order is then
+ * only alphabetical and means nothing.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -23,6 +27,8 @@ interface Row {
   clubId: string
   name: string
   badge: string | null
+  human: boolean
+  eligible: boolean
   played: number
   won: number
   drawn: number
@@ -58,30 +64,47 @@ export default function TablePage() {
         return
       }
 
-      const { data: clubs, error: clubErr } = await supabase
-        .from('clubs')
-        .select('id, name, badge_color')
-        .in('id', standings.map((s) => s.club_id))
+      const [{ data: clubs, error: clubErr }, { data: first }] = await Promise.all([
+        supabase
+          .from('clubs')
+          .select('id, name, badge_color, claimed_by, squad_selected_at')
+          .in('id', standings.map((s) => s.club_id)),
+        supabase
+          .from('matches')
+          .select('match_date')
+          .eq('league_id', leagueId)
+          .order('match_date', { ascending: true })
+          .limit(1)
+          .maybeSingle(),
+      ])
 
       if (clubErr) {
         setError(`Could not load the clubs: ${clubErr.message}`)
         return
       }
 
-      const names = new Map(clubs?.map((c) => [c.id, c]) ?? [])
+      const firstKickoff = first?.match_date ? new Date(first.match_date).getTime() : Infinity
+      const byId = new Map(clubs?.map((c) => [c.id, c]) ?? [])
 
-      const built: Row[] = standings.map((s) => ({
-        clubId: s.club_id,
-        name: names.get(s.club_id)?.name ?? 'Unknown club',
-        badge: names.get(s.club_id)?.badge_color ?? null,
-        played: s.played ?? 0,
-        won: s.won ?? 0,
-        drawn: s.drawn ?? 0,
-        lost: s.lost ?? 0,
-        goalsFor: s.goals_for ?? 0,
-        goalsAgainst: s.goals_against ?? 0,
-        points: s.points ?? 0,
-      }))
+      const built: Row[] = standings.map((s) => {
+        const c = byId.get(s.club_id)
+        const human = Boolean(c?.claimed_by)
+        const picked = c?.squad_selected_at ? new Date(c.squad_selected_at).getTime() : null
+        return {
+          clubId: s.club_id,
+          name: c?.name ?? 'Unknown club',
+          badge: c?.badge_color ?? null,
+          human,
+          eligible: human && picked !== null && picked <= firstKickoff,
+          played: s.played ?? 0,
+          won: s.won ?? 0,
+          drawn: s.drawn ?? 0,
+          lost: s.lost ?? 0,
+          goalsFor: s.goals_for ?? 0,
+          goalsAgainst: s.goals_against ?? 0,
+          points: s.points ?? 0,
+        }
+      })
 
       built.sort((a, b) => {
         if (b.points !== a.points) return b.points - a.points
@@ -109,6 +132,17 @@ export default function TablePage() {
     load(league.id)
   }, [authLoading, signedIn, league, load])
 
+  const tier = league?.tier ?? ''
+  const canGoUp = tier !== 'Elite'
+  const canGoDown = tier !== 'Bronze'
+  const anyPlayed = rows.some((r) => r.played > 0)
+
+  const rule = !canGoDown
+    ? `Managed clubs in the top ${PROMOTED} go up on Sunday. Nobody goes down from Bronze.`
+    : !canGoUp
+      ? `Managed clubs in the bottom ${RELEGATED} go down on Sunday. Elite is the top.`
+      : `Managed clubs in the top ${PROMOTED} go up on Sunday; the bottom ${RELEGATED} go down.`
+
   return (
     <main className="ce-page">
       <style>{css}</style>
@@ -135,7 +169,8 @@ export default function TablePage() {
           <>
             <h1 className="ce-title">{league.name}</h1>
             <p className="ce-lede">
-              Top {PROMOTED} go up on Sunday. Bottom {RELEGATED} go down.
+              {rule} AI clubs and new managers stay where they are this week.
+              {!anyPlayed && ' No matches played yet.'}
             </p>
 
             <table className="ce-table">
@@ -155,28 +190,26 @@ export default function TablePage() {
                 {rows.map((r, i) => {
                   const pos = i + 1
                   const mine = club?.id === r.clubId
-                  const up = pos <= PROMOTED
-                  const down = pos > rows.length - RELEGATED
+                  const up = anyPlayed && canGoUp && r.eligible && pos <= PROMOTED
+                  const down =
+                    anyPlayed && canGoDown && r.eligible && pos > rows.length - RELEGATED
                   const gd = r.goalsFor - r.goalsAgainst
 
                   return (
                     <tr
                       key={r.clubId}
-                      className={[
-                        mine ? 'mine' : '',
-                        up ? 'up' : '',
-                        down ? 'down' : '',
-                      ]
+                      className={[mine ? 'mine' : '', up ? 'up' : '', down ? 'down' : '']
                         .filter(Boolean)
                         .join(' ')}
                     >
-                      <td className="num pos">{pos}</td>
+                      <td className="num pos">{anyPlayed ? pos : '–'}</td>
                       <td className="club">
                         <span
                           className="dot"
                           style={{ background: r.badge ?? '#26372D' }}
                         />
                         {r.name}
+                        {r.human && !r.eligible && <span className="ce-tag">New manager</span>}
                       </td>
                       <td className="num">{r.played}</td>
                       <td className="num">{r.won}</td>
@@ -309,5 +342,15 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
   font-size: 0.85rem;
   line-height: 1.5;
   color: var(--muted);
+}
+.ce-tag {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.7rem;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0.05rem 0.3rem;
+  white-space: nowrap;
 }
 `
