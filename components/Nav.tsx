@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { supabase } from '../lib/supabase'
 
 const HIDE_ON = ['/login', '/signup', '/setup', '/squad/select']
@@ -25,11 +25,11 @@ const LINKS = [
   { href: '/squad', label: 'Squad' },
   { href: '/fixtures', label: 'Fixtures' },
   { href: '/table', label: 'Table' },
+  { href: '/market', label: 'Market' },
 ]
 
 export default function Nav() {
   const pathname = usePathname()
-  const router = useRouter()
   const [signedIn, setSignedIn] = useState(false)
   const [checked, setChecked] = useState(false)
 
@@ -63,11 +63,6 @@ export default function Nav() {
   if (!checked || !signedIn) return null
   if (HIDE_ON.includes(pathname)) return null
 
-  async function signOut() {
-    await supabase.auth.signOut()
-    router.replace('/login')
-  }
-
   return (
     <>
       <nav className="ce-nav" aria-label="Main">
@@ -82,7 +77,6 @@ export default function Nav() {
             {l.label}
           </a>
         ))}
-        <button onClick={signOut}>Sign out</button>
       </nav>
     </>
   )

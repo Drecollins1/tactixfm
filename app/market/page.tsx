@@ -1,0 +1,563 @@
+'use client'
+
+/**
+ * Club Empire — Transfer market  (/market)
+ *
+ * Coins only; no real money. Buy free agents from your tier's pool, or sell
+ * your own players back into it for 70% of their price.
+ *
+ * Every price shown comes from the database, which is also what charges it.
+ * A purchase or sale needs two taps (the button asks "Sure?") so a mis-tap on
+ * a phone does not spend coins.
+ *
+ * Open Monday to Friday, locked Saturday and Sunday (Lagos time).
+ */
+
+import { useCallback, useEffect, useState } from 'react'
+import { supabase } from '../../lib/supabase'
+import { useManager } from '../../lib/useManager'
+
+interface PoolPlayer {
+  id: string
+  name: string
+  age: number
+  position: string
+  overall_rating: number
+  potential_rating: number
+  price: number
+}
+
+interface SquadPlayer {
+  id: string
+  name: string
+  age: number
+  position: string
+  overall_rating: number
+  potential_rating: number
+  squad_role: string | null
+  value: number
+}
+
+const GROUPS: { key: string; label: string; positions: string[] }[] = [
+  { key: 'ALL', label: 'All', positions: [] },
+  { key: 'GK', label: 'Keepers', positions: ['GK'] },
+  { key: 'DEF', label: 'Defenders', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'] },
+  { key: 'MID', label: 'Midfielders', positions: ['CDM', 'CM', 'CAM', 'LM', 'RM'] },
+  { key: 'FWD', label: 'Forwards', positions: ['ST', 'CF', 'LW', 'RW'] },
+]
+
+const fmt = (n: number) => n.toLocaleString('en-GB')
+
+export default function MarketPage() {
+  const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
+
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [flash, setFlash] = useState<string | null>(null)
+
+  const [clubName, setClubName] = useState('')
+  const [tier, setTier] = useState('')
+  const [squadPicked, setSquadPicked] = useState(true)
+  const [windowOpen, setWindowOpen] = useState(false)
+  const [coins, setCoins] = useState(0)
+  const [squadMin, setSquadMin] = useState(18)
+  const [squadMax, setSquadMax] = useState(28)
+  const [pool, setPool] = useState<PoolPlayer[]>([])
+  const [squad, setSquad] = useState<SquadPlayer[]>([])
+
+  const [tab, setTab] = useState<'buy' | 'sell'>('buy')
+  const [group, setGroup] = useState('ALL')
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    const { data } = await supabase.auth.getSession()
+    const token = data.session?.access_token
+    if (!token) return
+
+    try {
+      const res = await fetch('/api/market', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const body = await res.json()
+
+      if (!body.ok) {
+        setError(body.error ?? 'Could not load the market.')
+        return
+      }
+
+      setClubName(body.clubName)
+      setTier(body.tier)
+      setSquadPicked(body.squadPicked)
+      setWindowOpen(body.windowOpen)
+      setCoins(body.coins)
+      setSquadMin(body.squadMin)
+      setSquadMax(body.squadMax)
+      setPool((body.pool ?? []) as PoolPlayer[])
+      setSquad((body.squad ?? []) as SquadPlayer[])
+    } catch {
+      setError('Could not reach the server. Check your connection.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!authLoading && signedIn) load()
+  }, [authLoading, signedIn, load])
+
+  async function deal(action: 'buy' | 'sell', id: string, expected: number, name: string) {
+    // first tap asks, second tap does it
+    if (confirming !== id) {
+      setConfirming(id)
+      setError(null)
+      setFlash(null)
+      return
+    }
+
+    setBusy(true)
+    setError(null)
+    setFlash(null)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) {
+        setError('Your session has expired. Sign in again.')
+        return
+      }
+
+      const res = await fetch('/api/market', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action, playerId: id, expected }),
+      })
+      const body = await res.json()
+
+      if (!body.ok) {
+        setError(body.error ?? 'That did not work.')
+      } else {
+        setFlash(
+          action === 'buy'
+            ? `Signed ${name} for ${fmt(expected)} coins. He starts in your reserves.`
+            : `Sold ${name} for ${fmt(expected)} coins.`,
+        )
+      }
+      await load()
+    } catch {
+      setError('Could not reach the server. Check your connection.')
+    } finally {
+      setConfirming(null)
+      setBusy(false)
+    }
+  }
+
+  const inGroup = (position: string) => {
+    const g = GROUPS.find((x) => x.key === group)
+    return !g || g.positions.length === 0 || g.positions.includes(position)
+  }
+
+  const keepers = squad.filter((p) => p.position === 'GK').length
+  const full = squad.length >= squadMax
+
+  function buyBlock(p: PoolPlayer): string | null {
+    if (!windowOpen) return 'Window closed'
+    if (!squadPicked) return 'Pick squad first'
+    if (full) return 'Squad full'
+    if (coins < p.price) return 'Not enough coins'
+    return null
+  }
+
+  function sellBlock(p: SquadPlayer): string | null {
+    if (!windowOpen) return 'Window closed'
+    if (p.squad_role === 'Starting XI') return 'In Starting XI'
+    if (squad.length <= squadMin) return `Need ${squadMin}+ players`
+    if (p.position === 'GK' && keepers <= 2) return 'Need 2 keepers'
+    return null
+  }
+
+  return (
+    <main className="ce-page">
+      <style>{css}</style>
+
+      <div className="ce-frame">
+        <p className="ce-mark">Club Empire</p>
+
+        {authLoading || loading ? (
+          <p className="ce-lede">Loading the market.</p>
+        ) : error && pool.length === 0 && squad.length === 0 ? (
+          <>
+            <h1 className="ce-title">Something is wrong.</h1>
+            <p className="ce-lede">{error}</p>
+          </>
+        ) : (
+          <>
+            <h1 className="ce-title">Market</h1>
+            <p className="ce-lede">
+              {clubName} &middot; {tier} &middot; {squad.length} players{' '}
+              <span className={windowOpen ? 'ce-window open' : 'ce-window shut'}>
+                {windowOpen ? 'Window open' : 'Window closed'}
+              </span>
+            </p>
+
+            <div className="ce-bank">
+              <span>Coins</span>
+              <strong>{fmt(coins)}</strong>
+            </div>
+
+            <p className="ce-note">
+              {windowOpen
+                ? `Buy and sell until Friday night. Squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. Selling returns 70% of a player's price.`
+                : 'The window is closed on Saturday and Sunday. It opens again on Monday.'}
+            </p>
+
+            <div className="ce-tabs">
+              <button
+                className={tab === 'buy' ? 'ce-tab on' : 'ce-tab'}
+                onClick={() => { setTab('buy'); setConfirming(null) }}
+              >
+                Buy
+              </button>
+              <button
+                className={tab === 'sell' ? 'ce-tab on' : 'ce-tab'}
+                onClick={() => { setTab('sell'); setConfirming(null) }}
+              >
+                Sell
+              </button>
+            </div>
+
+            <div className="ce-filters">
+              {GROUPS.map((g) => (
+                <button
+                  key={g.key}
+                  className={group === g.key ? 'ce-filter on' : 'ce-filter'}
+                  onClick={() => { setGroup(g.key); setConfirming(null) }}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+
+            {error && (
+              <p className="ce-error" role="alert">
+                {error}
+              </p>
+            )}
+            {flash && <p className="ce-flash">{flash}</p>}
+
+            {tab === 'buy' ? (
+              <ul className="ce-list">
+                {pool.filter((p) => inGroup(p.position)).map((p) => {
+                  const block = buyBlock(p)
+                  const asking = confirming === p.id
+                  return (
+                    <li key={p.id}>
+                      <span className="ce-pos">{p.position}</span>
+                      <span className="ce-name">
+                        {p.name}
+                        <small>
+                          {p.age} yrs &middot; rated {p.overall_rating}, potential {p.potential_rating}
+                        </small>
+                      </span>
+                      <button
+                        className={asking ? 'ce-deal confirm' : 'ce-deal'}
+                        disabled={block !== null || busy}
+                        onClick={() => deal('buy', p.id, p.price, p.name)}
+                      >
+                        {asking ? 'Sure? Buy' : fmt(p.price)}
+                        {block && <span className="ce-why">{block}</span>}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : (
+              <ul className="ce-list">
+                {squad.filter((p) => inGroup(p.position)).map((p) => {
+                  const block = sellBlock(p)
+                  const asking = confirming === p.id
+                  return (
+                    <li key={p.id}>
+                      <span className="ce-pos">{p.position}</span>
+                      <span className="ce-name">
+                        {p.name}
+                        <small>
+                          {p.age} yrs &middot; rated {p.overall_rating} &middot; {p.squad_role ?? 'Reserve'}
+                        </small>
+                      </span>
+                      <button
+                        className={asking ? 'ce-deal confirm' : 'ce-deal'}
+                        disabled={block !== null || busy}
+                        onClick={() => deal('sell', p.id, p.value, p.name)}
+                      >
+                        {asking ? 'Sure? Sell' : `Sell ${fmt(p.value)}`}
+                        {block && <span className="ce-why">{block}</span>}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    </main>
+  )
+}
+
+const css = `
+@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
+
+.ce-page {
+  --pitch:  #0B1712;
+  --raised: #132019;
+  --rule:   #26372D;
+  --cream:  #EDE7D9;
+  --muted:  #869A8D;
+  --lamp:   #E9A13B;
+
+  min-height: 100dvh;
+  background: var(--pitch);
+  color: var(--cream);
+  font-family: 'Barlow', system-ui, sans-serif;
+  display: flex;
+  justify-content: center;
+  padding: 2rem 1.25rem 3rem;
+}
+
+.ce-frame { width: 100%; max-width: 30rem; }
+
+.ce-mark {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--muted);
+  margin: 0 0 2.5rem;
+}
+
+.ce-title {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: clamp(2.2rem, 10vw, 3rem);
+  line-height: 1;
+  margin: 0 0 0.4rem;
+}
+
+.ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 2rem; }
+
+.ce-callout {
+  margin: 0 0 1.75rem;
+  padding: 0.8rem 0.9rem;
+  background: var(--raised);
+  border-left: 2px solid var(--lamp);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.ce-callout a { color: var(--lamp); }
+
+.ce-tactics { display: flex; gap: 1rem; margin-bottom: 1.25rem; }
+
+.ce-select { flex: 1; display: block; }
+
+.ce-select span {
+  display: block;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin-bottom: 0.35rem;
+}
+
+.ce-select select {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--raised);
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0.7rem 0.6rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.ce-select select:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+
+.ce-go {
+  width: 100%;
+  margin-bottom: 2.5rem;
+  background: var(--lamp);
+  color: #14100A;
+  border: 0;
+  border-radius: 2px;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.1rem;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+}
+
+.ce-go:disabled { opacity: 0.35; cursor: default; }
+
+.ce-go:focus-visible { outline: 2px solid var(--cream); outline-offset: 3px; }
+
+.ce-error, .ce-flash {
+  margin: 0 0 1rem;
+  padding: 0.65rem 0.85rem;
+  background: var(--raised);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.ce-error { border-left: 2px solid #D4674A; }
+.ce-flash { border-left: 2px solid #2E7D52; }
+
+.ce-h2 {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--muted);
+  margin: 0 0 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--rule);
+  display: flex;
+  justify-content: space-between;
+}
+
+.ce-h2 span { color: var(--lamp); }
+
+.ce-list { list-style: none; margin: 0 0 2.25rem; padding: 0; }
+
+.ce-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ce-pos {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--muted);
+  width: 2.6rem;
+  flex: none;
+}
+
+.ce-name {
+  flex: 1;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.1rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.ce-name small {
+  font-family: 'Barlow', system-ui, sans-serif;
+  font-weight: 400;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.ce-rating {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.4rem;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  line-height: 1;
+}
+
+.ce-rating small {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-top: 0.15rem;
+}
+.ce-bank {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 1.25rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+}
+
+.ce-bank strong { font-size: 1.6rem; }
+
+.ce-bank span { color: var(--muted); font-weight: 600; }
+
+.ce-window {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.85rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 2px;
+}
+
+.ce-window.open { background: #2E7D52; color: #fff; }
+.ce-window.shut { background: #7A3B2E; color: #fff; }
+
+.ce-tabs { display: flex; gap: 0.5rem; margin: 0 0 1rem; }
+
+.ce-tab {
+  flex: 1;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  padding: 0.6rem;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.ce-tab.on { color: var(--pitch); background: var(--lamp); border-color: var(--lamp); }
+
+.ce-filters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem; }
+
+.ce-filter {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.85rem;
+  padding: 0.25rem 0.6rem;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.ce-filter.on { color: var(--lamp); border-color: var(--lamp); }
+
+.ce-deal {
+  flex: none;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.9rem;
+  padding: 0.45rem 0.7rem;
+  background: transparent;
+  color: var(--lamp);
+  border: 1px solid var(--lamp);
+  border-radius: 2px;
+  cursor: pointer;
+  min-width: 6.5rem;
+}
+
+.ce-deal:disabled { color: var(--muted); border-color: var(--rule); cursor: default; }
+
+.ce-deal.confirm { background: var(--lamp); color: var(--pitch); }
+
+.ce-why { display: block; font-size: 0.75rem; color: var(--muted); margin-top: 0.15rem; }
+
+.ce-note { font-size: 0.9rem; color: var(--muted); margin: 0 0 1rem; line-height: 1.5; }
+`

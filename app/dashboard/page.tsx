@@ -72,7 +72,7 @@ function kickoffLabel(iso: string | null) {
 }
 
 export default function DashboardPage() {
-  const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
+  const { loading: authLoading, signedIn, signOut } = useManager({ requireAuth: true })
 
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState<Data | null>(null)
@@ -266,6 +266,10 @@ export default function DashboardPage() {
             ))}
           </ul>
         )}
+
+        <button className="ce-signout" onClick={signOut}>
+          Sign out
+        </button>
       </div>
     </main>
   )
@@ -453,6 +457,20 @@ const css = `
 .ce-liveopp { flex: 1; font-size: 1.1rem; }
 
 .ce-watch { color: var(--lamp); }
+
+.ce-signout {
+  display: block;
+  margin: 2.5rem auto 0;
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0.55rem 1.25rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
 
 .ce-results { list-style: none; margin: 0; padding: 0; }
 
