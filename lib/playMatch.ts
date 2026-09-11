@@ -17,6 +17,9 @@
  * The match engine now runs inside the app (lib/engine), not on Render, so a
  * match plays instantly with no sleeping server to wake.
  *
+ * At kickoff the XI and bench each manager picked are recorded, so that
+ * substitutions made during the match last for that match only.
+ *
  * There is deliberately no permission check in here. Whoever calls it has
  * already decided the caller is allowed to.
  */
@@ -159,14 +162,21 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
 
     const { data: allPlayers, error: playerErr } = await supabaseAdmin
       .from('players')
-      .select('club_id, name, position, overall_rating')
+      .select('id, club_id, name, position, overall_rating, squad_role')
       .in('club_id', [home.id, away.id])
-      .eq('squad_role', 'Starting XI')
+      .in('squad_role', ['Starting XI', 'Bench'])
 
     if (playerErr) throw new MatchError(`Could not read the squads: ${playerErr.message}`)
 
-    const homePlayers = (allPlayers ?? []).filter((p) => p.club_id === home.id)
-    const awayPlayers = (allPlayers ?? []).filter((p) => p.club_id === away.id)
+    const squadOf = (clubId: string, role: string) =>
+      (allPlayers ?? []).filter((p) => p.club_id === clubId && p.squad_role === role)
+
+    const homePlayers = squadOf(home.id, 'Starting XI')
+    const awayPlayers = squadOf(away.id, 'Starting XI')
+    const homeXi = homePlayers.map((p) => p.id as string)
+    const awayXi = awayPlayers.map((p) => p.id as string)
+    const homeBench = squadOf(home.id, 'Bench').map((p) => p.id as string)
+    const awayBench = squadOf(away.id, 'Bench').map((p) => p.id as string)
 
     for (const [club, players] of [
       [home, homePlayers],
@@ -203,6 +213,18 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
         match_stats: result.stats ?? null,
         stats_applied: false,
         full_time_at: fullTimeAt.toISOString(),
+        // where the engine got to, so the rest can be replayed after a change
+        engine_state: result.state,
+        // the XI each manager picked: substitutions last for this match only
+        lineup_before: {
+          home: { xi: homeXi, bench: homeBench },
+          away: { xi: awayXi, bench: awayBench },
+        },
+        pause_requests: {},
+        subs_used: {},
+        ready: {},
+        paused_until: null,
+        pause_minute: null,
       })
       .eq('id', match.id)
       .eq('status', 'in_progress')

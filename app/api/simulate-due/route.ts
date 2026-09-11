@@ -6,7 +6,9 @@
  *   header: Authorization: Bearer <CRON_SECRET>
  *   body (POST only): { limit?: number, leagueId?: string }
  *
- * Each run does two jobs:
+ * Each run does three jobs:
+ *   0. PUT BACK the XI each manager picked before kickoff, on matches that
+ *      have just ended (substitutions last for one match only).
  *   1. FINISH every live match whose full time has passed: mark it completed
  *      and add its points to the table (finish_matches(), one database call).
  *   2. KICK OFF every scheduled match whose kickoff has passed, oldest first.
@@ -20,6 +22,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { playMatch, finishDueMatches } from '../../../lib/playMatch'
+import { supabaseAdmin as db } from '../../../lib/supabaseAdmin'
 
 // Allow up to 60 seconds. The engine on Render sleeps when idle, and the
 // first match after it wakes takes 12-15 seconds.
@@ -76,11 +79,30 @@ export async function POST(request: Request) {
   return run(limit, leagueId)
 }
 
+/** Undo this match's substitutions on every live match that has just ended. */
+async function restoreFinished() {
+  const { data } = await db
+    .from('matches')
+    .select('id')
+    .eq('status', 'live')
+    .eq('stats_applied', false)
+    .not('lineup_before', 'is', null)
+    .lte('full_time_at', new Date().toISOString())
+    .limit(20)
+
+  for (const row of data ?? []) {
+    await db.rpc('restore_lineups', { p_match: row.id })
+  }
+}
+
 async function run(limit: number, leagueId: string | null) {
   const started = Date.now()
 
   try {
     // ---- 1. finish live matches that have reached full time --------------
+    // Put every squad back to the XI its manager picked before kickoff first:
+    // substitutions made during a match last for that match only.
+    await restoreFinished()
     let finished = await finishDueMatches()
 
     // ---- 2. kick off matches that are due ---------------------------------
@@ -122,7 +144,10 @@ async function run(limit: number, leagueId: string | null) {
     }
 
     // A backlog can produce matches whose full time is already past.
-    if (played.length > 0) finished += await finishDueMatches()
+    if (played.length > 0) {
+      await restoreFinished()
+      finished += await finishDueMatches()
+    }
 
     const attempted = played.length + failed.length
     const remaining = Math.max((count ?? 0) - attempted, 0)

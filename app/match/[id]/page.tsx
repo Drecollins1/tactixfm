@@ -32,6 +32,8 @@
  *     themselves, so the stats always match the commentary (the engine's own
  *     counts put offsides into the other team's corners)
  *   - at full time: both clubs' league positions, and the coins you earned
+ *   - Adjust tactics: ask for a pause and, at the next stoppage, the match
+ *     freezes for 30 seconds while both managers make changes (chat 39)
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -42,6 +44,8 @@ import { useManager } from '../../../lib/useManager'
 const TICK_MS = 5000
 
 const SPEEDS = [1, 2, 4]
+
+const TACTICS = ['attacking', 'balanced', 'defensive', 'counter'] as const
 
 /** Real milliseconds per match minute while live (6-minute matches). The server
  *  sends its own value too; this is only the starting guess. */
@@ -61,6 +65,27 @@ interface MatchEvent {
   team: 'home' | 'away' | null
   player: string | null
   commentary: string
+}
+
+interface Control {
+  mine: 'home' | 'away' | null
+  minute: number
+  paused: boolean
+  pausedUntil: number | null
+  pauseMinute: number | null
+  pausedSides: Record<string, boolean>
+  waiting: Record<string, boolean>
+  ready: Record<string, boolean>
+  pausesLeft: number
+  subsLeft: number
+}
+
+interface Squad {
+  id: string
+  name: string
+  position: string
+  overall_rating: number
+  squad_role: string
 }
 
 interface SideStats {
@@ -116,6 +141,11 @@ export default function MatchPage() {
   // the phone's clock is corrected to the server's, so everyone is in step
   const offset = useRef(0)
   const [sound, setSound] = useState(false)
+  const [control, setControl] = useState<Control | null>(null)
+  const [squad, setSquad] = useState<Squad[]>([])
+  const [pickedOff, setPickedOff] = useState<string | null>(null)
+  const [working, setWorking] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
   const audio = useRef<AudioContext | null>(null)
   const [homeScore, setHomeScore] = useState<number | null>(null)
   const [awayScore, setAwayScore] = useState<number | null>(null)
@@ -181,6 +211,8 @@ export default function MatchPage() {
       setEvents((body.events ?? []) as MatchEvent[])
       setStats((body.stats ?? null) as { home: SideStats; away: SideStats } | null)
       setHint(body.next ?? null)
+      setControl((body.control ?? null) as Control | null)
+      setSquad((body.squad ?? []) as Squad[])
       setPlaces(body.places ?? [])
       setNow(Date.now() + offset.current)
     } catch {
@@ -249,6 +281,31 @@ export default function MatchPage() {
         return next
       })
     }, TICK_MS / pace)
+  }
+
+  async function act(payload: Record<string, unknown>) {
+    setWorking(true)
+    setNotice(null)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) {
+        setNotice('Your session has expired. Sign in again.')
+        return
+      }
+      const res = await fetch('/api/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ id: matchId, ...payload }),
+      })
+      const body = await res.json()
+      if (!body.ok) setNotice(body.error ?? 'That did not work.')
+      await load()
+    } catch {
+      setNotice('Could not reach the server. Check your connection.')
+    } finally {
+      setWorking(false)
+    }
   }
 
   function toggleSound() {
@@ -478,6 +535,13 @@ export default function MatchPage() {
     )
   }
 
+  const secondsLeft = control?.pausedUntil
+    ? Math.max(0, Math.ceil((control.pausedUntil - now) / 1000))
+    : 0
+  const onPitch = squad.filter((p) => p.squad_role === 'Starting XI')
+  const onBench = squad.filter((p) => p.squad_role === 'Bench')
+  const otherName = control?.mine === 'home' ? awayName : homeName
+
   return (
     <main className="ce-page">
       <style>{css}</style>
@@ -551,6 +615,124 @@ export default function MatchPage() {
                 />
 
                 {recent.length > 0 && <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>}
+
+                {control?.mine && (
+                  <section className="ce-bench">
+                    {control.paused ? (
+                      <>
+                        <div className="ce-pausebar">
+                          <strong>
+                            Stoppage &middot; {control.pauseMinute}&rsquo;
+                          </strong>
+                          <span>{secondsLeft}s</span>
+                        </div>
+
+                        {control.pausedSides[control.mine] ? (
+                          <>
+                            <p className="ce-note">
+                              Make your changes. {control.subsLeft} substitution
+                              {control.subsLeft === 1 ? '' : 's'} left.
+                            </p>
+
+                            <div className="ce-tacticrow">
+                              {TACTICS.map((t) => (
+                                <button
+                                  key={t}
+                                  className="ce-filter"
+                                  disabled={working}
+                                  onClick={() => act({ action: 'tactic', tactic: t })}
+                                >
+                                  {t}
+                                </button>
+                              ))}
+                            </div>
+
+                            <p className="ce-note">
+                              {pickedOff
+                                ? 'Now tap a substitute to bring him on.'
+                                : 'Tap a player on the pitch to take him off.'}
+                            </p>
+
+                            <ul className="ce-list">
+                              {onPitch.map((p) => (
+                                <li key={p.id} className="pick">
+                                  <button
+                                    className={pickedOff === p.id ? 'ce-row picked' : 'ce-row on'}
+                                    disabled={working || control.subsLeft <= 0}
+                                    onClick={() => setPickedOff(pickedOff === p.id ? null : p.id)}
+                                  >
+                                    <span className="ce-pos">{p.position}</span>
+                                    <span className="ce-name">{p.name}</span>
+                                    <span className="ce-rating">{p.overall_rating}</span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+
+                            {pickedOff && (
+                              <>
+                                <h2 className="ce-h2">
+                                  Substitutes <span>{onBench.length}</span>
+                                </h2>
+                                <ul className="ce-list">
+                                  {onBench.map((p) => (
+                                    <li key={p.id} className="pick">
+                                      <button
+                                        className="ce-row"
+                                        disabled={working}
+                                        onClick={() =>
+                                          act({ action: 'sub', playerOff: pickedOff, playerOn: p.id })
+                                            .then(() => setPickedOff(null))
+                                        }
+                                      >
+                                        <span className="ce-pos">{p.position}</span>
+                                        <span className="ce-name">{p.name}</span>
+                                        <span className="ce-rating">{p.overall_rating}</span>
+                                      </button>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </>
+                            )}
+
+                            <button
+                              className="ce-go"
+                              disabled={working || Boolean(control.ready[control.mine])}
+                              onClick={() => act({ action: 'done' })}
+                            >
+                              {control.ready[control.mine] ? 'Waiting for the other manager' : 'Done'}
+                            </button>
+                          </>
+                        ) : (
+                          <p className="ce-note">
+                            {otherName} {otherName.endsWith('s') ? 'are' : 'is'} making changes.
+                            Play resumes in {secondsLeft}s.
+                          </p>
+                        )}
+                      </>
+                    ) : control.waiting[control.mine] ? (
+                      <p className="ce-note">
+                        Waiting for the ball to go out of play&hellip;
+                      </p>
+                    ) : (
+                      <button
+                        className="ce-ghost ce-all"
+                        disabled={working || control.pausesLeft <= 0}
+                        onClick={() => act({ action: 'pause' })}
+                      >
+                        {control.pausesLeft > 0
+                          ? `Adjust tactics (${control.pausesLeft} left)`
+                          : 'No pauses left'}
+                      </button>
+                    )}
+
+                    {notice && (
+                      <p className="ce-error" role="alert">
+                        {notice}
+                      </p>
+                    )}
+                  </section>
+                )}
 
                 {shown.length === 0 && <p className="ce-lede">The teams are coming out.</p>}
 
@@ -1243,4 +1425,21 @@ const css = `
   border-left: 2px solid #2E7D52;
   font-weight: 500;
 }
+.ce-bench { margin: 0 0 1.5rem; }
+
+.ce-pausebar {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.75rem;
+  background: var(--raised);
+  border-left: 2px solid var(--lamp);
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 1.1rem;
+}
+
+.ce-pausebar span { color: var(--lamp); font-weight: 700; }
+
+.ce-tacticrow { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem; }
 `

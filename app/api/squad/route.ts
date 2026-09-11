@@ -2,8 +2,8 @@
  * Club Empire — Squad
  *
  * GET  /api/squad   -> the manager's players, plus formation and tactic
- * POST /api/squad   -> save the tactic, and/or the Starting XI
- *   body: { tactic?: string, formation?: string, startingXI?: string[] }
+ * POST /api/squad   -> save the tactic, and/or the Starting XI and bench
+ *   body: { tactic?, formation?, startingXI?: string[], bench?: string[] }
  *
  * Both identify the manager from the access token, never from the request,
  * so nobody can read or change another club's setup.
@@ -11,8 +11,11 @@
  * STARTING XI (chat 39): the manager picks 11 players. The rules are checked
  * here with clear messages, and again inside the set_lineup() database
  * function, which changes every player's role in ONE statement -- so a club
- * can never be left half-saved with no valid XI. The bench is the best 7 of
- * the rest (the bench has no effect on matches yet; there are no substitutes).
+ * can never be left half-saved with no valid XI.
+ *
+ * The bench is the 7 substitutes for a match -- only they can come on (chat
+ * 39). A manager chooses them; if an XI is sent without a bench, the best 7 of
+ * the rest are used, so nobody is ever left without substitutes.
  *
  * Formation is still accepted and stored, but the match engine does not use
  * it yet, so the squad page does not offer it for now.
@@ -124,6 +127,9 @@ export async function POST(request: Request) {
     const startingXI: string[] | null = Array.isArray(body?.startingXI)
       ? body.startingXI.map((x: unknown) => String(x))
       : null
+    const chosenBench: string[] | null = Array.isArray(body?.bench)
+      ? body.bench.map((x: unknown) => String(x))
+      : null
 
     if (!formation && !tactic && !startingXI) {
       return NextResponse.json(
@@ -173,7 +179,7 @@ export async function POST(request: Request) {
 
       const { data: squad, error: squadErr } = await supabaseAdmin
         .from('players')
-        .select('id, position, overall_rating')
+        .select('id, position, overall_rating, squad_role')
         .eq('club_id', club.id)
 
       if (squadErr) throw new Error(`Could not read your squad: ${squadErr.message}`)
@@ -205,13 +211,42 @@ export async function POST(request: Request) {
         }
       }
 
-      // the bench is the best 7 of everyone else
+      // the bench: the manager's choice, else the best 7 of everyone else
       const xiSet = new Set(unique)
-      const bench = (squad ?? [])
-        .filter((p) => !xiSet.has(p.id as string))
-        .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
-        .slice(0, BENCH_SIZE)
-        .map((p) => p.id as string)
+      const rest = (squad ?? []).filter((p) => !xiSet.has(p.id as string))
+
+      let bench: string[]
+      if (chosenBench) {
+        bench = Array.from(new Set(chosenBench)).filter((id) => !xiSet.has(id))
+        if (bench.length > BENCH_SIZE) {
+          return NextResponse.json(
+            { ok: false, error: `Pick at most ${BENCH_SIZE} substitutes.` },
+            { status: 400 },
+          )
+        }
+        const ids = new Set(rest.map((p) => p.id as string))
+        if (bench.some((id) => !ids.has(id))) {
+          return NextResponse.json(
+            { ok: false, error: 'One of those substitutes is not in your squad.' },
+            { status: 400 },
+          )
+        }
+        // keep a substitute goalkeeper if the squad has a spare one at all
+        const benchKeepers = rest.filter(
+          (p) => bench.includes(p.id as string) && p.position === 'GK',
+        ).length
+        if (benchKeepers < 1 && rest.some((p) => p.position === 'GK')) {
+          return NextResponse.json(
+            { ok: false, error: 'Keep one goalkeeper among your substitutes.' },
+            { status: 400 },
+          )
+        }
+      } else {
+        bench = rest
+          .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
+          .slice(0, BENCH_SIZE)
+          .map((p) => p.id as string)
+      }
 
       const { error: lineupErr } = await supabaseAdmin.rpc('set_lineup', {
         p_club_id: club.id,
@@ -252,6 +287,7 @@ export async function POST(request: Request) {
       formation: savedFormation,
       tactic: savedTactic,
       lineupSaved: Boolean(startingXI),
+      benchSaved: Boolean(chosenBench),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not save.'

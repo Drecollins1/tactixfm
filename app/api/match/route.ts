@@ -1,81 +1,158 @@
 /**
- * Club Empire — One match, as far as it has got  (GET /api/match?id=...)
- *   header: Authorization: Bearer <access token>
+ * Club Empire — One match  (/api/match)
  *
- * The server is the only place that knows the future of a live match.
- * While a match is live this returns ONLY the moments whose time has come
- * (1 match minute = SECONDS_PER_MINUTE real seconds from kickoff, by the
- * server's clock), the score so far, and which side attacks next -- never
- * what happens next. The phone asks every 2 seconds.
+ * GET  ?id=...                 what has happened by now
+ * POST { id, action, ... }     a manager's changes during the match
+ *        action: 'pause'   ask for a pause at the next stoppage
+ *                'sub'     playerOff, playerOn (only while paused)
+ *                'tactic'  tactic (only while paused)
+ *                'done'    finished making changes
  *
- * Live matches are also hidden from the public database key (row-level
- * security only shows scheduled and completed matches), so nobody can read
- * the result early. (chat 39)
+ * The server is the only place that knows a live match's future: GET hands
+ * out only the moments whose time has come, plus which side attacks next --
+ * never what happens. Live matches are also hidden from the public database
+ * key (migration 008).
  *
- * Finished matches return everything: all moments, stats, and both clubs'
- * league positions (ordered by position) once the table has been updated.
+ * Every GET also moves the match on when it needs to: it starts a pause once
+ * play reaches a stoppage someone asked for, and resumes play (replaying the
+ * rest of the match with the new tactics and players) when the pause ends.
+ * That way the match keeps moving even if nobody is looking. (chat 39)
  */
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { SECONDS_PER_MINUTE } from '../../../lib/playMatch'
+import {
+  MAX_PAUSES, MAX_SUBS, PAUSE_SECONDS,
+  minuteNow, nextStoppage, resumeAfterPause, type MatchRow,
+} from '../../../lib/liveMatch'
+import type { MatchEvent } from '../../../lib/engine/types'
+
+export const maxDuration = 30
 
 const GOAL_TYPES = ['goal', 'own_goal', 'penalty_goal']
 
-interface Ev {
-  minute: number
-  type: string
-  team: 'home' | 'away' | null
-  player: string | null
-  commentary: string
+const MESSAGES: Record<string, string> = {
+  NO_CLUB: 'You have not claimed a club yet.',
+  NO_MATCH: 'That match does not exist.',
+  NOT_LIVE: 'That match is not being played.',
+  NOT_YOUR_MATCH: 'That is not one of your matches.',
+  NO_PAUSES_LEFT: `You have used all ${MAX_PAUSES} of your pauses.`,
+  NOT_PAUSED: 'Play has already restarted.',
+  NO_SUBS_LEFT: `You have used all ${MAX_SUBS} substitutions.`,
+  NOT_YOURS: 'That player is not in your squad.',
+  NOT_ON_PITCH: 'That player is not on the pitch.',
+  ALREADY_ON: 'That player is already on the pitch.',
+  ALREADY_USED: 'That player has already been substituted.',
+  NOT_A_SUBSTITUTE: 'Only your 7 substitutes can come on.',
+  NEED_ONE_KEEPER: 'You must keep exactly one goalkeeper on the pitch.',
+}
+
+const friendly = (message: string) => {
+  for (const [code, text] of Object.entries(MESSAGES)) {
+    if (message.includes(code)) return text
+  }
+  return `Something went wrong: ${message}`
+}
+
+async function managerFrom(request: Request) {
+  const header = request.headers.get('authorization') ?? ''
+  const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
+  if (!token) return { error: 'You are not signed in.', status: 401 as const }
+  const { data, error } = await supabaseAdmin.auth.getUser(token)
+  if (error || !data?.user) {
+    return { error: 'Your session has expired. Sign in again.', status: 401 as const }
+  }
+  return { managerId: data.user.id }
+}
+
+const FIELDS =
+  'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, ' +
+  'commentary, match_stats, full_time_at, league_id, engine_state, paused_until, ' +
+  'pause_minute, pause_requests, subs_used, ready, lineup_before'
+
+async function readMatch(id: string) {
+  const { data, error } = await supabaseAdmin.from('matches').select(FIELDS).eq('id', id).maybeSingle()
+  if (error) throw new Error(`Could not load the match: ${error.message}`)
+  return data as (MatchRow & Record<string, unknown>) | null
+}
+
+/**
+ * Keep a live match moving: start a pause that is due, or resume play when a
+ * pause is over. Returns the match as it now stands.
+ */
+async function advance(m: MatchRow & Record<string, unknown>) {
+  if (m.status !== 'live') return m
+
+  const now = Date.now()
+  const pausedUntil = m.paused_until ? new Date(m.paused_until).getTime() : 0
+
+  // 1. a pause that has finished (or that both managers have finished with)
+  if (pausedUntil > 0) {
+    const ready = (m.ready ?? {}) as Record<string, boolean>
+    const asked = ((m.pause_requests as Record<string, unknown>)?.sides ?? {}) as Record<string, boolean>
+    const everyoneDone =
+      Object.keys(asked).length > 0 && Object.keys(asked).every((side) => ready[side])
+
+    if (now >= pausedUntil || everyoneDone) {
+      const announce = ((m.pause_requests as Record<string, unknown>)?.announce ?? []) as MatchEvent[]
+      const pausedMs = Math.max(0, Math.min(now, pausedUntil) - (Number(m.pause_started_at) || now))
+      await resumeAfterPause(m, announce, pausedMs)
+      return (await readMatch(m.id))!
+    }
+    return m
+  }
+
+  // 2. somebody asked for a pause: start it at the next stoppage that is due
+  const waiting = ((m.pause_requests as Record<string, unknown>)?.waiting ?? {}) as Record<string, boolean>
+  if (Object.keys(waiting).length > 0) {
+    const stop = nextStoppage(m, now)
+    const minute = minuteNow(m, now)
+    // the stoppage has arrived once its minute has been shown
+    if (stop && Number(stop.minute) <= minute) {
+      await supabaseAdmin.rpc('pause_now', {
+        p_match: m.id,
+        p_minute: Number(stop.minute),
+        p_seconds: PAUSE_SECONDS,
+      })
+      return (await readMatch(m.id))!
+    }
+  }
+
+  return m
 }
 
 export async function GET(request: Request) {
   try {
-    const header = request.headers.get('authorization') ?? ''
-    const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
-    if (!token) {
-      return NextResponse.json({ ok: false, error: 'You are not signed in.' }, { status: 401 })
-    }
-    const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(token)
-    if (userErr || !userData?.user) {
-      return NextResponse.json(
-        { ok: false, error: 'Your session has expired. Sign in again.' },
-        { status: 401 },
-      )
+    const who = await managerFrom(request)
+    if ('error' in who) {
+      return NextResponse.json({ ok: false, error: who.error }, { status: who.status })
     }
 
     const id = new URL(request.url).searchParams.get('id') ?? ''
-    if (!id) {
-      return NextResponse.json({ ok: false, error: 'No match was given.' }, { status: 400 })
-    }
+    if (!id) return NextResponse.json({ ok: false, error: 'No match was given.' }, { status: 400 })
 
-    const { data: m, error: matchErr } = await supabaseAdmin
-      .from('matches')
-      .select(
-        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, commentary, match_stats, full_time_at, league_id',
-      )
-      .eq('id', id)
-      .maybeSingle()
+    let m = await readMatch(id)
+    if (!m) return NextResponse.json({ ok: false, error: MESSAGES.NO_MATCH }, { status: 404 })
 
-    if (matchErr) throw new Error(`Could not load the match: ${matchErr.message}`)
-    if (!m) {
-      return NextResponse.json({ ok: false, error: 'That match does not exist.' }, { status: 404 })
-    }
+    m = await advance(m)
 
     const { data: clubs } = await supabaseAdmin
       .from('clubs')
-      .select('id, name, home_kit_color, away_kit_color')
+      .select('id, name, home_kit_color, away_kit_color, claimed_by')
       .in('id', [m.home_club_id, m.away_club_id])
 
-    const home = (clubs ?? []).find((c) => c.id === m.home_club_id)
-    const away = (clubs ?? []).find((c) => c.id === m.away_club_id)
+    const home = (clubs ?? []).find((c) => c.id === m!.home_club_id)
+    const away = (clubs ?? []).find((c) => c.id === m!.away_club_id)
+
+    const mine: 'home' | 'away' | null =
+      home?.claimed_by === who.managerId ? 'home' : away?.claimed_by === who.managerId ? 'away' : null
 
     const now = Date.now()
     const msPerMinute = SECONDS_PER_MINUTE * 1000
     const kickoff = m.match_date ? new Date(m.match_date).getTime() : NaN
     const fullTime = m.full_time_at ? new Date(m.full_time_at).getTime() : NaN
-    const all = (Array.isArray(m.commentary) ? m.commentary : []) as Ev[]
+    const all = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
 
     const phase =
       m.status === 'completed'
@@ -86,22 +163,40 @@ export async function GET(request: Request) {
             : 'finished'
           : 'upcoming'
 
-    let events: Ev[] = []
+    let events: MatchEvent[] = []
     let score: { home: number; away: number } | null = null
     let next: { team: 'home' | 'away' | null; at: number } | null = null
+    let control: Record<string, unknown> | null = null
 
     if (phase === 'live') {
-      const minute = Number.isFinite(kickoff) ? Math.floor((now - kickoff) / msPerMinute) : 0
+      const minute = minuteNow(m, now)
       events = all.filter((e) => Number(e.minute) <= minute)
       const upcoming = all.find((e) => Number(e.minute) > minute)
-      // only WHO attacks next and WHEN -- never what happens
       if (upcoming && Number.isFinite(kickoff)) {
-        next = { team: upcoming.team, at: kickoff + Number(upcoming.minute) * msPerMinute }
+        // only WHO attacks next and WHEN -- never what happens
+        next = { team: upcoming.team, at: now + (Number(upcoming.minute) - minute) * msPerMinute }
       }
       const goals = events.filter((e) => GOAL_TYPES.includes(e.type))
       score = {
         home: goals.filter((e) => e.team === 'home').length,
         away: goals.filter((e) => e.team === 'away').length,
+      }
+
+      const pausedUntil = m.paused_until ? new Date(m.paused_until).getTime() : 0
+      const requests = (m.pause_requests ?? {}) as Record<string, Record<string, boolean> | undefined>
+      const used = ((m.pause_requests as Record<string, unknown>)?.used ?? {}) as Record<string, number>
+
+      control = {
+        mine,
+        minute,
+        paused: pausedUntil > now,
+        pausedUntil: pausedUntil > now ? pausedUntil : null,
+        pauseMinute: m.pause_minute,
+        pausedSides: pausedUntil > now ? requests.sides ?? {} : {},
+        waiting: requests.waiting ?? {},
+        ready: m.ready ?? {},
+        pausesLeft: mine ? MAX_PAUSES - (used[mine] ?? 0) : 0,
+        subsLeft: mine ? MAX_SUBS - ((m.subs_used ?? {})[mine] ?? 0) : 0,
       }
     } else if (phase === 'finished') {
       events = all
@@ -114,29 +209,41 @@ export async function GET(request: Request) {
       const { data: rows } = await supabaseAdmin
         .from('league_clubs')
         .select('club_id, points, goals_for, goals_against')
-        .eq('league_id', m.league_id)
+        .eq('league_id', m.league_id as string)
       const { data: named } = await supabaseAdmin
         .from('clubs')
         .select('id, name')
         .in('id', (rows ?? []).map((r) => r.club_id))
       const nameOf = new Map((named ?? []).map((c) => [c.id as string, c.name as string]))
-      const sorted = [...(rows ?? [])].sort((x, y) => {
-        if ((y.points ?? 0) !== (x.points ?? 0)) return (y.points ?? 0) - (x.points ?? 0)
-        const xg = (x.goals_for ?? 0) - (x.goals_against ?? 0)
-        const yg = (y.goals_for ?? 0) - (y.goals_against ?? 0)
-        if (yg !== xg) return yg - xg
-        if ((y.goals_for ?? 0) !== (x.goals_for ?? 0)) return (y.goals_for ?? 0) - (x.goals_for ?? 0)
-        return (nameOf.get(x.club_id) ?? '').localeCompare(nameOf.get(y.club_id) ?? '')
-      })
-      places = sorted
+      places = [...(rows ?? [])]
+        .sort((x, y) => {
+          if ((y.points ?? 0) !== (x.points ?? 0)) return (y.points ?? 0) - (x.points ?? 0)
+          const xg = (x.goals_for ?? 0) - (x.goals_against ?? 0)
+          const yg = (y.goals_for ?? 0) - (y.goals_against ?? 0)
+          if (yg !== xg) return yg - xg
+          if ((y.goals_for ?? 0) !== (x.goals_for ?? 0)) return (y.goals_for ?? 0) - (x.goals_for ?? 0)
+          return (nameOf.get(x.club_id) ?? '').localeCompare(nameOf.get(y.club_id) ?? '')
+        })
         .map((r, i) => ({
           id: r.club_id as string,
           name: nameOf.get(r.club_id) ?? 'Unknown club',
           pos: i + 1,
           pts: r.points ?? 0,
         }))
-        .filter((p) => p.id === m.home_club_id || p.id === m.away_club_id)
-      // already in position order: the higher-placed club comes first
+        .filter((p) => p.id === m!.home_club_id || p.id === m!.away_club_id)
+    }
+
+    // the manager's own squad, for the changes panel
+    let squad: unknown[] = []
+    if (phase === 'live' && mine) {
+      const clubId = mine === 'home' ? m.home_club_id : m.away_club_id
+      const { data } = await supabaseAdmin
+        .from('players')
+        .select('id, name, position, overall_rating, squad_role')
+        .eq('club_id', clubId)
+        .in('squad_role', ['Starting XI', 'Bench', 'Used'])
+        .order('overall_rating', { ascending: false })
+      squad = data ?? []
     }
 
     return NextResponse.json({
@@ -160,11 +267,132 @@ export async function GET(request: Request) {
       events,
       score,
       next,
+      control,
+      squad,
       stats: phase === 'finished' ? m.match_stats ?? null : null,
       places,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not load the match.'
+    return NextResponse.json({ ok: false, error: message }, { status: 400 })
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const who = await managerFrom(request)
+    if ('error' in who) {
+      return NextResponse.json({ ok: false, error: who.error }, { status: who.status })
+    }
+
+    const body = await request.json().catch(() => null)
+    const id = String(body?.id ?? '')
+    const action = String(body?.action ?? '')
+
+    if (!id || !action) {
+      return NextResponse.json({ ok: false, error: 'That request was incomplete.' }, { status: 400 })
+    }
+
+    if (action === 'pause') {
+      const { data, error } = await supabaseAdmin.rpc('request_pause', {
+        p_manager: who.managerId,
+        p_match: id,
+      })
+      if (error) {
+        return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, result: data })
+    }
+
+    if (action === 'done') {
+      const { error } = await supabaseAdmin.rpc('pause_done', {
+        p_manager: who.managerId,
+        p_match: id,
+      })
+      if (error) {
+        return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true })
+    }
+
+    if (action === 'sub' || action === 'tactic') {
+      const m = await readMatch(id)
+      if (!m) return NextResponse.json({ ok: false, error: MESSAGES.NO_MATCH }, { status: 404 })
+
+      const { data: club } = await supabaseAdmin
+        .from('clubs')
+        .select('id, name')
+        .eq('claimed_by', who.managerId)
+        .maybeSingle()
+
+      if (!club) return NextResponse.json({ ok: false, error: MESSAGES.NO_CLUB }, { status: 400 })
+
+      const side =
+        m.home_club_id === club.id ? 'home' : m.away_club_id === club.id ? 'away' : null
+      if (!side) {
+        return NextResponse.json({ ok: false, error: MESSAGES.NOT_YOUR_MATCH }, { status: 403 })
+      }
+
+      const pausedUntil = m.paused_until ? new Date(m.paused_until).getTime() : 0
+      if (pausedUntil <= Date.now()) {
+        return NextResponse.json({ ok: false, error: MESSAGES.NOT_PAUSED }, { status: 400 })
+      }
+
+      let line: string
+      if (action === 'sub') {
+        const { data, error } = await supabaseAdmin.rpc('make_sub', {
+          p_manager: who.managerId,
+          p_match: id,
+          p_off: String(body?.playerOff ?? ''),
+          p_on: String(body?.playerOn ?? ''),
+        })
+        if (error) {
+          return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+        }
+        const r = data as { on: string; off: string }
+        line = `Substitution: ${club.name} — ${r.on} on for ${r.off}.`
+      } else {
+        const tactic = String(body?.tactic ?? '')
+        if (!['attacking', 'balanced', 'defensive', 'counter'].includes(tactic)) {
+          return NextResponse.json(
+            { ok: false, error: 'That is not a tactic you can play.' },
+            { status: 400 },
+          )
+        }
+        const { error } = await supabaseAdmin
+          .from('clubs')
+          .update({ selected_tactic: tactic })
+          .eq('id', club.id)
+        if (error) throw new Error(`Could not change tactic: ${error.message}`)
+        line = `${club.name} switch to a ${tactic} approach.`
+      }
+
+      // the other manager sees it straight away, as on a real touchline
+      const announce = ((m.pause_requests as Record<string, unknown>)?.announce ?? []) as MatchEvent[]
+      const event: MatchEvent = {
+        minute: m.pause_minute ?? 0,
+        type: 'substitution',
+        team: side,
+        player: null,
+        commentary: line,
+      }
+      const requests = { ...(m.pause_requests as Record<string, unknown>), announce: [...announce, event] }
+
+      const shown = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
+      const withLine = [...shown.filter((e) => Number(e.minute) <= (m.pause_minute ?? 0)), event]
+        .concat(shown.filter((e) => Number(e.minute) > (m.pause_minute ?? 0)))
+
+      await supabaseAdmin
+        .from('matches')
+        .update({ pause_requests: requests, commentary: withLine })
+        .eq('id', id)
+
+      return NextResponse.json({ ok: true, line })
+    }
+
+    return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not make that change.'
     return NextResponse.json({ ok: false, error: message }, { status: 400 })
   }
 }

@@ -13,8 +13,9 @@
  * rating (the decider) and position, plus age and potential. Detailed
  * attributes are not shown because the engine does not use them yet.
  *
- * The bench fills itself with the best 7 of the rest after every change;
- * managers will choose it themselves once substitutes exist.
+ * The bench is the 7 substitutes for a match -- only they can come on during
+ * a match (chat 39). It starts as the best 7 of the rest, and a manager can
+ * move any player between the bench and the reserves. Reserves stay at home.
  *
  * The formation picker is hidden: the engine does not use formation yet.
  * The one-time player pick lives at /squad/select, not here.
@@ -211,14 +212,35 @@ export default function SquadPage() {
   const bench = players.filter((p) => roleOf(p) === 'Bench').sort(byPosition)
   const reserves = players.filter((p) => roleOf(p) === 'Reserve').sort(byPosition)
 
-  function row(p: Player) {
+  /** Move a player between the substitutes and the reserves. */
+  async function moveBench(p: Player, to: 'bench' | 'reserve') {
+    const current = players.filter((x) => roleOf(x) === 'Bench').map((x) => x.id)
+    const next =
+      to === 'bench'
+        ? [...current, p.id]
+        : current.filter((id) => id !== p.id)
+
+    if (to === 'bench' && current.length >= 7) {
+      setError('You already have 7 substitutes. Send one to the reserves first.')
+      return
+    }
+
+    await post(
+      { startingXI: players.filter((x) => roleOf(x) === 'Starting XI').map((x) => x.id), bench: next },
+      to === 'bench' ? `${p.name} is a substitute.` : `${p.name} moves to the reserves.`,
+    )
+  }
+
+  function row(p: Player, where: 'xi' | 'bench' | 'reserve') {
     const picked = p.id === first || p.id === second
     const inXi = roleOf(p) === 'Starting XI'
     return (
       <li key={p.id} className="pick">
         <button
           className={picked ? 'ce-row picked' : inXi ? 'ce-row on' : 'ce-row'}
-          onClick={() => tap(p.id)}
+          onClick={() =>
+            where === 'xi' || first !== null ? tap(p.id) : moveBench(p, where === 'bench' ? 'reserve' : 'bench')
+          }
           aria-pressed={picked}
         >
           <span className="ce-pos">{p.position}</span>
@@ -351,21 +373,22 @@ export default function SquadPage() {
             <h2 className="ce-h2">
               Starting XI <span>{xi.length}</span>
             </h2>
-            <ul className="ce-list">{xi.map(row)}</ul>
+            <ul className="ce-list">{xi.map((p) => row(p, 'xi'))}</ul>
 
             <h2 className="ce-h2">
-              Bench <span>{bench.length}</span>
+              Substitutes <span>{bench.length}/7</span>
             </h2>
             <p className="ce-note">
-              Your best 7 not in the XI. You will choose the bench yourself once
-              substitutes arrive.
+              Only these 7 can come on during a match. Tap one to send him to
+              the reserves, or tap a reserve to name him a substitute.
             </p>
-            <ul className="ce-list">{bench.map(row)}</ul>
+            <ul className="ce-list">{bench.map((p) => row(p, 'bench'))}</ul>
 
             <h2 className="ce-h2">
               Reserves <span>{reserves.length}</span>
             </h2>
-            <ul className="ce-list">{reserves.map(row)}</ul>
+            <p className="ce-note">Reserves stay at home on matchday.</p>
+            <ul className="ce-list">{reserves.map((p) => row(p, 'reserve'))}</ul>
           </>
         )}
       </div>

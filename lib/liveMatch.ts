@@ -1,0 +1,191 @@
+/**
+ * Club Empire — a live match's moments, pauses and changes
+ *
+ * The server is the only place that knows a live match's future. This decides
+ * what has happened by now, and handles a manager's changes during the match
+ * (chat 39):
+ *
+ *   - A manager asks for a pause. It starts at the next STOPPAGE (a foul,
+ *     card, corner, offside, goal or half time) that has not been shown yet.
+ *   - The pause freezes the clock for BOTH clubs for 30 seconds, or until
+ *     every manager involved says Done.
+ *   - During a pause a manager may change tactic and make substitutions
+ *     (5 a match, from the 7 on the bench only).
+ *   - When play resumes, the REST of the match is played again from that
+ *     minute with the new tactics and players, keeping the score, cards and
+ *     stats so far. The unseen future is replaced.
+ *
+ * Paused time is added to `full_time_at`, so a paused match simply ends later.
+ */
+
+import { supabaseAdmin } from './supabaseAdmin'
+import { simulateMatch, type MatchState } from './engine/match-engine'
+import type { MatchEvent, Team, Tactic, Position } from './engine/types'
+import { SECONDS_PER_MINUTE } from './playMatch'
+
+export const PAUSE_SECONDS = 30
+export const MAX_SUBS = 5
+export const MAX_PAUSES = 3
+
+const TACTICS: Tactic[] = ['attacking', 'balanced', 'defensive', 'counter']
+
+/** Moments where the ball is out of play, so changes can be made. */
+const STOPPAGES = [
+  'foul', 'yellow_card', 'red_card', 'corner', 'offside',
+  'goal', 'own_goal', 'penalty_goal', 'penalty_missed', 'half_time',
+]
+
+export interface MatchRow {
+  id: string
+  status: string
+  match_date: string | null
+  full_time_at: string | null
+  home_club_id: string
+  away_club_id: string
+  home_score: number | null
+  away_score: number | null
+  commentary: unknown
+  engine_state: unknown
+  paused_until: string | null
+  pause_minute: number | null
+  pause_requests: Record<string, unknown> | null
+  subs_used: Record<string, number> | null
+  ready: Record<string, boolean> | null
+  lineup_before: unknown
+}
+
+export const isStoppage = (e: MatchEvent) => STOPPAGES.includes(e.type)
+
+/** How many match minutes have been shown, allowing for time spent paused. */
+export function minuteNow(m: MatchRow, at = Date.now()): number {
+  const kickoff = m.match_date ? new Date(m.match_date).getTime() : NaN
+  if (!Number.isFinite(kickoff)) return 0
+
+  const fullTime = m.full_time_at ? new Date(m.full_time_at).getTime() : NaN
+  const paused = m.paused_until ? new Date(m.paused_until).getTime() : 0
+
+  // while paused, the clock stands still at the minute the pause began
+  if (paused > at && m.pause_minute !== null) return m.pause_minute
+
+  // full_time_at already includes every pause so far; work back from it
+  const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
+  const last = events.reduce((n, e) => Math.max(n, Number(e.minute) || 0), 90)
+  const lengthMs = (last + 1) * SECONDS_PER_MINUTE * 1000
+  const startedEffectively = Number.isFinite(fullTime) ? fullTime - lengthMs : kickoff
+
+  return Math.floor((at - startedEffectively) / (SECONDS_PER_MINUTE * 1000))
+}
+
+/** Everything that has happened by now. */
+export function shownEvents(m: MatchRow, at = Date.now()): MatchEvent[] {
+  const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
+  const minute = minuteNow(m, at)
+  return events.filter((e) => Number(e.minute) <= minute)
+}
+
+/** The first stoppage that has NOT been shown yet, if there is one. */
+export function nextStoppage(m: MatchRow, at = Date.now()): MatchEvent | null {
+  const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
+  const minute = minuteNow(m, at)
+  return events.find((e) => Number(e.minute) > minute && isStoppage(e)) ?? null
+}
+
+async function teamFor(clubId: string): Promise<Team> {
+  const { data: club, error: clubErr } = await supabaseAdmin
+    .from('clubs')
+    .select('name, selected_formation, selected_tactic')
+    .eq('id', clubId)
+    .maybeSingle()
+
+  if (clubErr || !club) throw new Error('Could not read one of the clubs.')
+
+  const { data: players, error: playerErr } = await supabaseAdmin
+    .from('players')
+    .select('name, position, overall_rating')
+    .eq('club_id', clubId)
+    .eq('squad_role', 'Starting XI')
+
+  if (playerErr) throw new Error(`Could not read a squad: ${playerErr.message}`)
+
+  const tactic = TACTICS.includes(club.selected_tactic as Tactic)
+    ? (club.selected_tactic as Tactic)
+    : 'balanced'
+
+  return {
+    name: club.name,
+    formation: club.selected_formation ?? '4-4-2',
+    tactic,
+    players: (players ?? []).map((p) => ({
+      name: p.name,
+      position: p.position as Position,
+      rating: p.overall_rating,
+    })),
+  }
+}
+
+/**
+ * Play the rest of the match from the pause minute with whatever each club
+ * now looks like, and save it. Everything already shown is kept exactly.
+ */
+export async function resumeAfterPause(
+  m: MatchRow,
+  announce: MatchEvent[],
+  pausedMs: number,
+): Promise<void> {
+  const state = m.engine_state as MatchState | null
+  const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
+  const from = (m.pause_minute ?? 0) + 1
+
+  // everything up to and including the pause minute stays as it was
+  const kept = events.filter((e) => Number(e.minute) <= (m.pause_minute ?? 0))
+
+  const resumeState: MatchState = {
+    fromMinute: from,
+    events: kept,
+    homeScore: kept.filter((e) => e.team === 'home' && isGoal(e)).length,
+    awayScore: kept.filter((e) => e.team === 'away' && isGoal(e)).length,
+    stats: state?.stats ?? emptyStats(),
+    htInjury: state?.htInjury ?? 0,
+    halfTimeDone: kept.some((e) => e.type === 'half_time'),
+  }
+
+  const [home, away] = await Promise.all([
+    teamFor(m.home_club_id),
+    teamFor(m.away_club_id),
+  ])
+
+  const result = simulateMatch(home, away, { resumeFrom: resumeState, announce })
+
+  // the match ends later by however long it was paused
+  const oldFullTime = m.full_time_at ? new Date(m.full_time_at).getTime() : Date.now()
+  const last = result.events.reduce((n, e) => Math.max(n, Number(e.minute) || 0), 90)
+  const kickoff = m.match_date ? new Date(m.match_date).getTime() : Date.now()
+  const byLength = kickoff + (last + 1) * SECONDS_PER_MINUTE * 1000
+  const fullTimeAt = new Date(Math.max(oldFullTime, byLength) + pausedMs)
+
+  const { error } = await supabaseAdmin
+    .from('matches')
+    .update({
+      home_score: result.homeScore,
+      away_score: result.awayScore,
+      commentary: result.events,
+      match_stats: result.stats,
+      engine_state: result.state,
+      full_time_at: fullTimeAt.toISOString(),
+      paused_until: null,
+      pause_minute: null,
+      ready: {},
+    })
+    .eq('id', m.id)
+    .eq('status', 'live')
+
+  if (error) throw new Error(`Could not resume the match: ${error.message}`)
+}
+
+const isGoal = (e: MatchEvent) =>
+  e.type === 'goal' || e.type === 'own_goal' || e.type === 'penalty_goal'
+
+const emptyStats = () => ({
+  home: { shots: 0, shotsOnTarget: 0, possession: 50, fouls: 0, yellowCards: 0, redCards: 0, corners: 0 },
+  away: { shots: 0, shotsOnTarget: 0, possession: 50, fouls: 0, yellowCards: 0, redCards: 0, corners: 0 },
+})

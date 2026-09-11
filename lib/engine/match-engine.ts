@@ -3,8 +3,9 @@
  *
  * Moved into the app in chat 39 from the separate club-empire-engine repo
  * (Render), so matches play instantly next to the database. Changes since:
- * offside bug fixed, tuning (see TUNE in match-engine.ts), and two new kinds
- * of moment: 'attack' (build-up play) and 'tackle'.
+ * offside bug fixed, tuning (see TUNE in match-engine.ts), two new kinds of
+ * moment ('attack' build-up play and 'tackle'), and the ability to play a
+ * match in pieces so managers can make changes during it (MatchState).
  */
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
@@ -204,18 +205,59 @@ function simulateMinute(
   return { events, homeGoals, awayGoals };
 }
 
-export function simulateMatch(homeTeam: Team, awayTeam: Team): MatchResult {
+/**
+ * How a match stands at a moment in time. Passing this back into
+ * simulateMatch() replays the REST of the match from that point, which is how
+ * a manager's change during a match takes effect (chat 39).
+ */
+export interface MatchState {
+  fromMinute: number;      // the first minute still to be played
+  events: MatchEvent[];    // everything that has happened so far
+  homeScore: number;
+  awayScore: number;
+  stats: { home: TeamStats; away: TeamStats };
+  htInjury: number;        // first-half stoppage time, once it is known (0 = not yet)
+  halfTimeDone: boolean;
+}
+
+export interface SimulateOptions {
+  /** carry on from here instead of kicking off */
+  resumeFrom?: MatchState;
+  /** stop after this minute instead of playing to full time */
+  stopAfter?: number;
+  /** lines to add before play resumes, e.g. substitutions */
+  announce?: MatchEvent[];
+}
+
+export function simulateMatch(
+  homeTeam: Team,
+  awayTeam: Team,
+  options: SimulateOptions = {},
+): MatchResult & { state: MatchState } {
+  const resume = options.resumeFrom;
   const homeStr = calcStrength(homeTeam);
   const awayStr = calcStrength(awayTeam);
   const homePossessionBase = calcPossession(homeStr, awayStr, homeTeam.tactic, awayTeam.tactic);
-  const homeStats: TeamStats = { shots:0, shotsOnTarget:0, possession:homePossessionBase,       fouls:0, yellowCards:0, redCards:0, corners:0 };
-  const awayStats: TeamStats = { shots:0, shotsOnTarget:0, possession:100-homePossessionBase, fouls:0, yellowCards:0, redCards:0, corners:0 };
-  const allEvents: MatchEvent[] = [];
-  let homeScore = 0, awayScore = 0, homeRedded = false, awayRedded = false;
+
+  // Possession is recalculated from the current tactics, but everything else
+  // (shots, cards, corners) carries on from where the match had got to.
+  const homeStats: TeamStats = resume
+    ? { ...resume.stats.home, possession: homePossessionBase }
+    : { shots:0, shotsOnTarget:0, possession:homePossessionBase, fouls:0, yellowCards:0, redCards:0, corners:0 };
+  const awayStats: TeamStats = resume
+    ? { ...resume.stats.away, possession: 100 - homePossessionBase }
+    : { shots:0, shotsOnTarget:0, possession:100-homePossessionBase, fouls:0, yellowCards:0, redCards:0, corners:0 };
+
+  const allEvents: MatchEvent[] = resume ? [...resume.events] : [];
+  let homeScore = resume ? resume.homeScore : 0;
+  let awayScore = resume ? resume.awayScore : 0;
+  let homeRedded = homeStats.redCards > 0;
+  let awayRedded = awayStats.redCards > 0;
   const atmosphereMinutes = new Set([12,25,38,55,68,78]);
 
   function runMinutes(from: number, to: number) {
     for (let m = from; m <= to; m++) {
+      if (stopAt !== null && m > stopAt) return;
       if (homeStats.redCards > 0) homeRedded = true;
       if (awayStats.redCards > 0) awayRedded = true;
       const { events } = simulateMinute(m, homeTeam, awayTeam, homeStr, awayStr, homePossessionBase, homeStats, awayStats, homeRedded, awayRedded);
@@ -228,19 +270,75 @@ export function simulateMatch(homeTeam: Team, awayTeam: Team): MatchResult {
       if (atmosphereMinutes.has(m) && events.length === 0) {
         allEvents.push({ minute: m, type: "foul", team: null, player: null, commentary: `${m}' — ${getAtmosphereSnippet()}` });
       }
+      lastPlayed = m;
     }
   }
 
-  allEvents.push({ minute:1, type:"kickoff", team:null, player:null, commentary: getCommentary("kickoff", null, homeTeam.name, 1) });
-  runMinutes(1, 45);
-  const htInjury = randInt(1, 4);
-  runMinutes(46, 45 + htInjury);
-  allEvents.push({ minute: 45+htInjury, type:"half_time", team:null, player:null, commentary: getCommentary("half_time", null, "", 45+htInjury) });
-    runMinutes(46 + htInjury, 90);
-  const ftInjury = randInt(2, 6);
-  runMinutes(91, 90 + ftInjury);
-  allEvents.push({ minute: 90+ftInjury, type:"full_time", team:null, player:null, commentary: getCommentary("full_time", null, "", 90+ftInjury) });
+  const stopAt = options.stopAfter ?? null;
 
+  // a match that has already reached full time is never played again
+  const already = allEvents.some((e) => e.type === "full_time");
+  let lastPlayed = resume ? resume.fromMinute - 1 : 0;
+  let htInjury = resume ? resume.htInjury : 0;
+  let halfTimeDone = resume ? resume.halfTimeDone : false;
+
+  // announcements (substitutions, tactic changes) go in before play resumes
+  if (options.announce) for (const ev of options.announce) allEvents.push(ev);
+
+  if (!resume) {
+    allEvents.push({ minute:1, type:"kickoff", team:null, player:null, commentary: getCommentary("kickoff", null, homeTeam.name, 1) });
+  }
+
+  const start = resume ? resume.fromMinute : 1;
+
+  if (already) {
+    return {
+      homeTeam: homeTeam.name, awayTeam: awayTeam.name, homeScore, awayScore,
+      winner: homeScore > awayScore ? "home" : awayScore > homeScore ? "away" : "draw",
+      events: allEvents, stats: { home: homeStats, away: awayStats },
+      state: { fromMinute: 999, events: allEvents, homeScore, awayScore,
+               stats: { home: homeStats, away: awayStats }, htInjury, halfTimeDone },
+    };
+  }
+
+  if (!halfTimeDone) {
+    runMinutes(start, 45);
+    if (htInjury === 0 && (stopAt === null || stopAt > 45)) htInjury = randInt(1, 4);
+    if (htInjury > 0) {
+      runMinutes(Math.max(start, 46), 45 + htInjury);
+      if (stopAt === null || stopAt >= 45 + htInjury) {
+        allEvents.push({ minute: 45+htInjury, type:"half_time", team:null, player:null, commentary: getCommentary("half_time", null, "", 45+htInjury) });
+        halfTimeDone = true;
+      }
+    }
+  }
+
+  if (halfTimeDone) {
+    runMinutes(Math.max(start, 46 + htInjury), 90);
+    // Stoppage time. A pause during it must not restart the clock at 91, so
+    // carry on from wherever the match had got to.
+    if (lastPlayed >= 90 && (stopAt === null || stopAt > 90)) {
+      const ftFrom = Math.max(91, lastPlayed + 1);
+      const ftInjury = Math.max(randInt(2, 6), ftFrom - 90);
+      runMinutes(ftFrom, 90 + ftInjury);
+      if (stopAt === null || stopAt >= 90 + ftInjury) {
+        allEvents.push({ minute: 90+ftInjury, type:"full_time", team:null, player:null, commentary: getCommentary("full_time", null, "", 90+ftInjury) });
+        lastPlayed = 90 + ftInjury;
+      }
+    }
+  }
+
+  const finished = allEvents.some((e) => e.type === "full_time");
   const winner: "home"|"away"|"draw" = homeScore > awayScore ? "home" : awayScore > homeScore ? "away" : "draw";
-  return { homeTeam: homeTeam.name, awayTeam: awayTeam.name, homeScore, awayScore, winner, events: allEvents, stats: { home: homeStats, away: awayStats } };
+
+  return {
+    homeTeam: homeTeam.name, awayTeam: awayTeam.name, homeScore, awayScore, winner,
+    events: allEvents, stats: { home: homeStats, away: awayStats },
+    state: {
+      fromMinute: finished ? 999 : lastPlayed + 1,
+      events: allEvents, homeScore, awayScore,
+      stats: { home: homeStats, away: awayStats },
+      htInjury, halfTimeDone,
+    },
+  };
 }
