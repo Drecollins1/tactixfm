@@ -2,8 +2,16 @@
  * Club Empire — Playing a match
  *
  * The one place a match is actually played. Both the manager's Play button
- * and the batch simulator call this, so there is a single copy of the rules
- * for awarding points.
+ * (/api/play) and the scheduler (/api/simulate-due) call this, so there is a
+ * single copy of the rules.
+ *
+ * LIVE MATCHES (chat 39): the engine plays the whole match at kickoff, but
+ * the result is saved as status 'live', not 'completed'. The match page then
+ * reveals the commentary in real time -- one match minute every 5 seconds,
+ * counted from the scheduled kickoff -- and the score is hidden everywhere
+ * else. At full_time_at the finish_matches() database function marks it
+ * completed and adds the points to the league table, in one all-or-nothing
+ * step with no read-then-write race.
  *
  * There is deliberately no permission check in here. Whoever calls it has
  * already decided the caller is allowed to.
@@ -12,6 +20,9 @@
 import { supabaseAdmin } from './supabaseAdmin'
 
 const ENGINE = 'https://club-empire-engine.onrender.com/api/simulate-match'
+
+/** Real seconds per match minute while a match is live. */
+export const SECONDS_PER_MINUTE = 5
 
 // the engine's own limits, checked here so we fail with a clear message
 const MIN_PLAYERS = 3
@@ -40,7 +51,7 @@ export interface PlayedMatch {
   homeScore: number
   awayScore: number
   events: number
-  tableUpdated: boolean
+  fullTimeAt: string
 }
 
 export class MatchError extends Error {}
@@ -75,10 +86,26 @@ function squadProblem(clubName: string, players: DbPlayer[]): string | null {
 }
 
 /**
- * Play one scheduled match and write the result.
+ * When a live match ends, in real time: kickoff + (last minute + 1) x 5s.
+ * At least 90 minutes, so a quiet match still lasts the full length.
+ */
+function fullTimeFor(kickoffIso: string | null, events: unknown[]): Date {
+  let last = 90
+  for (const e of events) {
+    const m = Number((e as { minute?: unknown })?.minute)
+    if (Number.isFinite(m) && m > last) last = m
+  }
+  const kickoff = kickoffIso ? new Date(kickoffIso).getTime() : Date.now()
+  const start = Number.isFinite(kickoff) ? kickoff : Date.now()
+  return new Date(start + (last + 1) * SECONDS_PER_MINUTE * 1000)
+}
+
+/**
+ * Play one scheduled match and save it as LIVE.
  *
- * Claims the fixture first, so the same match cannot be played twice at once
- * and have its points counted twice. Puts it back if anything then fails.
+ * Claims the fixture first, so the same match cannot be played twice at once.
+ * Puts it back to 'scheduled' if anything then fails. Points are NOT added
+ * here -- finish_matches() does that at full time.
  */
 export async function playMatch(matchId: string): Promise<PlayedMatch> {
   let claimed = false
@@ -86,7 +113,7 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
   try {
     const { data: match, error: matchErr } = await supabaseAdmin
       .from('matches')
-      .select('id, league_id, round, status, home_club_id, away_club_id')
+      .select('id, league_id, round, status, match_date, home_club_id, away_club_id')
       .eq('id', matchId)
       .maybeSingle()
 
@@ -165,66 +192,27 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
       throw new MatchError('The match engine returned a result we could not read.')
     }
 
-    // ---- save the result ---------------------------------------------------
+    const events: unknown[] = Array.isArray(result.events) ? result.events : []
+    const fullTimeAt = fullTimeFor(match.match_date, events)
+
+    // ---- save it as LIVE ---------------------------------------------------
+    // Guarded on 'in_progress' so only the run that claimed it can save it.
     const { error: saveErr } = await supabaseAdmin
       .from('matches')
       .update({
         home_score: homeScore,
         away_score: awayScore,
-        status: 'completed',
-        commentary: result.events ?? [],
+        status: 'live',
+        commentary: events,
         match_stats: result.stats ?? null,
         stats_applied: false,
+        full_time_at: fullTimeAt.toISOString(),
       })
       .eq('id', match.id)
+      .eq('status', 'in_progress')
 
-    if (saveErr) throw new MatchError(`Could not save the result: ${saveErr.message}`)
+    if (saveErr) throw new MatchError(`Could not save the match: ${saveErr.message}`)
     claimed = false
-
-    // ---- update the table --------------------------------------------------
-    // stats_applied is the guard: points land once and only once.
-    const { data: applied, error: applyErr } = await supabaseAdmin
-      .from('matches')
-      .update({ stats_applied: true })
-      .eq('id', match.id)
-      .eq('stats_applied', false)
-      .select('id')
-
-    if (applyErr) throw new MatchError(`Could not update the table: ${applyErr.message}`)
-
-    const tableUpdated = Boolean(applied && applied.length > 0)
-
-    if (tableUpdated) {
-      for (const [clubId, scored, conceded] of [
-        [home.id, homeScore, awayScore],
-        [away.id, awayScore, homeScore],
-      ] as const) {
-        const { data: row } = await supabaseAdmin
-          .from('league_clubs')
-          .select('id, played, won, drawn, lost, goals_for, goals_against, points')
-          .eq('league_id', match.league_id)
-          .eq('club_id', clubId)
-          .maybeSingle()
-
-        if (!row) continue
-
-        const win = scored > conceded
-        const draw = scored === conceded
-
-        await supabaseAdmin
-          .from('league_clubs')
-          .update({
-            played: (row.played ?? 0) + 1,
-            won: (row.won ?? 0) + (win ? 1 : 0),
-            drawn: (row.drawn ?? 0) + (draw ? 1 : 0),
-            lost: (row.lost ?? 0) + (!win && !draw ? 1 : 0),
-            goals_for: (row.goals_for ?? 0) + scored,
-            goals_against: (row.goals_against ?? 0) + conceded,
-            points: (row.points ?? 0) + (win ? 3 : draw ? 1 : 0),
-          })
-          .eq('id', row.id)
-      }
-    }
 
     return {
       matchId: match.id,
@@ -233,8 +221,8 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
       away: away.name,
       homeScore,
       awayScore,
-      events: Array.isArray(result.events) ? result.events.length : 0,
-      tableUpdated,
+      events: events.length,
+      fullTimeAt: fullTimeAt.toISOString(),
     }
   } catch (err) {
     if (claimed) {
@@ -242,7 +230,19 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
         .from('matches')
         .update({ status: 'scheduled' })
         .eq('id', matchId)
+        .eq('status', 'in_progress')
     }
     throw err
   }
+}
+
+/**
+ * Finish every live match whose full time has passed: mark it completed and
+ * add its points to the league table. One database call, all-or-nothing.
+ * Returns how many matches were finished.
+ */
+export async function finishDueMatches(): Promise<number> {
+  const { data, error } = await supabaseAdmin.rpc('finish_matches')
+  if (error) throw new Error(`Could not finish matches: ${error.message}`)
+  return Number(data ?? 0)
 }

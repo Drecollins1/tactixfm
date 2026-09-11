@@ -5,10 +5,14 @@
  *
  * The scoreline, the commentary, and the stats.
  *
- * A finished match shows its commentary in full straight away -- someone
- * opening a result from three days ago wants to read it, not sit through it.
- * "Watch it back" replays the same events one at a time, five seconds apart,
- * which is the pace the live ticker will use.
+ * LIVE (chat 39): the whole match is played at kickoff, but while it is live
+ * this page reveals it in real time -- one match minute every 5 seconds,
+ * counted from the scheduled kickoff. The score is built only from goals
+ * already shown, and the stats stay hidden until full time. Everyone
+ * watching sees the same moment, whenever they open the page.
+ *
+ * A finished match shows its commentary in full straight away. "Watch it
+ * back" replays it one moment at a time.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -17,6 +21,14 @@ import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 
 const TICK_MS = 5000
+
+/** Real milliseconds per match minute while live. Matches lib/playMatch.ts. */
+const MS_PER_MINUTE = 5000
+
+/** While waiting for a due match to be kicked off, re-check this often. */
+const RECHECK_MS = 15000
+
+const GOAL_TYPES = ['goal', 'own_goal', 'penalty_goal']
 
 interface MatchEvent {
   minute: number
@@ -72,10 +84,13 @@ export default function MatchPage() {
   const [status, setStatus] = useState('')
   const [round, setRound] = useState<number | null>(null)
   const [kickoff, setKickoff] = useState<string | null>(null)
+  const [fullTimeAt, setFullTimeAt] = useState<string | null>(null)
   const [events, setEvents] = useState<MatchEvent[]>([])
   const [stats, setStats] = useState<{ home: SideStats; away: SideStats } | null>(null)
 
-  // how many events are on screen. null means "all of them".
+  const [now, setNow] = useState<number>(Date.now())
+
+  // replay of a finished match: how many events are on screen, null = all
   const [revealed, setRevealed] = useState<number | null>(null)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -86,7 +101,7 @@ export default function MatchPage() {
       const { data: match, error: matchErr } = await supabase
         .from('matches')
         .select(
-          'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, commentary, match_stats',
+          'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, commentary, match_stats, full_time_at',
         )
         .eq('id', matchId)
         .maybeSingle()
@@ -116,8 +131,10 @@ export default function MatchPage() {
       setStatus(match.status)
       setRound(match.round)
       setKickoff(match.match_date)
+      setFullTimeAt(match.full_time_at ?? null)
       setEvents((match.commentary ?? []) as MatchEvent[])
       setStats((match.match_stats ?? null) as { home: SideStats; away: SideStats } | null)
+      setNow(Date.now())
     } catch {
       setError('Could not reach the server. Check your connection.')
     } finally {
@@ -128,6 +145,33 @@ export default function MatchPage() {
   useEffect(() => {
     if (!authLoading && signedIn) load()
   }, [authLoading, signedIn, load])
+
+  // ---- where are we in the match? ---------------------------------------
+  const kickoffMs = kickoff ? new Date(kickoff).getTime() : NaN
+  const fullTimeMs = fullTimeAt ? new Date(fullTimeAt).getTime() : NaN
+
+  const isLive = status === 'live' && Number.isFinite(fullTimeMs) && now < fullTimeMs
+  const isOver =
+    status === 'completed' ||
+    (status === 'live' && (!Number.isFinite(fullTimeMs) || now >= fullTimeMs))
+  const awaitingKickoff =
+    (status === 'scheduled' || status === 'in_progress') &&
+    Number.isFinite(kickoffMs) &&
+    kickoffMs <= now
+
+  // tick the clock once a second while something is happening
+  useEffect(() => {
+    if (!isLive && !awaitingKickoff) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [isLive, awaitingKickoff])
+
+  // a due match that has not been kicked off yet: check again shortly
+  useEffect(() => {
+    if (!awaitingKickoff) return
+    const t = setInterval(() => load(), RECHECK_MS)
+    return () => clearInterval(t)
+  }, [awaitingKickoff, load])
 
   // clean up the replay timer if the page goes away mid-replay
   useEffect(() => {
@@ -156,20 +200,26 @@ export default function MatchPage() {
     setRevealed(null)
   }
 
-  const replaying = revealed !== null
-  const shown = replaying ? events.slice(0, revealed ?? 0) : events
+  const liveMinute = Number.isFinite(kickoffMs)
+    ? Math.max(0, Math.floor((now - kickoffMs) / MS_PER_MINUTE))
+    : 0
 
-  // a running score, so a replayed goal changes the scoreline as it lands
-  // own goals and penalties count too, and they are credited to the side
-  // that benefits -- which is how the engine reports them
-  const GOAL_TYPES = ['goal', 'own_goal', 'penalty_goal']
+  const replaying = isOver && revealed !== null
 
-  const liveHome = replaying
-    ? shown.filter((e) => GOAL_TYPES.includes(e.type) && e.team === 'home').length
-    : homeScore
-  const liveAway = replaying
-    ? shown.filter((e) => GOAL_TYPES.includes(e.type) && e.team === 'away').length
-    : awayScore
+  const shown = isLive
+    ? events.filter((e) => Number(e.minute) <= liveMinute)
+    : replaying
+      ? events.slice(0, revealed ?? 0)
+      : events
+
+  // a running score while live or replaying; the stored score once it is over
+  const countGoals = (side: 'home' | 'away') =>
+    shown.filter((e) => GOAL_TYPES.includes(e.type) && e.team === side).length
+
+  const showHome = isLive || replaying ? countGoals('home') : homeScore ?? 0
+  const showAway = isLive || replaying ? countGoals('away') : awayScore ?? 0
+
+  const latest = isLive && shown.length > 0 ? shown[shown.length - 1] : null
 
   // Split on the half-time whistle, not on minute 45. First-half stoppage
   // time is played as minutes 46 onward, so splitting by minute number puts
@@ -179,6 +229,36 @@ export default function MatchPage() {
   const secondHalf = breakAt >= 0 ? shown.slice(breakAt + 1) : []
 
   const mine = club?.id && homeId ? (club.id === homeId ? 'home' : 'away') : null
+
+  function feed() {
+    return (
+      <>
+        <h2 className="ce-h2">First half</h2>
+        <ul className="ce-feed">
+          {firstHalf.map((e, i) => (
+            <li key={`1-${i}`} className={`t-${e.type}`}>
+              <span className="ce-min">{e.minute}&rsquo;</span>
+              <span className="ce-text">{e.commentary}</span>
+            </li>
+          ))}
+        </ul>
+
+        {(secondHalf.length > 0 || (!replaying && !isLive)) && (
+          <>
+            <h2 className="ce-h2">Second half</h2>
+            <ul className="ce-feed">
+              {secondHalf.map((e, i) => (
+                <li key={`2-${i}`} className={`t-${e.type}`}>
+                  <span className="ce-min">{e.minute}&rsquo;</span>
+                  <span className="ce-text">{e.commentary}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </>
+    )
+  }
 
   return (
     <main className="ce-page">
@@ -206,11 +286,11 @@ export default function MatchPage() {
                 {homeName}
               </span>
               <span className="ce-nums">
-                {status === 'completed' || replaying ? (
+                {isLive || isOver ? (
                   <>
-                    {liveHome ?? 0}
+                    {showHome}
                     <em>&ndash;</em>
-                    {liveAway ?? 0}
+                    {showAway}
                   </>
                 ) : (
                   <em className="ce-vs">v</em>
@@ -221,11 +301,26 @@ export default function MatchPage() {
               </span>
             </div>
 
-            {status !== 'completed' ? (
-              <p className="ce-lede">
-                This match has not been played yet.
-              </p>
-            ) : (
+            {isLive ? (
+              <>
+                <div className="ce-livebar">
+                  <span className="ce-livetag">LIVE</span>
+                  <span>{liveMinute}&rsquo;</span>
+                </div>
+
+                {latest && <p className="ce-latest">{latest.commentary}</p>}
+
+                {shown.length === 0 ? (
+                  <p className="ce-lede">The teams are coming out.</p>
+                ) : (
+                  feed()
+                )}
+
+                <p className="ce-lede">
+                  Stats appear at full time.
+                </p>
+              </>
+            ) : isOver ? (
               <>
                 <div className="ce-controls">
                   {replaying ? (
@@ -243,30 +338,7 @@ export default function MatchPage() {
                   <p className="ce-lede">No commentary was recorded.</p>
                 ) : (
                   <>
-                    <h2 className="ce-h2">First half</h2>
-                    <ul className="ce-feed">
-                      {firstHalf.map((e, i) => (
-                        <li key={`1-${i}`} className={`t-${e.type}`}>
-                          <span className="ce-min">{e.minute}&rsquo;</span>
-                          <span className="ce-text">{e.commentary}</span>
-                        </li>
-                      ))}
-                    </ul>
-
-                    {(secondHalf.length > 0 || !replaying) && (
-                      <>
-                        <h2 className="ce-h2">Second half</h2>
-                        <ul className="ce-feed">
-                          {secondHalf.map((e, i) => (
-                            <li key={`2-${i}`} className={`t-${e.type}`}>
-                              <span className="ce-min">{e.minute}&rsquo;</span>
-                              <span className="ce-text">{e.commentary}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-
+                    {feed()}
                     {replaying && (
                       <p className="ce-lede">
                         {shown.length} of {events.length} moments.
@@ -275,7 +347,7 @@ export default function MatchPage() {
                   </>
                 )}
 
-                {stats && (
+                {stats && !replaying && (
                   <>
                     <h2 className="ce-h2">Match stats</h2>
                     <table className="ce-stats">
@@ -292,6 +364,10 @@ export default function MatchPage() {
                   </>
                 )}
               </>
+            ) : awaitingKickoff ? (
+              <p className="ce-lede">Kicking off. This page will update by itself.</p>
+            ) : (
+              <p className="ce-lede">This match has not been played yet.</p>
             )}
 
             <p className="ce-note">
@@ -471,4 +547,31 @@ const css = `
 .ce-note { margin: 1rem 0 0; font-size: 0.9rem; }
 
 .ce-note a { color: var(--lamp); }
+.ce-livebar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.ce-livetag {
+  background: #C0392B;
+  color: #fff;
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  padding: 0.15rem 0.45rem;
+  border-radius: 2px;
+}
+
+.ce-latest {
+  background: var(--raised);
+  border-left: 2px solid var(--lamp);
+  padding: 0.7rem 0.85rem;
+  margin: 0 0 1.75rem;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
 `

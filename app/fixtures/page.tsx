@@ -128,7 +128,7 @@ export default function FixturesPage() {
     if (f.status === 'completed') return 'Result'
     if (!f.kickoff) return 'To be confirmed'
     const kickoff = new Date(f.kickoff).getTime()
-    if (kickoff <= now) return 'Awaiting result'
+    if (kickoff <= now) return 'Kicking off'
     return TIME_FORMAT.format(new Date(f.kickoff))
   }
 
@@ -189,7 +189,11 @@ export default function FixturesPage() {
                       <span className="ce-round">{f.round}</span>
                       <span className="ce-where">{f.atHome ? 'H' : 'A'}</span>
                       <span className="ce-opp">{f.opponent}</span>
-                      {f.outcome ? (
+                      {f.status === 'live' ? (
+                        <a className="ce-result" href={`/match/${f.id}`}>
+                          <span className="ce-live">LIVE</span>
+                        </a>
+                      ) : f.outcome ? (
                         <a className="ce-result" href={`/match/${f.id}`}>
                           <span className={`ce-outcome ${f.outcome}`}>
                             {f.outcome}
@@ -375,4 +379,15 @@ a.ce-result:hover .ce-outcome,
 a.ce-result:focus-visible .ce-outcome { outline: 1px solid var(--lamp); }
 
 a.ce-result:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px; }
+
+.ce-live {
+  background: #C0392B;
+  color: #fff;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  padding: 0.15rem 0.45rem;
+  border-radius: 2px;
+}
 `

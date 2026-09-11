@@ -46,6 +46,7 @@ interface Data {
   position: number | null
   squadSize: number
   nextMatch: Fixture | null
+  liveMatch: Fixture | null
   recent: Fixture[]
 }
 
@@ -129,7 +130,7 @@ export default function DashboardPage() {
     )
   }
 
-  const { manager, club, league, standing, position, squadSize, nextMatch, recent } =
+  const { manager, club, league, standing, position, squadSize, nextMatch, liveMatch, recent } =
     data
 
   if (!club) {
@@ -172,7 +173,7 @@ export default function DashboardPage() {
 
         {!club.squad_selected_at && (
           <p className="ce-callout">
-            You have not picked your squad yet. <a href="/squad">Pick it now</a>.
+            You have not picked your squad yet. <a href="/squad/select">Pick it now</a>.
           </p>
         )}
 
@@ -223,6 +224,16 @@ export default function DashboardPage() {
             <dd>{manager.coins.toLocaleString()}</dd>
           </div>
         </dl>
+
+        {liveMatch && (
+          <a className="ce-livebox" href={`/match/${liveMatch.id}`}>
+            <span className="ce-livetag">LIVE</span>
+            <span className="ce-liveopp">
+              {liveMatch.atHome ? 'H' : 'A'} &middot; {liveMatch.opponent}
+            </span>
+            <span className="ce-watch">Watch</span>
+          </a>
+        )}
 
         <h2 className="ce-h2">Next match</h2>
         {nextMatch ? (
@@ -418,6 +429,33 @@ const css = `
 }
 
 .ce-when { margin: 0.4rem 0 0; font-size: 0.9rem; color: var(--muted); }
+
+.ce-livebox {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 1.75rem;
+  padding: 0.85rem 1rem;
+  background: var(--raised);
+  border-left: 2px solid #C0392B;
+  color: var(--cream);
+  text-decoration: none;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+}
+
+.ce-livetag {
+  background: #C0392B;
+  color: #fff;
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  padding: 0.15rem 0.45rem;
+  border-radius: 2px;
+}
+
+.ce-liveopp { flex: 1; font-size: 1.1rem; }
+
+.ce-watch { color: var(--lamp); }
 
 .ce-results { list-style: none; margin: 0; padding: 0; }
 

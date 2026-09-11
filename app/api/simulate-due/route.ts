@@ -6,21 +6,20 @@
  *   header: Authorization: Bearer <CRON_SECRET>
  *   body (POST only): { limit?: number, leagueId?: string }
  *
- * Plays every scheduled match whose kickoff has passed, oldest first, so
- * AI-versus-AI games happen without anyone pressing a button.
+ * Each run does two jobs:
+ *   1. FINISH every live match whose full time has passed: mark it completed
+ *      and add its points to the table (finish_matches(), one database call).
+ *   2. KICK OFF every scheduled match whose kickoff has passed, oldest first.
+ *      Each is played by the engine and saved as LIVE; the match page then
+ *      reveals it in real time (1 match minute = 5 seconds).
  *
- * Deliberately batched. Each match is a call to the match engine, and 380 of
- * them in one request would time out long before it finished. The response
- * says how many are still waiting, so the caller can come back for more.
- *
- * Matches are played ONE AT A TIME on purpose. Playing several at once risks
- * two matches updating the same club's league-table row at the same moment,
- * with one update overwriting the other.
+ * Matches are played ONE AT A TIME on purpose. The engine call is the slow
+ * part, and a steady one-at-a-time pace keeps each run inside its time limit.
  */
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { playMatch } from '../../../lib/playMatch'
+import { playMatch, finishDueMatches } from '../../../lib/playMatch'
 
 // Allow up to 60 seconds. The engine on Render sleeps when idle, and the
 // first match after it wakes takes 12-15 seconds.
@@ -81,6 +80,10 @@ async function run(limit: number, leagueId: string | null) {
   const started = Date.now()
 
   try {
+    // ---- 1. finish live matches that have reached full time --------------
+    let finished = await finishDueMatches()
+
+    // ---- 2. kick off matches that are due ---------------------------------
     const now = new Date().toISOString()
 
     let query = supabaseAdmin
@@ -118,11 +121,15 @@ async function run(limit: number, leagueId: string | null) {
       }
     }
 
+    // A backlog can produce matches whose full time is already past.
+    if (played.length > 0) finished += await finishDueMatches()
+
     const attempted = played.length + failed.length
     const remaining = Math.max((count ?? 0) - attempted, 0)
 
     return NextResponse.json({
       ok: true,
+      finished,
       played: played.length,
       failed: failed.length,
       remaining,

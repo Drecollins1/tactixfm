@@ -103,8 +103,9 @@ export async function GET(request: Request) {
         status: m.status,
         atHome,
         opponent: names.get(opponentId) ?? 'Unknown club',
-        us: us ?? null,
-        them: them ?? null,
+        // the score stays hidden until full time
+        us: m.status === 'completed' ? us ?? null : null,
+        them: m.status === 'completed' ? them ?? null : null,
         outcome,
       }
     })

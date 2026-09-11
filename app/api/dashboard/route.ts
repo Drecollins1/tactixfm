@@ -146,6 +146,15 @@ export async function GET(request: Request) {
       .order('match_date', { ascending: true })
       .limit(1)
 
+    // a match being played right now (score deliberately not selected)
+    const { data: live } = await supabaseAdmin
+      .from('matches')
+      .select('id, round, match_date, status, home_club_id, away_club_id')
+      .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
+      .eq('status', 'live')
+      .order('match_date', { ascending: true })
+      .limit(1)
+
     const { data: played } = await supabaseAdmin
       .from('matches')
       .select(
@@ -157,7 +166,7 @@ export async function GET(request: Request) {
       .limit(5)
 
     // ---- name the opponents ----------------------------------------------
-    const involved = [...(upcoming ?? []), ...(played ?? [])]
+    const involved = [...(upcoming ?? []), ...(live ?? []), ...(played ?? [])]
     const otherIds = Array.from(
       new Set(
         involved.flatMap((m) =>
@@ -226,6 +235,7 @@ export async function GET(request: Request) {
       position,
       squadSize: squadSize ?? 0,
       nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
+      liveMatch: live && live.length > 0 ? describe(live[0]) : null,
       recent: (played ?? []).map(describe),
     })
   } catch (err) {
