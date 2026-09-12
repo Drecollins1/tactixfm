@@ -40,6 +40,9 @@
  *     only substitutions need the ball to be out of play
  *   - the minute shown is the SERVER's, so the clock can never run ahead of
  *     the moments, or past a pause
+ *   - while paused the pitch itself says so: the dots stand still, a PAUSED
+ *     band crosses the pitch with the countdown, and the page scrolls to the
+ *     controls by itself
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -159,6 +162,8 @@ export default function MatchPage() {
   const [ticker, setTicker] = useState<{ ev: MatchEvent; at: number }[]>([])
   // the server's match minute (never counted locally: see the note above)
   const [liveMinute, setLiveMinute] = useState(0)
+  const dugout = useRef<HTMLElement | null>(null)
+  const scrolledFor = useRef<number | null>(null)
   const seenChanges = useRef<Set<string> | null>(null)
   const audio = useRef<AudioContext | null>(null)
   const [homeScore, setHomeScore] = useState<number | null>(null)
@@ -458,6 +463,18 @@ export default function MatchPage() {
     return () => clearInterval(t)
   }, [ticker.length])
 
+  // when a pause starts, bring the controls into view once
+  useEffect(() => {
+    const until = control?.pausedUntil ?? null
+    if (until === null) {
+      scrolledFor.current = null
+      return
+    }
+    if (scrolledFor.current === until) return
+    scrolledFor.current = until
+    dugout.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [control?.pausedUntil])
+
   // take the banner away 3.5s after it appeared (a later goal replaces it)
   useEffect(() => {
     if (!banner) return
@@ -667,6 +684,7 @@ export default function MatchPage() {
                   restartUntil={banner ? banner.at + 3000 : 0}
                   scored={banner ? { team: banner.ev.team, at: banner.at } : null}
                   ticker={ticker}
+                  pausedFor={control?.paused ? secondsLeft : null}
                   homeColor={homeKit}
                   awayColor={awayKit}
                 />
@@ -674,7 +692,7 @@ export default function MatchPage() {
                 {recent.length > 0 && <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>}
 
                 {control?.mine && (
-                  <section className="ce-bench">
+                  <section className="ce-bench" ref={dugout}>
                     {!control.paused && (
                       <div className="ce-dugout">
                         <div className="ce-tactics4">
@@ -918,6 +936,7 @@ export default function MatchPage() {
                       restartUntil={banner ? banner.at + 3000 : 0}
                       scored={banner ? { team: banner.ev.team, at: banner.at } : null}
                       ticker={ticker}
+                      pausedFor={null}
                       homeColor={homeKit}
                       awayColor={awayKit}
                     />
@@ -1028,6 +1047,8 @@ interface PitchProps {
   scored: { team: 'home' | 'away' | null; at: number } | null
   /** substitutions and tactic changes to slide across the pitch */
   ticker: { ev: MatchEvent; at: number }[]
+  /** seconds left of a pause, or null when play is running */
+  pausedFor: number | null
   homeColor: string
   awayColor: string
 }
@@ -1108,10 +1129,13 @@ function spot(e: MatchEvent | null): [number, number] {
  * that moment appears on screen.
  */
 function Pitch({
-  prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, homeColor, awayColor,
+  prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor, homeColor, awayColor,
 }: PitchProps) {
   const a = spot(prev)
   let ball: [number, number] = a
+
+  // while paused nothing moves at all, so the pitch itself shows the stoppage
+  const frozen = pausedFor !== null
 
   // after a goal: back to the centre for the restart
   let restart = Date.now() < restartUntil
@@ -1136,7 +1160,7 @@ function Pitch({
   }
 
   // a little life in the ball and the players, steady within each 1.6s step
-  const wob = seeded(Math.floor(now / 1600))
+  const wob = seeded(frozen ? 1 : Math.floor(now / 1600))
   if (restart) ball = [MID_X, MID_Y]
   else {
     ball = [
@@ -1148,8 +1172,8 @@ function Pitch({
   // The team stretches and squeezes rather than sliding as one block: the
   // keeper barely moves, defenders hold back, forwards push on, and each
   // player drifts a little on his own.
-  const pull = restart ? 0 : (ball[0] - MID_X)
-  const drift = restart ? 0 : (ball[1] - MID_Y)
+  const pull = restart || frozen ? 0 : ball[0] - MID_X
+  const drift = restart || frozen ? 0 : ball[1] - MID_Y
 
   /** how much each shirt follows the ball, by line: GK, DEF, MID, FWD */
   const FOLLOW_X = [0.05, 0.22, 0.45, 0.72]
@@ -1166,8 +1190,8 @@ function Pitch({
       const ownY = 0.7 + own() * 0.6
       // each player has his own pace, so the team never moves as one block
       const lag = 0.55 + own() * 0.45
-      const jx = restart ? 0 : (wob() - 0.5) * 30
-      const jy = restart ? 0 : (wob() - 0.5) * 30
+      const jx = restart || frozen ? 0 : (wob() - 0.5) * 30
+      const jy = restart || frozen ? 0 : (wob() - 0.5) * 30
       const px = clampN(bx + pull * FOLLOW_X[line] * ownX * lag + jx, 16, W - 16)
       const py = clampN(y + drift * FOLLOW_Y[line] * ownY * lag + jy, 16, H - 16)
       return (
@@ -1229,6 +1253,36 @@ function Pitch({
       <g style={{ transform: `translate(${ball[0]}px, ${ball[1]}px)`, transition: 'transform 1s ease-in-out' }}>
         <circle r="7" fill="#FFFFFF" stroke="#0B1712" strokeWidth="2" />
       </g>
+
+      {/* the stoppage, shown on the pitch itself */}
+      {pausedFor !== null && (
+        <g>
+          <rect x="0" y="0" width={W} height={H} fill="#0B1712" opacity="0.55" />
+          <rect x={W / 2 - 165} y={MID_Y - 34} width="330" height="68" rx="4" fill="#0B1712" opacity="0.95" />
+          <rect x={W / 2 - 165} y={MID_Y - 34} width="330" height="68" rx="4" fill="none" stroke="#E9A13B" strokeWidth="2" />
+          <text
+            x={W / 2}
+            y={MID_Y - 6}
+            fill="#E9A13B"
+            fontSize="26"
+            fontFamily="'Barlow Semi Condensed', system-ui, sans-serif"
+            fontWeight="700"
+            textAnchor="middle"
+          >
+            STOPPAGE
+          </text>
+          <text
+            x={W / 2}
+            y={MID_Y + 22}
+            fill="#EDE7D9"
+            fontSize="18"
+            fontFamily="'Barlow Semi Condensed', system-ui, sans-serif"
+            textAnchor="middle"
+          >
+            {`Play resumes in ${pausedFor}s`}
+          </text>
+        </g>
+      )}
 
       {/* changes slide in on the side of the club making them */}
       {ticker.map((x, i) => {
@@ -1824,4 +1878,16 @@ const css = `
 .ce-swapactions { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
 
 .ce-swapactions .ce-pill { flex: 1; }
+/* a tighter live screen, so the pitch, the action and the controls all fit */
+.ce-frame { padding-bottom: 0.5rem; }
+
+.ce-livebar { margin-bottom: 0.6rem; }
+
+.ce-recent { margin: 0.5rem 0 0.75rem; }
+
+.ce-recent li { padding: 0.5rem 0; }
+
+.ce-bench { margin-bottom: 1rem; }
+
+.ce-bench .ce-note { margin-bottom: 0.6rem; }
 `
