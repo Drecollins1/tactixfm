@@ -60,27 +60,21 @@ export const isStoppage = (e: MatchEvent) => STOPPAGES.includes(e.type)
 /**
  * How many match minutes have been shown.
  *
- * The clock runs from started_at (when the engine actually played the match),
- * not from the scheduled kickoff -- the scheduler runs once a minute, so a
- * match can start up to a minute late. full_time_at already includes any time
- * spent paused, so the effective start is worked back from it.
+ * The clock runs from started_at: when the engine actually played the match,
+ * pushed later by however long the match has spent paused. It is NOT worked
+ * back from full time -- replaying the rest of a match after a change makes
+ * the match longer, which used to make the clock jump forward.
  */
 export function minuteNow(m: MatchRow, at = Date.now()): number {
   const paused = m.paused_until ? new Date(m.paused_until).getTime() : 0
   // while paused, the clock stands still at the minute the pause began
   if (paused > at && m.pause_minute !== null) return m.pause_minute
 
-  const fullTime = m.full_time_at ? new Date(m.full_time_at).getTime() : NaN
-  const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
-  const last = events.reduce((n, e) => Math.max(n, Number(e.minute) || 0), 90)
-  const lengthMs = (last + 1) * SECONDS_PER_MINUTE * 1000
-
-  const fallback = m.started_at
+  const start = m.started_at
     ? new Date(m.started_at).getTime()
     : m.match_date
       ? new Date(m.match_date).getTime()
       : NaN
-  const start = Number.isFinite(fullTime) ? fullTime - lengthMs : fallback
   if (!Number.isFinite(start)) return 0
 
   return Math.max(0, Math.floor((at - start) / (SECONDS_PER_MINUTE * 1000)))
@@ -169,12 +163,15 @@ export async function resumeAfterPause(
 
   const result = simulateMatch(home, away, { resumeFrom: resumeState, announce })
 
-  // the match ends later by however long it was paused
-  const oldFullTime = m.full_time_at ? new Date(m.full_time_at).getTime() : Date.now()
+  // The clock is pushed later by however long the match was paused, and full
+  // time follows from the new start, so the minute on screen never jumps.
+  const startedAt = new Date(
+    (m.started_at ? new Date(m.started_at).getTime() : Date.now()) + pausedMs,
+  )
   const last = result.events.reduce((n, e) => Math.max(n, Number(e.minute) || 0), 90)
-  const kickoff = m.match_date ? new Date(m.match_date).getTime() : Date.now()
-  const byLength = kickoff + (last + 1) * SECONDS_PER_MINUTE * 1000
-  const fullTimeAt = new Date(Math.max(oldFullTime, byLength) + pausedMs)
+  const fullTimeAt = new Date(
+    startedAt.getTime() + (last + 1) * SECONDS_PER_MINUTE * 1000,
+  )
 
   const { error } = await supabaseAdmin
     .from('matches')
@@ -184,6 +181,7 @@ export async function resumeAfterPause(
       commentary: result.events,
       match_stats: result.stats,
       engine_state: result.state,
+      started_at: startedAt.toISOString(),
       full_time_at: fullTimeAt.toISOString(),
       paused_until: null,
       pause_minute: null,

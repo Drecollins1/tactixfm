@@ -373,7 +373,7 @@ export default function MatchPage() {
   // the last few moments, newest first. The engine records everything in the
   // same match minute together (a goal, then a foul), so showing only the
   // last one could hide a goal.
-  const recent = isLive || replaying ? shown.slice(-3).reverse() : []
+  const recent = isLive || replaying ? shown.slice(-1) : []
 
   // the pitch timeline: the moment on screen, and the one coming next
   // In a replay the page has every moment. Live, the server only says which
@@ -672,25 +672,22 @@ export default function MatchPage() {
 
                 {control?.mine && (
                   <section className="ce-bench">
-                    <h2 className="ce-h2">
-                      Tactic <span>now: {control.tactic}</span>
-                    </h2>
-                    <p className="ce-note">
-                      Change this whenever you like. It takes effect at the next
-                      stoppage.
-                    </p>
-                    <div className="ce-choices">
-                      {TACTICS.map((t) => (
-                        <button
-                          key={t}
-                          className={t === control.tactic ? 'ce-choice on' : 'ce-choice'}
-                          disabled={working || t === control.tactic}
-                          onClick={() => act({ action: 'tactic', tactic: t })}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
+                    {!control.paused && (
+                      <div className="ce-dugout">
+                        <div className="ce-tactics4">
+                          {TACTICS.map((t) => (
+                            <button
+                              key={t}
+                              className={t === control.tactic ? 'ce-pill on' : 'ce-pill'}
+                              disabled={working || t === control.tactic}
+                              onClick={() => act({ action: 'tactic', tactic: t })}
+                            >
+                              {t.slice(0, 3)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {control.paused ? (
                       <>
@@ -703,6 +700,19 @@ export default function MatchPage() {
 
                         {control.pausedSides[control.mine] ? (
                           <>
+                            <div className="ce-tactics4">
+                              {TACTICS.map((t) => (
+                                <button
+                                  key={t}
+                                  className={t === control.tactic ? 'ce-pill on' : 'ce-pill'}
+                                  disabled={working || t === control.tactic}
+                                  onClick={() => act({ action: 'tactic', tactic: t })}
+                                >
+                                  {t.slice(0, 3)}
+                                </button>
+                              ))}
+                            </div>
+
                             <h2 className="ce-h2">
                               Substitutions <span>{control.subsLeft} left</span>
                             </h2>
@@ -782,12 +792,12 @@ export default function MatchPage() {
                       </p>
                     ) : (
                       <button
-                        className="ce-choice wide"
+                        className="ce-pill wide"
                         disabled={working || control.pausesLeft <= 0 || control.subsLeft <= 0}
                         onClick={() => act({ action: 'pause' })}
                       >
                         {control.pausesLeft > 0
-                          ? `Make substitutions (${control.pausesLeft} pause${control.pausesLeft === 1 ? '' : 's'} left)`
+                          ? `Substitutions · ${control.subsLeft} left · ${control.pausesLeft} pause${control.pausesLeft === 1 ? '' : 's'}`
                           : 'No pauses left'}
                       </button>
                     )}
@@ -1660,4 +1670,31 @@ const css = `
 }
 
 .ce-choice.done:disabled { opacity: 0.55; }
+.ce-dugout { margin: 0 0 0.75rem; }
+
+.ce-tactics4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.4rem;
+  margin: 0 0 0.6rem;
+}
+
+.ce-pill {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  text-transform: capitalize;
+  padding: 0.55rem 0.3rem;
+  background: var(--raised);
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.ce-pill.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
+
+.ce-pill:disabled:not(.on) { opacity: 0.45; cursor: default; }
+
+.ce-pill.wide { width: 100%; margin: 0 0 0.75rem; font-size: 0.9rem; }
 `
