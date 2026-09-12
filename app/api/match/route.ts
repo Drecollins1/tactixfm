@@ -167,12 +167,14 @@ export async function GET(request: Request) {
           : 'upcoming'
 
     let events: MatchEvent[] = []
+    let liveMinute: number | null = null
     let score: { home: number; away: number } | null = null
     let next: { team: 'home' | 'away' | null; at: number } | null = null
     let control: Record<string, unknown> | null = null
 
     if (phase === 'live') {
-      const minute = minuteNow(m, now)
+      liveMinute = minuteNow(m, now)
+      const minute = liveMinute
       events = all.filter((e) => Number(e.minute) <= minute)
       const upcoming = all.find((e) => Number(e.minute) > minute)
       if (upcoming && Number.isFinite(kickoff)) {
@@ -271,6 +273,10 @@ export async function GET(request: Request) {
         awayKit: away?.away_kit_color ?? '#EDE7D9',
       },
       msPerMinute,
+      // the server's own match minute: the page shows this rather than
+      // counting for itself, so the clock can never run ahead of the
+      // moments -- or past a pause
+      liveMinute,
       events,
       score,
       next,
@@ -345,6 +351,9 @@ export async function POST(request: Request) {
     }
 
     if (action === 'sub' || action === 'tactic') {
+      // A tactic change needs no pause: it is allowed at any moment and takes
+      // effect at the next stoppage. Only substitutions need the ball out of
+      // play. (chat 39, after Ola's test)
       const m = await readMatch(id)
       if (!m) return NextResponse.json({ ok: false, error: MESSAGES.NO_MATCH }, { status: 404 })
 
@@ -363,7 +372,7 @@ export async function POST(request: Request) {
       }
 
       const pausedUntil = m.paused_until ? new Date(m.paused_until).getTime() : 0
-      if (pausedUntil <= Date.now()) {
+      if (action === 'sub' && pausedUntil <= Date.now()) {
         return NextResponse.json({ ok: false, error: MESSAGES.NOT_PAUSED }, { status: 400 })
       }
 
@@ -407,6 +416,25 @@ export async function POST(request: Request) {
 
       if (sayErr) {
         return NextResponse.json({ ok: false, error: friendly(sayErr.message) }, { status: 400 })
+      }
+
+      // A tactic change outside a pause: play the rest of the match with it,
+      // from the next stoppage, exactly as a pause would.
+      if (action === 'tactic' && pausedUntil <= Date.now()) {
+        const fresh = await readMatch(id)
+        if (fresh && fresh.status === 'live') {
+          const minute = minuteNow(fresh)
+          const stop = stoppageFrom(fresh, minute)
+          const from = stop ? Number(stop.minute) : minute
+          await supabaseAdmin
+            .from('matches')
+            .update({ pause_minute: from })
+            .eq('id', id)
+          const again = await readMatch(id)
+          if (again) {
+            await resumeAfterPause(again, [], 0)
+          }
+        }
       }
 
       return NextResponse.json({ ok: true, line })

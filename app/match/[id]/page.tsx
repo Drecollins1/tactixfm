@@ -36,6 +36,10 @@
  *     freezes for 30 seconds while both managers make changes (chat 39)
  *   - substitutions and tactic changes slide across the pitch like a
  *     television ticker, on the side of the club making them, for 5 seconds
+ *   - the TACTIC can be changed at any moment, with no pause and no limit;
+ *     only substitutions need the ball to be out of play
+ *   - the minute shown is the SERVER's, so the clock can never run ahead of
+ *     the moments, or past a pause
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -152,6 +156,8 @@ export default function MatchPage() {
   const [notice, setNotice] = useState<string | null>(null)
   // changes that slide across the pitch, newest first
   const [ticker, setTicker] = useState<{ ev: MatchEvent; at: number }[]>([])
+  // the server's match minute (never counted locally: see the note above)
+  const [liveMinute, setLiveMinute] = useState(0)
   const seenChanges = useRef<Set<string> | null>(null)
   const audio = useRef<AudioContext | null>(null)
   const [homeScore, setHomeScore] = useState<number | null>(null)
@@ -218,6 +224,7 @@ export default function MatchPage() {
       setEvents((body.events ?? []) as MatchEvent[])
       setStats((body.stats ?? null) as { home: SideStats; away: SideStats } | null)
       setHint(body.next ?? null)
+      if (typeof body.liveMinute === 'number') setLiveMinute(body.liveMinute)
       setControl((body.control ?? null) as Control | null)
       setSquad((body.squad ?? []) as Squad[])
       setPlaces(body.places ?? [])
@@ -345,9 +352,6 @@ export default function MatchPage() {
     setRevealed(null)
   }
 
-  const liveMinute = Number.isFinite(kickoffMs)
-    ? Math.max(0, Math.floor((now - kickoffMs) / msPerMinute))
-    : 0
 
   const replaying = isOver && revealed !== null
 
@@ -668,6 +672,26 @@ export default function MatchPage() {
 
                 {control?.mine && (
                   <section className="ce-bench">
+                    <h2 className="ce-h2">
+                      Tactic <span>now: {control.tactic}</span>
+                    </h2>
+                    <p className="ce-note">
+                      Change this whenever you like. It takes effect at the next
+                      stoppage.
+                    </p>
+                    <div className="ce-choices">
+                      {TACTICS.map((t) => (
+                        <button
+                          key={t}
+                          className={t === control.tactic ? 'ce-choice on' : 'ce-choice'}
+                          disabled={working || t === control.tactic}
+                          onClick={() => act({ action: 'tactic', tactic: t })}
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+
                     {control.paused ? (
                       <>
                         <div className="ce-pausebar">
@@ -679,22 +703,6 @@ export default function MatchPage() {
 
                         {control.pausedSides[control.mine] ? (
                           <>
-                            <h2 className="ce-h2">
-                              Tactic <span>now: {control.tactic}</span>
-                            </h2>
-                            <div className="ce-tacticrow">
-                              {TACTICS.map((t) => (
-                                <button
-                                  key={t}
-                                  className={t === control.tactic ? 'ce-filter on' : 'ce-filter'}
-                                  disabled={working || t === control.tactic}
-                                  onClick={() => act({ action: 'tactic', tactic: t })}
-                                >
-                                  {t}
-                                </button>
-                              ))}
-                            </div>
-
                             <h2 className="ce-h2">
                               Substitutions <span>{control.subsLeft} left</span>
                             </h2>
@@ -750,7 +758,7 @@ export default function MatchPage() {
 
                             <div className="ce-donebar">
                               <button
-                                className="ce-go"
+                                className="ce-choice done"
                                 disabled={working || Boolean(control.ready[control.mine])}
                                 onClick={() => act({ action: 'done' })}
                               >
@@ -774,12 +782,12 @@ export default function MatchPage() {
                       </p>
                     ) : (
                       <button
-                        className="ce-ghost ce-all"
-                        disabled={working || control.pausesLeft <= 0}
+                        className="ce-choice wide"
+                        disabled={working || control.pausesLeft <= 0 || control.subsLeft <= 0}
                         onClick={() => act({ action: 'pause' })}
                       >
                         {control.pausesLeft > 0
-                          ? `Adjust tactics (${control.pausesLeft} left)`
+                          ? `Make substitutions (${control.pausesLeft} pause${control.pausesLeft === 1 ? '' : 's'} left)`
                           : 'No pauses left'}
                       </button>
                     )}
@@ -1612,4 +1620,44 @@ const css = `
 }
 
 .ce-donebar .ce-go { margin: 0; }
+.ce-choices {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.6rem;
+  margin: 0 0 1.25rem;
+}
+
+.ce-choice {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-transform: capitalize;
+  padding: 0.85rem 0.6rem;
+  background: var(--raised);
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.ce-choice.on {
+  background: var(--lamp);
+  color: #14100A;
+  border-color: var(--lamp);
+}
+
+.ce-choice:disabled:not(.on) { opacity: 0.45; cursor: default; }
+
+.ce-choice.wide { grid-column: 1 / -1; width: 100%; }
+
+.ce-choice.done {
+  width: 100%;
+  background: var(--lamp);
+  color: #14100A;
+  border-color: var(--lamp);
+  font-size: 1.15rem;
+  padding: 1rem;
+}
+
+.ce-choice.done:disabled { opacity: 0.55; }
 `
