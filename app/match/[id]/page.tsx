@@ -152,6 +152,7 @@ export default function MatchPage() {
   const [control, setControl] = useState<Control | null>(null)
   const [squad, setSquad] = useState<Squad[]>([])
   const [pickedOff, setPickedOff] = useState<string | null>(null)
+  const [pickedOn, setPickedOn] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   // changes that slide across the pitch, newest first
@@ -592,6 +593,8 @@ export default function MatchPage() {
     : 0
   const onPitch = squad.filter((p) => p.squad_role === 'Starting XI')
   const onBench = squad.filter((p) => p.squad_role === 'Bench')
+  const offPlayer = squad.find((p) => p.id === pickedOff) ?? null
+  const onPlayer = squad.find((p) => p.id === pickedOn) ?? null
   const otherName = control?.mine === 'home' ? awayName : homeName
 
   return (
@@ -682,7 +685,7 @@ export default function MatchPage() {
                               disabled={working || t === control.tactic}
                               onClick={() => act({ action: 'tactic', tactic: t })}
                             >
-                              {t.slice(0, 3)}
+                              {t}
                             </button>
                           ))}
                         </div>
@@ -708,7 +711,7 @@ export default function MatchPage() {
                                   disabled={working || t === control.tactic}
                                   onClick={() => act({ action: 'tactic', tactic: t })}
                                 >
-                                  {t.slice(0, 3)}
+                                  {t}
                                 </button>
                               ))}
                             </div>
@@ -719,52 +722,85 @@ export default function MatchPage() {
                             <p className="ce-note">
                               {control.subsLeft <= 0
                                 ? 'You have used all five.'
-                                : pickedOff
-                                  ? 'Now tap a substitute to bring him on.'
-                                  : 'Tap a player on the pitch to take him off.'}
+                                : 'Tap a player on the pitch, then a substitute, then Swap.'}
                             </p>
 
-                            <ul className="ce-list">
-                              {onPitch.map((p) => (
-                                <li key={p.id} className="pick">
+                            {offPlayer && onPlayer && (
+                              <div className="ce-swapbox">
+                                <div className="ce-swaprow">
+                                  <span className="ce-arrow off">&darr;</span>
+                                  <span className="ce-p-pos">{offPlayer.position}</span>
+                                  <span className="ce-p-name">{offPlayer.name}</span>
+                                  <span className="ce-p-rate">{offPlayer.overall_rating}</span>
+                                </div>
+                                <div className="ce-swaprow">
+                                  <span className="ce-arrow on">&uarr;</span>
+                                  <span className="ce-p-pos">{onPlayer.position}</span>
+                                  <span className="ce-p-name">{onPlayer.name}</span>
+                                  <span className="ce-p-rate">{onPlayer.overall_rating}</span>
+                                </div>
+                                <div className="ce-swapactions">
                                   <button
-                                    className={pickedOff === p.id ? 'ce-row picked' : 'ce-row on'}
+                                    className="ce-pill"
+                                    disabled={working}
+                                    onClick={() => {
+                                      setPickedOff(null)
+                                      setPickedOn(null)
+                                    }}
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    className="ce-pill on"
+                                    disabled={working}
+                                    onClick={() =>
+                                      act({ action: 'sub', playerOff: pickedOff, playerOn: pickedOn }).then(
+                                        () => {
+                                          setPickedOff(null)
+                                          setPickedOn(null)
+                                        },
+                                      )
+                                    }
+                                  >
+                                    {working ? 'Making the change' : 'Swap'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            <h3 className="ce-sub">On the pitch</h3>
+                            <ul className="ce-players">
+                              {onPitch.map((p) => (
+                                <li key={p.id}>
+                                  <button
+                                    className={pickedOff === p.id ? 'ce-p on' : 'ce-p'}
                                     disabled={working || control.subsLeft <= 0}
                                     onClick={() => setPickedOff(pickedOff === p.id ? null : p.id)}
                                   >
-                                    <span className="ce-pos">{p.position}</span>
-                                    <span className="ce-name">{p.name}</span>
-                                    <span className="ce-rating">{p.overall_rating}</span>
+                                    <span className="ce-p-pos">{p.position}</span>
+                                    <span className="ce-p-name">{p.name}</span>
+                                    <span className="ce-p-rate">{p.overall_rating}</span>
                                   </button>
                                 </li>
                               ))}
                             </ul>
 
-                            {pickedOff && (
-                              <>
-                                <h2 className="ce-h2">
-                                  Bring on <span>{onBench.length} available</span>
-                                </h2>
-                                <ul className="ce-list">
-                                  {onBench.map((p) => (
-                                    <li key={p.id} className="pick">
-                                      <button
-                                        className="ce-row"
-                                        disabled={working}
-                                        onClick={() =>
-                                          act({ action: 'sub', playerOff: pickedOff, playerOn: p.id })
-                                            .then(() => setPickedOff(null))
-                                        }
-                                      >
-                                        <span className="ce-pos">{p.position}</span>
-                                        <span className="ce-name">{p.name}</span>
-                                        <span className="ce-rating">{p.overall_rating}</span>
-                                      </button>
-                                    </li>
-                                  ))}
-                                </ul>
-                              </>
-                            )}
+                            <h3 className="ce-sub">Substitutes</h3>
+                            <ul className="ce-players">
+                              {onBench.map((p) => (
+                                <li key={p.id}>
+                                  <button
+                                    className={pickedOn === p.id ? 'ce-p on' : 'ce-p'}
+                                    disabled={working || control.subsLeft <= 0}
+                                    onClick={() => setPickedOn(pickedOn === p.id ? null : p.id)}
+                                  >
+                                    <span className="ce-p-pos">{p.position}</span>
+                                    <span className="ce-p-name">{p.name}</span>
+                                    <span className="ce-p-rate">{p.overall_rating}</span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
 
                             <div className="ce-donebar">
                               <button
@@ -1697,4 +1733,95 @@ const css = `
 .ce-pill:disabled:not(.on) { opacity: 0.45; cursor: default; }
 
 .ce-pill.wide { width: 100%; margin: 0 0 0.75rem; font-size: 0.9rem; }
+/* the pitch: short enough that the action and the controls fit one screen */
+.ce-pitch { max-height: 40vh; }
+
+.ce-sub {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--muted);
+  margin: 1rem 0 0.4rem;
+}
+
+.ce-players { list-style: none; margin: 0; padding: 0; }
+
+.ce-p {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.5rem;
+  background: transparent;
+  color: var(--cream);
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-left: 2px solid transparent;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.ce-p.on { background: var(--raised); border-left-color: var(--lamp); }
+
+.ce-p:disabled { opacity: 0.4; cursor: default; }
+
+.ce-p-pos {
+  flex: none;
+  width: 2.6rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0.1rem 0;
+  text-align: center;
+}
+
+.ce-p.on .ce-p-pos { color: var(--lamp); border-color: var(--lamp); }
+
+.ce-p-name {
+  flex: 1;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.ce-p-rate {
+  flex: none;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.2rem;
+}
+
+.ce-swapbox {
+  background: var(--raised);
+  border: 1px solid var(--lamp);
+  border-radius: 3px;
+  padding: 0.7rem;
+  margin: 0 0 1rem;
+}
+
+.ce-swaprow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0;
+}
+
+.ce-arrow {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.2rem;
+  width: 1rem;
+  text-align: center;
+}
+
+.ce-arrow.off { color: #D4674A; }
+.ce-arrow.on { color: #2E7D52; }
+
+.ce-swapactions { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
+
+.ce-swapactions .ce-pill { flex: 1; }
 `

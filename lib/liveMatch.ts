@@ -36,6 +36,7 @@ const STOPPAGES = [
 ]
 
 export interface MatchRow {
+  pause_started_at?: string | null
   id: string
   status: string
   match_date: string | null
@@ -137,8 +138,16 @@ async function teamFor(clubId: string): Promise<Team> {
 export async function resumeAfterPause(
   m: MatchRow,
   announce: MatchEvent[],
-  pausedMs: number,
+  pausedMsIn = 0,
 ): Promise<void> {
+  // How long the match stood still. Worked out from pause_started_at, which
+  // the database records when the pause begins -- passing it in from outside
+  // was arriving as zero, so the paused minutes were being skipped.
+  const startedPause = m.pause_started_at ? new Date(m.pause_started_at).getTime() : 0
+  const endedPause = m.paused_until ? new Date(m.paused_until).getTime() : 0
+  const measured =
+    startedPause > 0 ? Math.max(0, Math.min(Date.now(), endedPause || Date.now()) - startedPause) : 0
+  const pausedMs = Math.max(pausedMsIn, measured)
   const state = m.engine_state as MatchState | null
   const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
   const from = (m.pause_minute ?? 0) + 1
@@ -184,6 +193,7 @@ export async function resumeAfterPause(
       started_at: startedAt.toISOString(),
       full_time_at: fullTimeAt.toISOString(),
       paused_until: null,
+      pause_started_at: null,
       pause_minute: null,
       ready: {},
     })
