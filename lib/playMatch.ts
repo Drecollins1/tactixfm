@@ -97,19 +97,14 @@ function squadProblem(clubName: string, players: DbPlayer[]): string | null {
   return null
 }
 
-/**
- * When a live match ends, in real time: kickoff + (last minute + 1) x 5s.
- * At least 90 minutes, so a quiet match still lasts the full length.
- */
-function fullTimeFor(kickoffIso: string | null, events: unknown[]): Date {
+/** The last minute in a match, at least 90 so a quiet match runs full length. */
+export function lastMinuteOf(events: unknown[]): number {
   let last = 90
   for (const e of events) {
     const m = Number((e as { minute?: unknown })?.minute)
     if (Number.isFinite(m) && m > last) last = m
   }
-  const kickoff = kickoffIso ? new Date(kickoffIso).getTime() : Date.now()
-  const start = Number.isFinite(kickoff) ? kickoff : Date.now()
-  return new Date(start + (last + 1) * SECONDS_PER_MINUTE * 1000)
+  return last
 }
 
 /**
@@ -199,7 +194,14 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
     }
 
     const events: unknown[] = Array.isArray(result.events) ? result.events : []
-    const fullTimeAt = fullTimeFor(match.match_date, events)
+
+    // The clock starts NOW, not at the scheduled kickoff: the scheduler runs
+    // once a minute, so a match can be played up to a minute late, and
+    // counting from the scheduled time would skip the first minutes.
+    const startedAt = new Date()
+    const fullTimeAt = new Date(
+      startedAt.getTime() + (lastMinuteOf(events) + 1) * SECONDS_PER_MINUTE * 1000,
+    )
 
     // ---- save it as LIVE ---------------------------------------------------
     // Guarded on 'in_progress' so only the run that claimed it can save it.
@@ -212,6 +214,7 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
         commentary: events,
         match_stats: result.stats ?? null,
         stats_applied: false,
+        started_at: startedAt.toISOString(),
         full_time_at: fullTimeAt.toISOString(),
         // where the engine got to, so the rest can be replayed after a change
         engine_state: result.state,

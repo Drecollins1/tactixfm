@@ -76,6 +76,7 @@ interface Control {
   pausedSides: Record<string, boolean>
   waiting: Record<string, boolean>
   ready: Record<string, boolean>
+  stopAt: number | null
   pausesLeft: number
   subsLeft: number
 }
@@ -712,7 +713,8 @@ export default function MatchPage() {
                       </>
                     ) : control.waiting[control.mine] ? (
                       <p className="ce-note">
-                        Waiting for the ball to go out of play&hellip;
+                        Waiting for the ball to go out of play
+                        {control.stopAt !== null ? ` (${control.stopAt}')` : ''}&hellip;
                       </p>
                     ) : (
                       <button
@@ -1032,8 +1034,8 @@ function Pitch({ prev, next, prevAt, nextAt, now, restartUntil, homeColor, awayC
   const drift = restart ? 0 : (ball[1] - MID_Y)
 
   /** how much each shirt follows the ball, by line: GK, DEF, MID, FWD */
-  const FOLLOW_X = [0.06, 0.26, 0.42, 0.58]
-  const FOLLOW_Y = [0.12, 0.22, 0.3, 0.34]
+  const FOLLOW_X = [0.05, 0.22, 0.45, 0.72]
+  const FOLLOW_Y = [0.10, 0.20, 0.32, 0.40]
   const lineOf = (i: number) => (i === 0 ? 0 : i <= 4 ? 1 : i <= 8 ? 2 : 3)
 
   function team(home: boolean) {
@@ -1042,16 +1044,21 @@ function Pitch({ prev, next, prevAt, nextAt, now, restartUntil, homeColor, awayC
       const bx = home ? x : W - x
       // each player has his own small habits, steady for the whole match
       const own = seeded(i * 131 + (home ? 7 : 4001))
-      const ownX = 0.85 + own() * 0.3
-      const ownY = 0.85 + own() * 0.3
-      const jx = restart ? 0 : (wob() - 0.5) * 22
-      const jy = restart ? 0 : (wob() - 0.5) * 22
-      const px = clampN(bx + pull * FOLLOW_X[line] * ownX * (home ? 1 : 1) + jx, 16, W - 16)
-      const py = clampN(y + drift * FOLLOW_Y[line] * ownY + jy, 16, H - 16)
+      const ownX = 0.7 + own() * 0.6
+      const ownY = 0.7 + own() * 0.6
+      // each player has his own pace, so the team never moves as one block
+      const lag = 0.55 + own() * 0.45
+      const jx = restart ? 0 : (wob() - 0.5) * 30
+      const jy = restart ? 0 : (wob() - 0.5) * 30
+      const px = clampN(bx + pull * FOLLOW_X[line] * ownX * lag + jx, 16, W - 16)
+      const py = clampN(y + drift * FOLLOW_Y[line] * ownY * lag + jy, 16, H - 16)
       return (
         <g
           key={`${home ? 'h' : 'a'}${i}`}
-          style={{ transform: `translate(${px}px, ${py}px)`, transition: 'transform 1.4s ease-in-out' }}
+          style={{
+            transform: `translate(${px}px, ${py}px)`,
+            transition: `transform ${(1.1 + lag * 0.9).toFixed(2)}s ease-in-out`,
+          }}
         >
           <circle r="11" fill={home ? homeColor : awayColor} stroke="#0B1712" strokeWidth="2.5" />
         </g>

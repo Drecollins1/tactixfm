@@ -24,7 +24,7 @@ import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { SECONDS_PER_MINUTE } from '../../../lib/playMatch'
 import {
   MAX_PAUSES, MAX_SUBS, PAUSE_SECONDS,
-  minuteNow, nextStoppage, resumeAfterPause, type MatchRow,
+  minuteNow, stoppageFrom, resumeAfterPause, type MatchRow,
 } from '../../../lib/liveMatch'
 import type { MatchEvent } from '../../../lib/engine/types'
 
@@ -68,8 +68,8 @@ async function managerFrom(request: Request) {
 
 const FIELDS =
   'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, ' +
-  'commentary, match_stats, full_time_at, league_id, engine_state, paused_until, ' +
-  'pause_minute, pause_requests, subs_used, ready, lineup_before'
+  'commentary, match_stats, full_time_at, started_at, league_id, engine_state, ' +
+  'paused_until, pause_started_at, pause_minute, pause_requests, subs_used, ready, lineup_before'
 
 async function readMatch(id: string) {
   const { data, error } = await supabaseAdmin.from('matches').select(FIELDS).eq('id', id).maybeSingle()
@@ -103,16 +103,19 @@ async function advance(m: MatchRow & Record<string, unknown>) {
     return m
   }
 
-  // 2. somebody asked for a pause: start it at the next stoppage that is due
-  const waiting = ((m.pause_requests as Record<string, unknown>)?.waiting ?? {}) as Record<string, boolean>
+  // 2. somebody asked for a pause: start it at the stoppage chosen when they
+  // asked. The minute was fixed then, so it cannot be missed between checks.
+  const requests = (m.pause_requests ?? {}) as Record<string, unknown>
+  const waiting = (requests.waiting ?? {}) as Record<string, boolean>
   if (Object.keys(waiting).length > 0) {
-    const stop = nextStoppage(m, now)
     const minute = minuteNow(m, now)
-    // the stoppage has arrived once its minute has been shown
-    if (stop && Number(stop.minute) <= minute) {
+    const at = Number(requests.stopAt)
+    const target = Number.isFinite(at) ? at : Number(stoppageFrom(m, minute)?.minute ?? NaN)
+
+    if (Number.isFinite(target) && target <= minute) {
       await supabaseAdmin.rpc('pause_now', {
         p_match: m.id,
-        p_minute: Number(stop.minute),
+        p_minute: target,
         p_seconds: PAUSE_SECONDS,
       })
       return (await readMatch(m.id))!
@@ -183,8 +186,10 @@ export async function GET(request: Request) {
       }
 
       const pausedUntil = m.paused_until ? new Date(m.paused_until).getTime() : 0
-      const requests = (m.pause_requests ?? {}) as Record<string, Record<string, boolean> | undefined>
-      const used = ((m.pause_requests as Record<string, unknown>)?.used ?? {}) as Record<string, number>
+      const requests = (m.pause_requests ?? {}) as Record<string, unknown>
+      const asked = (requests.sides ?? {}) as Record<string, boolean>
+      const waitingNow = (requests.waiting ?? {}) as Record<string, boolean>
+      const used = (requests.used ?? {}) as Record<string, number>
 
       control = {
         mine,
@@ -192,8 +197,9 @@ export async function GET(request: Request) {
         paused: pausedUntil > now,
         pausedUntil: pausedUntil > now ? pausedUntil : null,
         pauseMinute: m.pause_minute,
-        pausedSides: pausedUntil > now ? requests.sides ?? {} : {},
-        waiting: requests.waiting ?? {},
+        pausedSides: pausedUntil > now ? asked : {},
+        waiting: waitingNow,
+        stopAt: Number.isFinite(Number(requests.stopAt)) ? Number(requests.stopAt) : null,
         ready: m.ready ?? {},
         pausesLeft: mine ? MAX_PAUSES - (used[mine] ?? 0) : 0,
         subsLeft: mine ? MAX_SUBS - ((m.subs_used ?? {})[mine] ?? 0) : 0,
@@ -301,6 +307,28 @@ export async function POST(request: Request) {
       if (error) {
         return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
       }
+
+      // Fix WHICH stoppage this pause happens at, right now. Without this the
+      // next stoppage can slip past between one check and the next, and the
+      // pause never starts at all.
+      const result = (data ?? {}) as Record<string, unknown>
+      if (result.waiting) {
+        const m = await readMatch(id)
+        if (m) {
+          const requests = (m.pause_requests ?? {}) as Record<string, unknown>
+          if (!Number.isFinite(Number(requests.stopAt))) {
+            const minute = minuteNow(m)
+            const stop = stoppageFrom(m, minute)
+            // the next stoppage from here; if there is none left, pause at once
+            const stopAt = stop ? Number(stop.minute) : minute
+            await supabaseAdmin
+              .from('matches')
+              .update({ pause_requests: { ...requests, stopAt } })
+              .eq('id', id)
+          }
+        }
+      }
+
       return NextResponse.json({ ok: true, result: data })
     }
 

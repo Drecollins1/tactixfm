@@ -39,6 +39,7 @@ export interface MatchRow {
   id: string
   status: string
   match_date: string | null
+  started_at: string | null
   full_time_at: string | null
   home_club_id: string
   away_club_id: string
@@ -56,24 +57,33 @@ export interface MatchRow {
 
 export const isStoppage = (e: MatchEvent) => STOPPAGES.includes(e.type)
 
-/** How many match minutes have been shown, allowing for time spent paused. */
+/**
+ * How many match minutes have been shown.
+ *
+ * The clock runs from started_at (when the engine actually played the match),
+ * not from the scheduled kickoff -- the scheduler runs once a minute, so a
+ * match can start up to a minute late. full_time_at already includes any time
+ * spent paused, so the effective start is worked back from it.
+ */
 export function minuteNow(m: MatchRow, at = Date.now()): number {
-  const kickoff = m.match_date ? new Date(m.match_date).getTime() : NaN
-  if (!Number.isFinite(kickoff)) return 0
-
-  const fullTime = m.full_time_at ? new Date(m.full_time_at).getTime() : NaN
   const paused = m.paused_until ? new Date(m.paused_until).getTime() : 0
-
   // while paused, the clock stands still at the minute the pause began
   if (paused > at && m.pause_minute !== null) return m.pause_minute
 
-  // full_time_at already includes every pause so far; work back from it
+  const fullTime = m.full_time_at ? new Date(m.full_time_at).getTime() : NaN
   const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
   const last = events.reduce((n, e) => Math.max(n, Number(e.minute) || 0), 90)
   const lengthMs = (last + 1) * SECONDS_PER_MINUTE * 1000
-  const startedEffectively = Number.isFinite(fullTime) ? fullTime - lengthMs : kickoff
 
-  return Math.floor((at - startedEffectively) / (SECONDS_PER_MINUTE * 1000))
+  const fallback = m.started_at
+    ? new Date(m.started_at).getTime()
+    : m.match_date
+      ? new Date(m.match_date).getTime()
+      : NaN
+  const start = Number.isFinite(fullTime) ? fullTime - lengthMs : fallback
+  if (!Number.isFinite(start)) return 0
+
+  return Math.max(0, Math.floor((at - start) / (SECONDS_PER_MINUTE * 1000)))
 }
 
 /** Everything that has happened by now. */
@@ -83,11 +93,14 @@ export function shownEvents(m: MatchRow, at = Date.now()): MatchEvent[] {
   return events.filter((e) => Number(e.minute) <= minute)
 }
 
-/** The first stoppage that has NOT been shown yet, if there is one. */
-export function nextStoppage(m: MatchRow, at = Date.now()): MatchEvent | null {
+/**
+ * The first stoppage at or after a given minute. Used when a manager asks for
+ * a pause: the minute is fixed THEN, so the pause cannot keep being missed
+ * between one check and the next.
+ */
+export function stoppageFrom(m: MatchRow, fromMinute: number): MatchEvent | null {
   const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
-  const minute = minuteNow(m, at)
-  return events.find((e) => Number(e.minute) > minute && isStoppage(e)) ?? null
+  return events.find((e) => Number(e.minute) >= fromMinute && isStoppage(e)) ?? null
 }
 
 async function teamFor(clubId: string): Promise<Team> {
