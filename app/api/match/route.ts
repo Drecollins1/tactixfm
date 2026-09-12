@@ -142,7 +142,7 @@ export async function GET(request: Request) {
 
     const { data: clubs } = await supabaseAdmin
       .from('clubs')
-      .select('id, name, home_kit_color, away_kit_color, claimed_by')
+      .select('id, name, home_kit_color, away_kit_color, claimed_by, selected_tactic')
       .in('id', [m.home_club_id, m.away_club_id])
 
     const home = (clubs ?? []).find((c) => c.id === m!.home_club_id)
@@ -200,6 +200,7 @@ export async function GET(request: Request) {
         pausedSides: pausedUntil > now ? asked : {},
         waiting: waitingNow,
         stopAt: Number.isFinite(Number(requests.stopAt)) ? Number(requests.stopAt) : null,
+        tactic: (mine === 'home' ? home?.selected_tactic : away?.selected_tactic) ?? 'balanced',
         ready: m.ready ?? {},
         pausesLeft: mine ? MAX_PAUSES - (used[mine] ?? 0) : 0,
         subsLeft: mine ? MAX_SUBS - ((m.subs_used ?? {})[mine] ?? 0) : 0,
@@ -378,7 +379,7 @@ export async function POST(request: Request) {
           return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
         }
         const r = data as { on: string; off: string }
-        line = `Substitution: ${club.name} — ${r.on} on for ${r.off}.`
+        line = `${r.on} on for ${r.off}`
       } else {
         const tactic = String(body?.tactic ?? '')
         if (!['attacking', 'balanced', 'defensive', 'counter'].includes(tactic)) {
@@ -392,28 +393,21 @@ export async function POST(request: Request) {
           .update({ selected_tactic: tactic })
           .eq('id', club.id)
         if (error) throw new Error(`Could not change tactic: ${error.message}`)
-        line = `${club.name} switch to a ${tactic} approach.`
+        line = `${tactic}`
       }
 
-      // the other manager sees it straight away, as on a real touchline
-      const announce = ((m.pause_requests as Record<string, unknown>)?.announce ?? []) as MatchEvent[]
-      const event: MatchEvent = {
-        minute: m.pause_minute ?? 0,
-        type: 'substitution',
-        team: side,
-        player: null,
-        commentary: line,
+      // Announced INSIDE the database, in one step: two changes in a row can
+      // never overwrite each other. The other manager sees it straight away.
+      const { error: sayErr } = await supabaseAdmin.rpc('announce_change', {
+        p_manager: who.managerId,
+        p_match: id,
+        p_kind: action === 'sub' ? 'substitution' : 'tactic',
+        p_text: action === 'sub' ? `${club.name} — ${line}` : `${club.name} switch to ${line}`,
+      })
+
+      if (sayErr) {
+        return NextResponse.json({ ok: false, error: friendly(sayErr.message) }, { status: 400 })
       }
-      const requests = { ...(m.pause_requests as Record<string, unknown>), announce: [...announce, event] }
-
-      const shown = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
-      const withLine = [...shown.filter((e) => Number(e.minute) <= (m.pause_minute ?? 0)), event]
-        .concat(shown.filter((e) => Number(e.minute) > (m.pause_minute ?? 0)))
-
-      await supabaseAdmin
-        .from('matches')
-        .update({ pause_requests: requests, commentary: withLine })
-        .eq('id', id)
 
       return NextResponse.json({ ok: true, line })
     }

@@ -34,6 +34,8 @@
  *   - at full time: both clubs' league positions, and the coins you earned
  *   - Adjust tactics: ask for a pause and, at the next stoppage, the match
  *     freezes for 30 seconds while both managers make changes (chat 39)
+ *   - substitutions and tactic changes slide across the pitch like a
+ *     television ticker, on the side of the club making them, for 5 seconds
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -77,6 +79,7 @@ interface Control {
   waiting: Record<string, boolean>
   ready: Record<string, boolean>
   stopAt: number | null
+  tactic: string
   pausesLeft: number
   subsLeft: number
 }
@@ -147,6 +150,9 @@ export default function MatchPage() {
   const [pickedOff, setPickedOff] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  // changes that slide across the pitch, newest first
+  const [ticker, setTicker] = useState<{ ev: MatchEvent; at: number }[]>([])
+  const seenChanges = useRef<Set<string> | null>(null)
   const audio = useRef<AudioContext | null>(null)
   const [homeScore, setHomeScore] = useState<number | null>(null)
   const [awayScore, setAwayScore] = useState<number | null>(null)
@@ -406,6 +412,47 @@ export default function MatchPage() {
     }
   }, [animating, goalCount, lastGoal, sound])
 
+  // a substitution or tactic change: slide it across the pitch for 5 seconds
+  const changeKeys = shown
+    .filter((e) => e.type === 'substitution' || e.type === 'tactic')
+    .map((e) => `${e.minute}|${e.type}|${e.commentary}`)
+    .join('~')
+
+  useEffect(() => {
+    if (!animating) {
+      seenChanges.current = null
+      setTicker([])
+      return
+    }
+    const list = shown.filter((e) => e.type === 'substitution' || e.type === 'tactic')
+    const key = (e: MatchEvent) => `${e.minute}|${e.type}|${e.commentary}`
+
+    if (seenChanges.current === null) {
+      // whatever is already on screen when the page opens is not new
+      seenChanges.current = new Set(list.map(key))
+      return
+    }
+    const fresh = list.filter((e) => !seenChanges.current!.has(key(e)))
+    if (fresh.length === 0) return
+    for (const e of list) seenChanges.current.add(key(e))
+    const at = Date.now()
+    setTicker((current) => [...fresh.map((ev) => ({ ev, at })), ...current].slice(0, 3))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animating, changeKeys])
+
+  // clear each ticker line 5 seconds after it appeared
+  useEffect(() => {
+    if (ticker.length === 0) return
+    const t = setInterval(() => {
+      const cutoff = Date.now() - 5000
+      setTicker((current) => {
+        const kept = current.filter((x) => x.at > cutoff)
+        return kept.length === current.length ? current : kept
+      })
+    }, 500)
+    return () => clearInterval(t)
+  }, [ticker.length])
+
   // take the banner away 3.5s after it appeared (a later goal replaces it)
   useEffect(() => {
     if (!banner) return
@@ -611,6 +658,8 @@ export default function MatchPage() {
                   nextAt={nextAt}
                   now={now}
                   restartUntil={banner ? banner.at + 3000 : 0}
+                  scored={banner ? { team: banner.ev.team, at: banner.at } : null}
+                  ticker={ticker}
                   homeColor={homeKit}
                   awayColor={awayKit}
                 />
@@ -630,17 +679,15 @@ export default function MatchPage() {
 
                         {control.pausedSides[control.mine] ? (
                           <>
-                            <p className="ce-note">
-                              Make your changes. {control.subsLeft} substitution
-                              {control.subsLeft === 1 ? '' : 's'} left.
-                            </p>
-
+                            <h2 className="ce-h2">
+                              Tactic <span>now: {control.tactic}</span>
+                            </h2>
                             <div className="ce-tacticrow">
                               {TACTICS.map((t) => (
                                 <button
                                   key={t}
-                                  className="ce-filter"
-                                  disabled={working}
+                                  className={t === control.tactic ? 'ce-filter on' : 'ce-filter'}
+                                  disabled={working || t === control.tactic}
                                   onClick={() => act({ action: 'tactic', tactic: t })}
                                 >
                                   {t}
@@ -648,10 +695,15 @@ export default function MatchPage() {
                               ))}
                             </div>
 
+                            <h2 className="ce-h2">
+                              Substitutions <span>{control.subsLeft} left</span>
+                            </h2>
                             <p className="ce-note">
-                              {pickedOff
-                                ? 'Now tap a substitute to bring him on.'
-                                : 'Tap a player on the pitch to take him off.'}
+                              {control.subsLeft <= 0
+                                ? 'You have used all five.'
+                                : pickedOff
+                                  ? 'Now tap a substitute to bring him on.'
+                                  : 'Tap a player on the pitch to take him off.'}
                             </p>
 
                             <ul className="ce-list">
@@ -673,7 +725,7 @@ export default function MatchPage() {
                             {pickedOff && (
                               <>
                                 <h2 className="ce-h2">
-                                  Substitutes <span>{onBench.length}</span>
+                                  Bring on <span>{onBench.length} available</span>
                                 </h2>
                                 <ul className="ce-list">
                                   {onBench.map((p) => (
@@ -696,13 +748,17 @@ export default function MatchPage() {
                               </>
                             )}
 
-                            <button
-                              className="ce-go"
-                              disabled={working || Boolean(control.ready[control.mine])}
-                              onClick={() => act({ action: 'done' })}
-                            >
-                              {control.ready[control.mine] ? 'Waiting for the other manager' : 'Done'}
-                            </button>
+                            <div className="ce-donebar">
+                              <button
+                                className="ce-go"
+                                disabled={working || Boolean(control.ready[control.mine])}
+                                onClick={() => act({ action: 'done' })}
+                              >
+                                {control.ready[control.mine]
+                                  ? 'Waiting for the other manager'
+                                  : `Done — restart play (${secondsLeft}s)`}
+                              </button>
+                            </div>
                           </>
                         ) : (
                           <p className="ce-note">
@@ -806,6 +862,8 @@ export default function MatchPage() {
                       nextAt={nextAt}
                       now={now}
                       restartUntil={banner ? banner.at + 3000 : 0}
+                      scored={banner ? { team: banner.ev.team, at: banner.at } : null}
+                      ticker={ticker}
                       homeColor={homeKit}
                       awayColor={awayKit}
                     />
@@ -912,6 +970,10 @@ interface PitchProps {
   now: number
   /** while this is in the future, everyone stands at their kickoff spots */
   restartUntil: number
+  /** the goal just scored, so the net can flash */
+  scored: { team: 'home' | 'away' | null; at: number } | null
+  /** substitutions and tactic changes to slide across the pitch */
+  ticker: { ev: MatchEvent; at: number }[]
   homeColor: string
   awayColor: string
 }
@@ -991,13 +1053,15 @@ function spot(e: MatchEvent | null): [number, number] {
  * builds up through midfield, and arrives at the next moment's spot just as
  * that moment appears on screen.
  */
-function Pitch({ prev, next, prevAt, nextAt, now, restartUntil, homeColor, awayColor }: PitchProps) {
+function Pitch({
+  prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, homeColor, awayColor,
+}: PitchProps) {
   const a = spot(prev)
   let ball: [number, number] = a
 
   // after a goal: back to the centre for the restart
   let restart = Date.now() < restartUntil
-  const scored = prev !== null && ['goal', 'own_goal', 'penalty_goal'].includes(prev.type)
+  const justScored = prev !== null && ['goal', 'own_goal', 'penalty_goal'].includes(prev.type)
 
   if (next && nextAt > prevAt) {
     const b = spot(next)
@@ -1005,14 +1069,14 @@ function Pitch({ prev, next, prevAt, nextAt, now, restartUntil, homeColor, awayC
     const r = seeded(keyOf(next) + 17)
     const dir = next.team === 'home' ? 1 : next.team === 'away' ? -1 : 0
     const m: [number, number] = [MID_X + dir * 70, MID_Y + (r() - 0.5) * 200]
-    if (scored && t >= 0.2 && t < 0.5) {
+    if (justScored && t >= 0.2 && t < 0.5) {
       // after a goal: everyone back to the centre for the restart
       ball = [MID_X, MID_Y]
       restart = true
     } else if (t < 0.2) ball = a
     else if (t < 0.6) {
-      const from: [number, number] = scored ? [MID_X, MID_Y] : a
-      const k = scored ? (t - 0.5) / 0.1 : (t - 0.2) / 0.4
+      const from: [number, number] = justScored ? [MID_X, MID_Y] : a
+      const k = justScored ? (t - 0.5) / 0.1 : (t - 0.2) / 0.4
       ball = [lerp(from[0], m[0], clampN(k, 0, 1)), lerp(from[1], m[1], clampN(k, 0, 1))]
     } else ball = [lerp(m[0], b[0], (t - 0.6) / 0.4), lerp(m[1], b[1], (t - 0.6) / 0.4)]
   }
@@ -1083,11 +1147,70 @@ function Pitch({ prev, next, prevAt, nextAt, now, restartUntil, homeColor, awayC
         <rect x="0" y={MID_Y - 30} width="6" height="60" />
         <rect x={W - 6} y={MID_Y - 30} width="6" height="60" />
       </g>
+      {/* the net flashes where the goal went in */}
+      {scored && Date.now() < scored.at + 3000 && (
+        <g className="ce-net">
+          <rect
+            x={scored.team === 'home' ? W - 42 : 6}
+            y={MID_Y - 45}
+            width="36"
+            height="90"
+            fill="#7CF2A8"
+            opacity="0.55"
+          />
+          <circle
+            cx={scored.team === 'home' ? W - 24 : 24}
+            cy={MID_Y}
+            r="30"
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth="3"
+            className="ce-ripple"
+          />
+        </g>
+      )}
+
       {team(true)}
       {team(false)}
       <g style={{ transform: `translate(${ball[0]}px, ${ball[1]}px)`, transition: 'transform 1s ease-in-out' }}>
         <circle r="7" fill="#FFFFFF" stroke="#0B1712" strokeWidth="2" />
       </g>
+
+      {/* changes slide in on the side of the club making them */}
+      {ticker.map((x, i) => {
+        const left = x.ev.team === 'home'
+        const y = H - 34 - i * 44
+        return (
+          <g key={`${x.at}-${i}`} className={left ? 'ce-tick from-left' : 'ce-tick from-right'}>
+            <rect
+              x={left ? 8 : W / 2 - 8}
+              y={y - 20}
+              width={W / 2}
+              height="34"
+              rx="3"
+              fill="#0B1712"
+              opacity="0.88"
+            />
+            <rect
+              x={left ? 8 : W / 2 - 8}
+              y={y - 20}
+              width="5"
+              height="34"
+              fill={left ? homeColor : awayColor}
+            />
+            <text
+              x={left ? 24 : W / 2 + 8}
+              y={y}
+              fill="#EDE7D9"
+              fontSize="17"
+              fontFamily="'Barlow Semi Condensed', system-ui, sans-serif"
+              fontWeight="700"
+            >
+              {(x.ev.type === 'substitution' ? '\u21C5 ' : '\u2699 ') + x.ev.commentary}
+            </text>
+          </g>
+        )
+      })}
     </svg>
   )
 }
@@ -1449,4 +1572,44 @@ const css = `
 .ce-pausebar span { color: var(--lamp); font-weight: 700; }
 
 .ce-tacticrow { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem; }
+@keyframes ce-net-flash {
+  0%, 100% { opacity: 0; }
+  20%, 60% { opacity: 0.6; }
+}
+
+@keyframes ce-ripple {
+  0% { transform: scale(0.2); opacity: 0.9; }
+  100% { transform: scale(1.8); opacity: 0; }
+}
+
+.ce-net rect { animation: ce-net-flash 0.45s ease-in-out 5; }
+
+.ce-ripple { transform-box: fill-box; transform-origin: center; animation: ce-ripple 1.2s ease-out 2; }
+
+@keyframes ce-tick-left {
+  0% { transform: translateX(-110%); opacity: 0; }
+  12%, 80% { transform: translateX(0); opacity: 1; }
+  100% { transform: translateX(-110%); opacity: 0; }
+}
+
+@keyframes ce-tick-right {
+  0% { transform: translateX(110%); opacity: 0; }
+  12%, 80% { transform: translateX(0); opacity: 1; }
+  100% { transform: translateX(110%); opacity: 0; }
+}
+
+.ce-tick.from-left { animation: ce-tick-left 5s ease-in-out forwards; }
+.ce-tick.from-right { animation: ce-tick-right 5s ease-in-out forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-net rect, .ce-ripple, .ce-tick { animation: none; }
+}
+.ce-donebar {
+  position: sticky;
+  bottom: 0;
+  padding: 0.75rem 0 0.25rem;
+  background: linear-gradient(to bottom, rgba(11,23,18,0), var(--pitch) 45%);
+}
+
+.ce-donebar .ce-go { margin: 0; }
 `
