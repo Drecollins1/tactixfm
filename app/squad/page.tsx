@@ -20,7 +20,12 @@
  * FORMATION (chat 39): the engine uses it now, so the picker is back. The
  * Starting XI must match the shape chosen -- pick 3-5-2 and you field 3
  * defenders, 5 midfielders and 2 forwards. Changing formation checks the side
- * you already have, and says plainly what is wrong if it does not fit.
+ * you already have; if it does not fit, one tap rearranges it, keeping as many
+ * of the manager's own picks as possible.
+ *
+ * The side is drawn on a pitch in its shape (chat 39, from Ola's phone test):
+ * tap a shirt, tap another, and they swap. Beside the Starting XI list on a
+ * wide screen, above it on a phone. Then substitutes, then reserves.
  * The one-time player pick lives at /squad/select, not here.
  */
 
@@ -240,6 +245,62 @@ export default function SquadPage() {
   const misfit = fits.find((f) => !f.ok) ?? null
 
 
+  /**
+   * Rearrange the side to fit a shape, keeping as many of the manager's own
+   * picks as possible: only the lines that are over-filled give players up,
+   * and the best available player fills each empty place.
+   */
+  async function fitTo(target: string) {
+    const want = shapes[target]
+    if (!want) return
+
+    const groupOf = (p: Player) =>
+      p.position === 'GK' ? 'gk'
+      : ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(p.position) ? 'def'
+      : ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(p.position) ? 'mid'
+      : 'fwd'
+
+    const need: Record<string, number> = { gk: 1, def: want.def, mid: want.mid, fwd: want.fwd }
+    const keep: Player[] = []
+    const byGroup: Record<string, Player[]> = { gk: [], def: [], mid: [], fwd: [] }
+
+    // keep the best of the current XI in each line, up to what the shape wants
+    for (const p of xi) byGroup[groupOf(p)].push(p)
+    for (const g of Object.keys(need)) {
+      byGroup[g]
+        .sort((x, y) => y.overall_rating - x.overall_rating)
+        .slice(0, need[g])
+        .forEach((p) => keep.push(p))
+    }
+
+    // fill any empty places from the rest of the squad, best first
+    const kept = new Set(keep.map((p) => p.id))
+    const rest = players
+      .filter((p) => !kept.has(p.id))
+      .sort((x, y) => y.overall_rating - x.overall_rating)
+
+    for (const g of Object.keys(need)) {
+      let have = keep.filter((p) => groupOf(p) === g).length
+      for (const p of rest) {
+        if (have >= need[g]) break
+        if (kept.has(p.id) || groupOf(p) !== g) continue
+        keep.push(p)
+        kept.add(p.id)
+        have++
+      }
+    }
+
+    if (keep.length !== 11) {
+      setError(`Your squad cannot field a ${target}. Sign a player first.`)
+      return
+    }
+
+    await post(
+      { formation: target, tactic, startingXI: keep.map((p) => p.id) },
+      `Lined up in a ${target}.`,
+    )
+  }
+
   /** Move a player between the substitutes and the reserves. */
   async function moveBench(p: Player, to: 'bench' | 'reserve') {
     const current = players.filter((x) => roleOf(x) === 'Bench').map((x) => x.id)
@@ -256,6 +317,48 @@ export default function SquadPage() {
     await post(
       { startingXI: players.filter((x) => roleOf(x) === 'Starting XI').map((x) => x.id), bench: next },
       to === 'bench' ? `${p.name} is a substitute.` : `${p.name} moves to the reserves.`,
+    )
+  }
+
+  /** The side drawn in its shape: goalkeeper at the bottom, forwards at the top. */
+  function pitch() {
+    const shapeNow = shapes[savedFormation] ?? { def: 4, mid: 4, fwd: 2 }
+    const lines: { key: string; players: Player[] }[] = [
+      { key: 'fwd', players: xi.filter((p) => ['ST', 'CF', 'LW', 'RW'].includes(p.position)) },
+      { key: 'mid', players: xi.filter((p) => ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(p.position)) },
+      { key: 'def', players: xi.filter((p) => ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(p.position)) },
+      { key: 'gk', players: xi.filter((p) => p.position === 'GK') },
+    ]
+
+    return (
+      <div className="ce-pitch" aria-label={`Your side in a ${savedFormation}`}>
+        <span className="ce-shapetag">{savedFormation}</span>
+        {lines.map((line) => (
+          <div key={line.key} className="ce-line">
+            {line.players.map((p) => {
+              const picked = p.id === first || p.id === second
+              return (
+                <button
+                  key={p.id}
+                  className={picked ? 'ce-shirt picked' : 'ce-shirt'}
+                  onClick={() => tap(p.id)}
+                  aria-pressed={picked}
+                >
+                  <span className="ce-num">{p.overall_rating}</span>
+                  <span className="ce-shirtname">{p.name}</span>
+                  <span className="ce-shirtpos">{p.position}</span>
+                </button>
+              )
+            })}
+          </div>
+        ))}
+        {xi.length !== 11 && (
+          <p className="ce-note">Your side has {xi.length} players.</p>
+        )}
+        <span className="ce-pitchhint">
+          {first ? 'Now tap who should replace him.' : 'Tap a shirt to change it.'}
+        </span>
+      </div>
     )
   }
 
@@ -362,24 +465,30 @@ export default function SquadPage() {
               </div>
             )}
 
-            <button
-              className="ce-go"
-              onClick={() =>
-                post(
-                  { tactic, ...(formationChanged ? { formation } : {}) },
-                  formationChanged ? 'Formation and tactic saved.' : 'Tactic saved.',
-                )
-              }
-              disabled={(!tacticChanged && !formationChanged) || busy || Boolean(formationChanged && misfit)}
-            >
-              {busy
-                ? 'Saving'
-                : formationChanged && misfit
-                  ? `${formation} needs ${misfit.want} ${misfit.label}`
-                  : tacticChanged || formationChanged
-                    ? 'Save'
-                    : 'Saved'}
-            </button>
+            {formationChanged && misfit ? (
+              <>
+                <button className="ce-go" onClick={() => fitTo(formation)} disabled={busy}>
+                  {busy ? 'Saving' : `Use my best ${formation}`}
+                </button>
+                <p className="ce-note">
+                  Your side does not fit a {formation} yet. This keeps as many of
+                  your picks as it can and fills the rest.
+                </p>
+              </>
+            ) : (
+              <button
+                className="ce-go"
+                onClick={() =>
+                  post(
+                    { tactic, ...(formationChanged ? { formation } : {}) },
+                    formationChanged ? 'Formation and tactic saved.' : 'Tactic saved.',
+                  )
+                }
+                disabled={(!tacticChanged && !formationChanged) || busy}
+              >
+                {busy ? 'Saving' : tacticChanged || formationChanged ? 'Save' : 'Saved'}
+              </button>
+            )}
 
             {a ? (
               <div className="ce-compare">
@@ -430,10 +539,16 @@ export default function SquadPage() {
             )}
             {flash && <p className="ce-flash">{flash}</p>}
 
-            <h2 className="ce-h2">
-              Starting XI <span>{xi.length}</span>
-            </h2>
-            <ul className="ce-list">{xi.map((p) => row(p, 'xi'))}</ul>
+            <div className="ce-side">
+              {pitch()}
+
+              <div className="ce-xilist">
+                <h2 className="ce-h2">
+                  Starting XI <span>{xi.length}</span>
+                </h2>
+                <ul className="ce-list">{xi.map((p) => row(p, 'xi'))}</ul>
+              </div>
+            </div>
 
             <h2 className="ce-h2">
               Substitutes <span>{bench.length}/7</span>
@@ -732,4 +847,92 @@ const css = `
 .ce-compare-actions button:disabled { opacity: 0.4; cursor: default; }
 
 .ce-row.picked { background: var(--raised); border-left-color: var(--lamp); outline: 1px dashed var(--lamp); outline-offset: -1px; }
+.ce-side { display: block; }
+
+.ce-pitch {
+  position: relative;
+  background: #2E7D3A;
+  background-image: repeating-linear-gradient(
+    to bottom, #2E7D3A 0 8%, #2A7335 8% 16%
+  );
+  border-radius: 4px;
+  padding: 1.1rem 0.5rem;
+  margin: 0 0 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.ce-shapetag {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.5rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.8rem;
+  color: rgba(255,255,255,0.85);
+}
+
+.ce-pitchhint {
+  display: block;
+  text-align: center;
+  font-size: 0.8rem;
+  color: rgba(255,255,255,0.8);
+  margin-top: 0.2rem;
+}
+
+.ce-line { display: flex; justify-content: space-evenly; gap: 0.3rem; }
+
+.ce-shirt {
+  flex: 1;
+  max-width: 5.2rem;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+}
+
+.ce-num {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 50%;
+  background: var(--pitch);
+  color: var(--cream);
+  border: 2px solid rgba(255,255,255,0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.ce-shirt.picked .ce-num { background: var(--lamp); color: #14100A; border-color: #fff; }
+
+.ce-shirtname {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #fff;
+  text-align: center;
+  line-height: 1.1;
+  max-width: 5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ce-shirtpos { font-size: 0.65rem; color: rgba(255,255,255,0.8); font-weight: 600; }
+
+.ce-shirt:focus-visible .ce-num { outline: 2px solid var(--lamp); outline-offset: 2px; }
+
+/* wide screens: the pitch and the Starting XI side by side */
+@media (min-width: 46rem) {
+  .ce-frame { max-width: 52rem; }
+  .ce-side { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; }
+  .ce-side .ce-list { margin-bottom: 0; }
+}
 `
