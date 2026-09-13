@@ -207,6 +207,7 @@ export async function GET(request: Request) {
         tactic: (mine === 'home' ? home?.selected_tactic : away?.selected_tactic) ?? 'balanced',
         formation: (mine === 'home' ? home?.selected_formation : away?.selected_formation) ?? DEFAULT_FORMATION,
         formations: Object.keys(SHAPES),
+        shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
         ready: m.ready ?? {},
         pausesLeft: mine ? MAX_PAUSES - (used[mine] ?? 0) : 0,
         subsLeft: mine ? MAX_SUBS - ((m.subs_used ?? {})[mine] ?? 0) : 0,

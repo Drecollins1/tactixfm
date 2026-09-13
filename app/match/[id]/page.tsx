@@ -90,6 +90,7 @@ interface Control {
   tactic: string
   formation: string
   formations: string[]
+  shapes: Record<string, { def: number; mid: number; fwd: number }>
   pausesLeft: number
   subsLeft: number
 }
@@ -423,8 +424,21 @@ export default function MatchPage() {
       goalsSeen.current = goalCount
       setBanner({ ev: lastGoal, at: Date.now() })
       if (sound && audio.current) roar(audio.current)
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        navigator.vibrate([200, 100, 200])
+      // Android only (iPhones never vibrate from a web page), and only while
+      // the page is actually on screen: browsers refuse it otherwise, and a
+      // refused call is what stopped later goals buzzing at all.
+      try {
+        if (
+          typeof navigator !== 'undefined' &&
+          typeof navigator.vibrate === 'function' &&
+          typeof document !== 'undefined' &&
+          document.visibilityState === 'visible'
+        ) {
+          navigator.vibrate(0)
+          navigator.vibrate([180, 90, 180, 90, 320])
+        }
+      } catch {
+        // a browser that refuses to vibrate is not a reason to stop the match
       }
     }
   }, [animating, goalCount, lastGoal, sound])
@@ -615,8 +629,44 @@ export default function MatchPage() {
   const secondsLeft = control?.pausedUntil
     ? Math.max(0, Math.ceil((control.pausedUntil - now) / 1000))
     : 0
+  /**
+   * Which shapes the side ON THE PITCH could switch to. A manager cannot
+   * conjure a fourth defender mid-match, so a shape that does not fit is
+   * offered with the reason rather than refused after tapping.
+   */
+  const shapeOf = (formation: string) => control?.shapes?.[formation] ?? null
+
+  const lineCount = (list: Squad[], group: 'def' | 'mid' | 'fwd') => {
+    const sets = {
+      def: ['CB', 'LB', 'RB', 'LWB', 'RWB'],
+      mid: ['CDM', 'CM', 'CAM', 'LM', 'RM'],
+      fwd: ['ST', 'CF', 'LW', 'RW'],
+    }
+    return list.filter((p) => sets[group].includes(p.position)).length
+  }
+
   const onPitch = squad.filter((p) => p.squad_role === 'Starting XI')
   const onBench = squad.filter((p) => p.squad_role === 'Bench')
+  const canPlay = (formation: string) => {
+    const want = shapeOf(formation)
+    if (!want) return true
+    return (
+      lineCount(onPitch, 'def') === want.def &&
+      lineCount(onPitch, 'mid') === want.mid &&
+      lineCount(onPitch, 'fwd') === want.fwd
+    )
+  }
+
+  const shapeText = (formation: string) => {
+    const want = shapeOf(formation)
+    if (!want) return ''
+    const bits: string[] = []
+    if (lineCount(onPitch, 'def') !== want.def) bits.push(`${want.def} defenders`)
+    if (lineCount(onPitch, 'mid') !== want.mid) bits.push(`${want.mid} midfielders`)
+    if (lineCount(onPitch, 'fwd') !== want.fwd) bits.push(`${want.fwd} forwards`)
+    return bits.join(', ')
+  }
+
   const offPlayer = squad.find((p) => p.id === pickedOff) ?? null
   const onPlayer = squad.find((p) => p.id === pickedOn) ?? null
   const otherName = control?.mine === 'home' ? awayName : homeName
@@ -704,18 +754,24 @@ export default function MatchPage() {
                   <section className="ce-bench" ref={dugout}>
                     {!control.paused && (
                       <div className="ce-dugout">
-                        <div className="ce-tactics4 six">
-                          {control.formations.map((f) => (
-                            <button
-                              key={f}
-                              className={f === control.formation ? 'ce-pill on' : 'ce-pill'}
-                              disabled={working || f === control.formation}
-                              onClick={() => act({ action: 'formation', formation: f })}
-                            >
-                              {f}
-                            </button>
-                          ))}
-                        </div>
+                        <label className="ce-shapepick">
+                          <span>Shape</span>
+                          <select
+                            value={control.formation}
+                            disabled={working}
+                            onChange={(e) => act({ action: 'formation', formation: e.target.value })}
+                          >
+                            {control.formations.map((f) => {
+                              const fit = canPlay(f)
+                              return (
+                                <option key={f} value={f} disabled={!fit}>
+                                  {f}
+                                  {fit ? '' : ` — needs ${shapeText(f)}`}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        </label>
                         <div className="ce-tactics4">
                           {TACTICS.map((t) => (
                             <button
@@ -1091,19 +1147,31 @@ const MID_Y = H / 2
  */
 const LINE_X = { def: 130, mid: 255, fwd: 360 }
 
+/**
+ * How wide each line stands, as a share of the pitch. Real shapes are not
+ * spread evenly across the whole width: two strikers play close together in
+ * the middle, three centre-backs stay central, and only full-backs and wide
+ * midfielders hug the touchline. (chat 39, from Ola's test)
+ */
+function lineWidth(group: 'def' | 'mid' | 'fwd', n: number): number {
+  if (group === 'fwd') return n <= 1 ? 0 : n === 2 ? 0.34 : 0.78
+  if (group === 'def') return n <= 2 ? 0.34 : n === 3 ? 0.52 : 0.92
+  return n <= 2 ? 0.4 : n === 3 ? 0.6 : 0.94
+}
+
 function shapePositions(shape: { def: number; mid: number; fwd: number }): [number, number][] {
-  const spread = (n: number, x: number): [number, number][] => {
-    const top = 60
-    const bottom = H - 60
+  const spread = (n: number, x: number, group: 'def' | 'mid' | 'fwd'): [number, number][] => {
     if (n === 1) return [[x, MID_Y]]
-    const step = (bottom - top) / (n - 1)
+    const width = lineWidth(group, n) * (H - 80)
+    const top = MID_Y - width / 2
+    const step = width / (n - 1)
     return Array.from({ length: n }, (_, i) => [x, top + i * step] as [number, number])
   }
   return [
     [40, MID_Y],
-    ...spread(shape.def, LINE_X.def),
-    ...spread(shape.mid, LINE_X.mid),
-    ...spread(shape.fwd, LINE_X.fwd),
+    ...spread(shape.def, LINE_X.def, 'def'),
+    ...spread(shape.mid, LINE_X.mid, 'mid'),
+    ...spread(shape.fwd, LINE_X.fwd, 'fwd'),
   ]
 }
 
@@ -1940,4 +2008,29 @@ const css = `
 
 .ce-bench .ce-note { margin-bottom: 0.6rem; }
 .ce-tactics4.six { grid-template-columns: repeat(3, 1fr); }
+.ce-shapepick {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 0.6rem;
+}
+
+.ce-shapepick span {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.ce-shapepick select {
+  flex: 1;
+  background: var(--raised);
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0.5rem 0.6rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+}
 `

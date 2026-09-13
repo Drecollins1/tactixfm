@@ -320,6 +320,18 @@ export default function SquadPage() {
     )
   }
 
+  /**
+   * How wide a line stands: two strikers play close together, three
+   * centre-backs stay central, and only full-backs and wide midfielders hug
+   * the touchline. Even spacing made a 4-4-2 look like two wingers up front.
+   */
+  function lineWidth(group: string, n: number): 'narrow' | 'mid' | 'wide' {
+    if (group === 'gk' || n <= 1) return 'narrow'
+    if (group === 'fwd') return n === 2 ? 'narrow' : 'wide'
+    if (group === 'def') return n === 3 ? 'mid' : 'wide'
+    return n <= 3 ? 'mid' : 'wide'
+  }
+
   /** The side drawn in its shape: goalkeeper at the bottom, forwards at the top. */
   function pitch() {
     const shapeNow = shapes[savedFormation] ?? { def: 4, mid: 4, fwd: 2 }
@@ -334,7 +346,7 @@ export default function SquadPage() {
       <div className="ce-pitch" aria-label={`Your side in a ${savedFormation}`}>
         <span className="ce-shapetag">{savedFormation}</span>
         {lines.map((line) => (
-          <div key={line.key} className="ce-line">
+          <div key={line.key} className={`ce-line w-${lineWidth(line.key, line.players.length)}`}>
             {line.players.map((p) => {
               const picked = p.id === first || p.id === second
               return (
@@ -935,4 +947,7 @@ const css = `
   .ce-side { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; }
   .ce-side .ce-list { margin-bottom: 0; }
 }
+.ce-line.w-narrow { width: 62%; margin: 0 auto; }
+.ce-line.w-mid { width: 82%; margin: 0 auto; }
+.ce-line.w-wide { width: 100%; }
 `

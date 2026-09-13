@@ -157,12 +157,28 @@ export default function DashboardPage() {
         ) : (
           <>
             {/* ---- header ---------------------------------------------- */}
-            <header className="ce-top">
+            <header
+              className="ce-top"
+              style={{
+                // the club's own colour, used properly rather than as a square
+                background: `linear-gradient(135deg, ${club.badge_color ?? '#1F7A4D'}33, transparent 62%)`,
+                borderColor: `${club.badge_color ?? '#1F7A4D'}55`,
+              }}
+            >
               <div className="ce-who">
-                <span className="ce-badge" style={{ background: club.badge_color ?? '#1F7A4D' }} />
-                <span>
+                <span
+                  className="ce-badge"
+                  style={{
+                    background: club.badge_color ?? '#1F7A4D',
+                    boxShadow: `0 0 0 3px ${club.badge_color ?? '#1F7A4D'}33`,
+                  }}
+                >
+                  {club.name.slice(0, 1)}
+                </span>
+                <span className="ce-names">
                   <h1 className="ce-clubname">{club.name}</h1>
                   <p className="ce-sub">
+                    <span className="ce-tier">{club.league_tier ?? 'Bronze'}</span>
                     {data?.league?.name ?? 'No league'} &middot; {data?.manager.username}
                   </p>
                 </span>
@@ -581,5 +597,72 @@ const css = `
   font-weight: 600;
   font-size: 0.95rem;
   cursor: pointer;
+}
+.ce-top {
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 0.9rem 0.85rem;
+}
+
+.ce-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.4rem;
+  color: rgba(255,255,255,0.92);
+  border-radius: 6px;
+  width: 3rem;
+  height: 3rem;
+}
+
+.ce-names { min-width: 0; }
+
+.ce-tier {
+  display: inline-block;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0 0.35rem;
+  margin-right: 0.4rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.7rem;
+  color: var(--lamp);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* a little depth, so the page is not a flat sheet */
+.ce-box, .ce-fixture, .ce-money {
+  background: linear-gradient(180deg, #16241C, var(--raised));
+  box-shadow: 0 1px 0 rgba(255,255,255,0.03) inset;
+}
+
+.ce-box strong { letter-spacing: -0.02em; }
+
+.ce-box.lamp {
+  border-color: rgba(233,161,59,0.45);
+  background: linear-gradient(180deg, #1D2A1E, #16231A);
+}
+
+.ce-fixture { border-radius: 5px; }
+
+.ce-results a { border-radius: 3px; }
+
+.ce-results a:hover { background: var(--raised); }
+
+.ce-h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.ce-h2::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--rule);
 }
 `
