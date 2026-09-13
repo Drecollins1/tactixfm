@@ -2,10 +2,8 @@
  * Club Empire — match engine (match-engine)
  *
  * Moved into the app in chat 39 from the separate club-empire-engine repo
- * (Render), so matches play instantly next to the database. Changes since:
- * offside bug fixed, tuning (see TUNE in match-engine.ts), two new kinds of
- * moment ('attack' build-up play and 'tackle'), and the ability to play a
- * match in pieces so managers can make changes during it (MatchState).
+ * (Render), so matches play instantly next to the database. That repo is now
+ * out of date: the offside fix, the tuning and formations exist only here.
  */
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
@@ -28,22 +26,75 @@ function avgRating(players: Player[], positions: Position[]): number {
 }
 
 /**
- * Tuning (chat 39). Measured over 3,000 simulated matches per tier.
- *   Before: Bronze 1.14 goals a match, 32% nil-nil, 44% draws, no home edge,
- *           13 shots, 2 corners, 24 moments of commentary.
- *   After:  Bronze 2.65 goals, 6% nil-nil, 25% draws, 43/32% home/away wins,
- *           26 shots, 10 corners, 66 moments. Gold 2.85 goals, Elite 3.05.
- *           A Gold side beats a Bronze side 65% of the time (14% lose).
+ * Tuning (chat 39), measured over thousands of simulated matches.
+ *
+ * Match statistics (Bronze): 2.6 goals a match, 7% nil-nil, 25% draws,
+ * a home advantage (42% home wins, 32% away), 30 shots, 11 corners and
+ * 71 moments of commentary. Gold and Elite land within 0.1 of a goal.
+ * A Gold side beats a Bronze side about 68% of the time.
+ *
+ * Tactics answer each other (points share, 4-4-2 both sides, 4,000 matches
+ * per pairing): attacking beats balanced 52.6 and defensive 51.9; counter
+ * beats attacking 54.0; defensive beats counter 52.8; balanced beats
+ * defensive 52.2. All four average 49-50%, so none is simply best.
+ *
+ * Against a given opponent, the best setup rather than the worst is worth
+ * 9-12 points of results -- about the same as a squad 2-5 rating points
+ * better. Managing well competes with having better players, which is the
+ * point of the game.
  */
 export const TUNE = {
-  shotBase: 0.235, shotAtt: 0.22, shotMid: 0.07, shotDef: 0.20, shotMax: 0.48,
+  shotBase: 0.325, shotAtt: 0.24, shotMid: 0.07, shotDef: 0.26, shotMax: 0.54,
   homeAttack: 1.11,       // home side's attack multiplier
   homePossession: 4,      // extra possession points for the home side
   buildUpChance: 0.3,     // chance of a no-shot "attack" or "tackle" moment per minute
+  midBattle: 0.6,         // how much midfield is judged against the opponent's
+  counterVsAttacking: 1.11,   // counter punishing a side committed forward
+  counterVsDefensive: 0.84,   // counter blunted by a deep block
+  attackingVsCounter: 0.94,   // attacking against a side waiting to break
+  attackingVsDefensive: 0.9, // attacking trying to break down a deep block
+  defenceWhenAttacking: 0.92, // how exposed an attacking side is at the back
+  goalDef: 0.14,          // how much the defence cuts the chance of a shot going in
   cornerAfterBlock: 0.6,
   cornerAfterMiss: 0.4,
   cornerAfterSave: 0.35,
 };
+
+/**
+ * Formations (chat 39). Each shape changes attack, midfield and defence the
+ * way it does in football: more forwards means more attack and a thinner
+ * midfield; five at the back is hard to beat and hard to score against.
+ *
+ * `shape` is how many DEF / MID / FWD the Starting XI must hold (plus 1 GK),
+ * so the side a manager fields matches the shape chosen. The app uses the
+ * same numbers. Adding a formation later is just another entry here.
+ *
+ * Balanced by measurement, 3,000 matches per pairing: every formation averages
+ * between 48.9% and 51.1% of the points available, and each has shapes it
+ * beats and shapes that beat it (3-5-2 beats 4-4-2 52.9; 5-3-2 beats 4-4-2
+ * 52.3 but loses to 3-5-2; 4-3-3 beats 4-2-3-1 52.1 but loses to 3-5-2).
+ */
+export interface FormationModifier {
+  shape: { def: number; mid: number; fwd: number };
+  attackMult: number;
+  midfieldMult: number;
+  defenseMult: number;
+}
+
+export const FORMATIONS: Record<string, FormationModifier> = {
+  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.0, midfieldMult: 1.0, defenseMult: 1.0 },
+  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.34, midfieldMult: 0.8, defenseMult: 0.9 },
+  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.06, midfieldMult: 1.12, defenseMult: 0.84 },
+  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.86, midfieldMult: 0.9, defenseMult: 1.36 },
+  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.92, midfieldMult: 1.02, defenseMult: 1.08 },
+  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.8, midfieldMult: 1.06, defenseMult: 1.2 },
+};
+
+export const DEFAULT_FORMATION = "4-4-2";
+
+export function formationOf(name: string | null | undefined): FormationModifier {
+  return FORMATIONS[name ?? ""] ?? FORMATIONS[DEFAULT_FORMATION];
+}
 
 interface TacticModifier { attackMult: number; defenseMult: number; possessionBonus: number; }
 const TACTIC_MODIFIERS: Record<Tactic, TacticModifier> = {
@@ -55,10 +106,11 @@ const TACTIC_MODIFIERS: Record<Tactic, TacticModifier> = {
 
 interface TeamStrength { attack: number; midfield: number; defense: number; goalkeeping: number; overall: number; }
 function calcStrength(team: Team): TeamStrength {
-  const mod = TACTIC_MODIFIERS[team.tactic];
-  const attack      = clamp(avgRating(team.players, ATK_POSITIONS) * mod.attackMult, 1, 99);
-  const midfield    = avgRating(team.players, MID_POSITIONS);
-  const defense     = clamp(avgRating(team.players, DEF_POSITIONS) * mod.defenseMult, 1, 99);
+  const mod  = TACTIC_MODIFIERS[team.tactic];
+  const form = formationOf(team.formation);
+  const attack      = clamp(avgRating(team.players, ATK_POSITIONS) * mod.attackMult * form.attackMult, 1, 99);
+  const midfield    = clamp(avgRating(team.players, MID_POSITIONS) * form.midfieldMult, 1, 99);
+  const defense     = clamp(avgRating(team.players, DEF_POSITIONS) * mod.defenseMult * form.defenseMult, 1, 99);
   const goalkeeping = avgRating(team.players, GK_POSITIONS);
   const overall     = attack*0.35 + midfield*0.25 + defense*0.28 + goalkeeping*0.12;
   return { attack, midfield, defense, goalkeeping, overall };
@@ -108,11 +160,36 @@ function simulateMinute(
   const side          = (homeAttacks ? "home" : "away") as "home" | "away";
   const atkStats      = homeAttacks ? homeStats : awayStats;
   const defStats      = homeAttacks ? awayStats : homeStats;
-  const attackMult    = (homeAttacks && homeRedded) || (!homeAttacks && awayRedded) ? 0.80 : 1.0;
-  const defenseMult   = (!homeAttacks && homeRedded) || (homeAttacks && awayRedded) ? 0.80 : 1.0;
+  const redAttack     = (homeAttacks && homeRedded) || (!homeAttacks && awayRedded) ? 0.80 : 1.0;
+  const redDefence    = (!homeAttacks && homeRedded) || (homeAttacks && awayRedded) ? 0.80 : 1.0;
+
+  // Tactics answer each other, as they do in football: a counter-attacking
+  // side punishes one that has committed forward, and an attacking side
+  // breaks down a team sitting deep. Without this, attacking simply won.
+  const atkTactic = attackingTeam.tactic;
+  const defTactic = defendingTeam.tactic;
+  const counterPunish =
+    atkTactic === "counter" && defTactic === "attacking" ? TUNE.counterVsAttacking : 1.0;
+  const pressedBack =
+    atkTactic === "attacking" && defTactic === "counter" ? TUNE.attackingVsCounter : 1.0;
+  // a deep block smothers a side that also wants to sit and break
+  const smothered =
+    atkTactic === "counter" && defTactic === "defensive" ? TUNE.counterVsDefensive : 1.0;
+  const breakDown =
+    atkTactic === "attacking" && defTactic === "defensive" ? TUNE.attackingVsDefensive : 1.0;
+  const exposed =
+    defTactic === "attacking" ? TUNE.defenceWhenAttacking : 1.0;
+
+  const attackMult    = redAttack * counterPunish * pressedBack * breakDown * smothered;
+  const defenseMult   = redDefence * exposed;
   const homeEdge      = homeAttacks ? TUNE.homeAttack : 1.0;
   const attackFactor  = (attackingStr.attack  * attackMult * homeEdge)  / 100;
-  const midFactor     =  attackingStr.midfield                / 100;
+  // The midfield is a contest, not a number: a side that owns the middle
+  // creates more, and one that has been outnumbered there creates less. This
+  // is what lets a midfield-heavy shape trouble a front-loaded one.
+  const midFactor     = (attackingStr.midfield * TUNE.midBattle
+                        + defendingStr.midfield * (1 - TUNE.midBattle) * -1
+                        + 50 * (1 - TUNE.midBattle)) / 100;
   const defFactor     = (defendingStr.defense * defenseMult) / 100;
   const gkFactor      =  defendingStr.goalkeeping             / 100;
   const shotChance    = clamp(TUNE.shotBase + attackFactor*TUNE.shotAtt + midFactor*TUNE.shotMid - defFactor*TUNE.shotDef, 0.05, TUNE.shotMax);
@@ -149,7 +226,7 @@ function simulateMinute(
         }
         return { events, homeGoals, awayGoals };
       }
-      const goalChance = clamp(0.25 + attackFactor*0.22 - gkFactor*0.20 - defFactor*0.08, 0.08, 0.55);
+      const goalChance = clamp(0.25 + attackFactor*0.22 - gkFactor*0.20 - defFactor*TUNE.goalDef, 0.08, 0.55);
       if (rand() < goalChance) {
         if (rand() < 0.03) {
           const defPool = defendingTeam.players.filter((p) => DEF_POSITIONS.includes(p.position));

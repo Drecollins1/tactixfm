@@ -17,7 +17,10 @@
  * a match (chat 39). It starts as the best 7 of the rest, and a manager can
  * move any player between the bench and the reserves. Reserves stay at home.
  *
- * The formation picker is hidden: the engine does not use formation yet.
+ * FORMATION (chat 39): the engine uses it now, so the picker is back. The
+ * Starting XI must match the shape chosen -- pick 3-5-2 and you field 3
+ * defenders, 5 midfielders and 2 forwards. Changing formation checks the side
+ * you already have, and says plainly what is wrong if it does not fit.
  * The one-time player pick lives at /squad/select, not here.
  */
 
@@ -65,6 +68,10 @@ export default function SquadPage() {
   const [clubName, setClubName] = useState('')
   const [squadPicked, setSquadPicked] = useState(true)
   const [tactics, setTactics] = useState<string[]>([])
+  const [formations, setFormations] = useState<string[]>([])
+  const [shapes, setShapes] = useState<Record<string, { def: number; mid: number; fwd: number }>>({})
+  const [formation, setFormation] = useState('4-4-2')
+  const [savedFormation, setSavedFormation] = useState('4-4-2')
   const [tactic, setTactic] = useState('balanced')
   const [savedTactic, setSavedTactic] = useState('balanced')
   const [rules, setRules] = useState<XiRule[]>([])
@@ -95,6 +102,10 @@ export default function SquadPage() {
       setTactic(body.club.tactic)
       setSavedTactic(body.club.tactic)
       setTactics(body.tactics ?? [])
+      setFormations(body.formations ?? [])
+      setShapes(body.shapes ?? {})
+      setFormation(body.club.formation)
+      setSavedFormation(body.club.formation)
       setRules((body.xiRules ?? []) as XiRule[])
       setPlayers((body.players ?? []) as Player[])
     } catch {
@@ -206,11 +217,28 @@ export default function SquadPage() {
     if (ok) clear()
   }
 
-  const tacticChanged = tactic !== savedTactic
-
   const xi = players.filter((p) => roleOf(p) === 'Starting XI').sort(byPosition)
   const bench = players.filter((p) => roleOf(p) === 'Bench').sort(byPosition)
   const reserves = players.filter((p) => roleOf(p) === 'Reserve').sort(byPosition)
+
+  const tacticChanged = tactic !== savedTactic
+  const formationChanged = formation !== savedFormation
+
+  // does the side already picked fit the shape being considered?
+  const shape = shapes[formation]
+  const fits = shape
+    ? rules.map((r) => {
+        const want =
+          r.label === 'goalkeeper' ? 1
+          : r.label === 'defenders' ? shape.def
+          : r.label === 'midfielders' ? shape.mid
+          : shape.fwd
+        const have = xi.filter((p) => r.positions.includes(p.position)).length
+        return { label: r.label, want, have, ok: have === want }
+      })
+    : []
+  const misfit = fits.find((f) => !f.ok) ?? null
+
 
   /** Move a player between the substitutes and the reserves. */
   async function moveBench(p: Player, to: 'bench' | 'reserve') {
@@ -302,6 +330,17 @@ export default function SquadPage() {
 
             <section className="ce-tactics ce-tactic">
               <label className="ce-select">
+                <span>Formation</span>
+                <select value={formation} onChange={(e) => setFormation(e.target.value)}>
+                  {formations.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="ce-select">
                 <span>Tactic</span>
                 <select value={tactic} onChange={(e) => setTactic(e.target.value)}>
                   {tactics.map((t) => (
@@ -313,12 +352,33 @@ export default function SquadPage() {
               </label>
             </section>
 
+            {formationChanged && (
+              <div className="ce-counts">
+                {fits.map((f) => (
+                  <span key={f.label} className={f.ok ? 'ce-count' : 'ce-count bad'}>
+                    {f.label} {f.have}/{f.want}
+                  </span>
+                ))}
+              </div>
+            )}
+
             <button
               className="ce-go"
-              onClick={() => post({ tactic }, 'Tactic saved.')}
-              disabled={!tacticChanged || busy}
+              onClick={() =>
+                post(
+                  { tactic, ...(formationChanged ? { formation } : {}) },
+                  formationChanged ? 'Formation and tactic saved.' : 'Tactic saved.',
+                )
+              }
+              disabled={(!tacticChanged && !formationChanged) || busy || Boolean(formationChanged && misfit)}
             >
-              {busy ? 'Saving' : tacticChanged ? 'Save tactic' : 'Tactic saved'}
+              {busy
+                ? 'Saving'
+                : formationChanged && misfit
+                  ? `${formation} needs ${misfit.want} ${misfit.label}`
+                  : tacticChanged || formationChanged
+                    ? 'Save'
+                    : 'Saved'}
             </button>
 
             {a ? (

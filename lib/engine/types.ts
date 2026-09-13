@@ -2,10 +2,8 @@
  * Club Empire — match engine (types)
  *
  * Moved into the app in chat 39 from the separate club-empire-engine repo
- * (Render), so matches play instantly next to the database. Changes since:
- * offside bug fixed, tuning (see TUNE in match-engine.ts), two new kinds of
- * moment ('attack' build-up play and 'tackle'), and the ability to play a
- * match in pieces so managers can make changes during it (MatchState).
+ * (Render), so matches play instantly next to the database. That repo is now
+ * out of date: the offside fix, the tuning and formations exist only here.
  */
 
 export type Position = "GK"|"CB"|"LB"|"RB"|"LWB"|"RWB"|"CDM"|"CM"|"CAM"|"LM"|"RM"|"LW"|"RW"|"ST"|"CF";

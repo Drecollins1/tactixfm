@@ -36,8 +36,9 @@
  *     freezes for 30 seconds while both managers make changes (chat 39)
  *   - substitutions and tactic changes slide across the pitch like a
  *     television ticker, on the side of the club making them, for 5 seconds
- *   - the TACTIC can be changed at any moment, with no pause and no limit;
- *     only substitutions need the ball to be out of play
+ *   - the TACTIC and the FORMATION can be changed at any moment, with no pause
+ *     and no limit; only substitutions need the ball to be out of play. The
+ *     pitch draws each side in its own shape.
  *   - the minute shown is the SERVER's, so the clock can never run ahead of
  *     the moments, or past a pause
  *   - while paused the pitch itself says so: the dots stand still, a PAUSED
@@ -87,6 +88,8 @@ interface Control {
   ready: Record<string, boolean>
   stopAt: number | null
   tactic: string
+  formation: string
+  formations: string[]
   pausesLeft: number
   subsLeft: number
 }
@@ -145,6 +148,8 @@ export default function MatchPage() {
   const [awayId, setAwayId] = useState<string | null>(null)
   const [homeKit, setHomeKit] = useState('#1F7A4D')
   const [awayKit, setAwayKit] = useState('#EDE7D9')
+  const [homeShape, setHomeShape] = useState({ def: 4, mid: 4, fwd: 2 })
+  const [awayShape, setAwayShape] = useState({ def: 4, mid: 4, fwd: 2 })
   const [showAll, setShowAll] = useState(false)
   const [places, setPlaces] = useState<{ id: string; name: string; pos: number; pts: number }[]>([])
   const [hint, setHint] = useState<{ team: 'home' | 'away' | null; at: number } | null>(null)
@@ -220,6 +225,8 @@ export default function MatchPage() {
       setAwayName(m.awayName)
       setHomeKit(m.homeKit)
       setAwayKit(m.awayKit)
+      if (m.homeShape) setHomeShape(m.homeShape)
+      if (m.awayShape) setAwayShape(m.awayShape)
       setStatus(m.status)
       setRound(m.round)
       setKickoff(m.kickoff)
@@ -685,6 +692,8 @@ export default function MatchPage() {
                   scored={banner ? { team: banner.ev.team, at: banner.at } : null}
                   ticker={ticker}
                   pausedFor={control?.paused ? secondsLeft : null}
+                  homeShape={homeShape}
+                  awayShape={awayShape}
                   homeColor={homeKit}
                   awayColor={awayKit}
                 />
@@ -695,6 +704,18 @@ export default function MatchPage() {
                   <section className="ce-bench" ref={dugout}>
                     {!control.paused && (
                       <div className="ce-dugout">
+                        <div className="ce-tactics4 six">
+                          {control.formations.map((f) => (
+                            <button
+                              key={f}
+                              className={f === control.formation ? 'ce-pill on' : 'ce-pill'}
+                              disabled={working || f === control.formation}
+                              onClick={() => act({ action: 'formation', formation: f })}
+                            >
+                              {f}
+                            </button>
+                          ))}
+                        </div>
                         <div className="ce-tactics4">
                           {TACTICS.map((t) => (
                             <button
@@ -937,6 +958,8 @@ export default function MatchPage() {
                       scored={banner ? { team: banner.ev.team, at: banner.at } : null}
                       ticker={ticker}
                       pausedFor={null}
+                      homeShape={homeShape}
+                      awayShape={awayShape}
                       homeColor={homeKit}
                       awayColor={awayKit}
                     />
@@ -1047,6 +1070,9 @@ interface PitchProps {
   scored: { team: 'home' | 'away' | null; at: number } | null
   /** substitutions and tactic changes to slide across the pitch */
   ticker: { ev: MatchEvent; at: number }[]
+  /** how many defenders, midfielders and forwards each side lines up with */
+  homeShape: { def: number; mid: number; fwd: number }
+  awayShape: { def: number; mid: number; fwd: number }
   /** seconds left of a pause, or null when play is running */
   pausedFor: number | null
   homeColor: string
@@ -1058,13 +1084,28 @@ const H = 440
 const MID_X = W / 2
 const MID_Y = H / 2
 
-/** 4-4-2 for the home side, attacking right. The away side is the mirror. */
-const SHAPE: [number, number][] = [
-  [40, 220],
-  [130, 70], [130, 170], [130, 270], [130, 370],
-  [255, 70], [255, 170], [255, 270], [255, 370],
-  [360, 170], [360, 270],
-]
+/**
+ * Where each line stands for the home side, attacking right; the away side is
+ * the mirror. The dots are laid out from the formation itself, so a 3-5-2
+ * really does show three at the back and five across the middle.
+ */
+const LINE_X = { def: 130, mid: 255, fwd: 360 }
+
+function shapePositions(shape: { def: number; mid: number; fwd: number }): [number, number][] {
+  const spread = (n: number, x: number): [number, number][] => {
+    const top = 60
+    const bottom = H - 60
+    if (n === 1) return [[x, MID_Y]]
+    const step = (bottom - top) / (n - 1)
+    return Array.from({ length: n }, (_, i) => [x, top + i * step] as [number, number])
+  }
+  return [
+    [40, MID_Y],
+    ...spread(shape.def, LINE_X.def),
+    ...spread(shape.mid, LINE_X.mid),
+    ...spread(shape.fwd, LINE_X.fwd),
+  ]
+}
 
 /** Small seeded random, so the same moment always lands in the same spot. */
 function seeded(seed: number) {
@@ -1129,7 +1170,8 @@ function spot(e: MatchEvent | null): [number, number] {
  * that moment appears on screen.
  */
 function Pitch({
-  prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor, homeColor, awayColor,
+  prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
+  homeShape, awayShape, homeColor, awayColor,
 }: PitchProps) {
   const a = spot(prev)
   let ball: [number, number] = a
@@ -1178,11 +1220,18 @@ function Pitch({
   /** how much each shirt follows the ball, by line: GK, DEF, MID, FWD */
   const FOLLOW_X = [0.05, 0.22, 0.45, 0.72]
   const FOLLOW_Y = [0.10, 0.20, 0.32, 0.40]
-  const lineOf = (i: number) => (i === 0 ? 0 : i <= 4 ? 1 : i <= 8 ? 2 : 3)
 
   function team(home: boolean) {
-    return SHAPE.map(([x, y], i) => {
-      const line = lineOf(i)
+    const spots = shapePositions(home ? homeShape : awayShape)
+    const lineOfSpot = (i: number) => {
+      if (i === 0) return 0
+      const shape = home ? homeShape : awayShape
+      if (i <= shape.def) return 1
+      if (i <= shape.def + shape.mid) return 2
+      return 3
+    }
+    return spots.map(([x, y], i) => {
+      const line = lineOfSpot(i)
       const bx = home ? x : W - x
       // each player has his own small habits, steady for the whole match
       const own = seeded(i * 131 + (home ? 7 : 4001))
@@ -1890,4 +1939,5 @@ const css = `
 .ce-bench { margin-bottom: 1rem; }
 
 .ce-bench .ce-note { margin-bottom: 0.6rem; }
+.ce-tactics4.six { grid-template-columns: repeat(3, 1fr); }
 `

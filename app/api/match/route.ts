@@ -27,6 +27,8 @@ import {
   minuteNow, stoppageFrom, resumeAfterPause, type MatchRow,
 } from '../../../lib/liveMatch'
 import type { MatchEvent } from '../../../lib/engine/types'
+import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
+import { xiRulesFor } from '../squad/route'
 
 export const maxDuration = 30
 
@@ -142,7 +144,7 @@ export async function GET(request: Request) {
 
     const { data: clubs } = await supabaseAdmin
       .from('clubs')
-      .select('id, name, home_kit_color, away_kit_color, claimed_by, selected_tactic')
+      .select('id, name, home_kit_color, away_kit_color, claimed_by, selected_tactic, selected_formation')
       .in('id', [m.home_club_id, m.away_club_id])
 
     const home = (clubs ?? []).find((c) => c.id === m!.home_club_id)
@@ -203,6 +205,8 @@ export async function GET(request: Request) {
         waiting: waitingNow,
         stopAt: Number.isFinite(Number(requests.stopAt)) ? Number(requests.stopAt) : null,
         tactic: (mine === 'home' ? home?.selected_tactic : away?.selected_tactic) ?? 'balanced',
+        formation: (mine === 'home' ? home?.selected_formation : away?.selected_formation) ?? DEFAULT_FORMATION,
+        formations: Object.keys(SHAPES),
         ready: m.ready ?? {},
         pausesLeft: mine ? MAX_PAUSES - (used[mine] ?? 0) : 0,
         subsLeft: mine ? MAX_SUBS - ((m.subs_used ?? {})[mine] ?? 0) : 0,
@@ -271,6 +275,9 @@ export async function GET(request: Request) {
         awayName: away?.name ?? 'Unknown club',
         homeKit: home?.home_kit_color ?? '#1F7A4D',
         awayKit: away?.away_kit_color ?? '#EDE7D9',
+        // the pitch draws each side in its own shape
+        homeShape: (SHAPES[home?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
+        awayShape: (SHAPES[away?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
       },
       msPerMinute,
       // the server's own match minute: the page shows this rather than
@@ -350,7 +357,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true })
     }
 
-    if (action === 'sub' || action === 'tactic') {
+    if (action === 'sub' || action === 'tactic' || action === 'formation') {
       // A tactic change needs no pause: it is allowed at any moment and takes
       // effect at the next stoppage. Only substitutions need the ball out of
       // play. (chat 39, after Ola's test)
@@ -377,7 +384,42 @@ export async function POST(request: Request) {
       }
 
       let line: string
-      if (action === 'sub') {
+      if (action === 'formation') {
+        const formation = String(body?.formation ?? '')
+        if (!SHAPES[formation]) {
+          return NextResponse.json(
+            { ok: false, error: 'That is not a formation you can play.' },
+            { status: 400 },
+          )
+        }
+
+        // the side on the pitch must fit the new shape
+        const { data: onPitch } = await supabaseAdmin
+          .from('players')
+          .select('position')
+          .eq('club_id', club.id)
+          .eq('squad_role', 'Starting XI')
+
+        for (const rule of xiRulesFor(formation)) {
+          const n = (onPitch ?? []).filter((p) => rule.positions.includes(p.position)).length
+          if (n !== rule.min) {
+            return NextResponse.json(
+              {
+                ok: false,
+                error: `${formation} needs ${rule.min} ${rule.label}. You have ${n} on the pitch.`,
+              },
+              { status: 400 },
+            )
+          }
+        }
+
+        const { error } = await supabaseAdmin
+          .from('clubs')
+          .update({ selected_formation: formation })
+          .eq('id', club.id)
+        if (error) throw new Error(`Could not change formation: ${error.message}`)
+        line = formation
+      } else if (action === 'sub') {
         const { data, error } = await supabaseAdmin.rpc('make_sub', {
           p_manager: who.managerId,
           p_match: id,
@@ -411,7 +453,12 @@ export async function POST(request: Request) {
         p_manager: who.managerId,
         p_match: id,
         p_kind: action === 'sub' ? 'substitution' : 'tactic',
-        p_text: action === 'sub' ? `${club.name} — ${line}` : `${club.name} switch to ${line}`,
+        p_text:
+          action === 'sub'
+            ? `${club.name} — ${line}`
+            : action === 'formation'
+              ? `${club.name} switch to ${line}`
+              : `${club.name} switch to ${line}`,
       })
 
       if (sayErr) {
@@ -420,7 +467,7 @@ export async function POST(request: Request) {
 
       // A tactic change outside a pause: play the rest of the match with it,
       // from the next stoppage, exactly as a pause would.
-      if (action === 'tactic' && pausedUntil <= Date.now()) {
+      if ((action === 'tactic' || action === 'formation') && pausedUntil <= Date.now()) {
         const fresh = await readMatch(id)
         if (fresh && fresh.status === 'live') {
           const minute = minuteNow(fresh)

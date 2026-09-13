@@ -17,34 +17,40 @@
  * 39). A manager chooses them; if an XI is sent without a bench, the best 7 of
  * the rest are used, so nobody is ever left without substitutes.
  *
- * Formation is still accepted and stored, but the match engine does not use
- * it yet, so the squad page does not offer it for now.
+ * FORMATION (chat 39): the engine now uses it, so the Starting XI must match
+ * the shape chosen -- pick 3-5-2 and you field 3 defenders, 5 midfielders and
+ * 2 forwards. The rules come from the engine itself, so the two can never
+ * drift apart.
  */
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
 
-export const FORMATIONS = [
-  '4-4-2', '4-3-3', '3-5-2', '4-2-3-1', '5-3-2',
-  '4-5-1', '3-4-3', '4-4-1-1', '5-4-1', '4-3-2-1',
-]
+export const FORMATIONS = Object.keys(SHAPES)
 
 export const TACTICS = ['attacking', 'balanced', 'defensive', 'counter']
 
 const XI_SIZE = 11
 const BENCH_SIZE = 7
 
-/**
- * The shape every Starting XI must have. Matches every formation in the list,
- * and stops a side of ten forwards: the engine rates each position group by
- * its average, and a group left empty would borrow the whole XI's average.
- */
-const XI_RULES = [
-  { label: 'goalkeeper', positions: ['GK'], min: 1, max: 1 },
-  { label: 'defenders', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'], min: 3, max: 5 },
-  { label: 'midfielders', positions: ['CDM', 'CM', 'CAM', 'LM', 'RM'], min: 2, max: 6 },
-  { label: 'forwards', positions: ['ST', 'CF', 'LW', 'RW'], min: 1, max: 3 },
-]
+const GROUPS = {
+  gk: { label: 'goalkeeper', positions: ['GK'] },
+  def: { label: 'defenders', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'] },
+  mid: { label: 'midfielders', positions: ['CDM', 'CM', 'CAM', 'LM', 'RM'] },
+  fwd: { label: 'forwards', positions: ['ST', 'CF', 'LW', 'RW'] },
+}
+
+/** Exactly the shape the chosen formation calls for. */
+export function xiRulesFor(formation: string | null | undefined) {
+  const shape = (SHAPES[formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape
+  return [
+    { ...GROUPS.gk, min: 1, max: 1 },
+    { ...GROUPS.def, min: shape.def, max: shape.def },
+    { ...GROUPS.mid, min: shape.mid, max: shape.mid },
+    { ...GROUPS.fwd, min: shape.fwd, max: shape.fwd },
+  ]
+}
 
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
@@ -105,8 +111,9 @@ export async function GET(request: Request) {
       },
       players: players ?? [],
       formations: FORMATIONS,
+      shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
       tactics: TACTICS,
-      xiRules: XI_RULES,
+      xiRules: xiRulesFor(club.selected_formation),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not load your squad.'
@@ -154,7 +161,7 @@ export async function POST(request: Request) {
 
     const { data: club, error: clubErr } = await supabaseAdmin
       .from('clubs')
-      .select('id')
+      .select('id, selected_formation')
       .eq('claimed_by', who.managerId)
       .maybeSingle()
 
@@ -165,6 +172,29 @@ export async function POST(request: Request) {
         { ok: false, error: 'You have not claimed a club yet.' },
         { status: 400 },
       )
+    }
+
+    // Changing formation alone must leave a legal side, so the XI is checked
+    // against the new shape even when no XI was sent.
+    if (formation && !startingXI) {
+      const { data: current } = await supabaseAdmin
+        .from('players')
+        .select('position')
+        .eq('club_id', club.id)
+        .eq('squad_role', 'Starting XI')
+
+      for (const rule of xiRulesFor(formation)) {
+        const n = (current ?? []).filter((p) => rule.positions.includes(p.position)).length
+        if (n !== rule.min) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: `${formation} needs ${rule.min} ${rule.label}. Your side has ${n}. Change your Starting XI first.`,
+            },
+            { status: 400 },
+          )
+        }
+      }
     }
 
     // ---- Starting XI ------------------------------------------------------
@@ -194,7 +224,9 @@ export async function POST(request: Request) {
         )
       }
 
-      for (const rule of XI_RULES) {
+      // the shape is judged against the formation being saved, or the one
+      // already chosen if the manager is only changing the side
+      for (const rule of xiRulesFor(formation ?? club.selected_formation)) {
         const n = chosen.filter((p) => rule.positions.includes(p!.position)).length
         if (n < rule.min || n > rule.max) {
           const want =
