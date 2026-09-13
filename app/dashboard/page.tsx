@@ -178,7 +178,6 @@ export default function DashboardPage() {
                 <span className="ce-names">
                   <h1 className="ce-clubname">{club.name}</h1>
                   <p className="ce-sub">
-                    <span className="ce-tier">{club.league_tier ?? 'Bronze'}</span>
                     {data?.league?.name ?? 'No league'} &middot; {data?.manager.username}
                   </p>
                 </span>

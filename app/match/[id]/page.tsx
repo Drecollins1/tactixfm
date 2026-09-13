@@ -761,17 +761,23 @@ export default function MatchPage() {
                             disabled={working}
                             onChange={(e) => act({ action: 'formation', formation: e.target.value })}
                           >
-                            {control.formations.map((f) => {
-                              const fit = canPlay(f)
-                              return (
-                                <option key={f} value={f} disabled={!fit}>
-                                  {f}
-                                  {fit ? '' : ` — needs ${shapeText(f)}`}
-                                </option>
-                              )
-                            })}
+                            {control.formations.map((f) => (
+                              <option key={f} value={f}>
+                                {f}
+                                {canPlay(f) ? '' : ' *'}
+                              </option>
+                            ))}
                           </select>
                         </label>
+
+                        {!canPlay(control.formation) && (
+                          <p className="ce-warn">
+                            Your side does not match a {control.formation}: it needs{' '}
+                            {shapeText(control.formation)}. You can still play it, but
+                            the line you are short in will be weaker. Substitutions can
+                            fix it.
+                          </p>
+                        )}
                         <div className="ce-tactics4">
                           {TACTICS.map((t) => (
                             <button
@@ -918,8 +924,7 @@ export default function MatchPage() {
                       </>
                     ) : control.waiting[control.mine] ? (
                       <p className="ce-note">
-                        Waiting for the ball to go out of play
-                        {control.stopAt !== null ? ` (${control.stopAt}')` : ''}&hellip;
+                        Waiting for the ball to go out of play&hellip;
                       </p>
                     ) : (
                       <button
@@ -1251,26 +1256,36 @@ function Pitch({
   let restart = Date.now() < restartUntil
   const justScored = prev !== null && ['goal', 'own_goal', 'penalty_goal'].includes(prev.type)
 
+  // The ball HOLDS where the moment being read out happened -- a corner stays
+  // at the flag while the commentary says so -- and only then builds towards
+  // the next attack. Before this it left for the next moment immediately, so
+  // the picture never matched the words. (chat 39, from Ola's test)
+  const HOLD = 0.45
+
   if (next && nextAt > prevAt) {
     const b = spot(next)
     const t = clampN((now - prevAt) / (nextAt - prevAt), 0, 1)
     const r = seeded(keyOf(next) + 17)
     const dir = next.team === 'home' ? 1 : next.team === 'away' ? -1 : 0
     const m: [number, number] = [MID_X + dir * 70, MID_Y + (r() - 0.5) * 200]
-    if (justScored && t >= 0.2 && t < 0.5) {
+    if (justScored && t >= HOLD && t < 0.7) {
       // after a goal: everyone back to the centre for the restart
       ball = [MID_X, MID_Y]
       restart = true
-    } else if (t < 0.2) ball = a
-    else if (t < 0.6) {
+    } else if (t < HOLD) {
+      ball = a
+    } else if (t < 0.8) {
       const from: [number, number] = justScored ? [MID_X, MID_Y] : a
-      const k = justScored ? (t - 0.5) / 0.1 : (t - 0.2) / 0.4
+      const k = justScored ? (t - 0.7) / 0.1 : (t - HOLD) / (0.8 - HOLD)
       ball = [lerp(from[0], m[0], clampN(k, 0, 1)), lerp(from[1], m[1], clampN(k, 0, 1))]
-    } else ball = [lerp(m[0], b[0], (t - 0.6) / 0.4), lerp(m[1], b[1], (t - 0.6) / 0.4)]
+    } else {
+      ball = [lerp(m[0], b[0], (t - 0.8) / 0.2), lerp(m[1], b[1], (t - 0.8) / 0.2)]
+    }
   }
 
   // a little life in the ball and the players, steady within each 1.6s step
   const wob = seeded(frozen ? 1 : Math.floor(now / 1600))
+  void wob
   if (restart) ball = [MID_X, MID_Y]
   else {
     ball = [
@@ -1303,12 +1318,18 @@ function Pitch({
       const bx = home ? x : W - x
       // each player has his own small habits, steady for the whole match
       const own = seeded(i * 131 + (home ? 7 : 4001))
-      const ownX = 0.7 + own() * 0.6
-      const ownY = 0.7 + own() * 0.6
+      const ownX = 0.6 + own() * 0.8
+      const ownY = 0.6 + own() * 0.8
       // each player has his own pace, so the team never moves as one block
-      const lag = 0.55 + own() * 0.45
-      const jx = restart || frozen ? 0 : (wob() - 0.5) * 30
-      const jy = restart || frozen ? 0 : (wob() - 0.5) * 30
+      const lag = 0.5 + own() * 0.5
+
+      // ...and his own slow wander, at his own speed and in his own direction,
+      // so a back four never slides across in lockstep
+      const phase = own() * Math.PI * 2
+      const speed = 0.9 + own() * 1.3
+      const clock = now / 3000
+      const jx = restart || frozen ? 0 : Math.sin(clock * speed + phase) * 26
+      const jy = restart || frozen ? 0 : Math.cos(clock * speed * 0.8 + phase * 1.7) * 22
       const px = clampN(bx + pull * FOLLOW_X[line] * ownX * lag + jx, 16, W - 16)
       const py = clampN(y + drift * FOLLOW_Y[line] * ownY * lag + jy, 16, H - 16)
       return (
@@ -2032,5 +2053,22 @@ const css = `
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 1rem;
+}
+/* the page must never be wider than the screen: a long <option> used to
+   stretch the select, which pushed the whole match page sideways */
+.ce-page { overflow-x: hidden; }
+
+.ce-shapepick { min-width: 0; }
+
+.ce-shapepick select { width: 100%; min-width: 0; max-width: 100%; }
+
+.ce-warn {
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.7rem;
+  background: var(--raised);
+  border-left: 2px solid var(--lamp);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--cream);
 }
 `
