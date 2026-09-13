@@ -1,11 +1,16 @@
 'use client'
 
 /**
- * Club Empire — Dashboard  (/dashboard)
+ * Club Empire — Club home  (/dashboard)
  *
- * The home screen once a manager is set up. Answers the four questions a
- * manager actually opens the app for: where am I in the table, who do I play
- * next, how have I been doing, and what have I got in the bank.
+ * Redesigned in chat 39 from Ola's reference: the club and its record at the
+ * top, coins and cash top right, then the record in separate boxes, then the
+ * fixture card with a countdown, then recent results.
+ *
+ * CASH IS A PLACEHOLDER. There is no real-money layer yet -- no way to earn
+ * cash, spend it or withdraw it -- and there will not be until Ola has taken
+ * legal advice in Nigeria. The box is here so the design is ready; it shows
+ * zero for everyone and is labelled "soon". Do not wire it to anything.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -23,40 +28,17 @@ interface Fixture {
   outcome: 'W' | 'D' | 'L' | null
 }
 
-interface Data {
-  manager: { username: string; coins: number; cash_balance: number }
-  club: {
-    name: string
-    league_tier: string | null
-    badge_color: string | null
-    selected_formation: string | null
-    selected_tactic: string | null
-    squad_selected_at: string | null
-  } | null
-  league: { name: string } | null
-  standing: {
-    played: number
-    won: number
-    drawn: number
-    lost: number
-    goals_for: number
-    goals_against: number
-    points: number
-  } | null
-  position: number | null
-  squadSize: number
-  nextMatch: Fixture | null
-  liveMatch: Fixture | null
-  recent: Fixture[]
+interface Standing {
+  played: number
+  won: number
+  drawn: number
+  lost: number
+  goals_for: number
+  goals_against: number
+  points: number
 }
 
-/**
- * Kickoffs are stored with a time zone, so show them on the league's clock
- * (WAT) rather than the manager's own. A manager in London opening the app
- * needs to see the time the match actually kicks off in the league, and the
- * label says so rather than leaving them to guess.
- */
-const KICKOFF_FORMAT = new Intl.DateTimeFormat('en-GB', {
+const WHEN = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Lagos',
   weekday: 'short',
   day: 'numeric',
@@ -66,21 +48,59 @@ const KICKOFF_FORMAT = new Intl.DateTimeFormat('en-GB', {
   hour12: false,
 })
 
-function kickoffLabel(iso: string | null) {
-  if (!iso) return 'Date to be confirmed'
-  return `${KICKOFF_FORMAT.format(new Date(iso))} WAT`
+const fmt = (n: number) => n.toLocaleString('en-GB')
+
+function ordinal(n: number) {
+  const v = n % 100
+  if (v >= 11 && v <= 13) return `${n}th`
+  return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
+}
+
+/** "in 6h 12m", "in 4m", or "any moment now". */
+function countdown(kickoff: string | null, now: number) {
+  if (!kickoff) return null
+  const left = new Date(kickoff).getTime() - now
+  if (!Number.isFinite(left)) return null
+  if (left <= 0) return 'any moment now'
+  const mins = Math.floor(left / 60000)
+  const days = Math.floor(mins / 1440)
+  const hours = Math.floor((mins % 1440) / 60)
+  const rest = mins % 60
+  if (days > 0) return `in ${days}d ${hours}h`
+  if (hours > 0) return `in ${hours}h ${rest}m`
+  return `in ${rest}m`
 }
 
 export default function DashboardPage() {
   const { loading: authLoading, signedIn, signOut } = useManager({ requireAuth: true })
 
   const [loading, setLoading] = useState(true)
-  const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [data, setData] = useState<{
+    manager: { username: string; coins: number; cash_balance: number }
+    club: {
+      id: string
+      name: string
+      league_tier: string | null
+      badge_color: string | null
+      selected_tactic: string | null
+      selected_formation: string | null
+      squad_selected_at: string | null
+    }
+    league: { name: string } | null
+    standing: Standing | null
+    position: number | null
+    squadSize: number
+    nextMatch: Fixture | null
+    liveMatch: Fixture | null
+    recent: Fixture[]
+  } | null>(null)
+
+  const [now, setNow] = useState(Date.now())
 
   const load = useCallback(async () => {
-    const { data: sess } = await supabase.auth.getSession()
-    const token = sess.session?.access_token
+    const { data: session } = await supabase.auth.getSession()
+    const token = session.session?.access_token
     if (!token) return
 
     try {
@@ -88,12 +108,12 @@ export default function DashboardPage() {
         headers: { Authorization: `Bearer ${token}` },
       })
       const body = await res.json()
-
       if (!body.ok) {
-        setError(body.error ?? 'Could not load your dashboard.')
+        setError(body.error ?? 'Could not load your club.')
         return
       }
-      setData(body as Data)
+      setData(body)
+      setNow(Date.now())
     } catch {
       setError('Could not reach the server. Check your connection.')
     } finally {
@@ -105,171 +125,180 @@ export default function DashboardPage() {
     if (!authLoading && signedIn) load()
   }, [authLoading, signedIn, load])
 
-  if (authLoading || loading) {
-    return (
-      <main className="ce-page">
-        <style>{css}</style>
-        <div className="ce-frame">
-          <p className="ce-mark">Club Empire</p>
-          <p className="ce-lede">Loading your club.</p>
-        </div>
-      </main>
-    )
-  }
+  // the countdown ticks, and a live match appears without a refresh
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 30000)
+    const poll = setInterval(() => load(), 60000)
+    return () => {
+      clearInterval(tick)
+      clearInterval(poll)
+    }
+  }, [load])
 
-  if (error || !data) {
-    return (
-      <main className="ce-page">
-        <style>{css}</style>
-        <div className="ce-frame">
-          <p className="ce-mark">Club Empire</p>
-          <h1 className="ce-title">Something is wrong.</h1>
-          <p className="ce-lede">{error ?? 'No data came back.'}</p>
-        </div>
-      </main>
-    )
-  }
-
-  const { manager, club, league, standing, position, squadSize, nextMatch, liveMatch, recent } =
-    data
-
-  if (!club) {
-    return (
-      <main className="ce-page">
-        <style>{css}</style>
-        <div className="ce-frame">
-          <p className="ce-mark">Club Empire</p>
-          <h1 className="ce-title">No club yet.</h1>
-          <p className="ce-lede">
-            <a href="/signup">Claim a club</a> to get started.
-          </p>
-        </div>
-      </main>
-    )
-  }
-
-  const goalDiff = standing ? standing.goals_for - standing.goals_against : 0
+  const club = data?.club
+  const standing = data?.standing
+  const live = data?.liveMatch ?? null
+  const next = data?.nextMatch ?? null
+  const gd = standing ? standing.goals_for - standing.goals_against : 0
+  const anyPlayed = (standing?.played ?? 0) > 0
 
   return (
     <main className="ce-page">
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
-
-        <header className="ce-head">
-          <span
-            className="ce-badge"
-            style={{ background: club.badge_color ?? '#26372D' }}
-          />
-          <div>
-            <h1 className="ce-title">{club.name}</h1>
-            <p className="ce-sub">
-              {league?.name ?? club.league_tier ?? 'Unplaced'} &middot;{' '}
-              {manager.username}
-            </p>
-          </div>
-        </header>
-
-        {!club.squad_selected_at && (
-          <p className="ce-callout">
-            You have not picked your squad yet. <a href="/squad/select">Pick it now</a>.
-          </p>
-        )}
-
-        <section className="ce-standing">
-          <div className="ce-big">
-            <strong>{position ?? '--'}</strong>
-            <span>Position</span>
-          </div>
-          <div className="ce-big">
-            <strong>{standing?.points ?? 0}</strong>
-            <span>Points</span>
-          </div>
-          <div className="ce-big">
-            <strong>
-              {goalDiff > 0 ? '+' : ''}
-              {goalDiff}
-            </strong>
-            <span>Goal diff</span>
-          </div>
-        </section>
-
-        <dl className="ce-sheet">
-          <div className="ce-row">
-            <dt>Record</dt>
-            <dd>
-              {standing
-                ? `${standing.won}W ${standing.drawn}D ${standing.lost}L`
-                : 'No matches yet'}
-            </dd>
-          </div>
-          <div className="ce-row">
-            <dt>Played</dt>
-            <dd>{standing?.played ?? 0}</dd>
-          </div>
-          <div className="ce-row">
-            <dt>Squad</dt>
-            <dd>{squadSize} players</dd>
-          </div>
-          <div className="ce-row">
-            <dt>Tactic</dt>
-            <dd>{club.selected_tactic ?? 'balanced'}</dd>
-          </div>
-          <div className="ce-row">
-            <dt>Coins</dt>
-            <dd>{manager.coins.toLocaleString()}</dd>
-          </div>
-        </dl>
-
-        {liveMatch && (
-          <a className="ce-livebox" href={`/match/${liveMatch.id}`}>
-            <span className="ce-livetag">LIVE</span>
-            <span className="ce-liveopp">
-              {liveMatch.atHome ? 'H' : 'A'} &middot; {liveMatch.opponent}
-            </span>
-            <span className="ce-watch">Watch</span>
-          </a>
-        )}
-
-        <h2 className="ce-h2">Next match</h2>
-        {nextMatch ? (
-          <div className="ce-fixture">
-            <div className="ce-vs">
-              <span className="ce-where">{nextMatch.atHome ? 'H' : 'A'}</span>
-              <span className="ce-opp">{nextMatch.opponent}</span>
-            </div>
-            <p className="ce-when">
-              Round {nextMatch.round} &middot; {kickoffLabel(nextMatch.kickoff)}
-            </p>
-          </div>
+        {authLoading || loading ? (
+          <p className="ce-lede">Loading your club.</p>
+        ) : error || !club ? (
+          <>
+            <h1 className="ce-title">Something is wrong.</h1>
+            <p className="ce-lede">{error ?? 'You have not claimed a club yet.'}</p>
+          </>
         ) : (
-          <p className="ce-lede">No matches scheduled.</p>
-        )}
-
-        <h2 className="ce-h2">Recent results</h2>
-        {recent.length === 0 ? (
-          <p className="ce-lede">No matches played yet.</p>
-        ) : (
-          <ul className="ce-results">
-            {recent.map((m) => (
-              <li key={m.id}>
-                <span className={`ce-outcome ${m.outcome ?? ''}`}>
-                  {m.outcome ?? '-'}
+          <>
+            {/* ---- header ---------------------------------------------- */}
+            <header className="ce-top">
+              <div className="ce-who">
+                <span className="ce-badge" style={{ background: club.badge_color ?? '#1F7A4D' }} />
+                <span>
+                  <h1 className="ce-clubname">{club.name}</h1>
+                  <p className="ce-sub">
+                    {data?.league?.name ?? 'No league'} &middot; {data?.manager.username}
+                  </p>
                 </span>
-                <span className="ce-where">{m.atHome ? 'H' : 'A'}</span>
-                <span className="ce-opp">{m.opponent}</span>
-                <span className="ce-score">
-                  {m.us}&ndash;{m.them}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+              </div>
 
-        <button className="ce-signout" onClick={signOut}>
-          Sign out
-        </button>
+              <div className="ce-purse">
+                <div className="ce-money">
+                  <span className="ce-moneylabel">Coins</span>
+                  <strong>{fmt(data?.manager.coins ?? 0)}</strong>
+                </div>
+                <div className="ce-money soon">
+                  <span className="ce-moneylabel">Cash &middot; soon</span>
+                  <strong>&#8358;0</strong>
+                </div>
+              </div>
+            </header>
+
+            {club.squad_selected_at === null && (
+              <p className="ce-callout">
+                You have not picked your squad yet. <a href="/squad/select">Pick it now</a>.
+              </p>
+            )}
+
+            {/* ---- record ---------------------------------------------- */}
+            <section className="ce-boxes">
+              <div className="ce-box">
+                <strong>{standing?.won ?? 0}</strong>
+                <span>Wins</span>
+              </div>
+              <div className="ce-box">
+                <strong>{standing?.drawn ?? 0}</strong>
+                <span>Draws</span>
+              </div>
+              <div className="ce-box">
+                <strong>{standing?.lost ?? 0}</strong>
+                <span>Losses</span>
+              </div>
+              <div className="ce-box lamp">
+                <strong>{standing?.points ?? 0}</strong>
+                <span>Points</span>
+              </div>
+            </section>
+
+            <section className="ce-strip">
+              <div>
+                <span>Position</span>
+                <b>{anyPlayed && data?.position ? ordinal(data.position) : '–'}</b>
+              </div>
+              <div>
+                <span>Played</span>
+                <b>{standing?.played ?? 0}</b>
+              </div>
+              <div>
+                <span>Goal diff</span>
+                <b>{gd > 0 ? `+${gd}` : gd}</b>
+              </div>
+              <div>
+                <span>Squad</span>
+                <b>{data?.squadSize ?? 0}</b>
+              </div>
+            </section>
+
+            <section className="ce-setup">
+              <span>{club.selected_formation ?? '4-4-2'}</span>
+              <span>{club.selected_tactic ?? 'balanced'}</span>
+              <a href="/squad">Change</a>
+            </section>
+
+            {/* ---- the fixture ----------------------------------------- */}
+            <h2 className="ce-h2">{live ? 'Playing now' : 'Next match'}</h2>
+
+            {live ? (
+              <a className="ce-fixture live" href={`/match/${live.id}`}>
+                <div className="ce-vs">
+                  <span className={live.atHome ? 'ce-club me' : 'ce-club'}>
+                    {live.atHome ? club.name : live.opponent}
+                  </span>
+                  <span className="ce-live">LIVE</span>
+                  <span className={live.atHome ? 'ce-club' : 'ce-club me'}>
+                    {live.atHome ? live.opponent : club.name}
+                  </span>
+                </div>
+                <span className="ce-watch">Watch the match</span>
+              </a>
+            ) : next ? (
+              <div className="ce-fixture">
+                <div className="ce-vs">
+                  <span className={next.atHome ? 'ce-club me' : 'ce-club'}>
+                    {next.atHome ? club.name : next.opponent}
+                  </span>
+                  <span className="ce-versus">v</span>
+                  <span className={next.atHome ? 'ce-club' : 'ce-club me'}>
+                    {next.atHome ? next.opponent : club.name}
+                  </span>
+                </div>
+                <div className="ce-when">
+                  <span className="ce-tag">Scheduled</span>
+                  <span>
+                    {next.kickoff ? `${WHEN.format(new Date(next.kickoff))} WAT` : 'Time to be confirmed'}
+                  </span>
+                  <span className="ce-in">{countdown(next.kickoff, now)}</span>
+                </div>
+                <span className="ce-round">
+                  Round {next.round} &middot; {next.atHome ? 'Home' : 'Away'}
+                </span>
+              </div>
+            ) : (
+              <p className="ce-lede">No match scheduled.</p>
+            )}
+
+            {/* ---- recent ---------------------------------------------- */}
+            <h2 className="ce-h2">Recent results</h2>
+            {data && data.recent.length > 0 ? (
+              <ul className="ce-results">
+                {data.recent.map((r) => (
+                  <li key={r.id}>
+                    <a href={`/match/${r.id}`}>
+                      <span className={`ce-pill ${r.outcome ?? ''}`}>{r.outcome ?? '?'}</span>
+                      <span className="ce-where">{r.atHome ? 'H' : 'A'}</span>
+                      <span className="ce-opp">{r.opponent}</span>
+                      <span className="ce-score">
+                        {r.us ?? 0}&ndash;{r.them ?? 0}
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="ce-lede">No matches played yet.</p>
+            )}
+
+            <button className="ce-signout" onClick={signOut}>
+              Sign out
+            </button>
+          </>
+        )}
       </div>
     </main>
   )
@@ -285,6 +314,8 @@ const css = `
   --cream:  #EDE7D9;
   --muted:  #869A8D;
   --lamp:   #E9A13B;
+  --win:    #2E7D52;
+  --loss:   #7A3B2E;
 
   min-height: 100dvh;
   background: var(--pitch);
@@ -292,175 +323,255 @@ const css = `
   font-family: 'Barlow', system-ui, sans-serif;
   display: flex;
   justify-content: center;
-  padding: 2rem 1.25rem 3rem;
+  padding: 1.25rem 1rem 2rem;
 }
 
-.ce-frame { width: 100%; max-width: 28rem; }
+.ce-frame { width: 100%; max-width: 32rem; }
 
-.ce-mark {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  color: var(--muted);
-  margin: 0 0 2.5rem;
-}
-
-.ce-head { display: flex; align-items: center; gap: 0.9rem; margin-bottom: 2rem; }
-
-.ce-badge {
-  width: 3rem;
-  height: 3rem;
-  border-radius: 2px;
-  border: 1px solid var(--rule);
-  flex: none;
-}
-
-.ce-title {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: clamp(2rem, 9vw, 2.6rem);
-  line-height: 1;
-  margin: 0;
-}
-
-.ce-sub {
-  margin: 0.25rem 0 0;
-  font-size: 0.95rem;
-  color: var(--muted);
-}
-
-.ce-lede { font-size: 1rem; line-height: 1.55; color: var(--muted); margin: 0 0 1.5rem; }
-
-.ce-lede a, .ce-callout a { color: var(--lamp); }
-
-.ce-callout {
-  margin: 0 0 2rem;
-  padding: 0.8rem 0.9rem;
-  background: var(--raised);
-  border-left: 2px solid var(--lamp);
-  font-size: 0.95rem;
-  line-height: 1.5;
-}
-
-.ce-standing {
-  display: flex;
-  gap: 1rem;
-  padding: 1.25rem 0;
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
-  margin-bottom: 1.5rem;
-}
-
-.ce-big { flex: 1; display: flex; flex-direction: column; }
-
-.ce-big strong {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 2.6rem;
-  line-height: 1;
-}
-
-.ce-big span {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.85rem;
-  color: var(--muted);
-  margin-top: 0.3rem;
-}
-
-.ce-sheet { margin: 0 0 2.5rem; }
-
-.ce-row {
+.ce-top {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 1rem;
-  padding: 0.7rem 0;
-  border-bottom: 1px solid var(--rule);
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
 }
 
-.ce-row dt {
+.ce-who { display: flex; gap: 0.7rem; align-items: center; min-width: 0; }
+
+.ce-badge {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 3px;
+  flex: none;
+  border: 1px solid var(--rule);
+}
+
+.ce-clubname {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.95rem;
-  color: var(--muted);
+  font-weight: 700;
+  font-size: 1.6rem;
+  line-height: 1.05;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.ce-row dd {
-  margin: 0;
+.ce-sub { margin: 0.1rem 0 0; font-size: 0.85rem; color: var(--muted); }
+
+.ce-purse { display: flex; flex-direction: column; gap: 0.35rem; flex: none; }
+
+.ce-money {
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0.3rem 0.55rem;
+  text-align: right;
+  min-width: 6.2rem;
+}
+
+.ce-money strong {
+  display: block;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 1.1rem;
-  text-align: right;
+  color: var(--lamp);
 }
+
+.ce-money.soon strong { color: var(--muted); }
+
+.ce-moneylabel { font-size: 0.68rem; color: var(--muted); letter-spacing: 0.02em; }
+
+.ce-boxes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 0.6rem; }
+
+.ce-box {
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0.7rem 0.3rem;
+  text-align: center;
+}
+
+.ce-box strong {
+  display: block;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.7rem;
+  line-height: 1;
+}
+
+.ce-box span { font-size: 0.72rem; color: var(--muted); }
+
+.ce-box.lamp strong { color: var(--lamp); }
+
+.ce-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 0.9rem;
+  text-align: center;
+}
+
+.ce-strip span { display: block; font-size: 0.7rem; color: var(--muted); }
+
+.ce-strip b {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+
+.ce-setup {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.ce-setup span {
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0.2rem 0.55rem;
+  text-transform: capitalize;
+}
+
+.ce-setup a { margin-left: auto; color: var(--lamp); font-size: 0.9rem; }
 
 .ce-h2 {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
-  font-size: 1.1rem;
-  color: var(--muted);
-  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+  color: var(--lamp);
+  margin: 0 0 0.6rem;
 }
 
 .ce-fixture {
-  padding: 1rem 0 1.25rem;
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
-  margin-bottom: 2.5rem;
+  display: block;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 1rem 0.85rem;
+  margin-bottom: 1.75rem;
+  text-decoration: none;
+  color: var(--cream);
 }
 
-.ce-vs { display: flex; align-items: baseline; gap: 0.7rem; }
+.ce-fixture.live { border-color: #C0392B; }
 
-.ce-where {
+.ce-vs { display: flex; align-items: center; gap: 0.6rem; }
+
+.ce-club {
+  flex: 1;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-align: center;
+}
+
+.ce-club.me { color: var(--lamp); }
+
+.ce-versus { color: var(--muted); font-size: 0.9rem; }
+
+.ce-live {
+  background: #C0392B;
+  color: #fff;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.75rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 2px;
+}
+
+.ce-when {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.ce-tag {
+  background: var(--lamp);
+  color: #14100A;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.72rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 2px;
+}
+
+.ce-in { color: var(--lamp); font-weight: 500; }
+
+.ce-round { display: block; text-align: center; margin-top: 0.5rem; font-size: 0.8rem; color: var(--muted); }
+
+.ce-watch { display: block; text-align: center; margin-top: 0.75rem; color: var(--lamp); font-weight: 500; }
+
+.ce-results { list-style: none; margin: 0 0 1.5rem; padding: 0; }
+
+.ce-results a {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.2rem;
+  border-bottom: 1px solid var(--rule);
+  text-decoration: none;
+  color: var(--cream);
+}
+
+.ce-pill {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 0.85rem;
-  color: var(--lamp);
-  border: 1px solid var(--rule);
-  padding: 0.05rem 0.4rem;
-  border-radius: 2px;
+  background: var(--rule);
   flex: none;
 }
 
-.ce-opp {
+.ce-pill.W { background: var(--win); color: #fff; }
+.ce-pill.L { background: var(--loss); color: #fff; }
+.ce-pill.D { background: var(--rule); color: var(--cream); }
+
+.ce-where { font-size: 0.75rem; color: var(--muted); width: 1rem; }
+
+.ce-opp { flex: 1; font-family: 'Barlow Semi Condensed', system-ui, sans-serif; font-weight: 600; }
+
+.ce-score { font-family: 'Barlow Semi Condensed', system-ui, sans-serif; font-weight: 700; font-size: 1.05rem; }
+
+.ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 1.5rem; }
+
+.ce-title {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
-  font-size: 1.5rem;
-  flex: 1;
+  font-size: 2.4rem;
+  margin: 0 0 0.6rem;
 }
 
-.ce-when { margin: 0.4rem 0 0; font-size: 0.9rem; color: var(--muted); }
-
-.ce-livebox {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 0 0 1.75rem;
-  padding: 0.85rem 1rem;
+.ce-callout {
+  padding: 0.7rem 0.85rem;
   background: var(--raised);
-  border-left: 2px solid #C0392B;
-  color: var(--cream);
-  text-decoration: none;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
+  border-left: 2px solid var(--lamp);
+  margin: 0 0 1.25rem;
+  font-size: 0.92rem;
 }
 
-.ce-livetag {
-  background: #C0392B;
-  color: #fff;
-  font-size: 0.8rem;
-  letter-spacing: 0.06em;
-  padding: 0.15rem 0.45rem;
-  border-radius: 2px;
-}
-
-.ce-liveopp { flex: 1; font-size: 1.1rem; }
-
-.ce-watch { color: var(--lamp); }
+.ce-callout a { color: var(--lamp); }
 
 .ce-signout {
   display: block;
-  margin: 2.5rem auto 0;
+  margin: 1.5rem auto 0;
   background: transparent;
   color: var(--muted);
   border: 1px solid var(--rule);
@@ -470,40 +581,5 @@ const css = `
   font-weight: 600;
   font-size: 0.95rem;
   cursor: pointer;
-}
-
-.ce-results { list-style: none; margin: 0; padding: 0; }
-
-.ce-results li {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 0.65rem 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.ce-outcome {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.9rem;
-  width: 1.6rem;
-  height: 1.6rem;
-  display: grid;
-  place-items: center;
-  border-radius: 2px;
-  background: var(--rule);
-  flex: none;
-}
-
-.ce-outcome.W { background: #2E7D52; color: #EDE7D9; }
-.ce-outcome.D { background: #4A5A50; color: #EDE7D9; }
-.ce-outcome.L { background: #7A3B2E; color: #EDE7D9; }
-
-.ce-results .ce-opp { font-size: 1.05rem; }
-
-.ce-score {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.1rem;
 }
 `
