@@ -61,6 +61,25 @@ const TACTICS = ['attacking', 'balanced', 'defensive', 'counter'] as const
 /** How long the shape warning stays before it gets out of the way (chat 40). */
 const WARN_SECONDS = 9
 
+/**
+ * The clock as football writes it (chat 40).
+ *
+ * The engine numbers every minute in a row, so a first half with four added
+ * minutes runs 46, 47, 48, 49 and the second half starts at 50. Football calls
+ * those 45+1 to 45+4, and starts the second half at 46. `added` is the first
+ * half's stoppage, which is known once the half-time whistle has gone.
+ */
+function clockOf(minute: number, added: number, halfTimeGone: boolean): string {
+  const m = Number(minute) || 0
+  if (m <= 45) return String(m)
+  // Before the whistle goes nobody knows how long the first half's stoppage
+  // will be -- but anything past 45 is certainly in it.
+  if (!halfTimeGone) return `45+${m - 45}`
+  if (m <= 45 + added) return `45+${m - 45}`
+  const real = m - added
+  return real <= 90 ? String(real) : `90+${real - 90}`
+}
+
 /** Real milliseconds per match minute while live (6-minute matches). The server
  *  sends its own value too; this is only the starting guess. */
 const DEFAULT_MS_PER_MINUTE = 4000
@@ -603,6 +622,11 @@ export default function MatchPage() {
   // Split on the half-time whistle, not on minute 45. First-half stoppage
   // time is played as minutes 46 onward, so splitting by minute number puts
   // those events -- and the whistle itself -- in the wrong half.
+  // the first half's stoppage, once the whistle has told us what it was
+  const halfTimeAt = shown.find((e) => e.type === 'half_time')
+  const added = halfTimeAt ? Math.max(0, Number(halfTimeAt.minute) - 45) : 0
+  const halfTimeGone = Boolean(halfTimeAt)
+
   const breakAt = shown.findIndex((e) => e.type === 'half_time')
   const firstHalf = breakAt >= 0 ? shown.slice(0, breakAt + 1) : shown
   const secondHalf = breakAt >= 0 ? shown.slice(breakAt + 1) : []
@@ -644,7 +668,7 @@ export default function MatchPage() {
     const ours = mine !== null && e.team === mine
     return (
       <li key={key} className={`t-${e.type}${ours ? ' ours' : ''}`}>
-        <span className="ce-min">{e.minute}&rsquo;</span>
+        <span className="ce-min">{clockOf(Number(e.minute), added, halfTimeGone)}&rsquo;</span>
         <span className="ce-text">
           {(e.type === 'yellow_card' || e.type === 'red_card') && (
             <span className={e.type === 'red_card' ? 'ce-card red' : 'ce-card yellow'} />
@@ -778,7 +802,7 @@ export default function MatchPage() {
               <>
                 <div className="ce-livebar">
                   <span className="ce-livetag">LIVE</span>
-                  <span>{liveMinute}&rsquo;</span>
+                  <span>{clockOf(liveMinute, added, halfTimeGone)}&rsquo;</span>
                   <button className={sound ? 'ce-sound on' : 'ce-sound'} onClick={toggleSound}>
                     {sound ? 'Sound on' : 'Sound off'}
                   </button>
@@ -849,7 +873,7 @@ export default function MatchPage() {
                       <>
                         <div className="ce-pausebar">
                           <strong>
-                            Stoppage &middot; {control.pauseMinute}&rsquo;
+                            Stoppage &middot; {clockOf(Number(control.pauseMinute), added, halfTimeGone)}&rsquo;
                           </strong>
                           <span>{secondsLeft}s</span>
                         </div>

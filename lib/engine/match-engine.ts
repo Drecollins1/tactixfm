@@ -48,7 +48,10 @@ function avgRating(players: Player[], positions: Position[]): number {
  * point of the game.
  */
 export const TUNE = {
-  shotBase: 0.325, shotAtt: 0.24, shotMid: 0.07, shotDef: 0.26, shotMax: 0.54,
+  // 0.325 in chat 39. Trimmed in chat 40 when both halves were given a full
+  // 45 minutes: the extra stoppage time pushed a match from 2.63 goals to
+  // 2.70, and the tuning is worth more than the round number.
+  shotBase: 0.3155, shotAtt: 0.24, shotMid: 0.07, shotDef: 0.26, shotMax: 0.54,
   homeAttack: 1.11,       // home side's attack multiplier
   homePossession: 4,      // extra possession points for the home side
   buildUpChance: 0.3,     // chance of a no-shot "attack" or "tackle" moment per minute
@@ -533,16 +536,22 @@ export function simulateMatch(
   }
 
   if (halfTimeDone) {
-    runMinutes(Math.max(start, 46 + htInjury), 90);
-    // Stoppage time. A pause during it must not restart the clock at 91, so
-    // carry on from wherever the match had got to.
-    if (lastPlayed >= 90 && (stopAt === null || stopAt > 90)) {
-      const ftFrom = Math.max(91, lastPlayed + 1);
-      const ftInjury = Math.max(randInt(2, 6), ftFrom - 90);
-      runMinutes(ftFrom, 90 + ftInjury);
-      if (stopAt === null || stopAt >= 90 + ftInjury) {
-        allEvents.push({ minute: 90+ftInjury, type:"full_time", team:null, player:null, commentary: getCommentary("full_time", null, "", 90+ftInjury) });
-        lastPlayed = 90 + ftInjury;
+    // BOTH HALVES GET A FULL 45 (chat 40). The second half used to finish at
+    // minute 90 however long the first half's stoppage had been, so four added
+    // minutes before the break left a second half of only 41 -- and on the
+    // phone the clock read 49, then 50, never 45+4 and 46.
+    const secondHalfEnd = 90 + htInjury;
+    runMinutes(Math.max(start, 46 + htInjury), secondHalfEnd);
+    // Stoppage time. A pause during it must not restart the clock, so carry on
+    // from wherever the match had got to.
+    if (lastPlayed >= secondHalfEnd && (stopAt === null || stopAt > secondHalfEnd)) {
+      const ftFrom = Math.max(secondHalfEnd + 1, lastPlayed + 1);
+      const ftInjury = Math.max(randInt(2, 6), ftFrom - secondHalfEnd);
+      const ends = secondHalfEnd + ftInjury;
+      runMinutes(ftFrom, ends);
+      if (stopAt === null || stopAt >= ends) {
+        allEvents.push({ minute: ends, type:"full_time", team:null, player:null, commentary: getCommentary("full_time", null, "", ends) });
+        lastPlayed = ends;
       }
     }
   }
