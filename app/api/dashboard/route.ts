@@ -84,6 +84,28 @@ export async function GET(request: Request) {
       .select('id', { count: 'exact', head: true })
       .eq('club_id', club.id)
 
+    // ---- the side the manager has picked ---------------------------------
+    // The club page should show the TEAM, not just numbers about it: the XI a
+    // manager fields is the thing he has actually decided (chat 40).
+    const GROUP_ORDER: Record<string, number> = {
+      GK: 0, CB: 1, LB: 1, RB: 1, LWB: 1, RWB: 1,
+      CDM: 2, CM: 2, CAM: 2, LM: 2, RM: 2,
+      LW: 3, RW: 3, ST: 3, CF: 3,
+    }
+
+    const { data: xiRows } = await supabaseAdmin
+      .from('players')
+      .select('id, name, position, overall_rating, profile')
+      .eq('club_id', club.id)
+      .eq('squad_role', 'Starting XI')
+
+    const startingXI = [...(xiRows ?? [])].sort((a, b) => {
+      const ga = GROUP_ORDER[a.position] ?? 9
+      const gb = GROUP_ORDER[b.position] ?? 9
+      if (ga !== gb) return ga - gb
+      return (b.overall_rating ?? 0) - (a.overall_rating ?? 0)
+    })
+
     // ---- league and standing ---------------------------------------------
     const { data: membership } = await supabaseAdmin
       .from('league_clubs')
@@ -176,13 +198,18 @@ export async function GET(request: Request) {
     )
 
     const names = new Map<string, string>()
+    // the opponent's colour, so a fixture card can show both clubs properly
+    const colours = new Map<string, string | null>()
     if (otherIds.length > 0) {
       const { data: others } = await supabaseAdmin
         .from('clubs')
-        .select('id, name')
+        .select('id, name, badge_color')
         .in('id', otherIds)
 
-      for (const o of others ?? []) names.set(o.id, o.name)
+      for (const o of others ?? []) {
+        names.set(o.id, o.name)
+        colours.set(o.id, o.badge_color ?? null)
+      }
     }
 
     function describe(m: {
@@ -210,6 +237,7 @@ export async function GET(request: Request) {
         kickoff: m.match_date,
         atHome,
         opponent: names.get(opponentId) ?? 'Unknown club',
+        opponentColour: colours.get(opponentId) ?? null,
         us: us ?? null,
         them: them ?? null,
         outcome,
@@ -252,6 +280,7 @@ export async function GET(request: Request) {
         : null,
       position,
       squadSize: squadSize ?? 0,
+      startingXI,
       nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
       liveMatch: live && live.length > 0 ? describe(live[0]) : null,
       recent: (played ?? []).map(describe),

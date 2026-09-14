@@ -17,12 +17,21 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 
+interface XiPlayer {
+  id: string
+  name: string
+  position: string
+  overall_rating: number
+  profile: string | null
+}
+
 interface Fixture {
   id: string
   round: number | null
   kickoff: string | null
   atHome: boolean
   opponent: string
+  opponentColour?: string | null
   us: number | null
   them: number | null
   outcome: 'W' | 'D' | 'L' | null
@@ -49,6 +58,13 @@ const WHEN = new Intl.DateTimeFormat('en-GB', {
 })
 
 const fmt = (n: number) => n.toLocaleString('en-GB')
+
+/** "DN" from "Da Newbreed FC", "PH" from "Port Harcourt City". */
+function initials(name: string) {
+  const words = name.trim().split(/\s+/).filter((w) => !/^(fc|afc|united|city)$/i.test(w))
+  const source = words.length > 0 ? words : name.trim().split(/\s+/)
+  return source.slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('')
+}
 
 function ordinal(n: number) {
   const v = n % 100
@@ -91,6 +107,7 @@ export default function DashboardPage() {
     standing: Standing | null
     position: number | null
     squadSize: number
+    startingXI: XiPlayer[]
     nextMatch: Fixture | null
     liveMatch: Fixture | null
     recent: Fixture[]
@@ -142,6 +159,9 @@ export default function DashboardPage() {
   const next = data?.nextMatch ?? null
   const gd = standing ? standing.goals_for - standing.goals_against : 0
   const anyPlayed = (standing?.played ?? 0) > 0
+  // oldest first, so the form reads left to right the way a table does
+  const form = [...(data?.recent ?? [])].reverse().slice(-5)
+  const xi = data?.startingXI ?? []
 
   return (
     <main className="ce-page">
@@ -193,6 +213,28 @@ export default function DashboardPage() {
                   <span className="ce-moneylabel">Cash &middot; soon</span>
                   <strong>&#8358;0</strong>
                 </div>
+              </div>
+
+              {/* The bottom of this card used to be empty. The form guide
+                  belongs here: it is the first thing a manager looks for, and
+                  it fills the hole (chat 40). */}
+              <div className="ce-formrow">
+                <span className="ce-formlabel">Form</span>
+                <span className="ce-form">
+                  {form.length > 0 ? (
+                    form.map((r) => (
+                      <b key={r.id} className={`ce-dot ${r.outcome ?? ''}`} title={`${r.opponent} ${r.us}-${r.them}`}>
+                        {r.outcome ?? '?'}
+                      </b>
+                    ))
+                  ) : (
+                    <em className="ce-nothing">no matches yet</em>
+                  )}
+                </span>
+                <span className="ce-standing">
+                  {anyPlayed && data?.position ? ordinal(data.position) : '–'}
+                  <small>of 20</small>
+                </span>
               </div>
             </header>
 
@@ -265,6 +307,28 @@ export default function DashboardPage() {
               <a href="/squad">Change</a>
             </section>
 
+            {/* THE SIDE. A club page that shows only numbers about a team is
+                not a club page. This is the team (chat 40). */}
+            {xi.length > 0 && (
+              <>
+                <h2 className="ce-h2">
+                  Your side<span className="ce-count">{xi.length} / 11</span>
+                </h2>
+                <ul className="ce-xi">
+                  {xi.map((p) => (
+                    <li key={p.id}>
+                      <span className="ce-xipos">{p.position}</span>
+                      <span className="ce-xiname">
+                        {p.name}
+                        {p.profile && <small>{p.profile}</small>}
+                      </span>
+                      <span className="ce-xirating">{p.overall_rating}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
             {/* ---- the fixture ----------------------------------------- */}
             <h2 className="ce-h2">{live ? 'Playing now' : 'Next match'}</h2>
 
@@ -283,17 +347,33 @@ export default function DashboardPage() {
               </a>
             ) : next ? (
               <div className="ce-fixture">
+                {/* both clubs with their own colours, and the state stacked
+                    between them, with the time on its own row underneath */}
                 <div className="ce-vs">
-                  <span className={next.atHome ? 'ce-club me' : 'ce-club'}>
-                    {next.atHome ? club.name : next.opponent}
+                  <span className="ce-club">
+                    <b className="ce-crest" style={{ background: (next.atHome ? club.badge_color : next.opponentColour) ?? '#1F7A4D' }}>
+                      {initials(next.atHome ? club.name : next.opponent)}
+                    </b>
+                    <em className={next.atHome ? 'me' : undefined}>
+                      {next.atHome ? club.name : next.opponent}
+                    </em>
                   </span>
-                  <span className="ce-versus">v</span>
-                  <span className={next.atHome ? 'ce-club' : 'ce-club me'}>
-                    {next.atHome ? next.opponent : club.name}
+
+                  <span className="ce-middle">
+                    <span className="ce-versus">vs</span>
+                    <span className="ce-tag">Scheduled</span>
+                  </span>
+
+                  <span className="ce-club right">
+                    <em className={next.atHome ? undefined : 'me'}>
+                      {next.atHome ? next.opponent : club.name}
+                    </em>
+                    <b className="ce-crest" style={{ background: (next.atHome ? next.opponentColour : club.badge_color) ?? '#1F7A4D' }}>
+                      {initials(next.atHome ? next.opponent : club.name)}
+                    </b>
                   </span>
                 </div>
                 <div className="ce-when">
-                  <span className="ce-tag">Scheduled</span>
                   <span>
                     {next.kickoff ? `${WHEN.format(new Date(next.kickoff))} WAT` : 'Time to be confirmed'}
                   </span>
@@ -363,11 +443,140 @@ const css = `
 .ce-frame { width: 100%; max-width: 32rem; }
 
 .ce-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
   gap: 0.75rem;
   margin-bottom: 1.25rem;
+  padding: 0.9rem 0.95rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+
+/* the form guide, filling what used to be an empty corner (chat 40) */
+.ce-formrow {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--rule);
+}
+
+.ce-formlabel {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ce-form { display: flex; gap: 0.3rem; flex: 1; }
+
+.ce-dot {
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.78rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  color: var(--muted);
+}
+.ce-dot.W { background: var(--win); border-color: var(--win); color: #F2FBF5; }
+.ce-dot.L { background: var(--loss); border-color: var(--loss); color: #FDEFEA; }
+.ce-dot.D { color: var(--cream); }
+
+.ce-nothing { color: var(--muted); font-size: 0.82rem; font-style: normal; }
+
+.ce-standing {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.15rem;
+  color: var(--lamp);
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+}
+.ce-standing small { font-size: 0.7rem; font-weight: 500; color: var(--muted); }
+
+/* the club's crest on a fixture card */
+.ce-crest {
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 8px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: #0B1712;
+}
+
+.ce-middle { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; flex: none; }
+
+/* the side a manager fields, on his own club page (chat 40) */
+.ce-count {
+  float: right;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ce-xi { list-style: none; margin: 0 0 1.5rem; padding: 0; }
+
+.ce-xi li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.5rem 0.2rem;
+  border-bottom: 1px solid var(--rule);
+}
+.ce-xi li:last-child { border-bottom: 0; }
+
+.ce-xipos {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.78rem;
+  color: var(--muted);
+  width: 2.4rem;
+  flex: none;
+}
+
+.ce-xiname {
+  flex: 1;
+  min-width: 0;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 1rem;
+  display: flex;
+  flex-direction: column;
+}
+.ce-xiname small {
+  font-family: 'Barlow', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 0.75rem;
+  color: var(--lamp);
+}
+
+.ce-xirating {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  min-width: 2.1rem;
+  text-align: center;
+  padding: 0.12rem 0.4rem;
+  border-radius: 4px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
 }
 
 .ce-who { display: flex; gap: 0.7rem; align-items: center; min-width: 0; }
@@ -392,15 +601,15 @@ const css = `
 
 .ce-sub { margin: 0.1rem 0 0; font-size: 0.85rem; color: var(--muted); }
 
-.ce-purse { display: flex; flex-direction: column; gap: 0.35rem; flex: none; }
+.ce-purse { display: flex; gap: 0.4rem; flex: none; align-items: stretch; }
 
 .ce-money {
   background: var(--raised);
   border: 1px solid var(--rule);
-  border-radius: 3px;
-  padding: 0.3rem 0.55rem;
+  border-radius: 5px;
+  padding: 0.4rem 0.6rem;
   text-align: right;
-  min-width: 6.2rem;
+  min-width: 5.6rem;
 }
 
 .ce-money strong {
@@ -501,15 +710,27 @@ const css = `
 
 .ce-club {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 1.05rem;
-  text-align: center;
 }
+.ce-club.right { justify-content: flex-end; text-align: right; }
+.ce-club em { font-style: normal; min-width: 0; }
+.ce-club em.me { color: var(--lamp); }
 
 .ce-club.me { color: var(--lamp); }
 
-.ce-versus { color: var(--muted); font-size: 0.9rem; }
+.ce-versus {
+  color: var(--muted);
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
 
 .ce-live {
   background: #C0392B;
@@ -527,9 +748,10 @@ const css = `
   justify-content: center;
   flex-wrap: wrap;
   gap: 0.5rem;
-  margin-top: 0.85rem;
+  margin-top: 0.8rem;
   font-size: 0.85rem;
   color: var(--muted);
+  text-align: center;
 }
 
 .ce-tag {
@@ -706,3 +928,5 @@ const css = `
 
 .ce-targetprice small { display: block; font-size: 0.7rem; color: var(--muted); font-weight: 600; }
 `
+
+
