@@ -25,6 +25,7 @@
  */
 
 import { supabaseAdmin } from './supabaseAdmin'
+import { attributesFrom } from './engine/attributes'
 import { simulateMatch } from './engine/match-engine'
 import type { Team, Tactic, Position } from './engine/types'
 
@@ -43,6 +44,8 @@ interface DbPlayer {
   name: string
   position: string
   overall_rating: number
+  profile?: string | null
+  [attribute: string]: unknown
 }
 
 interface DbClub {
@@ -77,6 +80,10 @@ function toEngineTeam(club: DbClub, players: DbPlayer[]): Team {
       name: p.name,
       position: p.position as Position,
       rating: p.overall_rating,
+      profile: p.profile ?? null,
+      // what he is actually good at (chat 40). Undefined for a row without
+      // attributes, and the engine then reads him as an average player.
+      attributes: attributesFrom(p as unknown as Record<string, unknown>),
     })),
   }
 }
@@ -157,7 +164,12 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
 
     const { data: allPlayers, error: playerErr } = await supabaseAdmin
       .from('players')
-      .select('id, club_id, name, position, overall_rating, squad_role')
+      // Supabase reads this string at COMPILE time to work out the row type,
+      // so it has to be written out in full -- a variable here turns every
+      // column into a type error (chat 40).
+      .select(
+        'id, club_id, name, position, overall_rating, squad_role, profile, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
+      )
       .in('club_id', [home.id, away.id])
       .in('squad_role', ['Starting XI', 'Bench'])
 

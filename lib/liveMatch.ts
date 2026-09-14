@@ -20,6 +20,7 @@
 
 import { supabaseAdmin } from './supabaseAdmin'
 import { simulateMatch, type MatchState } from './engine/match-engine'
+import { attributesFrom } from './engine/attributes'
 import type { MatchEvent, Team, Tactic, Position } from './engine/types'
 import { SECONDS_PER_MINUTE } from './playMatch'
 
@@ -109,7 +110,11 @@ async function teamFor(clubId: string): Promise<Team> {
 
   const { data: players, error: playerErr } = await supabaseAdmin
     .from('players')
-    .select('name, position, overall_rating')
+    // written out in full on purpose: Supabase types this string at compile
+    // time and a variable in it breaks every column (chat 40)
+    .select(
+      'name, position, overall_rating, profile, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
+    )
     .eq('club_id', clubId)
     .eq('squad_role', 'Starting XI')
 
@@ -127,6 +132,10 @@ async function teamFor(clubId: string): Promise<Team> {
       name: p.name,
       position: p.position as Position,
       rating: p.overall_rating,
+      profile: p.profile ?? null,
+      // the same reading of a player as at kickoff, so a match that resumes
+      // after a pause plays out exactly as it would have done (chat 40)
+      attributes: attributesFrom(p as unknown as Record<string, unknown>),
     })),
   }
 }

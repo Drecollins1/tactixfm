@@ -8,11 +8,15 @@
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
+import { teamQuality, QUALITIES, playerQuality } from "./attributes";
 
 function rand(): number { return Math.random(); }
 function randInt(min: number, max: number): number { return Math.floor(rand() * (max - min + 1)) + min; }
 function pick<T>(arr: T[]): T { return arr[Math.floor(rand() * arr.length)]; }
 function clamp(v: number, min: number, max: number): number { return Math.max(min, Math.min(max, v)); }
+
+/** The quality a shooter is judged on: finishing, positioning, composure. */
+const CONVERSION = QUALITIES.ATK.find((q) => q.name === "conversion")!;
 
 const GK_POSITIONS:  Position[] = ["GK"];
 const DEF_POSITIONS: Position[] = ["CB","LB","RB","LWB","RWB"];
@@ -58,6 +62,41 @@ export const TUNE = {
   cornerAfterBlock: 0.6,
   cornerAfterMiss: 0.4,
   cornerAfterSave: 0.35,
+
+  /**
+   * Player attributes (chat 40). Each number is how many points of team
+   * strength one point of a quality is worth in that part of the game.
+   *
+   * These do not make anyone better: a profile's qualities are share-weighted
+   * to cancel out (an attacker's creation and conversion are worth 0.4 each
+   * and his aerial power 0.2, and his edges sum to zero across the three). The
+   * coefficients below only decide HOW MUCH a profile shows, and the context
+   * decides WHEN. Measured, not assumed -- see sim/measure-profiles.
+   */
+  /**
+   * One knob for each quality: how much of a side's edge in it reaches the
+   * pitch. These are not free choices. For profiles to be zero-sum, a point of
+   * every quality in a group must be worth the same share of that group -- so
+   * each knob is set by measurement until +10 points of any quality, divided
+   * by that quality's share, moves results by the same amount. Run
+   * sim/tune-qualities after changing anything here.
+   */
+  qCreation: 1.143,
+  qConversion: 0.287,
+  qAerial: 0.3,
+  qControl: 0.456,
+  qBite: 0.417,
+  qDuel: 0.847,
+  qCover: 1.526,
+  qKeeper: 1.844,
+  qDistribution: 0.256,
+
+  counterDistribution: 2.2, // what a keeper who can play is worth to a side that breaks
+  aerialToVolume: 0.5,      // how much aerial power makes chances rather than takes them
+  threatScale: 15,          // the edge, in points, that counts as a full-blooded threat
+  possessionPerPoint: 0.9,  // control and bite, in possession points
+  convertOnTarget: 0.0025,  // conversion's pull on hitting the target
+  convertGoal: 0.0038,      // conversion's pull on beating the keeper
 };
 
 /**
@@ -104,21 +143,77 @@ const TACTIC_MODIFIERS: Record<Tactic, TacticModifier> = {
   counter:   { attackMult: 1.08, defenseMult: 1.05, possessionBonus: -6 },
 };
 
-interface TeamStrength { attack: number; midfield: number; defense: number; goalkeeping: number; overall: number; }
+interface TeamStrength {
+  attack: number; midfield: number; defense: number; goalkeeping: number; overall: number;
+  /**
+   * What this side is good at, as points above or below its own strength
+   * (chat 40). Zero for a side of average players, so a squad with no
+   * attributes plays exactly as it did before.
+   */
+  creationEdge: number; conversionEdge: number; aerialEdge: number;
+  controlEdge: number; biteEdge: number;
+  duelEdge: number; coverEdge: number;
+  stoppingEdge: number; distributionEdge: number;
+  /** how deep this side sits, 0 (committed forward) to 1 (a packed box) */
+  deepness: number;
+}
+
+/** How much of the pitch a side gives up, from its shape and its tactic. */
+function deepnessOf(team: Team): number {
+  const form = formationOf(team.formation);
+  const fromShape = (form.defenseMult - 0.9) / 0.46;
+  const fromTactic =
+    team.tactic === "defensive" ? 0.35 :
+    team.tactic === "counter"   ? 0.20 :
+    team.tactic === "attacking" ? -0.20 : 0;
+  return clamp(fromShape + fromTactic, 0, 1);
+}
+
 function calcStrength(team: Team): TeamStrength {
   const mod  = TACTIC_MODIFIERS[team.tactic];
   const form = formationOf(team.formation);
-  const attack      = clamp(avgRating(team.players, ATK_POSITIONS) * mod.attackMult * form.attackMult, 1, 99);
-  const midfield    = clamp(avgRating(team.players, MID_POSITIONS) * form.midfieldMult, 1, 99);
-  const defense     = clamp(avgRating(team.players, DEF_POSITIONS) * mod.defenseMult * form.defenseMult, 1, 99);
-  const goalkeeping = avgRating(team.players, GK_POSITIONS);
+  const atkBase = avgRating(team.players, ATK_POSITIONS);
+  const midBase = avgRating(team.players, MID_POSITIONS);
+  const defBase = avgRating(team.players, DEF_POSITIONS);
+  const gkBase  = avgRating(team.players, GK_POSITIONS);
+
+  const attack      = clamp(atkBase * mod.attackMult * form.attackMult, 1, 99);
+  const midfield    = clamp(midBase * form.midfieldMult, 1, 99);
+  const defense     = clamp(defBase * mod.defenseMult * form.defenseMult, 1, 99);
+  const goalkeeping = gkBase;
   const overall     = attack*0.35 + midfield*0.25 + defense*0.28 + goalkeeping*0.12;
-  return { attack, midfield, defense, goalkeeping, overall };
+
+  const q = (positions: Position[], group: "ATK"|"MID"|"DEF"|"GK", name: string, base: number) =>
+    teamQuality(team.players, positions, group, name) - base;
+
+  return {
+    attack, midfield, defense, goalkeeping, overall,
+    creationEdge:     q(ATK_POSITIONS, "ATK", "creation",     atkBase),
+    conversionEdge:   q(ATK_POSITIONS, "ATK", "conversion",   atkBase),
+    aerialEdge:       q(ATK_POSITIONS, "ATK", "aerial",       atkBase),
+    controlEdge:      q(MID_POSITIONS, "MID", "control",      midBase),
+    biteEdge:         q(MID_POSITIONS, "MID", "bite",         midBase),
+    duelEdge:         q(DEF_POSITIONS, "DEF", "duel",         defBase),
+    coverEdge:        q(DEF_POSITIONS, "DEF", "cover",        defBase),
+    stoppingEdge:     q(GK_POSITIONS,  "GK",  "stopping",     gkBase),
+    distributionEdge: q(GK_POSITIONS,  "GK",  "distribution", gkBase),
+    deepness: deepnessOf(team),
+  };
 }
 
+/**
+ * Who has the ball. A midfield that can control it keeps it; one that bites
+ * takes it back (chat 40). Both edges are zero for ordinary players, so this
+ * is exactly the old calculation until a manager builds a midfield with a
+ * character.
+ */
 function calcPossession(hStr: TeamStrength, aStr: TeamStrength, hTactic: Tactic, aTactic: Tactic): number {
-  const hMid = hStr.midfield + TACTIC_MODIFIERS[hTactic].possessionBonus + TUNE.homePossession;
-  const aMid = aStr.midfield + TACTIC_MODIFIERS[aTactic].possessionBonus;
+  const grip = (own: TeamStrength, other: TeamStrength) =>
+    TUNE.possessionPerPoint * (TUNE.qControl * own.controlEdge - TUNE.qBite * other.biteEdge);
+  const hGrip = grip(hStr, aStr);
+  const aGrip = grip(aStr, hStr);
+  const hMid = hStr.midfield + TACTIC_MODIFIERS[hTactic].possessionBonus + TUNE.homePossession + hGrip;
+  const aMid = aStr.midfield + TACTIC_MODIFIERS[aTactic].possessionBonus + aGrip;
   return clamp(Math.round((hMid / (hMid + aMid)) * 100), 30, 70);
 }
 
@@ -126,9 +221,12 @@ function scorer(team: Team): Player {
   const attackers = team.players.filter((p) => ATK_POSITIONS.includes(p.position));
   const mids      = team.players.filter((p) => MID_POSITIONS.includes(p.position));
   const pool      = attackers.length > 0 ? [...attackers, ...attackers, ...mids] : team.players;
-  const total     = pool.reduce((s,p) => s + p.rating, 0);
+  // who gets on the end of it: the man who finds the space and puts it away,
+  // not simply the highest-rated player on the pitch (chat 40)
+  const weightOf = (p: Player) => Math.max(1, playerQuality(p, CONVERSION));
+  const total     = pool.reduce((s,p) => s + weightOf(p), 0);
   let roll = rand() * total;
-  for (const p of pool) { roll -= p.rating; if (roll <= 0) return p; }
+  for (const p of pool) { roll -= weightOf(p); if (roll <= 0) return p; }
   return pool[pool.length - 1];
 }
 
@@ -183,15 +281,56 @@ function simulateMinute(
   const attackMult    = redAttack * counterPunish * pressedBack * breakDown * smothered;
   const defenseMult   = redDefence * exposed;
   const homeEdge      = homeAttacks ? TUNE.homeAttack : 1.0;
-  const attackFactor  = (attackingStr.attack  * attackMult * homeEdge)  / 100;
+
+  // ------------------------------------------------------------------ profiles
+  // What each side is good at, and whether this is the match for it (chat 40).
+  // Every edge is zero for a side of ordinary players, so this whole block
+  // does nothing at all unless a manager has built a squad with a character.
+  const deep     = defendingStr.deepness;
+  const openness = 1 - deep;
+
+  // Creation needs space to work in. Aerial power is what is left when there
+  // is none -- which is why a target man is the answer to a packed defence and
+  // a waste of a shirt against a high line.
+  // Neither is ever worth nothing: there is always some space, and there is
+  // always a set piece. `deep` decides which of the two is doing the work.
+  const spaceFor  = 1 - 0.65 * deep;
+  const aerialFor = 0.35 + 0.65 * deep;
+  const volumeEdge =
+    TUNE.qCreation * attackingStr.creationEdge * spaceFor
+    + TUNE.qAerial * attackingStr.aerialEdge * aerialFor * TUNE.aerialToVolume
+    + TUNE.qDistribution * attackingStr.distributionEdge *
+      (atkTactic === "counter" ? TUNE.counterDistribution : 1);
+
+  // The rest of a header's worth is in putting it away.
+  const convertEdge =
+    TUNE.qConversion * attackingStr.conversionEdge
+    + TUNE.qAerial * attackingStr.aerialEdge * aerialFor * (1 - TUNE.aerialToVolume);
+
+  // A defence is judged against what it is actually facing: a stopper against
+  // a target man, a quick full-back against a winger. Facing neither, the two
+  // cancel and the defence is worth exactly its rating.
+  const aerialThreat = clamp(attackingStr.aerialEdge   / TUNE.threatScale, -1, 1);
+  const paceThreat   = clamp(attackingStr.creationEdge / TUNE.threatScale, -1, 1);
+  const defenceEdge =
+      TUNE.qDuel  * defendingStr.duelEdge  * (1 + aerialThreat)
+    + TUNE.qCover * defendingStr.coverEdge * (1 + paceThreat);
+
+  // The midfield contest: what the side on the ball can do with it, against
+  // how hard the other side makes it.
+  const midEdge = 6 * (TUNE.qControl * attackingStr.controlEdge
+                     - TUNE.qBite * defendingStr.biteEdge);
+
+  const attackFactor  = ((attackingStr.attack + volumeEdge) * attackMult * homeEdge) / 100;
   // The midfield is a contest, not a number: a side that owns the middle
   // creates more, and one that has been outnumbered there creates less. This
   // is what lets a midfield-heavy shape trouble a front-loaded one.
   const midFactor     = (attackingStr.midfield * TUNE.midBattle
                         + defendingStr.midfield * (1 - TUNE.midBattle) * -1
-                        + 50 * (1 - TUNE.midBattle)) / 100;
-  const defFactor     = (defendingStr.defense * defenseMult) / 100;
-  const gkFactor      =  defendingStr.goalkeeping             / 100;
+                        + 50 * (1 - TUNE.midBattle)
+                        + midEdge) / 100;
+  const defFactor     = ((defendingStr.defense + defenceEdge) * defenseMult) / 100;
+  const gkFactor      = (defendingStr.goalkeeping + TUNE.qKeeper * defendingStr.stoppingEdge) / 100;
   const shotChance    = clamp(TUNE.shotBase + attackFactor*TUNE.shotAtt + midFactor*TUNE.shotMid - defFactor*TUNE.shotDef, 0.05, TUNE.shotMax);
 
   if (rand() < shotChance) {
@@ -212,12 +351,15 @@ function simulateMinute(
       }
       return { events, homeGoals, awayGoals };
     }
-    const playerQuality  = player.rating / 99;
-    const onTargetChance = clamp(0.35 + playerQuality*0.25, 0.3, 0.65);
+    // Not his rating any more but his finishing, positioning and composure --
+    // which is how a poacher turns half a chance into a goal and a winger does
+    // not (chat 40).
+    const shooterQuality = playerQuality(player, CONVERSION) / 99;
+    const onTargetChance = clamp(0.35 + shooterQuality*0.25 + convertEdge*TUNE.convertOnTarget, 0.3, 0.65);
     if (rand() < onTargetChance) {
       atkStats.shotsOnTarget++;
       if (rand() < 0.025) {
-        const penGoalChance = clamp(0.72 + playerQuality*0.1 - gkFactor*0.08, 0.6, 0.88);
+        const penGoalChance = clamp(0.72 + shooterQuality*0.1 - gkFactor*0.08, 0.6, 0.88);
         if (rand() < penGoalChance) {
           events.push({ minute, type: "penalty_goal", team: side, player: player.name, commentary: getCommentary("penalty_goal", player.name, attackingTeam.name, minute) });
           if (homeAttacks) homeGoals++; else awayGoals++;
@@ -226,7 +368,7 @@ function simulateMinute(
         }
         return { events, homeGoals, awayGoals };
       }
-      const goalChance = clamp(0.25 + attackFactor*0.22 - gkFactor*0.20 - defFactor*TUNE.goalDef, 0.08, 0.55);
+      const goalChance = clamp(0.25 + attackFactor*0.22 + convertEdge*TUNE.convertGoal - gkFactor*0.20 - defFactor*TUNE.goalDef, 0.08, 0.55);
       if (rand() < goalChance) {
         if (rand() < 0.03) {
           const defPool = defendingTeam.players.filter((p) => DEF_POSITIONS.includes(p.position));
@@ -419,3 +561,5 @@ export function simulateMatch(
     },
   };
 }
+
+

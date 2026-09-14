@@ -4,7 +4,30 @@
  * Used in two places:
  *   1. Signup — generatePool(tier, 18) gives a new manager players to pick from
  *   2. League instance creation — generateSquad(tier) builds a 25-man AI squad
+ *
+ * PROFILES (chat 40). Attributes used to be the overall rating times a fixed
+ * figure for the position, plus a few points of noise -- so every 60-rated
+ * striker was the same 60-rated striker and there was nothing to read. Now
+ * each player is born with a named profile (Poacher, Target Man, Ball-Winner,
+ * Sweeper Keeper and so on) that swings his attributes 10-18 points around his
+ * rating.
+ *
+ * It stays ZERO-SUM: after the swing, every player is corrected so his group
+ * strength lands exactly on his overall rating. A profile moves ability from
+ * one quality to another and never adds any, so a 66 is a 66 whatever he is --
+ * which is what keeps the market, where players are priced by rating, honest.
+ * The shared numbers behind all of this live in lib/engine/attributes.ts.
  */
+
+import {
+  ATTRIBUTE_NAMES,
+  archetypeOf,
+  groupStrengthOf,
+  profilesFor,
+  type AttributeName,
+  type Attributes,
+  type Profile,
+} from './engine/attributes'
 
 // ---------------------------------------------------------------- types
 
@@ -15,32 +38,14 @@ export type Position =
   | 'CDM' | 'CM' | 'CAM' | 'LM' | 'RM'
   | 'ST' | 'CF' | 'LW' | 'RW'
 
-export interface GeneratedPlayer {
+export interface GeneratedPlayer extends Attributes {
   name: string
   age: number
   position: Position
   overall_rating: number
   potential_rating: number
-  // the four Bubble carried over
-  pace: number
-  shooting: number
-  passing: number
-  defending: number
-  // the rest, derived from rating + position
-  dribbling: number
-  physical: number
-  finishing: number
-  crossing: number
-  tackling: number
-  composure: number
-  decisions: number
-  leadership: number
-  work_rate: number
-  positioning: number
-  agility: number
-  stamina: number
-  strength: number
-  jumping: number
+  /** the named profile, e.g. "Poacher" — shown on the player card */
+  profile: string
   is_youth_player: boolean
 }
 
@@ -94,88 +99,6 @@ const SURNAMES = [
   'Owusu', 'Adjei', 'Dembele', 'Toure', 'Keita', 'Ndlovu', 'Dlamini',
   'Khumalo', 'Mokoena',
 ]
-
-// ---------------------------------------------------------------- attributes
-
-/**
- * Multipliers applied to a player's overall rating, per position.
- * Keeps a keeper from being a great finisher, a striker from being a great
- * tackler, and so on.
- */
-type Archetype = Record<
-  | 'finishing' | 'crossing' | 'tackling' | 'dribbling' | 'physical'
-  | 'composure' | 'decisions' | 'leadership' | 'work_rate'
-  | 'positioning' | 'agility' | 'stamina' | 'strength' | 'jumping'
-  | 'pace' | 'shooting' | 'passing' | 'defending',
-  number
->
-
-const ARCHETYPES: Partial<Record<Position, Archetype>> = {
-  GK: {
-    finishing: 0.30, crossing: 0.30, tackling: 0.35, dribbling: 0.35, physical: 0.85,
-    composure: 0.95, decisions: 0.90, leadership: 0.85, work_rate: 0.70,
-    positioning: 1.00, agility: 0.95, stamina: 0.70, strength: 0.85, jumping: 0.90,
-    pace: 0.55, shooting: 0.25, passing: 0.60, defending: 0.40,
-  },
-  CB: {
-    finishing: 0.40, crossing: 0.45, tackling: 1.00, dribbling: 0.55, physical: 1.00,
-    composure: 0.85, decisions: 0.90, leadership: 0.90, work_rate: 0.85,
-    positioning: 0.95, agility: 0.70, stamina: 0.85, strength: 1.00, jumping: 0.95,
-    pace: 0.70, shooting: 0.40, passing: 0.72, defending: 1.00,
-  },
-  LB: {
-    finishing: 0.50, crossing: 0.90, tackling: 0.90, dribbling: 0.75, physical: 0.85,
-    composure: 0.80, decisions: 0.82, leadership: 0.70, work_rate: 1.00,
-    positioning: 0.85, agility: 0.90, stamina: 1.00, strength: 0.80, jumping: 0.75,
-    pace: 0.95, shooting: 0.50, passing: 0.80, defending: 0.90,
-  },
-  CDM: {
-    finishing: 0.55, crossing: 0.65, tackling: 0.95, dribbling: 0.75, physical: 0.95,
-    composure: 0.90, decisions: 0.95, leadership: 0.90, work_rate: 0.95,
-    positioning: 0.92, agility: 0.78, stamina: 0.95, strength: 0.92, jumping: 0.80,
-    pace: 0.72, shooting: 0.58, passing: 0.88, defending: 0.95,
-  },
-  CM: {
-    finishing: 0.70, crossing: 0.80, tackling: 0.75, dribbling: 0.85, physical: 0.82,
-    composure: 0.90, decisions: 0.95, leadership: 0.85, work_rate: 0.95,
-    positioning: 0.88, agility: 0.85, stamina: 0.95, strength: 0.78, jumping: 0.72,
-    pace: 0.80, shooting: 0.72, passing: 0.98, defending: 0.75,
-  },
-  CAM: {
-    finishing: 0.85, crossing: 0.88, tackling: 0.50, dribbling: 0.98, physical: 0.70,
-    composure: 0.92, decisions: 0.92, leadership: 0.75, work_rate: 0.80,
-    positioning: 0.90, agility: 0.95, stamina: 0.85, strength: 0.68, jumping: 0.70,
-    pace: 0.85, shooting: 0.88, passing: 0.95, defending: 0.48,
-  },
-  LM: {
-    finishing: 0.72, crossing: 0.95, tackling: 0.60, dribbling: 0.92, physical: 0.72,
-    composure: 0.82, decisions: 0.82, leadership: 0.68, work_rate: 0.95,
-    positioning: 0.82, agility: 0.95, stamina: 0.95, strength: 0.68, jumping: 0.72,
-    pace: 0.95, shooting: 0.72, passing: 0.85, defending: 0.58,
-  },
-  LW: {
-    finishing: 0.88, crossing: 0.92, tackling: 0.42, dribbling: 1.00, physical: 0.68,
-    composure: 0.85, decisions: 0.80, leadership: 0.65, work_rate: 0.85,
-    positioning: 0.88, agility: 1.00, stamina: 0.88, strength: 0.65, jumping: 0.75,
-    pace: 1.00, shooting: 0.88, passing: 0.80, defending: 0.40,
-  },
-  CF: {
-    finishing: 0.98, crossing: 0.65, tackling: 0.40, dribbling: 0.92, physical: 0.85,
-    composure: 0.92, decisions: 0.85, leadership: 0.75, work_rate: 0.80,
-    positioning: 0.95, agility: 0.90, stamina: 0.82, strength: 0.88, jumping: 0.88,
-    pace: 0.88, shooting: 0.98, passing: 0.78, defending: 0.38,
-  },
-  ST: {
-    finishing: 1.00, crossing: 0.55, tackling: 0.35, dribbling: 0.85, physical: 0.92,
-    composure: 0.92, decisions: 0.82, leadership: 0.75, work_rate: 0.78,
-    positioning: 0.98, agility: 0.85, stamina: 0.80, strength: 0.95, jumping: 0.92,
-    pace: 0.90, shooting: 1.00, passing: 0.68, defending: 0.32,
-  },
-}
-// mirrored positions share an archetype
-ARCHETYPES.RB = ARCHETYPES.LB
-ARCHETYPES.RM = ARCHETYPES.LM
-ARCHETYPES.RW = ARCHETYPES.LW
 
 // ---------------------------------------------------------------- helpers
 
@@ -231,19 +154,62 @@ function rollName(used: Set<string>): string {
   return name
 }
 
+/** One of the profiles this position can have, by how common each should be. */
+function rollProfile(position: Position): Profile {
+  const options = profilesFor(position)
+  if (options.length === 0) throw new Error(`No profile for position ${position}`)
+  const total = options.reduce((s, p) => s + p.weight, 0)
+  let roll = Math.random() * total
+  for (const p of options) {
+    roll -= p.weight
+    if (roll <= 0) return p
+  }
+  return options[options.length - 1]
+}
+
 // ---------------------------------------------------------------- core
 
 function buildPlayer(
   tier: Tier,
   position: Position,
   usedNames: Set<string>,
+  forcedRating?: number,
+  forcedProfile?: string,
 ): GeneratedPlayer {
-  const rating = rollRating(tier)
+  const rating = forcedRating ?? rollRating(tier)
   const age = rollAge()
-  const arch = ARCHETYPES[position] ?? ARCHETYPES.CM!
+  const arch = archetypeOf(position)
+  const profile =
+    (forcedProfile
+      ? profilesFor(position).find((p) => p.name === forcedProfile)
+      : undefined) ?? rollProfile(position)
 
-  const attr = (mult: number) =>
-    clamp(Math.round(rating * mult + (Math.random() * 8 - 4)), 20, 99)
+  // the archetype for the position, swung by the profile, plus a little noise
+  const raw = {} as Attributes
+  for (const attr of ATTRIBUTE_NAMES) {
+    const tilt = profile.tilt[attr] ?? 0
+    raw[attr] = rating * arch[attr] + tilt + (Math.random() * 6 - 3)
+  }
+
+  // ZERO-SUM. Scale him so his group strength lands exactly on his rating:
+  // the profile has decided WHAT he is good at, never HOW GOOD he is.
+  //
+  // Done more than once on purpose. Attributes cannot go below 20 or above 99,
+  // and a heavy tilt can push one past a limit -- a 52-rated Playmaker wants a
+  // tackling of 9 and is given 20, which used to hand him nearly 4 points of
+  // free strength. Re-correcting takes that back off the attributes that can
+  // still move, so nobody gains from being clamped.
+  const attrs = {} as Attributes
+  const scaled = { ...raw }
+  for (let pass = 0; pass < 6; pass++) {
+    for (const attr of ATTRIBUTE_NAMES) {
+      attrs[attr] = clamp(Math.round(scaled[attr]), 20, 99)
+    }
+    const strength = groupStrengthOf({ position, ...attrs })
+    if (strength <= 0 || Math.abs(strength - rating) < 0.02) break
+    const correction = rating / strength
+    for (const attr of ATTRIBUTE_NAMES) scaled[attr] *= correction
+  }
 
   return {
     name: rollName(usedNames),
@@ -251,24 +217,8 @@ function buildPlayer(
     position,
     overall_rating: rating,
     potential_rating: rollPotential(rating, age),
-    pace: attr(arch.pace),
-    shooting: attr(arch.shooting),
-    passing: attr(arch.passing),
-    defending: attr(arch.defending),
-    dribbling: attr(arch.dribbling),
-    physical: attr(arch.physical),
-    finishing: attr(arch.finishing),
-    crossing: attr(arch.crossing),
-    tackling: attr(arch.tackling),
-    composure: attr(arch.composure),
-    decisions: attr(arch.decisions),
-    leadership: attr(arch.leadership),
-    work_rate: attr(arch.work_rate),
-    positioning: attr(arch.positioning),
-    agility: attr(arch.agility),
-    stamina: attr(arch.stamina),
-    strength: attr(arch.strength),
-    jumping: attr(arch.jumping),
+    profile: profile.name,
+    ...attrs,
     is_youth_player: age <= 18,
   }
 }
@@ -321,6 +271,10 @@ export function generateAtPositions(
  * manager saves for, and the reason coins are worth having. Stars never appear
  * in a generated squad; the only way into a club is through the market, which
  * means a human paid for him.
+ *
+ * Built at the star rating from the start (chat 40) rather than generated and
+ * then bumped, so he obeys the same zero-sum rule as everyone else: a star is
+ * a better player, not a player who is better at everything.
  */
 export function generateStar(tier: Tier, position: Position): GeneratedPlayer {
   const band = TIER_RATINGS[tier]
@@ -331,37 +285,29 @@ export function generateStar(tier: Tier, position: Position): GeneratedPlayer {
     97,
   )
 
-  const player = buildPlayer(tier, position, new Set<string>())
-  const lift = rating - player.overall_rating
-
-  const bump = (n: number) => clamp(Math.round(n + lift * 0.9), 20, 99)
-
+  const player = buildPlayer(tier, position, new Set<string>(), rating)
   return {
     ...player,
-    overall_rating: rating,
     potential_rating: clamp(Math.max(player.potential_rating, rating + 2), rating, 99),
-    pace: bump(player.pace),
-    shooting: bump(player.shooting),
-    passing: bump(player.passing),
-    defending: bump(player.defending),
-    dribbling: bump(player.dribbling),
-    physical: bump(player.physical),
-    finishing: bump(player.finishing),
-    crossing: bump(player.crossing),
-    tackling: bump(player.tackling),
-    composure: bump(player.composure),
-    decisions: bump(player.decisions),
-    leadership: bump(player.leadership),
-    work_rate: bump(player.work_rate),
-    positioning: bump(player.positioning),
-    agility: bump(player.agility),
-    stamina: bump(player.stamina),
-    strength: bump(player.strength),
-    jumping: bump(player.jumping),
   }
+}
+
+/**
+ * One player to order: used by the measurement scripts, which need two squads
+ * identical but for the one thing being measured. Not used by the game itself.
+ */
+export function generateFor(
+  tier: Tier,
+  position: Position,
+  opts: { rating?: number; profile?: string } = {},
+): GeneratedPlayer {
+  return buildPlayer(tier, position, new Set<string>(), opts.rating, opts.profile)
 }
 
 export function generateSelectionPool(tier: Tier): GeneratedPlayer[] {
   const used = new Set<string>()
   return SELECTION_POOL_SHAPE.map((pos) => buildPlayer(tier, pos, used))
 }
+
+/** Every attribute column the database stores, for callers that need the list. */
+export const ATTRIBUTE_COLUMNS: AttributeName[] = [...ATTRIBUTE_NAMES]

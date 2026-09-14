@@ -6,10 +6,26 @@
  * out of date: the offside fix, the tuning and formations exist only here.
  */
 
+import type { Attributes } from "./attributes";
+
 export type Position = "GK"|"CB"|"LB"|"RB"|"LWB"|"RWB"|"CDM"|"CM"|"CAM"|"LM"|"RM"|"LW"|"RW"|"ST"|"CF";
 export type Tactic = "attacking"|"balanced"|"defensive"|"counter";
 
-export interface Player { name: string; position: Position; rating: number; }
+/**
+ * A player as the engine sees him.
+ *
+ * `attributes` arrived in chat 40. It is optional on purpose: a team loaded
+ * without it behaves exactly as it did before, as an average player of his
+ * rating, so nothing can silently change under a caller that has not been
+ * updated.
+ */
+export interface Player {
+  name: string;
+  position: Position;
+  rating: number;
+  attributes?: Partial<Attributes>;
+  profile?: string | null;
+}
 export interface Team { name: string; formation: string; tactic: Tactic; players: Player[]; }
 export interface MatchInput { homeTeam: Team; awayTeam: Team; }
 
