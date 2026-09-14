@@ -92,7 +92,7 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, pace, shooting, passing, defending',
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })

@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
+import { profileByName } from '../../lib/engine/attributes'
 
 interface PoolPlayer {
   id: string
@@ -32,6 +33,8 @@ interface PoolPlayer {
   potential_rating: number
   price: number
   is_star: boolean
+  /** what kind of player he is, e.g. "Target Man" (chat 40) */
+  profile: string | null
 }
 
 interface SquadPlayer {
@@ -43,6 +46,7 @@ interface SquadPlayer {
   potential_rating: number
   squad_role: string | null
   value: number
+  profile: string | null
 }
 
 const GROUPS: { key: string; label: string; positions: string[] }[] = [
@@ -329,6 +333,14 @@ export default function MarketPage() {
                 <h2 className="ce-h2">
                   {talking.name} <span>rated {talking.overall_rating}</span>
                 </h2>
+                {talking.profile && (
+                  <p className="ce-kind">
+                    <b>{talking.profile}</b>
+                    {profileByName(talking.profile) ? (
+                      <span>{profileByName(talking.profile)!.blurb}</span>
+                    ) : null}
+                  </p>
+                )}
                 <p className="ce-note">
                   He is asking around {fmt(talking.price)}, but he will decide
                   for himself. You have {left(talking.id)} offer
@@ -383,6 +395,7 @@ export default function MarketPage() {
                         {p.name}
                         {p.is_star && <span className="ce-star">Star</span>}
                         <small>
+                          {p.profile ? <b className="ce-profile">{p.profile}</b> : null}
                           {p.age} yrs &middot; rated {p.overall_rating}, potential {p.potential_rating}
                         </small>
                       </span>
@@ -426,6 +439,7 @@ export default function MarketPage() {
                       <span className="ce-name">
                         {p.name}
                         <small>
+                          {p.profile ? <b className="ce-profile">{p.profile}</b> : null}
                           {p.age} yrs &middot; rated {p.overall_rating} &middot; {p.squad_role ?? 'Reserve'}
                         </small>
                       </span>
@@ -704,9 +718,28 @@ const css = `
 .ce-note { font-size: 0.9rem; color: var(--muted); margin: 0 0 1rem; line-height: 1.5; }
 .ce-list li.star { background: var(--raised); }
 
+/* what kind of player he is (chat 40) */
+.ce-profile {
+  color: var(--lamp);
+  font-weight: 600;
+}
+.ce-profile::after { content: ' · '; color: var(--muted); font-weight: 400; }
+
+.ce-kind {
+  margin: 0.35rem 0 0.6rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.ce-kind b { color: var(--lamp); display: block; }
+.ce-kind span { display: block; }
+
 .ce-star {
   display: inline-block;
-  margin-left: 0.4rem;
+  /* the name is a flex column, which stretches an inline-block child across
+     the whole row -- the Star chip was a full-width orange bar (chat 40) */
+  align-self: flex-start;
+  margin-left: 0;
   background: var(--lamp);
   color: #14100A;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
@@ -748,3 +781,5 @@ const css = `
   line-height: 1.45;
 }
 `
+
+

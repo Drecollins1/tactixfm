@@ -32,6 +32,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
+import { profileByName } from '../../lib/engine/attributes'
 
 interface Player {
   id: string
@@ -41,6 +42,8 @@ interface Player {
   squad_role: string | null
   overall_rating: number
   potential_rating: number
+  /** what kind of player he is, e.g. "Poacher" (chat 40) */
+  profile: string | null
 }
 
 interface XiRule {
@@ -389,7 +392,10 @@ export default function SquadPage() {
           <span className="ce-pos">{p.position}</span>
           <span className="ce-name">
             <span>{p.name}</span>
-            <small>{p.age} yrs</small>
+            <small>
+              {p.profile ? <b className="ce-profile">{p.profile}</b> : null}
+              {p.age} yrs
+            </small>
           </span>
           <span className="ce-rating">
             {p.overall_rating}
@@ -413,6 +419,12 @@ export default function SquadPage() {
           <br />
           {roleOf(p)}
         </small>
+        {p.profile && (
+          <p className="ce-kind">
+            <b>{p.profile}</b>
+            {profileByName(p.profile) ? <span>{profileByName(p.profile)!.blurb}</span> : null}
+          </p>
+        )}
       </div>
     )
   }
@@ -513,7 +525,7 @@ export default function SquadPage() {
                     <p className="ce-note">
                       {problem ??
                         (canSwap
-                          ? 'Overall rating decides matches. Swap them?'
+                          ? 'Rating says how good he is; his profile says what he is good at. Swap them?'
                           : 'Both are ' + (aIn ? 'in' : 'out of') + ' your Starting XI, so there is nothing to swap.')}
                     </p>
                     <div className="ce-compare-actions">
@@ -723,6 +735,22 @@ const css = `
   width: 2.6rem;
   flex: none;
 }
+
+/* what kind of player he is (chat 40) */
+.ce-profile {
+  color: var(--lamp);
+  font-weight: 600;
+}
+.ce-profile::after { content: ' · '; color: var(--muted); font-weight: 400; }
+
+.ce-kind {
+  margin: 0.5rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.ce-kind b { color: var(--lamp); display: block; }
+.ce-kind span { display: block; }
 
 .ce-name {
   flex: 1;
