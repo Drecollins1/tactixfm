@@ -9,6 +9,12 @@
  *   - Each tier has a shared pool of free agents (players with no club,
  *     tagged with market_tier). It is topped up to 30 whenever it runs low.
  *     Players a manager sells go back into the pool.
+ *   - STARS (chat 39): 3 per tier, rated a band above it -- a Bronze star is
+ *     66-73 where Bronze tops out at 65. They are what coins are for. A star
+ *     is not simply bought: the manager makes an OFFER against a hidden
+ *     asking price (90-130% of the guide), so the choice is bid high and be
+ *     sure, or bid low and risk another manager signing him. When one is
+ *     signed another appears, so there is always something to chase.
  *   - Price by rating: 50=10k, 60=30k, 70=80k, 80=200k, 90=500k, smooth in
  *     between. Selling returns 70%. Prices are calculated ONLY by the
  *     database (player_price / sell_value), so what is shown is what is
@@ -25,12 +31,19 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { generateSelectionPool, type Tier } from '../../../lib/playerGenerator'
+import { generateSelectionPool, generateStar, type Tier } from '../../../lib/playerGenerator'
 
 export const maxDuration = 30
 
 const TIERS: Tier[] = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Elite']
 const POOL_SIZE = 30
+const STARS_PER_TIER = 3
+
+/** Where a star's hidden asking price sits, against his guide price. */
+const ASK_LOW = 0.9
+const ASK_HIGH = 1.3
+
+const STAR_POSITIONS = ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM', 'CB', 'GK'] as const
 const SQUAD_MIN = 18
 const SQUAD_MAX = 28
 
@@ -42,6 +55,7 @@ const MESSAGES: Record<string, string> = {
   SQUAD_FULL: `Your squad is full (${SQUAD_MAX} players). Sell someone first.`,
   PRICE_CHANGED: 'That price has changed. Refresh and try again.',
   NOT_ENOUGH_COINS: 'You do not have enough coins.',
+  BAD_OFFER: 'That is not an offer he would consider.',
   NOT_YOURS: 'That player is not in your squad.',
   IN_XI: 'That player is in your Starting XI. Take him out of the XI first.',
   SQUAD_TOO_SMALL: `You need at least ${SQUAD_MIN} players. Buy someone first.`,
@@ -79,6 +93,44 @@ async function managerFrom(request: Request) {
   return { managerId: data.user.id }
 }
 
+/** Keep a tier's pool stocked with stars: when one is signed, another appears. */
+async function topUpStars(tier: Tier) {
+  const { count, error } = await supabaseAdmin
+    .from('players')
+    .select('id', { count: 'exact', head: true })
+    .is('club_id', null)
+    .eq('market_tier', tier)
+    .eq('is_star', true)
+
+  if (error) throw new Error(`Could not read the market: ${error.message}`)
+
+  const missing = STARS_PER_TIER - (count ?? 0)
+  if (missing <= 0) return
+
+  const fresh = Array.from({ length: missing }, () => {
+    const position = STAR_POSITIONS[Math.floor(Math.random() * STAR_POSITIONS.length)]
+    const player = generateStar(tier, position)
+    return { ...player, club_id: null, market_tier: tier, squad_role: 'Reserve', is_star: true }
+  })
+
+  const { data: made, error: insertErr } = await supabaseAdmin
+    .from('players')
+    .insert(fresh)
+    .select('id, overall_rating')
+
+  if (insertErr) throw new Error(`Could not find a star: ${insertErr.message}`)
+
+  // his asking price, hidden from everyone: somewhere around the guide
+  for (const p of made ?? []) {
+    const { data: guide } = await supabaseAdmin.rpc('player_price', {
+      p_rating: p.overall_rating,
+    })
+    const base = Number(guide) || 0
+    const asking = Math.round((base * (ASK_LOW + Math.random() * (ASK_HIGH - ASK_LOW))) / 500) * 500
+    await supabaseAdmin.from('players').update({ asking_price: asking }).eq('id', p.id)
+  }
+}
+
 /** Keep a tier's pool at POOL_SIZE free agents. */
 async function topUpPool(tier: Tier) {
   const { count, error } = await supabaseAdmin
@@ -86,6 +138,7 @@ async function topUpPool(tier: Tier) {
     .select('id', { count: 'exact', head: true })
     .is('club_id', null)
     .eq('market_tier', tier)
+    .eq('is_star', false)
 
   if (error) throw new Error(`Could not read the market: ${error.message}`)
 
@@ -122,7 +175,7 @@ export async function GET(request: Request) {
 
     const tier = TIERS.includes(club.league_tier as Tier) ? (club.league_tier as Tier) : 'Bronze'
 
-    await topUpPool(tier)
+    await Promise.all([topUpPool(tier), topUpStars(tier)])
 
     const [{ data: pool, error: poolErr }, { data: squad, error: squadErr }, { data: manager }] =
       await Promise.all([
@@ -160,7 +213,11 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => null)
-    const action = body?.action === 'sell' ? 'sell' : body?.action === 'buy' ? 'buy' : null
+    const action =
+      body?.action === 'sell' ? 'sell'
+      : body?.action === 'buy' ? 'buy'
+      : body?.action === 'offer' ? 'offer'
+      : null
     const playerId = body?.playerId ? String(body.playerId) : ''
     const expected = Number(body?.expected)
 
@@ -169,6 +226,19 @@ export async function POST(request: Request) {
         { ok: false, error: 'That request was incomplete.' },
         { status: 400 },
       )
+    }
+
+    // an offer for a star is judged against his hidden asking price
+    if (action === 'offer') {
+      const { data, error } = await supabaseAdmin.rpc('offer_for_star', {
+        p_manager: who.managerId,
+        p_player: playerId,
+        p_offer: expected,
+      })
+      if (error) {
+        return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, action, result: data })
     }
 
     const fn = action === 'buy' ? 'buy_player' : 'sell_player'

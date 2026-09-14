@@ -94,6 +94,7 @@ export default function DashboardPage() {
     nextMatch: Fixture | null
     liveMatch: Fixture | null
     recent: Fixture[]
+    target: { name: string; rating: number; price: number; star: boolean } | null
   } | null>(null)
 
   const [now, setNow] = useState(Date.now())
@@ -239,6 +240,24 @@ export default function DashboardPage() {
                 <b>{data?.squadSize ?? 0}</b>
               </div>
             </section>
+
+            {data?.target && (
+              <a className="ce-target" href="/market">
+                <span className="ce-targetlabel">
+                  {data.target.star ? 'Star available' : 'Best available'}
+                </span>
+                <span className="ce-targetname">
+                  {data.target.name} &middot; {data.target.rating}
+                </span>
+                <span className="ce-targetprice">
+                  {data.target.star ? 'guide ' : ''}
+                  {fmt(data.target.price)}
+                  {(data?.manager.coins ?? 0) < data.target.price && (
+                    <small>{fmt(data.target.price - (data?.manager.coins ?? 0))} more</small>
+                  )}
+                </span>
+              </a>
+            )}
 
             <section className="ce-setup">
               <span>{club.selected_formation ?? '4-4-2'}</span>
@@ -664,4 +683,26 @@ const css = `
   height: 1px;
   background: var(--rule);
 }
+.ce-target {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.7rem;
+  margin: 0 0 0.9rem;
+  background: linear-gradient(180deg, #16241C, var(--raised));
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--lamp);
+  border-radius: 3px;
+  color: var(--cream);
+  text-decoration: none;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+}
+
+.ce-targetlabel { font-size: 0.7rem; color: var(--lamp); font-weight: 700; }
+
+.ce-targetname { flex: 1; font-weight: 700; font-size: 1rem; }
+
+.ce-targetprice { font-weight: 700; text-align: right; }
+
+.ce-targetprice small { display: block; font-size: 0.7rem; color: var(--muted); font-weight: 600; }
 `

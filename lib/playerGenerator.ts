@@ -315,6 +315,52 @@ export function generateAtPositions(
 }
 
 /** The pool shown on the squad selection screen. */
+/**
+ * A star: a player rated a band above his tier, for the transfer market only
+ * (chat 39). Bronze tops out at 65, so a Bronze star is 66-73 -- something a
+ * manager saves for, and the reason coins are worth having. Stars never appear
+ * in a generated squad; the only way into a club is through the market, which
+ * means a human paid for him.
+ */
+export function generateStar(tier: Tier, position: Position): GeneratedPlayer {
+  const band = TIER_RATINGS[tier]
+  const reach = tier === 'Elite' ? 5 : 8
+  const rating = clamp(
+    band.max + 1 + Math.floor(Math.random() * reach),
+    band.min,
+    97,
+  )
+
+  const player = buildPlayer(tier, position, new Set<string>())
+  const lift = rating - player.overall_rating
+
+  const bump = (n: number) => clamp(Math.round(n + lift * 0.9), 20, 99)
+
+  return {
+    ...player,
+    overall_rating: rating,
+    potential_rating: clamp(Math.max(player.potential_rating, rating + 2), rating, 99),
+    pace: bump(player.pace),
+    shooting: bump(player.shooting),
+    passing: bump(player.passing),
+    defending: bump(player.defending),
+    dribbling: bump(player.dribbling),
+    physical: bump(player.physical),
+    finishing: bump(player.finishing),
+    crossing: bump(player.crossing),
+    tackling: bump(player.tackling),
+    composure: bump(player.composure),
+    decisions: bump(player.decisions),
+    leadership: bump(player.leadership),
+    work_rate: bump(player.work_rate),
+    positioning: bump(player.positioning),
+    agility: bump(player.agility),
+    stamina: bump(player.stamina),
+    strength: bump(player.strength),
+    jumping: bump(player.jumping),
+  }
+}
+
 export function generateSelectionPool(tier: Tier): GeneratedPlayer[] {
   const used = new Set<string>()
   return SELECTION_POOL_SHAPE.map((pos) => buildPlayer(tier, pos, used))

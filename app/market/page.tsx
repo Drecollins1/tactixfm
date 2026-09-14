@@ -6,6 +6,11 @@
  * Coins only; no real money. Buy free agents from your tier's pool, or sell
  * your own players back into it for 70% of their price.
  *
+ * STARS (chat 39) are rated a band above the tier and are what coins are for.
+ * A star is not simply bought: you make an OFFER against a price only he
+ * knows, somewhere around the guide shown. Bid high and be sure, or bid low
+ * and risk another manager signing him while you haggle.
+ *
  * Every price shown comes from the database, which is also what charges it.
  * A purchase or sale needs two taps (the button asks "Sure?") so a mis-tap on
  * a phone does not spend coins.
@@ -25,6 +30,7 @@ interface PoolPlayer {
   overall_rating: number
   potential_rating: number
   price: number
+  is_star: boolean
 }
 
 interface SquadPlayer {
@@ -69,6 +75,10 @@ export default function MarketPage() {
   const [group, setGroup] = useState('ALL')
   const [confirming, setConfirming] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // haggling over a star
+  const [talking, setTalking] = useState<PoolPlayer | null>(null)
+  const [bid, setBid] = useState('')
+  const [reply, setReply] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const { data } = await supabase.auth.getSession()
@@ -105,6 +115,60 @@ export default function MarketPage() {
   useEffect(() => {
     if (!authLoading && signedIn) load()
   }, [authLoading, signedIn, load])
+
+  /** Offer for a star. He accepts, or says how close you were. */
+  async function offer() {
+    if (!talking) return
+    const amount = Math.round(Number(bid))
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setReply('Type how many coins you are offering.')
+      return
+    }
+    if (amount > coins) {
+      setReply('You do not have that many coins.')
+      return
+    }
+
+    setBusy(true)
+    setReply(null)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) {
+        setReply('Your session has expired. Sign in again.')
+        return
+      }
+
+      const res = await fetch('/api/market', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: 'offer', playerId: talking.id, expected: amount }),
+      })
+      const body = await res.json()
+
+      if (!body.ok) {
+        setReply(body.error ?? 'That did not work.')
+      } else if (body.result?.signed) {
+        setFlash(`${talking.name} signs for ${fmt(amount)} coins. He starts in your reserves.`)
+        setTalking(null)
+        setBid('')
+      } else {
+        const hint = String(body.result?.hint ?? '')
+        setReply(
+          hint === 'so close'
+            ? 'Turned down, but only just. A little more would do it.'
+            : hint === 'not far off'
+              ? 'Turned down. He wants noticeably more than that.'
+              : 'Turned down flat. That is well short of what he wants.',
+        )
+      }
+      await load()
+    } catch {
+      setReply('Could not reach the server. Check your connection.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function deal(action: 'buy' | 'sell', id: string, expected: number, name: string) {
     // first tap asks, second tap does it
@@ -247,28 +311,85 @@ export default function MarketPage() {
             )}
             {flash && <p className="ce-flash">{flash}</p>}
 
+            {talking && (
+              <div className="ce-talks">
+                <h2 className="ce-h2">
+                  {talking.name} <span>rated {talking.overall_rating}</span>
+                </h2>
+                <p className="ce-note">
+                  He is worth about {fmt(talking.price)}, but he will decide for
+                  himself. Offer too little and he stays on the market, where
+                  another manager may sign him.
+                </p>
+
+                <div className="ce-bidrow">
+                  <input
+                    className="ce-bid"
+                    type="number"
+                    inputMode="numeric"
+                    value={bid}
+                    min={0}
+                    step={500}
+                    onChange={(e) => setBid(e.target.value)}
+                    aria-label="Coins offered"
+                  />
+                  <button className="ce-deal confirm" disabled={busy} onClick={offer}>
+                    {busy ? 'Waiting' : 'Offer'}
+                  </button>
+                </div>
+
+                {reply && <p className="ce-reply">{reply}</p>}
+
+                <button
+                  className="ce-filter"
+                  onClick={() => {
+                    setTalking(null)
+                    setReply(null)
+                  }}
+                >
+                  Leave it
+                </button>
+              </div>
+            )}
+
             {tab === 'buy' ? (
               <ul className="ce-list">
                 {pool.filter((p) => inGroup(p.position)).map((p) => {
                   const block = buyBlock(p)
                   const asking = confirming === p.id
                   return (
-                    <li key={p.id}>
+                    <li key={p.id} className={p.is_star ? 'star' : undefined}>
                       <span className="ce-pos">{p.position}</span>
                       <span className="ce-name">
                         {p.name}
+                        {p.is_star && <span className="ce-star">Star</span>}
                         <small>
                           {p.age} yrs &middot; rated {p.overall_rating}, potential {p.potential_rating}
                         </small>
                       </span>
-                      <button
-                        className={asking ? 'ce-deal confirm' : 'ce-deal'}
-                        disabled={block !== null || busy}
-                        onClick={() => deal('buy', p.id, p.price, p.name)}
-                      >
-                        {asking ? 'Sure? Buy' : fmt(p.price)}
-                        {block && <span className="ce-why">{block}</span>}
-                      </button>
+                      {p.is_star ? (
+                        <button
+                          className="ce-deal"
+                          disabled={block !== null || busy}
+                          onClick={() => {
+                            setTalking(p)
+                            setBid(String(p.price))
+                            setReply(null)
+                          }}
+                        >
+                          Make an offer
+                          <span className="ce-why">{block ?? `guide ${fmt(p.price)}`}</span>
+                        </button>
+                      ) : (
+                        <button
+                          className={asking ? 'ce-deal confirm' : 'ce-deal'}
+                          disabled={block !== null || busy}
+                          onClick={() => deal('buy', p.id, p.price, p.name)}
+                        >
+                          {asking ? 'Sure? Buy' : fmt(p.price)}
+                          {block && <span className="ce-why">{block}</span>}
+                        </button>
+                      )}
                     </li>
                   )
                 })}
@@ -560,4 +681,49 @@ const css = `
 .ce-why { display: block; font-size: 0.75rem; color: var(--muted); margin-top: 0.15rem; }
 
 .ce-note { font-size: 0.9rem; color: var(--muted); margin: 0 0 1rem; line-height: 1.5; }
+.ce-list li.star { background: var(--raised); }
+
+.ce-star {
+  display: inline-block;
+  margin-left: 0.4rem;
+  background: var(--lamp);
+  color: #14100A;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.68rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 2px;
+  vertical-align: 0.1em;
+}
+
+.ce-talks {
+  background: var(--raised);
+  border: 1px solid var(--lamp);
+  border-radius: 3px;
+  padding: 0.85rem;
+  margin: 0 0 1.25rem;
+}
+
+.ce-bidrow { display: flex; gap: 0.5rem; margin-bottom: 0.6rem; }
+
+.ce-bid {
+  flex: 1;
+  min-width: 0;
+  background: var(--pitch);
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  padding: 0.6rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.ce-reply {
+  margin: 0 0 0.6rem;
+  padding: 0.5rem 0.6rem;
+  border-left: 2px solid var(--lamp);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
 `

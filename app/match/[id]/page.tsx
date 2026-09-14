@@ -26,8 +26,9 @@
  *     EVENTS: shots head for goal, corners go to the flag, goals hit the net,
  *     and both teams shift with the ball in between. After a goal, everyone
  *     resets to the centre for the restart.
- *   - "Sound on" plays a crowd roar for every goal (phones only allow sound
- *     after a tap on the page, hence the button)
+ *   - "Sound on" plays a crowd roar for every goal and the referee's whistle
+ *     at half time and full time. Phones refuse any sound until the page has
+ *     been tapped, which is why it is a button rather than automatic.
  *   - shots, corners, offsides, fouls and cards are counted from the events
  *     themselves, so the stats always match the commentary (the engine's own
  *     counts put offsides into the other team's corners)
@@ -197,6 +198,9 @@ export default function MatchPage() {
   useEffect(() => {
     setRevealAt(Date.now())
   }, [revealed])
+
+  // the referee's whistle at half time and full time
+  const whistled = useRef<Set<string>>(new Set())
 
   // the GOAL banner: keyed to the goal itself, so every goal gets its own
   const [banner, setBanner] = useState<{ ev: MatchEvent; at: number } | null>(null)
@@ -501,6 +505,19 @@ export default function MatchPage() {
     scrolledFor.current = until
     dugout.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [control?.pausedUntil])
+
+  // the whistle: one blast at half time, three at full time
+  useEffect(() => {
+    if (!animating || !sound || !audio.current) return
+    for (const e of shown) {
+      if (e.type !== 'half_time' && e.type !== 'full_time') continue
+      const key = `${e.minute}|${e.type}`
+      if (whistled.current.has(key)) continue
+      whistled.current.add(key)
+      whistle(audio.current, e.type === 'full_time' ? 3 : 1)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animating, sound, shown.length])
 
   // take the banner away 3.5s after it appeared (a later goal replaces it)
   useEffect(() => {
@@ -1087,6 +1104,42 @@ function ordinal(n: number) {
   const v = n % 100
   if (v >= 11 && v <= 13) return `${n}th`
   return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
+}
+
+/**
+ * The referee's whistle, made on the phone itself: a high warbling tone.
+ * One blast at half time, three at full time.
+ */
+function whistle(ctx: AudioContext, blasts: number) {
+  const start = ctx.currentTime
+  for (let i = 0; i < blasts; i++) {
+    const at = start + i * 0.42
+    const length = blasts > 1 ? 0.26 : 0.55
+
+    const tone = ctx.createOscillator()
+    tone.type = 'square'
+    tone.frequency.setValueAtTime(2850, at)
+
+    // the warble that makes a whistle sound like a whistle
+    const warble = ctx.createOscillator()
+    warble.type = 'sine'
+    warble.frequency.value = 36
+    const warbleDepth = ctx.createGain()
+    warbleDepth.gain.value = 180
+    warble.connect(warbleDepth).connect(tone.frequency)
+
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0.0001, at)
+    gain.gain.exponentialRampToValueAtTime(0.35, at + 0.03)
+    gain.gain.setValueAtTime(0.35, at + length - 0.06)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + length)
+
+    tone.connect(gain).connect(ctx.destination)
+    warble.start(at)
+    tone.start(at)
+    warble.stop(at + length)
+    tone.stop(at + length)
+  }
 }
 
 /**

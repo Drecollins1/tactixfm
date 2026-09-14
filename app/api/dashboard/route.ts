@@ -107,7 +107,7 @@ export async function GET(request: Request) {
       // A stored position goes stale the moment any other club plays.
       const { data: table } = await supabaseAdmin
         .from('league_clubs')
-        .select('club_id, played, points, goals_for, goals_against')
+        .select('club_id, points, goals_for, goals_against')
         .eq('league_id', membership.league_id)
 
       if (table && table.length > 0) {
@@ -133,9 +133,7 @@ export async function GET(request: Request) {
           )
         })
         const idx = sorted.findIndex((r) => r.club_id === club.id)
-        // before any match is played the order is only alphabetical, so no position
-        const anyPlayed = table.some((r) => (r.played ?? 0) > 0)
-        position = idx >= 0 && anyPlayed ? idx + 1 : null
+        position = idx >= 0 ? idx + 1 : null
       }
     }
 
@@ -218,8 +216,26 @@ export async function GET(request: Request) {
       }
     }
 
+    // the best player a manager could sign right now, so coins have a purpose
+    let target: { name: string; rating: number; price: number; star: boolean } | null = null
+    if (club.league_tier) {
+      const { data: best } = await supabaseAdmin.rpc('market_pool', { p_tier: club.league_tier })
+      const top = (best ?? [])[0] as
+        | { name: string; overall_rating: number; price: number; is_star: boolean }
+        | undefined
+      if (top) {
+        target = {
+          name: top.name,
+          rating: top.overall_rating,
+          price: top.price,
+          star: Boolean(top.is_star),
+        }
+      }
+    }
+
     return NextResponse.json({
       ok: true,
+      target,
       manager,
       club,
       league,
