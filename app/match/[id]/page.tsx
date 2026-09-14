@@ -58,6 +58,9 @@ const SPEEDS = [1, 2, 4]
 
 const TACTICS = ['attacking', 'balanced', 'defensive', 'counter'] as const
 
+/** How long the shape warning stays before it gets out of the way (chat 40). */
+const WARN_SECONDS = 9
+
 /** Real milliseconds per match minute while live (6-minute matches). The server
  *  sends its own value too; this is only the starting guess. */
 const DEFAULT_MS_PER_MINUTE = 4000
@@ -164,6 +167,19 @@ export default function MatchPage() {
   const offset = useRef(0)
   const [sound, setSound] = useState(false)
   const [control, setControl] = useState<Control | null>(null)
+
+  // The shape warning has said its piece after a few seconds, and on a phone
+  // it was pushing the tactic buttons off the bottom of the screen for the
+  // rest of the match (chat 40). It shows when the shape changes, then goes;
+  // the * beside the shape's name is the lasting reminder.
+  const [warnShape, setWarnShape] = useState<string | null>(null)
+  useEffect(() => {
+    const shape = control?.formation
+    if (!shape) return
+    setWarnShape(shape)
+    const t = setTimeout(() => setWarnShape(null), WARN_SECONDS * 1000)
+    return () => clearTimeout(t)
+  }, [control?.formation])
   const [squad, setSquad] = useState<Squad[]>([])
   const [pickedOff, setPickedOff] = useState<string | null>(null)
   const [pickedOn, setPickedOn] = useState<string | null>(null)
@@ -201,6 +217,11 @@ export default function MatchPage() {
 
   // the referee's whistle at half time and full time
   const whistled = useRef<Set<string>>(new Set())
+  // Whether this match has been live while the page has been open. Full time
+  // is the moment a match stops being live, so the whistle cannot depend on
+  // it still being live -- but an old result opened cold must stay silent
+  // (chat 40).
+  const wasLive = useRef(false)
 
   // the GOAL banner: keyed to the goal itself, so every goal gets its own
   const [banner, setBanner] = useState<{ ev: MatchEvent; at: number } | null>(null)
@@ -506,9 +527,15 @@ export default function MatchPage() {
     dugout.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [control?.pausedUntil])
 
+  useEffect(() => {
+    if (isLive) wasLive.current = true
+  }, [isLive])
+
   // the whistle: one blast at half time, three at full time
   useEffect(() => {
-    if (!animating || !sound || !audio.current) return
+    // full time arrives in the same breath as the match ending, so watching it
+    // happen counts, not just the match still being live
+    if (!(animating || wasLive.current) || !sound || !audio.current) return
     for (const e of shown) {
       if (e.type !== 'half_time' && e.type !== 'full_time') continue
       const key = `${e.minute}|${e.type}`
@@ -517,7 +544,7 @@ export default function MatchPage() {
       whistle(audio.current, e.type === 'full_time' ? 3 : 1)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [animating, sound, shown.length])
+  }, [animating, isOver, sound, shown.length])
 
   // take the banner away 3.5s after it appeared (a later goal replaces it)
   useEffect(() => {
@@ -708,8 +735,10 @@ export default function MatchPage() {
         </div>
       )}
 
-      <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+      <div className={isLive ? 'ce-frame live' : 'ce-frame'}>
+        {/* A phone screen is small and a live match needs all of it. The
+            wordmark goes while the match is on (chat 40). */}
+        {!isLive && <p className="ce-mark">Club Empire</p>}
 
         {authLoading || loading ? (
           <p className="ce-lede">Loading the match.</p>
@@ -793,7 +822,7 @@ export default function MatchPage() {
                           </select>
                         </label>
 
-                        {!canPlay(control.formation) && (
+                        {!canPlay(control.formation) && warnShape === control.formation && (
                           <p className="ce-warn">
                             Your side does not match a {control.formation}: it needs{' '}
                             {shapeText(control.formation)}. You can still play it, but
@@ -1555,6 +1584,10 @@ const css = `
   margin: 0 0 2rem;
 }
 
+.ce-frame.live { padding-top: 0.25rem; }
+.ce-frame.live .ce-meta { margin-top: 0; }
+.ce-frame.live .ce-score { padding-bottom: 0.85rem; margin-bottom: 0.85rem; }
+
 .ce-meta {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 600;
@@ -2136,3 +2169,5 @@ const css = `
   color: var(--cream);
 }
 `
+
+

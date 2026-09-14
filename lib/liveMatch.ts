@@ -159,10 +159,35 @@ export async function resumeAfterPause(
   const pausedMs = Math.max(pausedMsIn, measured)
   const state = m.engine_state as MatchState | null
   const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
-  const from = (m.pause_minute ?? 0) + 1
 
-  // everything up to and including the pause minute stays as it was
-  const kept = events.filter((e) => Number(e.minute) <= (m.pause_minute ?? 0))
+  /**
+   * NEVER REPLAY A MINUTE THAT HAS ALREADY BEEN SHOWN (chat 40).
+   *
+   * The pause minute is fixed when a manager ASKS for a pause -- the next
+   * stoppage -- but the pause only bites when the clock reaches it, and the
+   * page polls every 2 seconds while a match minute lasts 4. So by the time
+   * play actually froze, minutes past the pause minute had already been read
+   * out. Replaying from the pause minute rewrote them.
+   *
+   * On Ola's phone that meant watching the opposition score, seeing 0-1, and
+   * then having the goal taken away when play restarted. A manager's match has
+   * to be the one he watched.
+   *
+   * So the rest of the match is replayed from whichever is later: the pause
+   * minute, or the minute the clock had actually reached when the pause began.
+   */
+  const startedMs = m.started_at ? new Date(m.started_at).getTime() : NaN
+  const pauseBeganMs = m.pause_started_at ? new Date(m.pause_started_at).getTime() : NaN
+  const minuteWhenPaused =
+    Number.isFinite(startedMs) && Number.isFinite(pauseBeganMs)
+      ? Math.max(0, Math.floor((pauseBeganMs - startedMs) / (SECONDS_PER_MINUTE * 1000)))
+      : 0
+
+  const keepTo = Math.max(m.pause_minute ?? 0, minuteWhenPaused)
+  const from = keepTo + 1
+
+  // everything already shown stays exactly as it was
+  const kept = events.filter((e) => Number(e.minute) <= keepTo)
 
   const resumeState: MatchState = {
     fromMinute: from,
