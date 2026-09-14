@@ -443,10 +443,13 @@ const css = `
 .ce-frame { width: 100%; max-width: 32rem; }
 
 .ce-top {
+  /* The club gets the whole width and the money sits under it. Sharing a line
+     squeezed a long name like "Da Newbreed FC" onto three lines with the
+     crest stranded beside it -- and saving that one row was never worth it
+     (chat 40, Ola's call). */
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.85rem;
   margin-bottom: 1.25rem;
   padding: 0.9rem 0.95rem;
   border: 1px solid var(--rule);
@@ -594,23 +597,16 @@ const css = `
   font-weight: 700;
   /* A long club name broke over three lines on a phone and pushed the crest
      out on its own. It now shrinks to fit the width it has (chat 40). */
-  font-size: clamp(1.05rem, 5.2vw, 1.6rem);
-  line-height: 1.1;
+  font-size: clamp(1.35rem, 6.4vw, 1.75rem);
+  line-height: 1.08;
   margin: 0;
   overflow-wrap: anywhere;
 }
 
 .ce-sub { margin: 0.1rem 0 0; font-size: 0.85rem; color: var(--muted); }
 
-.ce-purse { display: flex; gap: 0.4rem; flex: none; align-items: stretch; }
-
-/* On a narrow phone the name and the money cannot share a line without the
-   name being squeezed to nothing, so the money drops beneath it (chat 40). */
-@media (max-width: 24rem) {
-  .ce-top { grid-template-columns: minmax(0, 1fr); }
-  .ce-purse { justify-content: flex-start; }
-  .ce-money { flex: 1; }
-}
+.ce-purse { display: flex; gap: 0.5rem; align-items: stretch; }
+.ce-purse .ce-money { flex: 1; }
 
 .ce-money {
   background: var(--raised);
