@@ -250,7 +250,7 @@ export default function DashboardPage() {
                   {data.target.name} &middot; {data.target.rating}
                 </span>
                 <span className="ce-targetprice">
-                  {data.target.star ? 'guide ' : ''}
+                  {data.target.star ? 'from ' : ''}
                   {fmt(data.target.price)}
                   {(data?.manager.coins ?? 0) < data.target.price && (
                     <small>{fmt(data.target.price - (data?.manager.coins ?? 0))} more</small>

@@ -39,9 +39,16 @@ const TIERS: Tier[] = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Elite']
 const POOL_SIZE = 30
 const STARS_PER_TIER = 3
 
-/** Where a star's hidden asking price sits, against his guide price. */
-const ASK_LOW = 0.9
-const ASK_HIGH = 1.3
+/**
+ * Where a star's hidden asking price sits, against the price shown. Centred
+ * on it rather than above it, so bidding the asking figure sometimes works
+ * and a manager who reads him well is properly rewarded.
+ */
+const ASK_LOW = 0.85
+const ASK_HIGH = 1.2
+
+/** Offers a manager may make for one star in a day. */
+const OFFERS_A_DAY = 3
 
 const STAR_POSITIONS = ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM', 'CB', 'GK'] as const
 const SQUAD_MIN = 18
@@ -56,6 +63,7 @@ const MESSAGES: Record<string, string> = {
   PRICE_CHANGED: 'That price has changed. Refresh and try again.',
   NOT_ENOUGH_COINS: 'You do not have enough coins.',
   BAD_OFFER: 'That is not an offer he would consider.',
+  NO_OFFERS_LEFT: 'He will not talk again today. Come back tomorrow.',
   NOT_YOURS: 'That player is not in your squad.',
   IN_XI: 'That player is in your Starting XI. Take him out of the XI first.',
   SQUAD_TOO_SMALL: `You need at least ${SQUAD_MIN} players. Buy someone first.`,
@@ -177,12 +185,17 @@ export async function GET(request: Request) {
 
     await Promise.all([topUpPool(tier), topUpStars(tier)])
 
-    const [{ data: pool, error: poolErr }, { data: squad, error: squadErr }, { data: manager }] =
-      await Promise.all([
-        supabaseAdmin.rpc('market_pool', { p_tier: tier }),
-        supabaseAdmin.rpc('squad_values', { p_club: club.id }),
-        supabaseAdmin.from('managers').select('coins').eq('id', who.managerId).maybeSingle(),
-      ])
+    const [
+      { data: pool, error: poolErr },
+      { data: squad, error: squadErr },
+      { data: manager },
+      { data: offers },
+    ] = await Promise.all([
+      supabaseAdmin.rpc('market_pool', { p_tier: tier }),
+      supabaseAdmin.rpc('squad_values', { p_club: club.id }),
+      supabaseAdmin.from('managers').select('coins').eq('id', who.managerId).maybeSingle(),
+      supabaseAdmin.rpc('offers_left', { p_manager: who.managerId }),
+    ])
 
     if (poolErr) throw new Error(`Could not read the market: ${poolErr.message}`)
     if (squadErr) throw new Error(`Could not read your squad: ${squadErr.message}`)
@@ -197,6 +210,11 @@ export async function GET(request: Request) {
       squadMin: SQUAD_MIN,
       squadMax: SQUAD_MAX,
       pool: pool ?? [],
+      offersADay: OFFERS_A_DAY,
+      // how many offers this manager has made today, per star
+      offersMade: Object.fromEntries(
+        ((offers ?? []) as { player_id: string; made: number }[]).map((o) => [o.player_id, o.made]),
+      ),
       squad: squad ?? [],
     })
   } catch (err) {

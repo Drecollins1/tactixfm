@@ -8,8 +8,9 @@
  *
  * STARS (chat 39) are rated a band above the tier and are what coins are for.
  * A star is not simply bought: you make an OFFER against a price only he
- * knows, somewhere around the guide shown. Bid high and be sure, or bid low
- * and risk another manager signing him while you haggle.
+ * knows, somewhere around the figure shown. THREE OFFERS A DAY each, so a
+ * manager cannot climb a thousand coins at a time until he says yes -- each
+ * bid has to be a judgement.
  *
  * Every price shown comes from the database, which is also what charges it.
  * A purchase or sale needs two taps (the button asks "Sure?") so a mis-tap on
@@ -79,6 +80,8 @@ export default function MarketPage() {
   const [talking, setTalking] = useState<PoolPlayer | null>(null)
   const [bid, setBid] = useState('')
   const [reply, setReply] = useState<string | null>(null)
+  const [offersADay, setOffersADay] = useState(3)
+  const [offersMade, setOffersMade] = useState<Record<string, number>>({})
 
   const load = useCallback(async () => {
     const { data } = await supabase.auth.getSession()
@@ -104,6 +107,8 @@ export default function MarketPage() {
       setSquadMin(body.squadMin)
       setSquadMax(body.squadMax)
       setPool((body.pool ?? []) as PoolPlayer[])
+      setOffersADay(body.offersADay ?? 3)
+      setOffersMade(body.offersMade ?? {})
       setSquad((body.squad ?? []) as SquadPlayer[])
     } catch {
       setError('Could not reach the server. Check your connection.')
@@ -154,12 +159,17 @@ export default function MarketPage() {
         setBid('')
       } else {
         const hint = String(body.result?.hint ?? '')
-        setReply(
+        const left = Number(body.result?.left ?? 0)
+        const said =
           hint === 'so close'
             ? 'Turned down, but only just. A little more would do it.'
             : hint === 'not far off'
               ? 'Turned down. He wants noticeably more than that.'
-              : 'Turned down flat. That is well short of what he wants.',
+              : 'Turned down flat. That is well short of what he wants.'
+        setReply(
+          left > 0
+            ? `${said} ${left} offer${left === 1 ? '' : 's'} left today.`
+            : `${said} He will not talk again today.`,
         )
       }
       await load()
@@ -222,6 +232,9 @@ export default function MarketPage() {
     const g = GROUPS.find((x) => x.key === group)
     return !g || g.positions.length === 0 || g.positions.includes(position)
   }
+
+  /** offers this manager has left today for one star */
+  const left = (id: string) => offersADay - (offersMade[id] ?? 0)
 
   const keepers = squad.filter((p) => p.position === 'GK').length
   const full = squad.length >= squadMax
@@ -317,8 +330,10 @@ export default function MarketPage() {
                   {talking.name} <span>rated {talking.overall_rating}</span>
                 </h2>
                 <p className="ce-note">
-                  He is worth about {fmt(talking.price)}, but he will decide for
-                  himself. Offer too little and he stays on the market, where
+                  He is asking around {fmt(talking.price)}, but he will decide
+                  for himself. You have {left(talking.id)} offer
+                  {left(talking.id) === 1 ? '' : 's'} left today, so make them
+                  count: offer too little and he stays on the market, where
                   another manager may sign him.
                 </p>
 
@@ -333,8 +348,12 @@ export default function MarketPage() {
                     onChange={(e) => setBid(e.target.value)}
                     aria-label="Coins offered"
                   />
-                  <button className="ce-deal confirm" disabled={busy} onClick={offer}>
-                    {busy ? 'Waiting' : 'Offer'}
+                  <button
+                    className="ce-deal confirm"
+                    disabled={busy || left(talking.id) <= 0}
+                    onClick={offer}
+                  >
+                    {busy ? 'Waiting' : left(talking.id) <= 0 ? 'Not today' : 'Offer'}
                   </button>
                 </div>
 
@@ -370,7 +389,7 @@ export default function MarketPage() {
                       {p.is_star ? (
                         <button
                           className="ce-deal"
-                          disabled={block !== null || busy}
+                          disabled={block !== null || busy || left(p.id) <= 0}
                           onClick={() => {
                             setTalking(p)
                             setBid(String(p.price))
@@ -378,7 +397,9 @@ export default function MarketPage() {
                           }}
                         >
                           Make an offer
-                          <span className="ce-why">{block ?? `guide ${fmt(p.price)}`}</span>
+                          <span className="ce-why">
+                            {block ?? (left(p.id) <= 0 ? 'not today' : `asking around ${fmt(p.price)}`)}
+                          </span>
                         </button>
                       ) : (
                         <button
