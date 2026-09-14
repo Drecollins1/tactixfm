@@ -307,28 +307,6 @@ export default function DashboardPage() {
               <a href="/squad">Change</a>
             </section>
 
-            {/* THE SIDE. A club page that shows only numbers about a team is
-                not a club page. This is the team (chat 40). */}
-            {xi.length > 0 && (
-              <>
-                <h2 className="ce-h2">
-                  Your side<span className="ce-count">{xi.length} / 11</span>
-                </h2>
-                <ul className="ce-xi">
-                  {xi.map((p) => (
-                    <li key={p.id}>
-                      <span className="ce-xipos">{p.position}</span>
-                      <span className="ce-xiname">
-                        {p.name}
-                        {p.profile && <small>{p.profile}</small>}
-                      </span>
-                      <span className="ce-xirating">{p.overall_rating}</span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-
             {/* ---- the fixture ----------------------------------------- */}
             <h2 className="ce-h2">{live ? 'Playing now' : 'Next match'}</h2>
 
@@ -385,6 +363,28 @@ export default function DashboardPage() {
               </div>
             ) : (
               <p className="ce-lede">No match scheduled.</p>
+            )}
+
+            {/* THE SIDE. A club page that shows only numbers about a team is
+                not a club page. This is the team (chat 40). */}
+            {xi.length > 0 && (
+              <>
+                <h2 className="ce-h2">
+                  Your side<span className="ce-count">{xi.length} / 11</span>
+                </h2>
+                <ul className="ce-xi">
+                  {xi.map((p) => (
+                    <li key={p.id}>
+                      <span className="ce-xipos">{p.position}</span>
+                      <span className="ce-xiname">
+                        {p.name}
+                        {p.profile && <small>{p.profile}</small>}
+                      </span>
+                      <span className="ce-xirating">{p.overall_rating}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
 
             {/* ---- recent ---------------------------------------------- */}
@@ -444,7 +444,7 @@ const css = `
 
 .ce-top {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
   margin-bottom: 1.25rem;
@@ -592,16 +592,25 @@ const css = `
 .ce-clubname {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
-  font-size: 1.6rem;
-  line-height: 1.05;
+  /* A long club name broke over three lines on a phone and pushed the crest
+     out on its own. It now shrinks to fit the width it has (chat 40). */
+  font-size: clamp(1.05rem, 5.2vw, 1.6rem);
+  line-height: 1.1;
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .ce-sub { margin: 0.1rem 0 0; font-size: 0.85rem; color: var(--muted); }
 
 .ce-purse { display: flex; gap: 0.4rem; flex: none; align-items: stretch; }
+
+/* On a narrow phone the name and the money cannot share a line without the
+   name being squeezed to nothing, so the money drops beneath it (chat 40). */
+@media (max-width: 24rem) {
+  .ce-top { grid-template-columns: minmax(0, 1fr); }
+  .ce-purse { justify-content: flex-start; }
+  .ce-money { flex: 1; }
+}
 
 .ce-money {
   background: var(--raised);
