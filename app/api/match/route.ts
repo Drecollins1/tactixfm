@@ -28,7 +28,6 @@ import {
 } from '../../../lib/liveMatch'
 import type { MatchEvent } from '../../../lib/engine/types'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
-import { xiRulesFor } from '../squad/route'
 
 export const maxDuration = 30
 
@@ -270,6 +269,8 @@ export async function GET(request: Request) {
         kickoff: m.match_date,
         status: m.status,
         fullTimeAt: m.full_time_at ?? null,
+        // when the engine actually played it: the page's ball timing uses this
+        startedAt: m.started_at ?? null,
         homeId: m.home_club_id,
         awayId: m.away_club_id,
         homeName: home?.name ?? 'Unknown club',
@@ -394,26 +395,10 @@ export async function POST(request: Request) {
           )
         }
 
-        // the side on the pitch must fit the new shape
-        const { data: onPitch } = await supabaseAdmin
-          .from('players')
-          .select('position')
-          .eq('club_id', club.id)
-          .eq('squad_role', 'Starting XI')
-
-        for (const rule of xiRulesFor(formation)) {
-          const n = (onPitch ?? []).filter((p) => rule.positions.includes(p.position)).length
-          if (n !== rule.min) {
-            return NextResponse.json(
-              {
-                ok: false,
-                error: `${formation} needs ${rule.min} ${rule.label}. You have ${n} on the pitch.`,
-              },
-              { status: 400 },
-            )
-          }
-        }
-
+        // Mid-match the side is whatever is on the pitch. A manager cannot
+        // conjure a fourth defender, so a shape that does not fit is ALLOWED:
+        // the engine simply rates the thin line on fewer players. The page
+        // warns what it costs. (Ola's rule: advise, do not block.)
         const { error } = await supabaseAdmin
           .from('clubs')
           .update({ selected_formation: formation })

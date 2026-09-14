@@ -155,6 +155,10 @@ export default function MatchPage() {
   const [places, setPlaces] = useState<{ id: string; name: string; pos: number; pts: number }[]>([])
   const [hint, setHint] = useState<{ team: 'home' | 'away' | null; at: number } | null>(null)
   const [msPerMinute, setMsPerMinute] = useState(DEFAULT_MS_PER_MINUTE)
+  // when the clock actually started (the engine plays a match up to a minute
+  // after its scheduled kickoff). The ball's timing must use this, not the
+  // scheduled time, or it runs minutes ahead of the commentary.
+  const [startedAt, setStartedAt] = useState<number | null>(null)
   // the phone's clock is corrected to the server's, so everyone is in step
   const offset = useRef(0)
   const [sound, setSound] = useState(false)
@@ -233,6 +237,7 @@ export default function MatchPage() {
       setKickoff(m.kickoff)
       setFullTimeAt(m.fullTimeAt)
       setMsPerMinute(Number(body.msPerMinute) || DEFAULT_MS_PER_MINUTE)
+      setStartedAt(m.startedAt ? new Date(m.startedAt).getTime() : null)
       setHomeScore(body.score?.home ?? null)
       setAwayScore(body.score?.away ?? null)
       setEvents((body.events ?? []) as MatchEvent[])
@@ -397,10 +402,11 @@ export default function MatchPage() {
     : isLive && hint
       ? { minute: 0, type: 'attack', team: hint.team, player: null, commentary: '' }
       : null
+  const clockFrom = startedAt ?? kickoffMs
   const prevAt = replaying
     ? revealAt
-    : latest && Number.isFinite(kickoffMs)
-      ? kickoffMs + Number(latest.minute) * msPerMinute
+    : latest && Number.isFinite(clockFrom)
+      ? clockFrom + Number(latest.minute) * msPerMinute
       : now
   const nextAt = replaying ? revealAt + TICK_MS / speed : isLive && hint ? hint.at : prevAt
 
@@ -1249,8 +1255,13 @@ function Pitch({
   const a = spot(prev)
   let ball: [number, number] = a
 
+  // nothing is happening at kickoff, half time or full time: the ball sits on
+  // the centre spot and the players stand still
+  const stopped =
+    prev !== null && ['kickoff', 'half_time', 'full_time'].includes(prev.type)
+
   // while paused nothing moves at all, so the pitch itself shows the stoppage
-  const frozen = pausedFor !== null
+  const frozen = pausedFor !== null || stopped
 
   // after a goal: back to the centre for the restart
   let restart = Date.now() < restartUntil
