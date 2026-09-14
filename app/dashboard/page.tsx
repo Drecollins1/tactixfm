@@ -157,7 +157,6 @@ export default function DashboardPage() {
   const standing = data?.standing
   const live = data?.liveMatch ?? null
   const next = data?.nextMatch ?? null
-  const gd = standing ? standing.goals_for - standing.goals_against : 0
   const anyPlayed = (standing?.played ?? 0) > 0
   // oldest first, so the form reads left to right the way a table does
   const form = [...(data?.recent ?? [])].reverse().slice(-5)
@@ -264,18 +263,20 @@ export default function DashboardPage() {
               </div>
             </section>
 
+            {/* The position is already in the header, so this row says
+                something the manager cannot see anywhere else (chat 40). */}
             <section className="ce-strip">
-              <div>
-                <span>Position</span>
-                <b>{anyPlayed && data?.position ? ordinal(data.position) : '–'}</b>
-              </div>
               <div>
                 <span>Played</span>
                 <b>{standing?.played ?? 0}</b>
               </div>
               <div>
-                <span>Goal diff</span>
-                <b>{gd > 0 ? `+${gd}` : gd}</b>
+                <span>Scored</span>
+                <b>{standing?.goals_for ?? 0}</b>
+              </div>
+              <div>
+                <span>Conceded</span>
+                <b>{standing?.goals_against ?? 0}</b>
               </div>
               <div>
                 <span>Squad</span>
@@ -724,7 +725,15 @@ const css = `
   font-size: 1.05rem;
 }
 .ce-club.right { justify-content: flex-end; text-align: right; }
-.ce-club em { font-style: normal; min-width: 0; }
+.ce-club em {
+  font-style: normal;
+  min-width: 0;
+  flex: 1;
+  /* wrap as a centred block: "Da Newbreed FC" used to leave "FC" alone
+     against the edge of the card (chat 40) */
+  text-align: center;
+  line-height: 1.15;
+}
 .ce-club em.me { color: var(--lamp); }
 
 .ce-club.me { color: var(--lamp); }
