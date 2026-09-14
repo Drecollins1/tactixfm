@@ -256,6 +256,7 @@ export async function POST(request: Request) {
       if (error) {
         return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
       }
+      await recordTransfer(playerId, who.managerId, expected, 'star')
       return NextResponse.json({ ok: true, action, result: data })
     }
 
@@ -270,9 +271,68 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
     }
 
+    await recordTransfer(playerId, who.managerId, expected, action === 'buy' ? 'buy' : 'sell')
+
     return NextResponse.json({ ok: true, action, result: data })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not complete that.'
     return NextResponse.json({ ok: false, error: message }, { status: 400 })
+  }
+}
+
+/**
+ * Write down a transfer that actually happened (chat 40).
+ *
+ * The `transfers` table has been there since the Bubble days and has never had
+ * a row in it. It is what the news feed reads: a league where clubs visibly
+ * sign players is a league with other people in it.
+ *
+ * It asks the DATABASE what happened rather than trusting the call that just
+ * returned -- an offer for a star can come back perfectly happily having been
+ * turned down, and a rejected offer is not a signing. If the player is now at
+ * the club, he signed; if he has left it, he was sold.
+ *
+ * Nothing here is allowed to break a transfer that has already gone through.
+ * A missing line of news is a missing line of news.
+ */
+async function recordTransfer(
+  playerId: string,
+  managerId: string,
+  price: number,
+  kind: 'buy' | 'sell' | 'star',
+): Promise<void> {
+  try {
+    const { data: own } = await supabaseAdmin
+      .from('clubs')
+      .select('id')
+      .eq('claimed_by', managerId)
+      .maybeSingle()
+
+    if (!own) return
+    const clubId = own.id as string
+
+    const { data: player } = await supabaseAdmin
+      .from('players')
+      .select('club_id')
+      .eq('id', playerId)
+      .maybeSingle()
+
+    if (!player) return
+
+    const joined = player.club_id === clubId
+    const left = player.club_id === null
+
+    if (kind === 'sell' ? !left : !joined) return
+
+    await supabaseAdmin.from('transfers').insert({
+      player_id: playerId,
+      from_club_id: kind === 'sell' ? clubId : null,
+      to_club_id: kind === 'sell' ? null : clubId,
+      price,
+      transfer_type: kind,
+      status: 'completed',
+    })
+  } catch {
+    // deliberately silent: the transfer itself is done and paid for
   }
 }

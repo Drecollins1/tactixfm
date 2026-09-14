@@ -84,28 +84,6 @@ export async function GET(request: Request) {
       .select('id', { count: 'exact', head: true })
       .eq('club_id', club.id)
 
-    // ---- the side the manager has picked ---------------------------------
-    // The club page should show the TEAM, not just numbers about it: the XI a
-    // manager fields is the thing he has actually decided (chat 40).
-    const GROUP_ORDER: Record<string, number> = {
-      GK: 0, CB: 1, LB: 1, RB: 1, LWB: 1, RWB: 1,
-      CDM: 2, CM: 2, CAM: 2, LM: 2, RM: 2,
-      LW: 3, RW: 3, ST: 3, CF: 3,
-    }
-
-    const { data: xiRows } = await supabaseAdmin
-      .from('players')
-      .select('id, name, position, overall_rating, profile')
-      .eq('club_id', club.id)
-      .eq('squad_role', 'Starting XI')
-
-    const startingXI = [...(xiRows ?? [])].sort((a, b) => {
-      const ga = GROUP_ORDER[a.position] ?? 9
-      const gb = GROUP_ORDER[b.position] ?? 9
-      if (ga !== gb) return ga - gb
-      return (b.overall_rating ?? 0) - (a.overall_rating ?? 0)
-    })
-
     // ---- league and standing ---------------------------------------------
     const { data: membership } = await supabaseAdmin
       .from('league_clubs')
@@ -261,8 +239,16 @@ export async function GET(request: Request) {
       }
     }
 
+    // ---- news ------------------------------------------------------------
+    // A league nobody else appears to live in feels empty. This is what the
+    // other clubs have been doing (chat 40).
+    const news = membership
+      ? await leagueNews(membership.league_id, club.id)
+      : []
+
     return NextResponse.json({
       ok: true,
+      news,
       target,
       manager,
       club,
@@ -280,7 +266,6 @@ export async function GET(request: Request) {
         : null,
       position,
       squadSize: squadSize ?? 0,
-      startingXI,
       nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
       liveMatch: live && live.length > 0 ? describe(live[0]) : null,
       recent: (played ?? []).map(describe),
@@ -289,4 +274,166 @@ export async function GET(request: Request) {
     const message = err instanceof Error ? err.message : 'Could not load your dashboard.'
     return NextResponse.json({ ok: false, error: message }, { status: 400 })
   }
+}
+
+export interface NewsItem {
+  id: string
+  kind: 'signing' | 'result' | 'top'
+  at: string | null
+  text: string
+  /** the club it is about, so the manager's own news can stand out */
+  clubId: string | null
+  mine: boolean
+}
+
+/**
+ * What has happened in this league lately (chat 40).
+ *
+ * Three kinds, all read from what actually happened rather than written down
+ * separately as it happens -- a second copy of the facts drifts from the
+ * facts:
+ *   - signings, from the transfers table
+ *   - a heavy win, from the matches
+ *   - who is top, from the table
+ */
+async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[]> {
+  const items: NewsItem[] = []
+
+  try {
+    const { data: clubRows } = await supabaseAdmin
+      .from('clubs')
+      .select('id, name, claimed_by')
+      .eq('league_id', leagueId)
+
+    // a league's clubs may be recorded by membership rather than on the club
+    let clubs = clubRows ?? []
+    if (clubs.length === 0) {
+      const { data: memberships } = await supabaseAdmin
+        .from('league_clubs')
+        .select('club_id')
+        .eq('league_id', leagueId)
+      const ids = (memberships ?? []).map((m) => m.club_id)
+      if (ids.length > 0) {
+        const { data: named } = await supabaseAdmin
+          .from('clubs')
+          .select('id, name, claimed_by')
+          .in('id', ids)
+        clubs = named ?? []
+      }
+    }
+
+    const nameOf = new Map(clubs.map((c) => [c.id as string, c.name as string]))
+    const ids = clubs.map((c) => c.id as string)
+    if (ids.length === 0) return []
+
+    // ---- signings --------------------------------------------------------
+    const { data: moves } = await supabaseAdmin
+      .from('transfers')
+      .select('id, player_id, to_club_id, price, transfer_type, created_at')
+      .in('to_club_id', ids)
+      .order('created_at', { ascending: false })
+      .limit(8)
+
+    const playerIds = (moves ?? []).map((m) => m.player_id).filter(Boolean)
+    const players = new Map<string, { name: string; rating: number; profile: string | null }>()
+    if (playerIds.length > 0) {
+      const { data: rows } = await supabaseAdmin
+        .from('players')
+        .select('id, name, overall_rating, profile')
+        .in('id', playerIds)
+      for (const r of rows ?? []) {
+        players.set(r.id as string, {
+          name: r.name as string,
+          rating: r.overall_rating as number,
+          profile: (r.profile as string) ?? null,
+        })
+      }
+    }
+
+    for (const m of moves ?? []) {
+      const who = players.get(m.player_id as string)
+      const buyer = nameOf.get(m.to_club_id as string)
+      if (!who || !buyer) continue
+      const star = m.transfer_type === 'star'
+      items.push({
+        id: `t-${m.id}`,
+        kind: 'signing',
+        at: (m.created_at as string) ?? null,
+        clubId: m.to_club_id as string,
+        mine: m.to_club_id === myClubId,
+        text: `${buyer} have signed ${who.name}, ${who.profile ?? 'rated ' + who.rating}${
+          star ? ', for a club record' : ''
+        } — ${Number(m.price ?? 0).toLocaleString('en-GB')} coins.`,
+      })
+    }
+
+    // ---- a heavy win ------------------------------------------------------
+    const { data: results } = await supabaseAdmin
+      .from('matches')
+      .select('id, match_date, home_club_id, away_club_id, home_score, away_score')
+      .eq('status', 'completed')
+      .eq('league_id', leagueId)
+      .order('match_date', { ascending: false })
+      .limit(30)
+
+    for (const r of results ?? []) {
+      const h = Number(r.home_score ?? 0)
+      const a = Number(r.away_score ?? 0)
+      if (Math.abs(h - a) < 3) continue
+      const winnerId = (h > a ? r.home_club_id : r.away_club_id) as string
+      const loserId = (h > a ? r.away_club_id : r.home_club_id) as string
+      const winner = nameOf.get(winnerId)
+      const loser = nameOf.get(loserId)
+      if (!winner || !loser) continue
+      items.push({
+        id: `m-${r.id}`,
+        kind: 'result',
+        at: (r.match_date as string) ?? null,
+        clubId: winnerId,
+        mine: winnerId === myClubId,
+        text: `${winner} ${Math.max(h, a)}-${Math.min(h, a)} ${loser}.`,
+      })
+      if (items.filter((i) => i.kind === 'result').length >= 4) break
+    }
+
+    // ---- who is top -------------------------------------------------------
+    const { data: table } = await supabaseAdmin
+      .from('league_clubs')
+      .select('club_id, points, played, goals_for, goals_against')
+      .eq('league_id', leagueId)
+      .order('points', { ascending: false })
+      .limit(2)
+
+    const leader = (table ?? [])[0]
+    if (leader && Number(leader.played ?? 0) > 0) {
+      const name = nameOf.get(leader.club_id as string)
+      const second = (table ?? [])[1]
+      const clear = second ? Number(leader.points) - Number(second.points) : 0
+      if (name) {
+        items.push({
+          id: `top-${leader.club_id}`,
+          kind: 'top',
+          at: null,
+          clubId: leader.club_id as string,
+          mine: leader.club_id === myClubId,
+          text:
+            clear > 0
+              ? `${name} lead the league by ${clear} point${clear === 1 ? '' : 's'}.`
+              : `${name} are top of the league.`,
+        })
+      }
+    }
+  } catch {
+    // news is decoration: it must never stop the club page loading
+    return items
+  }
+
+  // newest first, with the standing note last
+  return items
+    .sort((x, y) => {
+      if (!x.at) return 1
+      if (!y.at) return -1
+      return new Date(y.at).getTime() - new Date(x.at).getTime()
+    })
+    .slice(0, 8)
 }

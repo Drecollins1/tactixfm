@@ -17,12 +17,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 
-interface XiPlayer {
+interface NewsItem {
   id: string
-  name: string
-  position: string
-  overall_rating: number
-  profile: string | null
+  kind: 'signing' | 'result' | 'top'
+  at: string | null
+  text: string
+  mine: boolean
 }
 
 interface Fixture {
@@ -107,7 +107,7 @@ export default function DashboardPage() {
     standing: Standing | null
     position: number | null
     squadSize: number
-    startingXI: XiPlayer[]
+    news: NewsItem[]
     nextMatch: Fixture | null
     liveMatch: Fixture | null
     recent: Fixture[]
@@ -158,9 +158,9 @@ export default function DashboardPage() {
   const live = data?.liveMatch ?? null
   const next = data?.nextMatch ?? null
   const anyPlayed = (standing?.played ?? 0) > 0
+  const news = data?.news ?? []
   // oldest first, so the form reads left to right the way a table does
   const form = [...(data?.recent ?? [])].reverse().slice(-5)
-  const xi = data?.startingXI ?? []
 
   return (
     <main className="ce-page">
@@ -366,28 +366,6 @@ export default function DashboardPage() {
               <p className="ce-lede">No match scheduled.</p>
             )}
 
-            {/* THE SIDE. A club page that shows only numbers about a team is
-                not a club page. This is the team (chat 40). */}
-            {xi.length > 0 && (
-              <>
-                <h2 className="ce-h2">
-                  Your side<span className="ce-count">{xi.length} / 11</span>
-                </h2>
-                <ul className="ce-xi">
-                  {xi.map((p) => (
-                    <li key={p.id}>
-                      <span className="ce-xipos">{p.position}</span>
-                      <span className="ce-xiname">
-                        {p.name}
-                        {p.profile && <small>{p.profile}</small>}
-                      </span>
-                      <span className="ce-xirating">{p.overall_rating}</span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-
             {/* ---- recent ---------------------------------------------- */}
             <h2 className="ce-h2">Recent results</h2>
             {data && data.recent.length > 0 ? (
@@ -407,6 +385,22 @@ export default function DashboardPage() {
               </ul>
             ) : (
               <p className="ce-lede">No matches played yet.</p>
+            )}
+
+            {news.length > 0 && (
+              <>
+                <h2 className="ce-h2">Around the league</h2>
+                <ul className="ce-news">
+                  {news.map((n) => (
+                    <li key={n.id} className={n.mine ? 'mine' : undefined}>
+                      <span className={`ce-newskind ${n.kind}`}>
+                        {n.kind === 'signing' ? 'Signing' : n.kind === 'result' ? 'Result' : 'Table'}
+                      </span>
+                      <span className="ce-newstext">{n.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
 
             <button className="ce-signout" onClick={signOut}>
@@ -525,63 +519,11 @@ const css = `
 
 .ce-middle { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; flex: none; }
 
-/* the side a manager fields, on his own club page (chat 40) */
-.ce-count {
-  float: right;
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: var(--muted);
-  letter-spacing: 0;
-  text-transform: none;
-}
 
-.ce-xi { list-style: none; margin: 0 0 1.5rem; padding: 0; }
 
-.ce-xi li {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 0.5rem 0.2rem;
-  border-bottom: 1px solid var(--rule);
-}
-.ce-xi li:last-child { border-bottom: 0; }
 
-.ce-xipos {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.78rem;
-  color: var(--muted);
-  width: 2.4rem;
-  flex: none;
-}
 
-.ce-xiname {
-  flex: 1;
-  min-width: 0;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 1rem;
-  display: flex;
-  flex-direction: column;
-}
-.ce-xiname small {
-  font-family: 'Barlow', system-ui, sans-serif;
-  font-weight: 500;
-  font-size: 0.75rem;
-  color: var(--lamp);
-}
 
-.ce-xirating {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1rem;
-  min-width: 2.1rem;
-  text-align: center;
-  padding: 0.12rem 0.4rem;
-  border-radius: 4px;
-  background: var(--raised);
-  border: 1px solid var(--rule);
-}
 
 .ce-who { display: flex; gap: 0.7rem; align-items: center; min-width: 0; }
 
@@ -783,6 +725,40 @@ const css = `
 .ce-round { display: block; text-align: center; margin-top: 0.5rem; font-size: 0.8rem; color: var(--muted); }
 
 .ce-watch { display: block; text-align: center; margin-top: 0.75rem; color: var(--lamp); font-weight: 500; }
+
+/* what the rest of the league has been doing (chat 40) */
+.ce-news { list-style: none; margin: 0 0 1.5rem; padding: 0; }
+
+.ce-news li {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.55rem 0.2rem;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+.ce-news li:last-child { border-bottom: 0; }
+.ce-news li.mine .ce-newstext { color: var(--cream); }
+.ce-news .ce-newstext { color: var(--muted); }
+
+.ce-newskind {
+  flex: none;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.16rem 0.4rem;
+  border-radius: 3px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  min-width: 4.2rem;
+  text-align: center;
+}
+.ce-newskind.signing { color: var(--lamp); border-color: var(--lamp); }
+.ce-newskind.result { color: var(--cream); }
 
 .ce-results { list-style: none; margin: 0 0 1.5rem; padding: 0; }
 
