@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     const { data: club, error: clubErr } = await supabaseAdmin
       .from('clubs')
       .select(
-        'id, name, league_tier, badge_color, selected_formation, selected_tactic, setup_completed_at, squad_selected_at',
+        'id, name, league_tier, badge_color, selected_formation, selected_tactic, setup_completed_at, squad_selected_at, stadium_level',
       )
       .eq('claimed_by', managerId)
       .maybeSingle()
@@ -246,8 +246,25 @@ export async function GET(request: Request) {
       ? await leagueNews(membership.league_id, club.id)
       : []
 
+    // ---- the ground ------------------------------------------------------
+    const level = Number(club.stadium_level ?? 1)
+    const [{ data: cap }, { data: nextCost }] = await Promise.all([
+      supabaseAdmin.rpc('stadium_cap', { p_tier: club.league_tier }),
+      supabaseAdmin.rpc('stadium_cost', { p_level: level + 1 }),
+    ])
+
+    const capped = level >= Number(cap ?? 2)
+    const stadium = {
+      level,
+      cap: Number(cap ?? 2),
+      capped,
+      nextCost: capped ? null : (nextCost as number | null),
+      canAfford: capped ? false : Number(manager.coins ?? 0) >= Number(nextCost ?? Infinity),
+    }
+
     return NextResponse.json({
       ok: true,
+      stadium,
       news,
       target,
       manager,

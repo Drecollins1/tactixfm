@@ -26,7 +26,18 @@ export interface Player {
   attributes?: Partial<Attributes>;
   profile?: string | null;
 }
-export interface Team { name: string; formation: string; tactic: Tactic; players: Player[]; }
+export interface Team {
+  name: string;
+  formation: string;
+  tactic: Tactic;
+  players: Player[];
+  /**
+   * The home ground, 1 to 6 (chat 40). Only read for the side playing at home,
+   * and only ever makes a home crowd worth more. Absent means level 1, so a
+   * caller that has not been updated plays exactly as before.
+   */
+  stadium?: number;
+}
 export interface MatchInput { homeTeam: Team; awayTeam: Team; }
 
 export type EventType = "goal"|"own_goal"|"shot_saved"|"shot_missed"|"shot_blocked"|"yellow_card"|"red_card"|"foul"|"offside"|"corner"|"penalty_missed"|"penalty_goal"|"substitution"|"kickoff"|"half_time"|"full_time"|"attack"|"tackle";

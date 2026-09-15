@@ -17,6 +17,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 
+interface Stadium {
+  level: number
+  cap: number
+  capped: boolean
+  nextCost: number | null
+  canAfford: boolean
+}
+
 interface NewsItem {
   id: string
   kind: 'signing' | 'result' | 'top'
@@ -107,6 +115,7 @@ export default function DashboardPage() {
     standing: Standing | null
     position: number | null
     squadSize: number
+    stadium: Stadium | null
     news: NewsItem[]
     nextMatch: Fixture | null
     liveMatch: Fixture | null
@@ -115,6 +124,8 @@ export default function DashboardPage() {
   } | null>(null)
 
   const [now, setNow] = useState(Date.now())
+  const [building, setBuilding] = useState(false)
+  const [buildError, setBuildError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const { data: session } = await supabase.auth.getSession()
@@ -159,6 +170,35 @@ export default function DashboardPage() {
   const next = data?.nextMatch ?? null
   const anyPlayed = (standing?.played ?? 0) > 0
   const news = data?.news ?? []
+  const ground = data?.stadium ?? null
+
+  async function buildGround() {
+    if (building) return
+    setBuilding(true)
+    setBuildError(null)
+    try {
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) {
+        setBuildError('Your session has expired. Sign in again.')
+        return
+      }
+      const res = await fetch('/api/stadium', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const body = await res.json()
+      if (!body.ok) {
+        setBuildError(body.error ?? 'Could not build your ground.')
+        return
+      }
+      await load()
+    } catch {
+      setBuildError('Could not reach the server. Try again.')
+    } finally {
+      setBuilding(false)
+    }
+  }
   // oldest first, so the form reads left to right the way a table does
   const form = [...(data?.recent ?? [])].reverse().slice(-5)
 
@@ -385,6 +425,54 @@ export default function DashboardPage() {
               </ul>
             ) : (
               <p className="ce-lede">No matches played yet.</p>
+            )}
+
+            {/* THE GROUND (chat 40). The first thing coins buy that is not a
+                player -- and the reason a manager who likes his squad still
+                has something to win for. */}
+            {ground && (
+              <section className="ce-ground">
+                <div className="ce-groundhead">
+                  <span className="ce-groundlabel">Your ground</span>
+                  <b>Level {ground.level}</b>
+                  <span className="ce-groundcap">of {ground.cap} in this division</span>
+                </div>
+
+                <div className="ce-bars" aria-hidden="true">
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <i
+                      key={i}
+                      className={
+                        i < ground.level ? 'built' : i < ground.cap ? 'open' : 'locked'
+                      }
+                    />
+                  ))}
+                </div>
+
+                <p className="ce-groundnote">
+                  {ground.capped
+                    ? 'As big as this division allows. Win promotion to build it further.'
+                    : `A bigger ground means a louder crowd, and a harder afternoon for whoever visits.`}
+                </p>
+
+                {!ground.capped && ground.nextCost !== null && (
+                  <button
+                    className="ce-build"
+                    onClick={buildGround}
+                    disabled={building || !ground.canAfford}
+                  >
+                    {building
+                      ? 'Building'
+                      : `Build level ${ground.level + 1} — ${fmt(ground.nextCost)} coins`}
+                  </button>
+                )}
+
+                {buildError && (
+                  <p className="ce-builderror" role="alert">
+                    {buildError}
+                  </p>
+                )}
+              </section>
             )}
 
             {news.length > 0 && (
@@ -725,6 +813,72 @@ const css = `
 .ce-round { display: block; text-align: center; margin-top: 0.5rem; font-size: 0.8rem; color: var(--muted); }
 
 .ce-watch { display: block; text-align: center; margin-top: 0.75rem; color: var(--lamp); font-weight: 500; }
+
+/* the ground a manager builds with his coins (chat 40) */
+.ce-ground {
+  margin: 0 0 1.75rem;
+  padding: 0.9rem 0.95rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+
+.ce-groundhead { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
+
+.ce-groundlabel {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ce-groundhead b {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.15rem;
+  color: var(--lamp);
+}
+
+.ce-groundcap { font-size: 0.8rem; color: var(--muted); }
+
+.ce-bars { display: flex; gap: 0.3rem; margin: 0.65rem 0 0.6rem; }
+
+.ce-bars i {
+  flex: 1;
+  height: 0.4rem;
+  border-radius: 2px;
+  background: var(--rule);
+}
+.ce-bars i.built { background: var(--lamp); }
+.ce-bars i.open { background: var(--raised); border: 1px solid var(--rule); }
+.ce-bars i.locked { background: transparent; border: 1px dashed var(--rule); }
+
+.ce-groundnote { margin: 0; font-size: 0.85rem; line-height: 1.45; color: var(--muted); }
+
+.ce-build {
+  width: 100%;
+  margin-top: 0.8rem;
+  background: var(--lamp);
+  color: #14100A;
+  border: 0;
+  border-radius: 3px;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  padding: 0.7rem 1rem;
+  cursor: pointer;
+}
+.ce-build:disabled { opacity: 0.45; cursor: default; }
+
+.ce-builderror {
+  margin: 0.6rem 0 0;
+  padding: 0.55rem 0.7rem;
+  background: var(--raised);
+  border-left: 2px solid #D4674A;
+  font-size: 0.85rem;
+  color: var(--cream);
+}
 
 /* what the rest of the league has been doing (chat 40) */
 .ce-news { list-style: none; margin: 0 0 1.5rem; padding: 0; }

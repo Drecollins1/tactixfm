@@ -102,7 +102,7 @@ export function stoppageFrom(m: MatchRow, fromMinute: number): MatchEvent | null
 async function teamFor(clubId: string): Promise<Team> {
   const { data: club, error: clubErr } = await supabaseAdmin
     .from('clubs')
-    .select('name, selected_formation, selected_tactic')
+    .select('name, selected_formation, selected_tactic, stadium_level')
     .eq('id', clubId)
     .maybeSingle()
 
@@ -127,6 +127,8 @@ async function teamFor(clubId: string): Promise<Team> {
   return {
     name: club.name,
     formation: club.selected_formation ?? '4-4-2',
+    // a match that resumes after a pause must be played in the same ground
+    stadium: club.stadium_level ?? 1,
     tactic,
     players: (players ?? []).map((p) => ({
       name: p.name,

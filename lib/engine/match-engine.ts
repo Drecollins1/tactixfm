@@ -52,8 +52,14 @@ export const TUNE = {
   // 45 minutes: the extra stoppage time pushed a match from 2.63 goals to
   // 2.70, and the tuning is worth more than the round number.
   shotBase: 0.3155, shotAtt: 0.24, shotMid: 0.07, shotDef: 0.26, shotMax: 0.54,
-  homeAttack: 1.11,       // home side's attack multiplier
+  homeAttack: 1.11,       // home side's attack multiplier, at a level 1 ground
   homePossession: 4,      // extra possession points for the home side
+  // What a bigger ground is worth (chat 40). A level 1 club plays exactly as
+  // it did before; each level adds a little more crowd. Measured, not guessed:
+  // see sim/measure-stadium.
+  stadiumAttack: 0.0180,     // added to the home attack multiplier per level
+  stadiumPossession: 0.86,   // added possession points per level
+  maxStadium: 6,
   buildUpChance: 0.3,     // chance of a no-shot "attack" or "tackle" moment per minute
   midBattle: 0.6,         // how much midfield is judged against the opponent's
   counterVsAttacking: 1.11,   // counter punishing a side committed forward
@@ -210,12 +216,26 @@ function calcStrength(team: Team): TeamStrength {
  * is exactly the old calculation until a manager builds a midfield with a
  * character.
  */
-function calcPossession(hStr: TeamStrength, aStr: TeamStrength, hTactic: Tactic, aTactic: Tactic): number {
+/** How many levels above a basic ground the home side's stadium is, 0-5. */
+function crowd(stadium: number | undefined): number {
+  const level = Math.max(1, Math.min(TUNE.maxStadium, Math.floor(stadium ?? 1)));
+  return level - 1;
+}
+
+function calcPossession(
+  hStr: TeamStrength, aStr: TeamStrength, hTactic: Tactic, aTactic: Tactic,
+  homeStadium = 1,
+): number {
   const grip = (own: TeamStrength, other: TeamStrength) =>
     TUNE.possessionPerPoint * (TUNE.qControl * own.controlEdge - TUNE.qBite * other.biteEdge);
   const hGrip = grip(hStr, aStr);
   const aGrip = grip(aStr, hStr);
-  const hMid = hStr.midfield + TACTIC_MODIFIERS[hTactic].possessionBonus + TUNE.homePossession + hGrip;
+  const hMid =
+    hStr.midfield +
+    TACTIC_MODIFIERS[hTactic].possessionBonus +
+    TUNE.homePossession +
+    crowd(homeStadium) * TUNE.stadiumPossession +
+    hGrip;
   const aMid = aStr.midfield + TACTIC_MODIFIERS[aTactic].possessionBonus + aGrip;
   return clamp(Math.round((hMid / (hMid + aMid)) * 100), 30, 70);
 }
@@ -253,6 +273,7 @@ function simulateMinute(
 ): MinuteResult {
   const events: MatchEvent[] = [];
   let homeGoals = 0, awayGoals = 0;
+  const homeStadium   = homeTeam.stadium;
   const homeAttacks   = rand() * 100 < homePossession;
   const attackingTeam = homeAttacks ? homeTeam : awayTeam;
   const defendingTeam = homeAttacks ? awayTeam : homeTeam;
@@ -283,7 +304,10 @@ function simulateMinute(
 
   const attackMult    = redAttack * counterPunish * pressedBack * breakDown * smothered;
   const defenseMult   = redDefence * exposed;
-  const homeEdge      = homeAttacks ? TUNE.homeAttack : 1.0;
+  // a bigger ground is a louder one: the home side attacks with more behind it
+  const homeEdge = homeAttacks
+    ? TUNE.homeAttack + crowd(homeStadium) * TUNE.stadiumAttack
+    : 1.0;
 
   // ------------------------------------------------------------------ profiles
   // What each side is good at, and whether this is the match for it (chat 40).
@@ -459,7 +483,9 @@ export function simulateMatch(
   const resume = options.resumeFrom;
   const homeStr = calcStrength(homeTeam);
   const awayStr = calcStrength(awayTeam);
-  const homePossessionBase = calcPossession(homeStr, awayStr, homeTeam.tactic, awayTeam.tactic);
+  const homePossessionBase = calcPossession(
+    homeStr, awayStr, homeTeam.tactic, awayTeam.tactic, homeTeam.stadium,
+  );
 
   // Possession is recalculated from the current tactics, but everything else
   // (shots, cards, corners) carries on from where the match had got to.

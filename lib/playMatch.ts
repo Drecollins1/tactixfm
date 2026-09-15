@@ -52,6 +52,7 @@ interface DbClub {
   id: string
   name: string
   selected_formation: string | null
+  stadium_level?: number | null
   selected_tactic: string | null
 }
 
@@ -75,6 +76,8 @@ function toEngineTeam(club: DbClub, players: DbPlayer[]): Team {
   return {
     name: club.name,
     formation: club.selected_formation ?? '4-4-2',
+    // the home crowd (chat 40); only ever read for the side playing at home
+    stadium: club.stadium_level ?? 1,
     tactic,
     players: players.map((p) => ({
       name: p.name,
@@ -153,7 +156,7 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
     // ---- both clubs and both Starting XIs --------------------------------
     const { data: clubs, error: clubsErr } = await supabaseAdmin
       .from('clubs')
-      .select('id, name, selected_formation, selected_tactic')
+      .select('id, name, selected_formation, selected_tactic, stadium_level')
       .in('id', [match.home_club_id, match.away_club_id])
 
     if (clubsErr) throw new MatchError(`Could not read the clubs: ${clubsErr.message}`)
