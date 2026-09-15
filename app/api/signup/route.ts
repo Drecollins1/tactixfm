@@ -139,25 +139,22 @@ export async function POST(request: Request) {
       )
     }
 
-    // ---- 3/4. find a slot, building a league if there isn't one --------
-    let slots = await findOpenSlots()
-    let createdLeague = false
-
-    if (slots.length === 0) {
-      await createLeagueInstance(supabaseAdmin, TARGET_TIER)
-      createdLeague = true
-      slots = await findOpenSlots()
-    }
-
-    if (slots.length === 0) {
-      throw new Error('No slot available even after creating a league.')
-    }
-
-    // ---- 5. claim it ---------------------------------------------------
-    const claimed = await claimFirstAvailable(slots, authUserId)
-    if (!claimed) {
-      throw new Error('Every open slot was taken while signing up. Try again.')
-    }
+    // ---- 3/4/5. find a slot, build a league if there is none, claim it --
+    //
+    // Two people can sign up in the same second, and both of the awkward
+    // cases end with a real person bounced off the signup page (chat 40):
+    //
+    //   - both see NO free slots, and both build a league. That is two
+    //     leagues, forty clubs, a thousand players and 760 fixtures, each
+    //     holding one human. The unique index on a league's name means the
+    //     second insert is refused, and the loser simply uses the league the
+    //     winner just built.
+    //   - both see the SAME last free slot. Claiming is already safe -- the
+    //     update only writes where claimed_by is still null, so exactly one
+    //     wins -- but the loser used to be told "every open slot was taken"
+    //     and have his account deleted under him. He now goes round again and
+    //     gets a league of his own.
+    const { club: claimed, createdLeague } = await findClubFor(authUserId)
 
     return NextResponse.json({
       ok: true,
@@ -177,4 +174,50 @@ export async function POST(request: Request) {
     const message = err instanceof Error ? err.message : 'Signup failed.'
     return NextResponse.json({ ok: false, error: message }, { status: 400 })
   }
+}
+
+/** True when a league could not be created because another signup just made it. */
+function leagueAlreadyMade(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err)
+  return (
+    message.includes('leagues_name_key') ||
+    message.includes('duplicate key value') ||
+    message.includes('already exists')
+  )
+}
+
+/**
+ * Find this manager a club, building a league if the tier is full (chat 40).
+ *
+ * Tries a few times on purpose: every failure here is a race with another
+ * signup, and a race lost once is very unlikely to be lost three times. Each
+ * attempt re-reads the world rather than trusting what it saw last time.
+ */
+async function findClubFor(
+  managerId: string,
+): Promise<{ club: ClaimedClub; createdLeague: boolean }> {
+  let createdLeague = false
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let slots = await findOpenSlots()
+
+    if (slots.length === 0) {
+      try {
+        await createLeagueInstance(supabaseAdmin, TARGET_TIER)
+        createdLeague = true
+      } catch (err) {
+        // someone else built it half a second ago, which is a fine outcome
+        if (!leagueAlreadyMade(err)) throw err
+      }
+      slots = await findOpenSlots()
+    }
+
+    const claimed = await claimFirstAvailable(slots, managerId)
+    if (claimed) return { club: claimed, createdLeague }
+    // every slot we saw went to somebody else: look again
+  }
+
+  throw new Error(
+    'Every club was claimed while you were signing up. Please try again in a moment.',
+  )
 }
