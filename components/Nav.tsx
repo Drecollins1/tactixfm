@@ -6,9 +6,10 @@
  * A bottom bar, because this is a phone-first product and the bottom of the
  * screen is where a thumb actually reaches.
  *
- * Hidden on the pages where it would be wrong: signup, login, and the two
- * onboarding steps. Someone halfway through creating a club should be
- * finishing that, not wandering into an empty fixtures list.
+ * Hidden on the pages where it would be wrong: the front door, signup, login,
+ * and the two onboarding steps. Someone halfway through creating a club should
+ * be finishing that, not wandering into an empty fixtures list -- and the front
+ * door is a door, not a page of the game (chat 40).
  *
  * It checks the session directly rather than through /api/me, so it does not
  * add a second server round trip to every page load.
@@ -18,7 +19,7 @@ import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { supabase } from '../lib/supabase'
 
-const HIDE_ON = ['/login', '/signup', '/setup', '/squad/select']
+const HIDE_ON = ['/', '/login', '/signup', '/setup', '/squad/select']
 
 const LINKS = [
   { href: '/dashboard', label: 'Club' },
