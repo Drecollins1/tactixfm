@@ -7,8 +7,15 @@
  * Saturday, two on Sunday, which is a lot to scan as a flat list -- the day
  * headings are what make it readable on a phone.
  *
- * Match simulation is not built yet, so this shows real status rather than
- * buttons that would do nothing when pressed.
+ * All / Upcoming / Results (chat 40): thirty-eight rows is too many to scan
+ * when what you actually want is either "when do I play next" or "how did I
+ * do". Each row shows the whole fixture rather than just the opponent, with
+ * the manager's own club picked out, and the kickoff time -- which now matters,
+ * since matches within a round are spread across the hour.
+ *
+ * The Play button is a recovery path, not a feature. Matches kick off on their
+ * own; it only appears if one is more than five minutes overdue, which would
+ * mean the scheduler had stalled.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -34,6 +41,11 @@ const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', {
   month: 'long',
 })
 
+/** A match is only "stuck" if it is well past its kickoff (chat 40). */
+const OVERDUE_MS = 5 * 60 * 1000
+
+type Tab = 'all' | 'upcoming' | 'results'
+
 const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Lagos',
   hour: '2-digit',
@@ -57,6 +69,7 @@ export default function FixturesPage() {
   const [clubName, setClubName] = useState('')
   const [now, setNow] = useState<number>(Date.now())
   const [playing, setPlaying] = useState<string | null>(null)
+  const [tab, setTab] = useState<Tab>('all')
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -132,9 +145,15 @@ export default function FixturesPage() {
     return TIME_FORMAT.format(new Date(f.kickoff))
   }
 
+  const shown = fixtures.filter((f) => {
+    if (tab === 'results') return f.status === 'completed'
+    if (tab === 'upcoming') return f.status !== 'completed'
+    return true
+  })
+
   // group into matchdays, preserving the order the server sent
   const days: { key: string; label: string; games: Fixture[] }[] = []
-  for (const f of fixtures) {
+  for (const f of shown) {
     if (!f.kickoff) continue
     const d = new Date(f.kickoff)
     const key = DAY_KEY.format(d)
@@ -174,39 +193,85 @@ export default function FixturesPage() {
               {clubName} &middot; {fixtures.length} matches. All times WAT.
             </p>
 
+            <div className="ce-tabs" role="tablist">
+              {([
+                ['all', 'All'],
+                ['upcoming', 'Upcoming'],
+                ['results', 'Results'],
+              ] as [Tab, string][]).map(([key, label]) => (
+                <button
+                  key={key}
+                  role="tab"
+                  aria-selected={tab === key}
+                  className={tab === key ? 'on' : ''}
+                  onClick={() => setTab(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
             {error && (
               <p className="ce-error" role="alert">
                 {error}
               </p>
             )}
 
+            {days.length === 0 && (
+              <p className="ce-lede">
+                {tab === 'results'
+                  ? 'No matches played yet.'
+                  : 'No matches left this season.'}
+              </p>
+            )}
+
             {days.map((day) => (
               <section key={day.key}>
-                <h2 className="ce-h2">{day.label}</h2>
+                <h2 className="ce-h2">
+                  {day.label}
+                  <span className="ce-count">
+                    {day.games.length} {day.games.length === 1 ? 'match' : 'matches'}
+                  </span>
+                </h2>
                 <ul className="ce-list">
                   {day.games.map((f) => (
                     <li key={f.id} className={f.outcome ? 'played' : ''}>
-                      <span className="ce-round">{f.round}</span>
-                      <span className="ce-where">{f.atHome ? 'H' : 'A'}</span>
-                      <span className="ce-opp">{f.opponent}</span>
+                      <span className="ce-when">
+                        <b>R{f.round}</b>
+                      </span>
+
+                      <span className="ce-tie">
+                        <span className="ce-teams">
+                          <b className={f.atHome ? 'mine' : undefined}>
+                            {f.atHome ? clubName : f.opponent}
+                          </b>
+                          <i>v</i>
+                          <b className={f.atHome ? undefined : 'mine'}>
+                            {f.atHome ? f.opponent : clubName}
+                          </b>
+                        </span>
+                        <small>{f.atHome ? 'Home' : 'Away'}</small>
+                      </span>
+
                       {f.status === 'live' ? (
                         <a className="ce-result" href={`/match/${f.id}`}>
                           <span className="ce-live">LIVE</span>
                         </a>
                       ) : f.outcome ? (
                         <a className="ce-result" href={`/match/${f.id}`}>
+                          {f.us}&ndash;{f.them}
                           <span className={`ce-outcome ${f.outcome}`}>
                             {f.outcome}
                           </span>
-                          {f.us}&ndash;{f.them}
                         </a>
                       ) : f.status === 'scheduled' &&
                         f.kickoff &&
-                        new Date(f.kickoff).getTime() <= now ? (
+                        new Date(f.kickoff).getTime() + OVERDUE_MS <= now ? (
                         <button
                           className="ce-play"
                           onClick={() => play(f.id)}
                           disabled={playing !== null}
+                          title="This match is overdue. Only needed if the scheduler has stalled."
                         >
                           {playing === f.id ? 'Playing' : 'Play'}
                         </button>
@@ -266,6 +331,10 @@ const css = `
 .ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 2rem; }
 
 .ce-h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 1rem;
@@ -274,6 +343,64 @@ const css = `
   padding-bottom: 0.35rem;
   border-bottom: 1px solid var(--rule);
 }
+
+.ce-count {
+  font-weight: 500;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* All / Upcoming / Results (chat 40) */
+.ce-tabs {
+  display: flex;
+  gap: 0.35rem;
+  margin: -1rem 0 1.75rem;
+  padding: 0.25rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+}
+
+.ce-tabs button {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.5rem 0.75rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ce-tabs button.on { background: var(--cream); color: #14100A; font-weight: 700; }
+.ce-tabs button:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+
+/* the round and the date, down the left (chat 40) */
+.ce-when {
+  flex: none;
+  width: 2.4rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+}
+.ce-when b { font-weight: 700; font-size: 0.9rem; color: var(--lamp); }
+
+.ce-tie { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+
+.ce-teams {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 1rem;
+  min-width: 0;
+}
+.ce-teams b { font-weight: 600; color: var(--muted); min-width: 0; }
+.ce-teams b.mine { color: var(--cream); font-weight: 700; }
+.ce-teams i { font-style: normal; font-size: 0.8rem; color: var(--muted); flex: none; }
+
+.ce-tie small { font-size: 0.75rem; color: var(--muted); }
 
 .ce-list { list-style: none; margin: 0 0 2rem; padding: 0; }
 
@@ -337,12 +464,13 @@ const css = `
 
 .ce-outcome {
   font-size: 0.85rem;
-  width: 1.4rem;
-  height: 1.4rem;
+  width: 1.5rem;
+  height: 1.5rem;
   display: grid;
   place-items: center;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--rule);
+  color: #F3F7F4;
 }
 
 .ce-play {
@@ -391,3 +519,5 @@ a.ce-result:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px;
   border-radius: 2px;
 }
 `
+
+

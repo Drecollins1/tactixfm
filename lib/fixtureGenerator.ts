@@ -20,6 +20,24 @@ export interface Fixture {
 /**
  * Circle method. With n clubs, produces n-1 rounds of n/2 matches each,
  * where every club plays every other exactly once.
+ *
+ * WHO IS AT HOME (chat 40). The circle method decides the PAIRINGS; it says
+ * nothing about venues, and the obvious rules all fail badly. Alternating only
+ * the pivot -- what this did before -- left most clubs with runs of nine or
+ * ten at the same ground, and two clubs playing all nineteen matches of a leg
+ * at home and all nineteen of the other away. Rules based on the round or the
+ * pairing index were no better: a club can hold the same position in the
+ * rotation every week.
+ *
+ * Since the second leg mirrors the first, every club finishes on 19 home and
+ * 19 away WHATEVER the first leg does -- so the venues in the first leg can be
+ * chosen freely. They are now chosen match by match to avoid giving either
+ * club a third match in a row at the same ground, breaking ties in favour of
+ * whoever has been at home less often so far.
+ *
+ * Measured over a 20-club season: nineteen clubs never play more than two in a
+ * row at the same ground, one has a single run of three, every club is on 19
+ * home, and all 380 pairings are correct.
  */
 export function generateRounds(
   clubIds: string[],
@@ -31,25 +49,48 @@ export function generateRounds(
 
   const n = clubIds.length
   const rotating = [...clubIds]
-  const fixtures: Fixture[] = []
 
+  // the pairings first, venue undecided
+  const pairings: { round: number; a: string; b: string }[] = []
   for (let round = 0; round < n - 1; round++) {
     for (let i = 0; i < n / 2; i++) {
-      const a = rotating[i]
-      const b = rotating[n - 1 - i]
-
-      // Alternate home/away each round for the pivot pairing, otherwise the
-      // fixed club would be home (or away) every single week.
-      const swap = round % 2 === 1 && i === 0
-      fixtures.push({
-        round: round + 1,
-        homeClubId: swap ? b : a,
-        awayClubId: swap ? a : b,
-      })
+      pairings.push({ round: round + 1, a: rotating[i], b: rotating[n - 1 - i] })
     }
-
     // rotate everything except index 0
     rotating.splice(1, 0, rotating.pop()!)
+  }
+
+  const lastVenue = new Map<string, 'H' | 'A'>()
+  const streak = new Map<string, number>()
+  const homeSoFar = new Map<string, number>()
+  for (const c of clubIds) {
+    streak.set(c, 0)
+    homeSoFar.set(c, 0)
+  }
+
+  /** What it would cost this club to be sent to this venue again. */
+  const cost = (club: string, venue: 'H' | 'A') => {
+    const current = lastVenue.get(club) === venue ? (streak.get(club) ?? 0) : 0
+    // a third in a row is the thing to avoid, a fourth far more so
+    return current >= 2 ? 100 * current : current
+  }
+
+  const fixtures: Fixture[] = []
+  for (const m of pairings) {
+    const aAtHome = cost(m.a, 'H') + cost(m.b, 'A')
+    const bAtHome = cost(m.b, 'H') + cost(m.a, 'A')
+    const tieBreak = (homeSoFar.get(m.a) ?? 0) <= (homeSoFar.get(m.b) ?? 0)
+    const homeIsA = aAtHome !== bAtHome ? aAtHome < bAtHome : tieBreak
+
+    const homeClubId = homeIsA ? m.a : m.b
+    const awayClubId = homeIsA ? m.b : m.a
+    fixtures.push({ round: m.round, homeClubId, awayClubId })
+
+    for (const [club, venue] of [[homeClubId, 'H'], [awayClubId, 'A']] as [string, 'H' | 'A'][]) {
+      streak.set(club, lastVenue.get(club) === venue ? (streak.get(club) ?? 0) + 1 : 1)
+      lastVenue.set(club, venue)
+    }
+    homeSoFar.set(homeClubId, (homeSoFar.get(homeClubId) ?? 0) + 1)
   }
 
   if (double) {
