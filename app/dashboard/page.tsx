@@ -324,8 +324,19 @@ export default function DashboardPage() {
               </div>
             </section>
 
+            {/* Dimmed when the coins are not there (chat 40). It is a call to
+                action when you can act on it, and a note of what to save for
+                when you cannot -- the brightest thing on the page should not be
+                something you are unable to do. */}
             {data?.target && (
-              <a className="ce-target" href="/market">
+              <a
+                className={
+                  (data?.manager.coins ?? 0) < data.target.price
+                    ? 'ce-target outofreach'
+                    : 'ce-target'
+                }
+                href="/market"
+              >
                 <span className="ce-targetlabel">
                   {data.target.star ? 'Star available' : 'Best available'}
                 </span>
@@ -1063,6 +1074,16 @@ const css = `
   text-decoration: none;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
 }
+
+/* out of reach: still worth knowing about, not worth shouting about */
+.ce-target.outofreach {
+  background: none;
+  border-left-color: var(--rule);
+  color: var(--muted);
+}
+.ce-target.outofreach .ce-targetlabel { color: var(--muted); }
+.ce-target.outofreach .ce-targetname { color: var(--muted); }
+.ce-target.outofreach .ce-targetprice { color: var(--muted); }
 
 .ce-targetlabel { font-size: 0.7rem; color: var(--lamp); font-weight: 700; }
 
