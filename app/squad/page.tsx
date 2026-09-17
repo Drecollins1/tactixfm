@@ -44,6 +44,17 @@ interface Player {
   potential_rating: number
   /** what kind of player he is, e.g. "Poacher" (chat 40) */
   profile: string | null
+  /** how much is left in his legs, 100 down to 0 (chat 40) */
+  freshness?: number
+  /** matches still to sit out, 0 if fit (chat 40) */
+  injured_for?: number
+}
+
+/** Green while he has legs, amber when he is going, red when he is spent. */
+function legsClass(freshness: number): string {
+  if (freshness >= 75) return 'fresh'
+  if (freshness >= 45) return 'tiring'
+  return 'spent'
 }
 
 interface XiRule {
@@ -377,6 +388,9 @@ export default function SquadPage() {
     )
   }
 
+  const legs = (p: Player) => (typeof p.freshness === 'number' ? p.freshness : 100)
+  const hurt = (p: Player) => (p.injured_for ?? 0) > 0
+
   function row(p: Player, where: 'xi' | 'bench' | 'reserve') {
     const picked = p.id === first || p.id === second
     const inXi = roleOf(p) === 'Starting XI'
@@ -394,8 +408,19 @@ export default function SquadPage() {
             <span>{p.name}</span>
             <small>
               {p.profile ? <b className="ce-profile">{p.profile}</b> : null}
-              {p.age} yrs
+              {hurt(p) ? (
+                <b className="ce-hurt">
+                  Injured &middot; {p.injured_for}{' '}
+                  {p.injured_for === 1 ? 'match' : 'matches'}
+                </b>
+              ) : (
+                `${p.age} yrs`
+              )}
             </small>
+            {/* his legs, at a glance -- the whole point of resting anyone */}
+            <span className={`ce-legs ${hurt(p) ? 'hurtbar' : legsClass(legs(p))}`}>
+              <i style={{ width: `${hurt(p) ? 100 : legs(p)}%` }} />
+            </span>
           </span>
           <span className="ce-rating">
             {p.overall_rating}
@@ -418,6 +443,10 @@ export default function SquadPage() {
           Potential {p.potential_rating}
           <br />
           {roleOf(p)}
+          <br />
+          {hurt(p)
+            ? `Injured — out for ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
+            : `Legs ${legs(p)} / 100`}
         </small>
         {p.profile && (
           <p className="ce-kind">
@@ -735,6 +764,24 @@ const css = `
   width: 2.6rem;
   flex: none;
 }
+
+/* his legs (chat 40) */
+.ce-legs {
+  display: block;
+  height: 0.22rem;
+  margin-top: 0.3rem;
+  background: var(--rule);
+  border-radius: 2px;
+  overflow: hidden;
+  max-width: 9rem;
+}
+.ce-legs i { display: block; height: 100%; border-radius: 2px; }
+.ce-legs.fresh i  { background: #2E7D52; }
+.ce-legs.tiring i { background: var(--lamp); }
+.ce-legs.spent i  { background: #C0563E; }
+.ce-legs.hurtbar i { background: #7A3B2E; }
+
+.ce-hurt { color: #E08A6E; font-weight: 600; }
 
 /* what kind of player he is (chat 40) */
 .ce-profile {

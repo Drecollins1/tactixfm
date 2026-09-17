@@ -92,7 +92,7 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, pace, shooting, passing, defending',
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
@@ -209,7 +209,7 @@ export async function POST(request: Request) {
 
       const { data: squad, error: squadErr } = await supabaseAdmin
         .from('players')
-        .select('id, position, overall_rating, squad_role')
+        .select('id, position, overall_rating, squad_role, injured_for, name')
         .eq('club_id', club.id)
 
       if (squadErr) throw new Error(`Could not read your squad: ${squadErr.message}`)
@@ -220,6 +220,24 @@ export async function POST(request: Request) {
       if (chosen.some((p) => !p)) {
         return NextResponse.json(
           { ok: false, error: 'One of those players is not in your squad.' },
+          { status: 400 },
+        )
+      }
+
+      // An injured man cannot be picked (chat 40). The game puts one out two
+      // minutes before kickoff if he is still there, but it should never have
+      // been possible to choose him in the first place.
+      const unfit = chosen.filter((p) => (p!.injured_for ?? 0) > 0)
+      if (unfit.length > 0) {
+        const names = unfit.map((p) => p!.name).join(', ')
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              unfit.length === 1
+                ? `${names} is injured and cannot play yet.`
+                : `${names} are injured and cannot play yet.`,
+          },
           { status: 400 },
         )
       }
