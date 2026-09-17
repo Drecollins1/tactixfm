@@ -113,7 +113,7 @@ async function teamFor(clubId: string): Promise<Team> {
     // written out in full on purpose: Supabase types this string at compile
     // time and a variable in it breaks every column (chat 40)
     .select(
-      'name, position, overall_rating, profile, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
+      'name, position, overall_rating, profile, freshness, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
     )
     .eq('club_id', clubId)
     .eq('squad_role', 'Starting XI')
@@ -135,6 +135,8 @@ async function teamFor(clubId: string): Promise<Team> {
       position: p.position as Position,
       rating: p.overall_rating,
       profile: p.profile ?? null,
+      // how much is left in his legs (chat 40)
+      freshness: typeof p.freshness === 'number' ? p.freshness : 100,
       // the same reading of a player as at kickoff, so a match that resumes
       // after a pause plays out exactly as it would have done (chat 40)
       attributes: attributesFrom(p as unknown as Record<string, unknown>),

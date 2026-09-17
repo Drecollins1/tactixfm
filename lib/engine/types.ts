@@ -25,6 +25,12 @@ export interface Player {
   rating: number;
   attributes?: Partial<Attributes>;
   profile?: string | null;
+  /**
+   * How much is left in his legs, 100 down to 0 (chat 40). Optional: a player
+   * without it is read as fully fresh, so a caller that has not been updated
+   * plays exactly as before.
+   */
+  freshness?: number;
 }
 export interface Team {
   name: string;

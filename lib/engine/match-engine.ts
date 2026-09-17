@@ -8,7 +8,7 @@
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
-import { teamQuality, QUALITIES, playerQuality } from "./attributes";
+import { teamQuality, QUALITIES, playerQuality, freshnessFactor } from "./attributes";
 
 function rand(): number { return Math.random(); }
 function randInt(min: number, max: number): number { return Math.floor(rand() * (max - min + 1)) + min; }
@@ -23,10 +23,15 @@ const DEF_POSITIONS: Position[] = ["CB","LB","RB","LWB","RWB"];
 const MID_POSITIONS: Position[] = ["CDM","CM","CAM","LM","RM"];
 const ATK_POSITIONS: Position[] = ["LW","RW","ST","CF"];
 
+/**
+ * The average rating of a group, with tired legs counting for less (chat 40).
+ * A player's RATING is untouched -- this is what he gives on the day.
+ */
 function avgRating(players: Player[], positions: Position[]): number {
+  const worth = (p: Player) => p.rating * freshnessFactor(p.freshness);
   const filtered = players.filter((p) => positions.includes(p.position));
-  if (filtered.length === 0) return players.reduce((s,p) => s + p.rating, 0) / players.length;
-  return filtered.reduce((s,p) => s + p.rating, 0) / filtered.length;
+  if (filtered.length === 0) return players.reduce((s,p) => s + worth(p), 0) / players.length;
+  return filtered.reduce((s,p) => s + worth(p), 0) / filtered.length;
 }
 
 /**

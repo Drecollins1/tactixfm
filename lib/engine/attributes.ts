@@ -364,6 +364,29 @@ export function qualityValue(
   return q ? qualityOf(player, q) : 0
 }
 
+// ---------------------------------------------------------------- tired legs
+
+/**
+ * What a tired player is worth (chat 40).
+ *
+ * Fatigue cuts what a man CONTRIBUTES, never his rating. A 66 stays a 66 on
+ * every screen and in the market -- which is what keeps prices, star asking
+ * figures and the whole of chat 40's zero-sum work honest. He simply plays
+ * below himself when his legs have gone.
+ *
+ * A fully spent player gives about 12% less than a fresh one. A manager who
+ * never rotates settles around 65 freshness, so he is playing a side roughly
+ * 4% weaker than it looks -- real, and about what a poor tactical choice
+ * costs.
+ */
+export const EXHAUSTED_PENALTY = 0.12
+
+export function freshnessFactor(freshness: number | undefined): number {
+  if (typeof freshness !== 'number') return 1
+  const f = Math.max(0, Math.min(100, freshness))
+  return 1 - EXHAUSTED_PENALTY * ((100 - f) / 100)
+}
+
 // ---------------------------------------------------------------- teams
 
 /**
@@ -372,10 +395,11 @@ export function qualityValue(
  * average player of his rating, so he behaves exactly as he did before.
  */
 export function playerQuality(
-  player: { position: Position; rating: number; attributes?: Partial<Attributes> },
+  player: { position: Position; rating: number; attributes?: Partial<Attributes>; freshness?: number },
   quality: Quality,
 ): number {
-  if (!player.attributes) return player.rating
+  const legs = freshnessFactor(player.freshness)
+  if (!player.attributes) return player.rating * legs
   const norm = qualityNorm(player.position, quality)
   if (norm <= 0) return player.rating
   let total = 0
@@ -388,11 +412,11 @@ export function playerQuality(
     }
   }
   // a partially supplied player falls back to his rating for what is missing
-  if (covered <= 0) return player.rating
+  if (covered <= 0) return player.rating * legs
   const scaled = total / covered
   const archShare = norm / Object.entries(quality.weights)
     .reduce((s, [, w]) => s + (w as number), 0)
-  return archShare > 0 ? scaled / archShare : player.rating
+  return (archShare > 0 ? scaled / archShare : player.rating) * legs
 }
 
 /**
@@ -401,7 +425,7 @@ export function playerQuality(
  * attributes, which is exactly what the engine did before chat 40.
  */
 export function teamQuality(
-  players: { position: Position; rating: number; attributes?: Partial<Attributes> }[],
+  players: { position: Position; rating: number; attributes?: Partial<Attributes>; freshness?: number }[],
   positions: Position[],
   group: Group,
   qualityName: string,
