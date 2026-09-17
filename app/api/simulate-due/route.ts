@@ -111,6 +111,42 @@ async function restoreFinished() {
   }
 }
 
+/**
+ * Put out a legal side for anyone with an injured player still in his XI
+ * (chat 40).
+ *
+ * TWO MINUTES BEFORE KICKOFF, so the manager has had every chance to sort it
+ * himself and still sees the corrected side before it plays rather than
+ * finding out afterwards. An injury is recorded at full time, so he usually
+ * has two hours.
+ *
+ * Run again for matches that are already due, as a backstop: this scheduler
+ * runs once a minute, and a slow or skipped run must not put an injured player
+ * on the pitch. cover_injuries changes nothing when there is nothing to change.
+ */
+async function coverInjuriesSoon() {
+  const soon = new Date(Date.now() + 2 * 60 * 1000).toISOString()
+
+  const { data } = await db
+    .from('matches')
+    .select('home_club_id, away_club_id')
+    .eq('status', 'scheduled')
+    .lte('match_date', soon)
+    .limit(20)
+
+  const clubs = new Set<string>()
+  for (const m of data ?? []) {
+    clubs.add(m.home_club_id as string)
+    clubs.add(m.away_club_id as string)
+  }
+
+  for (const club of clubs) {
+    await db.rpc('cover_injuries', { p_club: club })
+  }
+
+  return clubs.size
+}
+
 async function run(limit: number, leagueId: string | null) {
   const started = Date.now()
 
@@ -120,6 +156,9 @@ async function run(limit: number, leagueId: string | null) {
     // substitutions made during a match last for that match only.
     await restoreFinished()
     let finished = await finishDueMatches()
+
+    // ---- 1b. cover injuries in sides about to play ------------------------
+    const covered = await coverInjuriesSoon()
 
     // ---- 2. kick off matches that are due ---------------------------------
     const now = new Date().toISOString()
@@ -171,6 +210,7 @@ async function run(limit: number, leagueId: string | null) {
     return NextResponse.json({
       ok: true,
       finished,
+      coveredClubs: covered,
       played: played.length,
       failed: failed.length,
       remaining,
