@@ -193,10 +193,22 @@ export function scheduleFixtures(
   })
 }
 
-/** Transfer windows are defined by DAY, not round, so they survive schedule changes. */
+/**
+ * Transfer windows are defined by DAY, not round, so they survive schedule
+ * changes.
+ *
+ * MONDAY AND TUESDAY ONLY (chat 40). It used to be Monday to Friday, which is
+ * five days out of seven -- not a window but a shop that happens to shut at
+ * weekends, and any bad week could be bought out of. Two days out of a
+ * seven-day season is about what a summer window is inside a ten-month one,
+ * and it gives the week a deadline.
+ *
+ * The rule that actually GOVERNS buying is transfer_window_open() in the
+ * database; this is the same rule in TypeScript, kept in step by hand.
+ */
 export type TransferWindowState = 'open' | 'locked'
 
 export function transferWindowForDay(dayIndex: number): TransferWindowState {
   // 0=Mon 1=Tue 2=Wed 3=Thu 4=Fri 5=Sat 6=Sun
-  return dayIndex <= 4 ? 'open' : 'locked'
+  return dayIndex <= 1 ? 'open' : 'locked'
 }

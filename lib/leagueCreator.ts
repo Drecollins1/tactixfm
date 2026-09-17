@@ -159,10 +159,14 @@ export function seasonWindows(start: Date): SeasonWindows {
   return {
     start_date: day(0),
     end_date: day(6, 23, 59),
+    // Monday and Tuesday (chat 40). These columns are recorded for the season
+    // but are not what governs buying -- transfer_window_open() in the
+    // database is. They used to say Mon-Wed and Thu-Fri, which agreed with
+    // nothing.
     transfer_window_1_open: day(0),
-    transfer_window_1_close: day(2, 23, 59),
-    transfer_window_2_open: day(3),
-    transfer_window_2_close: day(4, 23, 59),
+    transfer_window_1_close: day(1, 23, 59),
+    transfer_window_2_open: day(0),
+    transfer_window_2_close: day(1, 23, 59),
   }
 }
 
@@ -333,3 +337,5 @@ export async function createLeagueInstance(
     fixtureCount: scheduled.length,
   }
 }
+
+
