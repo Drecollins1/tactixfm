@@ -79,19 +79,35 @@ export async function POST(request: Request) {
   return run(limit, leagueId)
 }
 
-/** Undo this match's substitutions on every live match that has just ended. */
+/**
+ * Undo this match's substitutions on every live match that has just ended, and
+ * put the day's work into the players' legs (chat 40).
+ *
+ * The order matters. Substitutions are undone FIRST, so the eleven that tire
+ * are the eleven the manager picked -- the side he is responsible for and the
+ * one his squad page shows him. A substitute who came on for the last ten
+ * minutes does not go down as having played the match.
+ *
+ * apply_match_fatigue refuses to run twice on the same match, so a second pass
+ * of the scheduler cannot tire a squad twice.
+ */
 async function restoreFinished() {
+  // EVERY match that has just ended, not only the ones somebody paused.
+  // The old query asked for lineup_before, which is set only when a manager
+  // makes a substitution -- so most matches would have tired nobody.
   const { data } = await db
     .from('matches')
-    .select('id')
+    .select('id, lineup_before')
     .eq('status', 'live')
     .eq('stats_applied', false)
-    .not('lineup_before', 'is', null)
     .lte('full_time_at', new Date().toISOString())
     .limit(20)
 
   for (const row of data ?? []) {
-    await db.rpc('restore_lineups', { p_match: row.id })
+    if (row.lineup_before !== null) {
+      await db.rpc('restore_lineups', { p_match: row.id })
+    }
+    await db.rpc('apply_match_fatigue', { p_match: row.id })
   }
 }
 
