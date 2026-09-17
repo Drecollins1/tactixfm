@@ -16,7 +16,9 @@
  * A purchase or sale needs two taps (the button asks "Sure?") so a mis-tap on
  * a phone does not spend coins.
  *
- * Open Monday to Friday, locked Saturday and Sunday (Lagos time).
+ * Open Monday and Tuesday, locked the rest of the week (Lagos time). The rule
+ * lives in transfer_window_open() in the database; this page only shows what
+ * the server tells it.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -290,8 +292,8 @@ export default function MarketPage() {
 
             <p className="ce-note">
               {windowOpen
-                ? `Buy and sell until Friday night. Squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. Selling returns 70% of a player's price.`
-                : 'The window is closed on Saturday and Sunday. It opens again on Monday.'}
+                ? `Buy and sell until Tuesday night. Squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. Selling returns 70% of a player's price.`
+                : 'The window opens again on Monday, and runs until Tuesday night.'}
             </p>
 
             <div className="ce-tabs">

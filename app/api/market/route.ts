@@ -21,7 +21,8 @@
  *     charged; 'expected' guards against a price changing in between.
  *   - Squad stays between 18 and 28, with at least 2 goalkeepers. A Starting
  *     XI player cannot be sold -- take him out of the XI first.
- *   - Windows by Lagos day: open Monday to Friday, locked Saturday/Sunday.
+ *   - The window is whatever transfer_window_open() says (Monday and Tuesday
+ *     as of chat 40). This route no longer keeps its own copy of the rule.
  *
  * Buying and selling are done by buy_player() / sell_player() in the
  * database, each as ONE all-or-nothing step that locks the club and the
@@ -77,13 +78,24 @@ function friendly(message: string): string {
   return `Something went wrong: ${message}`
 }
 
-/** Monday to Friday in Lagos. The database checks this again on every trade. */
-function windowOpen(now = new Date()): boolean {
-  const day = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Africa/Lagos',
-    weekday: 'short',
-  }).format(now)
-  return !['Sat', 'Sun'].includes(day)
+/**
+ * Is the window open? ASK THE DATABASE (chat 40).
+ *
+ * This used to be a second copy of the rule, written in TypeScript, saying
+ * Monday to Friday. When the window moved to Monday and Tuesday, the database
+ * changed and this did not -- so the page cheerfully said "Window open" on a
+ * Thursday while every purchase would have been refused.
+ *
+ * transfer_window_open() is the rule. There is no second version of it.
+ */
+async function windowOpen(): Promise<boolean> {
+  const { data, error } = await supabaseAdmin.rpc('transfer_window_open')
+  if (error) {
+    // if the question cannot be asked, assume shut rather than promise a
+    // trade that will be refused a moment later
+    return false
+  }
+  return data === true
 }
 
 async function managerFrom(request: Request) {
@@ -205,7 +217,7 @@ export async function GET(request: Request) {
       clubName: club.name,
       tier,
       squadPicked: Boolean(club.squad_selected_at),
-      windowOpen: windowOpen(),
+      windowOpen: await windowOpen(),
       coins: manager?.coins ?? 0,
       squadMin: SQUAD_MIN,
       squadMax: SQUAD_MAX,
