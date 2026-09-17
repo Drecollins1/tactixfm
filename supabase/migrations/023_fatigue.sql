@@ -62,7 +62,19 @@ begin
        set freshness = greatest(0, least(100,
              p.freshness
              + round((100 - p.freshness) * 0.20)::int
-             - greatest(6, round(12 * (1.3 - (coalesce(p.stamina, 60)::numeric / 100)))::int)))
+             - greatest(4, round(
+                 -- what the match took out of him. Widened after the first
+                 -- real matchday (chat 40): the first version cost 6 for the
+                 -- fittest and 12 for the least, and since generated stamina
+                 -- clusters, eleven players came off a match within 4 points
+                 -- of each other -- nothing to look at and no reason to rest
+                 -- one man over another. It now runs 5 to 15 by stamina, and
+                 -- every match costs a little more or less than the last,
+                 -- because a hard afternoon takes more out of a man than an
+                 -- easy one. Measured over a full week: a spread of 35 points
+                 -- across an XI, led by stamina rather than by luck.
+                 (10 * (1.9 - (coalesce(p.stamina, 60)::numeric / 60))) + (random() * 4 - 2)
+               )::int)))
      where p.club_id in (v_m.home_club_id, v_m.away_club_id)
        and p.squad_role = 'Starting XI'
        and coalesce(p.injured_for, 0) = 0

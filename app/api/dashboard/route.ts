@@ -414,17 +414,30 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
     }
 
     // ---- who is top -------------------------------------------------------
+    // Sorted the way the TABLE sorts (chat 40). Asking the database for the
+    // highest points and taking the first row named whichever club Postgres
+    // happened to return first when two were level -- so the news could call
+    // one club top while the table showed another above it.
     const { data: table } = await supabaseAdmin
       .from('league_clubs')
       .select('club_id, points, played, goals_for, goals_against')
       .eq('league_id', leagueId)
-      .order('points', { ascending: false })
-      .limit(2)
 
-    const leader = (table ?? [])[0]
+    const standings = [...(table ?? [])].sort((a, b) => {
+      if (b.points !== a.points) return b.points - a.points
+      const aGd = a.goals_for - a.goals_against
+      const bGd = b.goals_for - b.goals_against
+      if (bGd !== aGd) return bGd - aGd
+      if (b.goals_for !== a.goals_for) return b.goals_for - a.goals_for
+      return (nameOf.get(a.club_id as string) ?? '').localeCompare(
+        nameOf.get(b.club_id as string) ?? '',
+      )
+    })
+
+    const leader = standings[0]
     if (leader && Number(leader.played ?? 0) > 0) {
       const name = nameOf.get(leader.club_id as string)
-      const second = (table ?? [])[1]
+      const second = standings[1]
       const clear = second ? Number(leader.points) - Number(second.points) : 0
       if (name) {
         items.push({
