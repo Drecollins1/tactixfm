@@ -259,7 +259,11 @@ export default function FixturesPage() {
                         </a>
                       ) : f.outcome ? (
                         <a className="ce-result" href={`/match/${f.id}`}>
-                          {f.us}&ndash;{f.them}
+                          {/* The row reads home then away, so the score must
+                              too. Printing the manager's own goals first read
+                              backwards on away days: "Dakar Pillars v Da
+                              Newbreed FC, 2-1" beside a W (chat 40). */}
+                          {f.atHome ? f.us : f.them}&ndash;{f.atHome ? f.them : f.us}
                           <span className={`ce-outcome ${f.outcome}`}>
                             {f.outcome}
                           </span>
