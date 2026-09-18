@@ -18,6 +18,7 @@
  */
 
 import { supabase } from '../lib/supabase'
+import ConfirmBanner from './ConfirmBanner'
 
 // the numbers may be a minute stale; nobody is watching them that closely
 export const revalidate = 60
@@ -95,6 +96,12 @@ export default async function Home() {
 
       <div className="ce-frame">
         <p className="ce-mark">Tactix FM</p>
+
+        {/* Supabase sends people here after they click the link in their
+            email, with the answer hidden after a # that only the browser can
+            read. Without this the page said nothing at all and a confirmed
+            manager had no idea it had worked (chat 40). */}
+        <ConfirmBanner />
 
         <h1 className="ce-title">
           Take a club.
@@ -250,6 +257,27 @@ const css = `
 }
 
 .ce-doors { display: flex; }
+
+/* what happened when you clicked the link in your email (chat 40) */
+.ce-banner {
+  margin: 0 0 2rem;
+  padding: 0.85rem 1rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--lamp);
+  border-radius: 4px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.ce-banner.good { border-left-color: #2E7D52; }
+.ce-banner b { color: var(--cream); font-weight: 600; }
+.ce-banner a {
+  display: inline-block;
+  margin-left: 0.4rem;
+  color: var(--lamp);
+  font-weight: 600;
+}
 
 .ce-already {
   margin: 1rem 0 0;

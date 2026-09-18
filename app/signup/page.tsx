@@ -86,8 +86,14 @@ export default function SignupPage() {
             </dl>
 
             <p className="ce-note">
-              Nothing arrives after a minute or two? Look in your spam folder.
-              The email comes from hello@tactixfm.com.
+              Nothing after a minute or two? Look in your spam folder — the
+              email comes from hello@tactixfm.com.
+            </p>
+
+            <p className="ce-note">
+              <strong>Already signed up with this address?</strong> Then no new
+              email is sent. <Link href="/login">Sign in</Link> instead, or reset
+              your password if you have forgotten it.
             </p>
 
             <Link className="ce-go" href="/login">

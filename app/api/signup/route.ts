@@ -89,8 +89,15 @@ export async function POST(request: Request) {
     }
 
     // Supabase says nothing about whether the address already existed, on
-    // purpose -- it stops people fishing for which emails are registered. So
-    // the answer here is the same either way.
+    // purpose: it stops people fishing for which emails are registered. The
+    // trouble is what that looks like to an honest person who has forgotten
+    // whether he signed up -- a screen promising an email that never comes.
+    // Ola hit exactly that.
+    //
+    // So the answer is still the same either way, and the SCREEN says both
+    // things: if the address is new, watch for the email; if it already has an
+    // account, no new email is sent, sign in or reset the password. Nothing is
+    // revealed, and nobody is left waiting for a message that is not coming.
     return NextResponse.json({
       ok: true,
       needsConfirmation: !created?.session,
