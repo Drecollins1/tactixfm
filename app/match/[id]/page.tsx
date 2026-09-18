@@ -210,6 +210,8 @@ export default function MatchPage() {
   const [ticker, setTicker] = useState<{ ev: MatchEvent; at: number }[]>([])
   // the server's match minute (never counted locally: see the note above)
   const [liveMinute, setLiveMinute] = useState(0)
+  /** so the half-time talk is only ever booked once (chat 41) */
+  const bookedTalk = useRef(false)
   const dugout = useRef<HTMLElement | null>(null)
   const scrolledFor = useRef<number | null>(null)
   const seenChanges = useRef<Set<string> | null>(null)
@@ -384,6 +386,27 @@ export default function MatchPage() {
       setNotice('Could not reach the server. Check your connection.')
     } finally {
       setWorking(false)
+    }
+  }
+
+  /**
+   * The same call as act(), but silent: nothing spins, and a failure never puts
+   * a red message on a manager's screen for something he did not ask for.
+   * Used by the half-time booking below.
+   */
+  async function quietly(payload: Record<string, unknown>) {
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) return
+      await fetch('/api/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ id: matchId, ...payload }),
+      })
+      await load()
+    } catch {
+      // nothing: the talk is a courtesy, not something to complain about
     }
   }
 
@@ -628,6 +651,29 @@ export default function MatchPage() {
   const halfTimeAt = shown.find((e) => e.type === 'half_time')
   const added = halfTimeAt ? Math.max(0, Number(halfTimeAt.minute) - 45) : 0
   const halfTimeGone = Boolean(halfTimeAt)
+
+  /**
+   * HALF TIME BOOKS ITSELF (chat 41, Ola: "can half time team talk not happen
+   * automatically? not needing to click any button?").
+   *
+   * Only while a manager is actually watching. A match nobody has open is never
+   * held up -- which matters on a Sunday, when the rollover waits for the last
+   * match of the week to finish.
+   *
+   * Booked at the 44th minute rather than at kickoff, because booking it puts
+   * the panel into "waiting" and would otherwise take the substitutions button
+   * away for the whole first half.
+   */
+  useEffect(() => {
+    if (!control || !control.mine) return
+    if (halfTimeGone || control.halfTimeBooked || control.paused) return
+    if (control.waiting[control.mine]) return
+    if (liveMinute < 44) return
+    if (bookedTalk.current) return
+    bookedTalk.current = true
+    void quietly({ action: 'halftime' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [control, halfTimeGone, liveMinute])
 
   const breakAt = shown.findIndex((e) => e.type === 'half_time')
   const firstHalf = breakAt >= 0 ? shown.slice(0, breakAt + 1) : shown
@@ -1019,19 +1065,10 @@ export default function MatchPage() {
                         </button>
 
                         {/*
-                          Half time is a break every manager gets, so it costs
-                          none of the three pauses (chat 41, Ola's decision).
-                          It only shows while the whistle is still to come.
+                          No button for the half-time talk: it books itself at
+                          the 44th minute while the manager is watching, and
+                          costs none of the three pauses (chat 41).
                         */}
-                        {!halfTimeGone && (
-                          <button
-                            className="ce-pill wide"
-                            disabled={working}
-                            onClick={() => act({ action: 'halftime' })}
-                          >
-                            Team talk at half time · free
-                          </button>
-                        )}
                       </>
                     )}
 
