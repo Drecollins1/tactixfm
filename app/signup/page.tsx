@@ -16,13 +16,10 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { supabase } from '../../lib/supabase'
 
 interface SignupSuccess {
   username: string
-  claimedClubName: string
-  tier: string
-  signedIn: boolean
+  email: string
 }
 
 export default function SignupPage() {
@@ -48,18 +45,9 @@ export default function SignupPage() {
         return
       }
 
-      // the account exists; now sign this browser in
-      const { error: signInErr } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      })
-
-      setDone({
-        username: data.username,
-        claimedClubName: data.claimedClubName,
-        tier: data.tier,
-        signedIn: !signInErr,
-      })
+      // No signing in here (chat 40). The account is not confirmed yet, and a
+      // club is not taken until the manager proves the address is his.
+      setDone({ username: data.username, email: data.email })
     } catch {
       setError('Could not reach the server. Check your connection and try again.')
     } finally {
@@ -76,10 +64,10 @@ export default function SignupPage() {
 
         {done ? (
           <section className="ce-done">
-            <h1 className="ce-title">You&rsquo;re in.</h1>
+            <h1 className="ce-title">Check your email.</h1>
             <p className="ce-lede">
-              {done.username}, you have taken over {done.claimedClubName} in the{' '}
-              {done.tier} league.
+              {done.username}, check your email. We have sent a link to{' '}
+              <strong>{done.email}</strong>. Click it and your club is waiting.
             </p>
 
             <dl className="ce-sheet">
@@ -88,39 +76,30 @@ export default function SignupPage() {
                 <dd>{done.username}</dd>
               </div>
               <div className="ce-row">
-                <dt>Club</dt>
-                <dd>{done.claimedClubName}</dd>
+                <dt>Email</dt>
+                <dd>{done.email}</dd>
               </div>
               <div className="ce-row">
-                <dt>League</dt>
-                <dd>{done.tier}</dd>
-              </div>
-              <div className="ce-row">
-                <dt>Signed in</dt>
-                <dd>{done.signedIn ? 'Yes' : 'No'}</dd>
+                <dt>Next</dt>
+                <dd>Click the link, then sign in</dd>
               </div>
             </dl>
 
-            {!done.signedIn && (
-              <p className="ce-error" role="alert">
-                Your account was created but this device was not signed in. Use
-                the login page to continue.
-              </p>
-            )}
+            <p className="ce-note">
+              Nothing arrives after a minute or two? Look in your spam folder.
+              The email comes from hello@tactixfm.com.
+            </p>
 
-            <Link
-              className="ce-go"
-              href={done.signedIn ? '/setup' : '/login'}
-            >
-              {done.signedIn ? 'Name your club' : 'Go to login'}
+            <Link className="ce-go" href="/login">
+              Go to login
             </Link>
           </section>
         ) : (
           <section>
-            <h1 className="ce-title">Claim a club.</h1>
+            <h1 className="ce-title">Take over a club.</h1>
             <p className="ce-lede">
-              Every Bronze league has clubs running without a manager. Take one
-              over and start building.
+              Every Bronze league has clubs running without a manager. Confirm
+              your email and one of them is yours.
             </p>
 
             <div className="ce-fields">
@@ -332,3 +311,5 @@ a.ce-go { display: block; text-align: center; text-decoration: none; box-sizing:
 
 .ce-done .ce-lede { margin-bottom: 2rem; }
 `
+
+

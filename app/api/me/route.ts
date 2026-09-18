@@ -14,6 +14,53 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { findClubFor } from '../../../lib/claimClub'
+
+/**
+ * A manager's first sign-in (chat 40).
+ *
+ * Signup creates an account and nothing else, so the first time someone
+ * arrives with a CONFIRMED address and no manager row, this is where he
+ * becomes a manager and takes over a club.
+ *
+ * It happens here rather than on the login page because every way into the
+ * game passes through /api/me -- logging in, following the link from the
+ * email, or simply opening a page. There is no route in that misses it.
+ */
+async function firstSignIn(
+  userId: string,
+  email: string,
+  wanted: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  // A name can be taken between signing up and confirming. Adding a number is
+  // kinder than turning away someone who has just clicked the link in good
+  // faith.
+  let username = wanted
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const { error } = await supabaseAdmin.from('managers').insert({
+      id: userId,
+      email,
+      username,
+    })
+
+    if (!error) break
+
+    if (!error.message.includes('managers_username_key')) {
+      return { ok: false, error: `Could not create your manager: ${error.message}` }
+    }
+    username = `${wanted}${attempt + 2}`
+  }
+
+  try {
+    await findClubFor(userId)
+    return { ok: true }
+  } catch (err) {
+    // the manager exists but has no club: leave the row, because the next
+    // request will try again rather than making a second manager
+    const message = err instanceof Error ? err.message : 'Could not find you a club.'
+    return { ok: false, error: message }
+  }
+}
 
 export async function GET(request: Request) {
   try {
@@ -41,7 +88,7 @@ export async function GET(request: Request) {
 
     const managerId = userData.user.id
 
-    const { data: manager, error: managerErr } = await supabaseAdmin
+    let { data: manager, error: managerErr } = await supabaseAdmin
       .from('managers')
       .select('id, username, email, coins, cash_balance')
       .eq('id', managerId)
@@ -51,14 +98,38 @@ export async function GET(request: Request) {
       throw new Error(`Could not read your account: ${managerErr.message}`)
     }
 
-    // A signed-in user with no manager row should not happen -- signup rolls
-    // back if the manager insert fails. Reported honestly rather than hidden.
+    // No manager row means this is a first sign-in: make him a manager and
+    // find him a club (chat 40).
+    if (!manager) {
+      const email = userData.user.email ?? ''
+      const wanted =
+        String((userData.user.user_metadata as Record<string, unknown>)?.username ?? '').trim() ||
+        email.split('@')[0] ||
+        'Manager'
+
+      const made = await firstSignIn(managerId, email, wanted)
+      if (!made.ok) {
+        return NextResponse.json(
+          { ok: false, signedIn: true, error: made.error },
+          { status: 400 },
+        )
+      }
+
+      const { data: fresh } = await supabaseAdmin
+        .from('managers')
+        .select('id, username, email, coins, cash_balance')
+        .eq('id', managerId)
+        .maybeSingle()
+
+      manager = fresh ?? null
+    }
+
     if (!manager) {
       return NextResponse.json(
         {
           ok: false,
           signedIn: true,
-          error: 'Your account has no manager record. Contact support.',
+          error: 'Your account could not be set up. Try again in a moment.',
         },
         { status: 400 },
       )
