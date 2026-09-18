@@ -3,21 +3,22 @@
 /**
  * Tactix FM — what happened when you clicked the link in your email
  *
- * Supabase sends a confirmed manager back to the site with the answer after a
- * "#" -- a fragment the browser keeps to itself and never sends to the server.
- * Nothing read it, so a manager who had just confirmed his address landed on
- * the front page with a bare "#" in the address bar and no word of what had
- * happened. Ola went through it and could not tell whether it had worked.
+ * Clicking that link CONFIRMS the address and SIGNS THE BROWSER IN, then drops
+ * the manager back on the front page. Nothing said so. Ola went through it
+ * himself, saw the ordinary homepage, and could not tell whether it had
+ * worked -- then found he had been signed in the whole time (chat 40).
  *
- * This reads that fragment and says so plainly: confirmed, expired, or already
- * used. It then tidies the address bar, so a refresh does not show a stale
- * message.
+ * A first attempt read the answer out of the "#" in the address. That never
+ * fired: the Supabase client takes those tokens for itself and clears the hash
+ * before anything else can look. So this asks the plain question instead --
+ * is this browser signed in? -- which is true however the person got here.
  */
 
 import { useEffect, useState } from 'react'
+import { supabase } from '../lib/supabase'
 
 type Outcome =
-  | { kind: 'confirmed' }
+  | { kind: 'signedIn' }
   | { kind: 'expired' }
   | { kind: 'error'; text: string }
 
@@ -25,41 +26,51 @@ export default function ConfirmBanner() {
   const [outcome, setOutcome] = useState<Outcome | null>(null)
 
   useEffect(() => {
+    let cancelled = false
+
+    // an error never signs anybody in, so read that before anything else
     const raw = window.location.hash.replace(/^#/, '')
-    if (!raw) return
-
-    const params = new URLSearchParams(raw)
-    const error = params.get('error')
-    const code = params.get('error_code')
-    const token = params.get('access_token')
-    const type = params.get('type')
-
-    if (error) {
-      // An expired link is nearly always a link that has ALREADY been used --
-      // they are good once. Saying "invalid" would send someone hunting for a
-      // problem that is not there.
-      if (code === 'otp_expired') setOutcome({ kind: 'expired' })
-      else {
-        setOutcome({
-          kind: 'error',
-          text: params.get('error_description')?.replace(/\+/g, ' ') ?? 'That link did not work.',
-        })
+    if (raw) {
+      const params = new URLSearchParams(raw)
+      const error = params.get('error')
+      if (error) {
+        // "expired" nearly always means a link clicked twice: they are good
+        // once. Saying "invalid" sends people hunting for a problem that is
+        // not there.
+        setOutcome(
+          params.get('error_code') === 'otp_expired'
+            ? { kind: 'expired' }
+            : {
+                kind: 'error',
+                text:
+                  params.get('error_description')?.replace(/\+/g, ' ') ??
+                  'That link did not work.',
+              },
+        )
+        window.history.replaceState(null, '', window.location.pathname)
+        return
       }
-    } else if (token || type === 'signup' || type === 'magiclink') {
-      setOutcome({ kind: 'confirmed' })
     }
 
-    // leave the address bar clean either way
-    window.history.replaceState(null, '', window.location.pathname)
+    supabase.auth.getSession().then(({ data }) => {
+      if (cancelled || !data.session) return
+      setOutcome({ kind: 'signedIn' })
+      window.history.replaceState(null, '', window.location.pathname)
+    })
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   if (!outcome) return null
 
-  if (outcome.kind === 'confirmed') {
+  if (outcome.kind === 'signedIn') {
     return (
       <div className="ce-banner good" role="status">
-        <b>Your email is confirmed.</b> Sign in and your club is waiting.
-        <a href="/login">Sign in</a>
+        <b>You&rsquo;re in.</b> Your club is waiting — name it and pick your
+        eleven.
+        <a href="/setup">Continue</a>
       </div>
     )
   }

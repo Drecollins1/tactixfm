@@ -62,7 +62,12 @@ const GROUPS: { key: string; label: string; positions: string[] }[] = [
 const fmt = (n: number) => n.toLocaleString('en-GB')
 
 export default function MarketPage() {
-  const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
+  const { loading: authLoading, signedIn } = useManager({
+    requireAuth: true,
+    // a manager names his club and picks his eleven before he plays (chat 40)
+    requireSetup: true,
+    requireSquad: true,
+  })
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

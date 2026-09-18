@@ -62,7 +62,12 @@ const DAY_KEY = new Intl.DateTimeFormat('en-CA', {
 })
 
 export default function FixturesPage() {
-  const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
+  const { loading: authLoading, signedIn } = useManager({
+    requireAuth: true,
+    // a manager names his club and picks his eleven before he plays (chat 40)
+    requireSetup: true,
+    requireSquad: true,
+  })
 
   const [loading, setLoading] = useState(true)
   const [fixtures, setFixtures] = useState<Fixture[]>([])

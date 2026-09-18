@@ -12,8 +12,15 @@
  * Options:
  *   requireAuth  -- send the user to /login if they are not signed in
  *   requireSetup -- send them to /setup if they have not named their club yet
+ *   requireSquad -- send them to /squad/select if they have not picked a side
  *
- * Both default to false so the hook can also be used on public pages.
+ * All default to false so the hook can also be used on public pages.
+ *
+ * The order matters, and it is the order a manager actually goes through
+ * (chat 40): sign in, name the club, pick the eleven, then play. Before this,
+ * nothing enforced it -- a manager who confirmed his email was dropped
+ * straight onto the dashboard of a club he had never named, with a squad he
+ * had never chosen, and a small orange line as the only clue.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -54,6 +61,7 @@ interface State {
   club: Club | null
   league: League | null
   setupDone: boolean
+  squadPicked: boolean
   error: string | null
 }
 
@@ -64,14 +72,16 @@ const EMPTY: State = {
   club: null,
   league: null,
   setupDone: false,
+  squadPicked: false,
   error: null,
 }
 
 export function useManager(opts: {
   requireAuth?: boolean
   requireSetup?: boolean
+  requireSquad?: boolean
 } = {}) {
-  const { requireAuth = false, requireSetup = false } = opts
+  const { requireAuth = false, requireSetup = false, requireSquad = false } = opts
   const router = useRouter()
   const [state, setState] = useState<State>(EMPTY)
 
@@ -100,7 +110,9 @@ export function useManager(opts: {
         }
       }
 
+      // in the order a manager goes through them
       if (requireSetup && !body.setupDone) router.replace('/setup')
+      else if (requireSquad && !body.squadPicked) router.replace('/squad/select')
 
       return {
         loading: false,
@@ -109,6 +121,7 @@ export function useManager(opts: {
         club: (body.club ?? null) as Club | null,
         league: (body.league ?? null) as League | null,
         setupDone: Boolean(body.setupDone),
+        squadPicked: Boolean(body.squadPicked),
         error: null,
       }
     } catch {
@@ -118,7 +131,7 @@ export function useManager(opts: {
         error: 'Could not reach the server. Check your connection.',
       }
     }
-  }, [requireAuth, requireSetup, router])
+  }, [requireAuth, requireSetup, requireSquad, router])
 
   useEffect(() => {
     let cancelled = false

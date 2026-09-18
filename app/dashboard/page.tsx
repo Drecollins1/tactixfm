@@ -96,7 +96,12 @@ function countdown(kickoff: string | null, now: number) {
 }
 
 export default function DashboardPage() {
-  const { loading: authLoading, signedIn, signOut } = useManager({ requireAuth: true })
+  const { loading: authLoading, signedIn, signOut } = useManager({
+    requireAuth: true,
+    // a manager names his club and picks his eleven before he plays (chat 40)
+    requireSetup: true,
+    requireSquad: true,
+  })
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

@@ -80,7 +80,12 @@ function byPosition(a: Player, b: Player) {
 const roleOf = (p: Player) => p.squad_role ?? 'Reserve'
 
 export default function SquadPage() {
-  const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
+  const { loading: authLoading, signedIn } = useManager({
+    requireAuth: true,
+    // a manager names his club and picks his eleven before he plays (chat 40)
+    requireSetup: true,
+    requireSquad: true,
+  })
 
   const [loading, setLoading] = useState(true)
   const [players, setPlayers] = useState<Player[]>([])

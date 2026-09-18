@@ -173,6 +173,7 @@ export async function GET(request: Request) {
       club: club ?? null,
       league,
       setupDone: Boolean(club?.setup_completed_at),
+      squadPicked: Boolean(club?.squad_selected_at),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not load your account.'
