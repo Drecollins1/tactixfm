@@ -28,6 +28,7 @@ import {
 } from '../../../lib/liveMatch'
 import type { MatchEvent } from '../../../lib/engine/types'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
+import { awayKitAgainst } from '../../../lib/kits'
 
 export const maxDuration = 30
 
@@ -292,8 +293,16 @@ export async function GET(request: Request) {
         awayId: m.away_club_id,
         homeName: home?.name ?? 'Unknown club',
         awayName: away?.name ?? 'Unknown club',
+        // The visiting side changes if the two kits are too close to tell
+        // apart, exactly as in real football (chat 41: Da Newbreed's home blue
+        // and BamiTa's away blue were the same #0000ff, so the pitch showed 22
+        // identical dots). The home side never changes.
         homeKit: home?.home_kit_color ?? '#1F7A4D',
-        awayKit: away?.away_kit_color ?? '#EDE7D9',
+        awayKit: awayKitAgainst(
+          home?.home_kit_color ?? '#1F7A4D',
+          away?.away_kit_color,
+          away?.home_kit_color,
+        ),
         // the pitch draws each side in its own shape
         homeShape: (SHAPES[m.home_formation ?? home?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
         awayShape: (SHAPES[m.away_formation ?? away?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
