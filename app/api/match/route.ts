@@ -46,6 +46,7 @@ const MESSAGES: Record<string, string> = {
   ALREADY_ON: 'That player is already on the pitch.',
   ALREADY_USED: 'That player has already been substituted.',
   NOT_A_SUBSTITUTE: 'Only your 7 substitutes can come on.',
+  INJURED: 'That player is injured and cannot come on.',
   NEED_ONE_KEEPER: 'You must keep exactly one goalkeeper on the pitch.',
 }
 
