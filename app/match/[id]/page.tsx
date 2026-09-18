@@ -115,6 +115,8 @@ interface Control {
   formations: string[]
   shapes: Record<string, { def: number; mid: number; fwd: number }>
   pausesLeft: number
+  /** a free team talk already booked for the half-time whistle (chat 41) */
+  halfTimeBooked: boolean
   subsLeft: number
 }
 
@@ -1000,18 +1002,37 @@ export default function MatchPage() {
                       </>
                     ) : control.waiting[control.mine] ? (
                       <p className="ce-note">
-                        Waiting for the ball to go out of play&hellip;
+                        {control.halfTimeBooked
+                          ? 'Your team talk is booked for the half-time whistle.'
+                          : 'Waiting for the ball to go out of play\u2026'}
                       </p>
                     ) : (
-                      <button
-                        className="ce-pill wide"
-                        disabled={working || control.pausesLeft <= 0 || control.subsLeft <= 0}
-                        onClick={() => act({ action: 'pause' })}
-                      >
-                        {control.pausesLeft > 0
-                          ? `Substitutions · ${control.subsLeft} left · ${control.pausesLeft} pause${control.pausesLeft === 1 ? '' : 's'}`
-                          : 'No pauses left'}
-                      </button>
+                      <>
+                        <button
+                          className="ce-pill wide"
+                          disabled={working || control.pausesLeft <= 0 || control.subsLeft <= 0}
+                          onClick={() => act({ action: 'pause' })}
+                        >
+                          {control.pausesLeft > 0
+                            ? `Substitutions · ${control.subsLeft} left · ${control.pausesLeft} pause${control.pausesLeft === 1 ? '' : 's'}`
+                            : 'No pauses left'}
+                        </button>
+
+                        {/*
+                          Half time is a break every manager gets, so it costs
+                          none of the three pauses (chat 41, Ola's decision).
+                          It only shows while the whistle is still to come.
+                        */}
+                        {!halfTimeGone && (
+                          <button
+                            className="ce-pill wide"
+                            disabled={working}
+                            onClick={() => act({ action: 'halftime' })}
+                          >
+                            Team talk at half time · free
+                          </button>
+                        )}
+                      </>
                     )}
 
                     {notice && (
@@ -2193,5 +2214,3 @@ const css = `
   color: var(--cream);
 }
 `
-
-

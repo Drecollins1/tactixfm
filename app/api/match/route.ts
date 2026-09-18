@@ -40,6 +40,7 @@ const MESSAGES: Record<string, string> = {
   NOT_YOUR_MATCH: 'That is not one of your matches.',
   NO_PAUSES_LEFT: `You have used all ${MAX_PAUSES} of your pauses.`,
   NOT_PAUSED: 'Play has already restarted.',
+  HALF_TIME_GONE: 'Half time has already gone.',
   NO_SUBS_LEFT: `You have used all ${MAX_SUBS} substitutions.`,
   NOT_YOURS: 'That player is not in your squad.',
   NOT_ON_PITCH: 'That player is not on the pitch.',
@@ -221,6 +222,10 @@ export async function GET(request: Request) {
         shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
         ready: m.ready ?? {},
         pausesLeft: mine ? MAX_PAUSES - (used[mine] ?? 0) : 0,
+        // a team talk already booked for the whistle (chat 41)
+        halfTimeBooked: Boolean(
+          mine && ((requests.freeSides ?? {}) as Record<string, boolean>)[mine],
+        ),
         subsLeft: mine ? MAX_SUBS - ((m.subs_used ?? {})[mine] ?? 0) : 0,
       }
     } else if (phase === 'finished') {
@@ -355,6 +360,58 @@ export async function POST(request: Request) {
               .eq('id', id)
           }
         }
+      }
+
+      return NextResponse.json({ ok: true, result: data })
+    }
+
+    /**
+     * A TEAM TALK AT HALF TIME (chat 41, Ola's decision: free, "since it is
+     * half time").
+     *
+     * It uses the ordinary pause machinery, with two differences: the break is
+     * booked for the half-time whistle rather than the next stoppage, and the
+     * side is written into pause_requests.freeSides so pause_now does not
+     * charge it against the three pauses.
+     *
+     * Worst case it adds the same 30 seconds a pause does, and the match itself
+     * is untouched: still 90 minutes plus stoppage, same result.
+     *
+     * Known edge: if the other manager asks for an ordinary pause first, that
+     * stoppage comes sooner and the break happens there instead. The talk still
+     * costs nothing; it just arrives early.
+     */
+    if (action === 'halftime') {
+      const m = await readMatch(id)
+      if (!m) return NextResponse.json({ ok: false, error: MESSAGES.NO_MATCH }, { status: 404 })
+      if (m.status !== 'live') {
+        return NextResponse.json({ ok: false, error: MESSAGES.NOT_LIVE }, { status: 400 })
+      }
+
+      const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
+      const whistle = events.find((e) => e.type === 'half_time')
+      if (!whistle || Number(whistle.minute) <= minuteNow(m)) {
+        return NextResponse.json({ ok: false, error: MESSAGES.HALF_TIME_GONE }, { status: 400 })
+      }
+
+      const { data, error } = await supabaseAdmin.rpc('request_pause', {
+        p_manager: who.managerId,
+        p_match: id,
+        p_free: true,
+      })
+      if (error) {
+        return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+      }
+
+      // book it for the whistle. Read the row back first: request_pause has
+      // just rewritten pause_requests.
+      const after = await readMatch(id)
+      if (after) {
+        const requests = (after.pause_requests ?? {}) as Record<string, unknown>
+        await supabaseAdmin
+          .from('matches')
+          .update({ pause_requests: { ...requests, stopAt: Number(whistle.minute) } })
+          .eq('id', id)
       }
 
       return NextResponse.json({ ok: true, result: data })
