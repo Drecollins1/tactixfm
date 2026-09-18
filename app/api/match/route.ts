@@ -1,5 +1,5 @@
 /**
- * Club Empire — One match  (/api/match)
+ * Tactix FM — One match  (/api/match)
  *
  * GET  ?id=...                 what has happened by now
  * POST { id, action, ... }     a manager's changes during the match

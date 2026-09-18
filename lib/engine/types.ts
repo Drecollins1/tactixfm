@@ -1,5 +1,5 @@
 /**
- * Club Empire — match engine (types)
+ * Tactix FM — match engine (types)
  *
  * Moved into the app in chat 39 from the separate club-empire-engine repo
  * (Render), so matches play instantly next to the database. That repo is now

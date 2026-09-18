@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Club setup  (/setup)
+ * Tactix FM — Club setup  (/setup)
  *
  * Uses the shared useManager hook rather than working out the session for
  * itself. requireAuth sends signed-out visitors to /login.
@@ -80,7 +80,7 @@ export default function SetupPage() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         {loading ? (
           <p className="ce-lede">Checking your account.</p>

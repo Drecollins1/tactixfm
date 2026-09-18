@@ -1,5 +1,5 @@
 /**
- * Club Empire — player attributes, qualities and profiles (chat 40)
+ * Tactix FM — player attributes, qualities and profiles (chat 40)
  *
  * Until now a player was one number. His attributes were that number times a
  * fixed figure for his position, plus a little noise, so a 60-rated striker's

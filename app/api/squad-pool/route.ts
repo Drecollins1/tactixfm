@@ -1,5 +1,5 @@
 /**
- * Club Empire — Squad selection pool
+ * Tactix FM — Squad selection pool
  *
  * GET /api/squad-pool
  *   header: Authorization: Bearer <access token>

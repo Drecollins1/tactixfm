@@ -1,5 +1,5 @@
 /**
- * Club Empire — Play the matches that are due
+ * Tactix FM — Play the matches that are due
  *
  * GET  /api/simulate-due   -- called by Vercel's scheduler (every minute)
  * POST /api/simulate-due   -- called by hand (catch-up.js, curl)

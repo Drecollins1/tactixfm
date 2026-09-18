@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Squad  (/squad)
+ * Tactix FM — Squad  (/squad)
  *
  * Three sections: Starting XI, Bench, Reserves.
  *
@@ -463,7 +463,7 @@ export default function SquadPage() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         {authLoading || loading ? (
           <p className="ce-lede">Loading your squad.</p>

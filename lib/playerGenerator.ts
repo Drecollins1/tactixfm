@@ -1,5 +1,5 @@
 /**
- * Club Empire — Player Pool Generator
+ * Tactix FM — Player Pool Generator
  *
  * Used in two places:
  *   1. Signup — generatePool(tier, 18) gives a new manager players to pick from

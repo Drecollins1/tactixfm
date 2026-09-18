@@ -1,5 +1,5 @@
 /**
- * Club Empire — League Instance Creator
+ * Tactix FM — League Instance Creator
  *
  * Builds a complete, playable league instance from nothing:
  *   20 AI clubs -> 25-man squads each -> 380 fixtures across 38 rounds

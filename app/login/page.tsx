@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Login  (/login)
+ * Tactix FM — Login  (/login)
  *
  * Signs an existing manager back in and sends them to /setup, which shows
  * their club if setup is done, or the naming form if it is not. That becomes
@@ -49,7 +49,7 @@ export default function LoginPage() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         <h1 className="ce-title">Back to work.</h1>
         <p className="ce-lede">Sign in to pick up where your club left off.</p>

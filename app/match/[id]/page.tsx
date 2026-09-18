@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Match  (/match/[id])
+ * Tactix FM — Match  (/match/[id])
  *
  * The scoreline, the commentary, and the stats.
  *
@@ -762,7 +762,7 @@ export default function MatchPage() {
       <div className={isLive ? 'ce-frame live' : 'ce-frame'}>
         {/* A phone screen is small and a live match needs all of it. The
             wordmark goes while the match is on (chat 40). */}
-        {!isLive && <p className="ce-mark">Club Empire</p>}
+        {!isLive && <p className="ce-mark">Tactix FM</p>}
 
         {authLoading || loading ? (
           <p className="ce-lede">Loading the match.</p>

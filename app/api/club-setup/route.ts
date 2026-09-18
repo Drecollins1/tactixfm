@@ -1,5 +1,5 @@
 /**
- * Club Empire — Club setup
+ * Tactix FM — Club setup
  *
  * POST /api/club-setup
  *   header: Authorization: Bearer <access token>

@@ -1,5 +1,5 @@
 /**
- * Club Empire — Who am I?
+ * Tactix FM — Who am I?
  *
  * GET /api/me
  *   header: Authorization: Bearer <access token>

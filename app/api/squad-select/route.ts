@@ -1,5 +1,5 @@
 /**
- * Club Empire — Save squad selection
+ * Tactix FM — Save squad selection
  *
  * POST /api/squad-select
  *   header: Authorization: Bearer <access token>

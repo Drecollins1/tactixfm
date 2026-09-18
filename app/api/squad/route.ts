@@ -1,5 +1,5 @@
 /**
- * Club Empire — Squad
+ * Tactix FM — Squad
  *
  * GET  /api/squad   -> the manager's players, plus formation and tactic
  * POST /api/squad   -> save the tactic, and/or the Starting XI and bench

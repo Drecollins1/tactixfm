@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Navigation
+ * Tactix FM — Navigation
  *
  * A bottom bar, because this is a phone-first product and the bottom of the
  * screen is where a thumb actually reaches.

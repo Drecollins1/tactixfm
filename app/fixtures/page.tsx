@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Fixtures  (/fixtures)
+ * Tactix FM — Fixtures  (/fixtures)
  *
  * The manager's own season, grouped by matchday. Six matches a day Monday to
  * Saturday, two on Sunday, which is a lot to scan as a flat list -- the day
@@ -170,7 +170,7 @@ export default function FixturesPage() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         {authLoading || loading ? (
           <p className="ce-lede">Loading your fixtures.</p>

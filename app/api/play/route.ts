@@ -1,5 +1,5 @@
 /**
- * Club Empire — Play a match
+ * Tactix FM — Play a match
  *
  * POST /api/play
  *   header: Authorization: Bearer <access token>

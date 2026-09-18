@@ -1,5 +1,5 @@
 /**
- * Club Empire — the front door  (/)
+ * Tactix FM — the front door  (/)
  *
  * This used to print every club in the database as a bare list: a debugging
  * page that had quietly become the first thing anyone clicking the link would
@@ -11,7 +11,7 @@
  * nothing about anybody's account.
  *
  * It SELLS the game and does not disclaim it. An earlier draft ended with
- * "there is no real money in Club Empire", which answered a question nobody
+ * "there is no real money in Tactix FM", which answered a question nobody
  * had asked, planted the idea rather than removing it, and made a public
  * promise Ola has no intention of keeping -- a real-money layer is coming
  * before real users arrive.
@@ -94,7 +94,7 @@ export default async function Home() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         <h1 className="ce-title">
           Take a club.
@@ -170,7 +170,7 @@ export default async function Home() {
         )}
 
         <p className="ce-foot">
-          Club Empire is free to play.
+          Tactix FM is free to play.
           {clubs > 0 && ` ${n(clubs)} clubs in the world so far.`}
         </p>
       </div>

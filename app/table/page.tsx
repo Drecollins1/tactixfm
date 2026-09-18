@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — League table  (/table)
+ * Tactix FM — League table  (/table)
  *
  * Reads straight from Supabase in the browser. clubs, league_clubs, leagues
  * and matches all have public read policies, and a league table is public
@@ -148,7 +148,7 @@ export default function TablePage() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         {authLoading || loading ? (
           <p className="ce-lede">Loading the table.</p>

@@ -1,5 +1,5 @@
 /**
- * Club Empire — Signup + Placement
+ * Tactix FM — Signup + Placement
  *
  * POST /api/signup   { email, password, username }
  *

@@ -1,5 +1,5 @@
 /**
- * Club Empire — Fixture Generator (circle method)
+ * Tactix FM — Fixture Generator (circle method)
  *
  * Generates a round-robin schedule for a league instance.
  *

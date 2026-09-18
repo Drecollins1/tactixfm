@@ -1,5 +1,5 @@
 /**
- * Club Empire — Playing a match
+ * Tactix FM — Playing a match
  *
  * The one place a match is actually played. Both the manager's Play button
  * (/api/play) and the scheduler (/api/simulate-due) call this, so there is a

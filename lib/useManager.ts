@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — useManager
+ * Tactix FM — useManager
  *
  * The one place a page asks "who is signed in, and what is their club".
  *

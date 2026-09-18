@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Squad selection  (/squad)
+ * Tactix FM — Squad selection  (/squad)
  *
  * Pick 18 players from a pool of 30. The remaining 7 of the 25-man squad are
  * added automatically as reserves.
@@ -149,7 +149,7 @@ export default function SquadPage() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         {authLoading || loadingPool ? (
           <p className="ce-lede">Loading your pool.</p>

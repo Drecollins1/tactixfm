@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Signup page  (/signup)
+ * Tactix FM — Signup page  (/signup)
  *
  * Two things happen when the button is pressed:
  *   1. POST /api/signup   -- creates the account and claims a club
@@ -72,7 +72,7 @@ export default function SignupPage() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         {done ? (
           <section className="ce-done">

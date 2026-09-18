@@ -1,5 +1,5 @@
 /**
- * Club Empire — Transfer market (coins only; no real money)
+ * Tactix FM — Transfer market (coins only; no real money)
  *
  * GET  /api/market   -> this tier's free agents with prices, the manager's
  *                       own players with sell values, coins, window state

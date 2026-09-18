@@ -1,5 +1,5 @@
 /**
- * Club Empire — Dashboard data
+ * Tactix FM — Dashboard data
  *
  * GET /api/dashboard
  *   header: Authorization: Bearer <access token>

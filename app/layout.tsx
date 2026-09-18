@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Club Empire",
+  title: "Tactix FM",
   description: "Take over a club and build an empire.",
 };
 

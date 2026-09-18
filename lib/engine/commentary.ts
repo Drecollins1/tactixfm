@@ -1,5 +1,5 @@
 /**
- * Club Empire — match engine (commentary)
+ * Tactix FM — match engine (commentary)
  *
  * Moved into the app in chat 39 from the separate club-empire-engine repo
  * (Render), so matches play instantly next to the database. That repo is now
@@ -81,7 +81,7 @@ const templates: Partial<Record<EventType, CT[]>> = {
   ],
   full_time: [
     () => `FULL TIME! The final whistle blows! What a match!`,
-    () => `FULL TIME! The referee ends the game! Club Empire football at its finest!`,
+    () => `FULL TIME! The referee ends the game! Tactix FM football at its finest!`,
   ],
   attack: [
     (p,t) => `${p} drives forward for ${t}, looking for an opening.`,
@@ -117,7 +117,7 @@ const atmosphereSnippets = [
   "Both sets of supporters are in full voice.",
   "The pace of this match is relentless — both teams going at it.",
   "A tactical battle developing here in the middle of the park.",
-  "Club Empire football doesn't get much better than this.",
+  "Tactix FM football doesn't get much better than this.",
 ];
 
 export function getAtmosphereSnippet(): string {

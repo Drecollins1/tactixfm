@@ -1,5 +1,5 @@
 /**
- * Club Empire — a live match's moments, pauses and changes
+ * Tactix FM — a live match's moments, pauses and changes
  *
  * The server is the only place that knows a live match's future. This decides
  * what has happened by now, and handles a manager's changes during the match

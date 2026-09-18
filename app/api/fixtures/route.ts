@@ -1,5 +1,5 @@
 /**
- * Club Empire — Fixtures
+ * Tactix FM — Fixtures
  *
  * GET /api/fixtures
  *   header: Authorization: Bearer <access token>

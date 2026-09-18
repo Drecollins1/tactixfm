@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Club home  (/dashboard)
+ * Tactix FM — Club home  (/dashboard)
  *
  * Redesigned in chat 39 from Ola's reference: the club and its record at the
  * top, coins and cash top right, then the record in separate boxes, then the

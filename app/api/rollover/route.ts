@@ -1,5 +1,5 @@
 /**
- * Club Empire — Sunday rollover
+ * Tactix FM — Sunday rollover
  *
  * All three doors are locked with CRON_SECRET.
  *

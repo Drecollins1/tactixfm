@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Club Empire — Transfer market  (/market)
+ * Tactix FM — Transfer market  (/market)
  *
  * Coins only; no real money. Buy free agents from your tier's pool, or sell
  * your own players back into it for 70% of their price.
@@ -266,7 +266,7 @@ export default function MarketPage() {
       <style>{css}</style>
 
       <div className="ce-frame">
-        <p className="ce-mark">Club Empire</p>
+        <p className="ce-mark">Tactix FM</p>
 
         {authLoading || loading ? (
           <p className="ce-lede">Loading the market.</p>

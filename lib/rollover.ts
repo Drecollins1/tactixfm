@@ -1,5 +1,5 @@
 /**
- * Club Empire — Sunday rollover planner
+ * Tactix FM — Sunday rollover planner
  *
  * Works out the WHOLE rollover in memory without touching the database:
  * final positions, who is eligible, who moves where, which AI clubs are
