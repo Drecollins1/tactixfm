@@ -16,6 +16,9 @@
  * The address is carried here from the signup page, but it can be typed in
  * too, so someone who comes back tomorrow on a different device can still
  * finish.
+ *
+ * Note on the error wording below: Supabase cannot tell us whether a code was
+ * wrong or merely old, so this page no longer pretends to know.
  */
 
 import { Suspense, useState } from 'react'
@@ -44,10 +47,16 @@ function ConfirmForm() {
       })
 
       if (verifyErr) {
+        // ONE MESSAGE, BECAUSE SUPABASE ONLY GIVES US ONE ANSWER. A mistyped
+        // code and a stale code both come back as "Token has expired or is
+        // invalid", so the old test for the word "expired" matched BOTH and
+        // told people their code had run out when they had simply fumbled a
+        // digit. Chat 40 lost a long stretch chasing that (the real fault
+        // then was an 8-digit code typed into a 6-digit box, and the wording
+        // sent us looking in the wrong place entirely). The way out is the
+        // same whichever it is: look again, or send another.
         setError(
-          verifyErr.message.toLowerCase().includes('expired')
-            ? 'That code has expired. Ask for a new one below.'
-            : 'That code is not right. Check it and try again.',
+          'That code did not work. It may be mistyped, or it may have expired — check it, or send another below.',
         )
         return
       }
@@ -71,7 +80,14 @@ function ConfirmForm() {
         email: email.trim().toLowerCase(),
       })
       if (resendErr) {
-        setError(resendErr.message)
+        // Supabase's own wording leaks internals ("For security purposes, you
+        // can only request this after 47 seconds"). Say the useful part.
+        const m = resendErr.message.toLowerCase()
+        setError(
+          m.includes('security purposes') || m.includes('rate limit')
+            ? 'Too many requests just now. Wait a minute, then try again.'
+            : 'Could not send a new code. Try again in a moment.',
+        )
         return
       }
       setResent(true)
