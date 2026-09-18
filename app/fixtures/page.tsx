@@ -44,6 +44,31 @@ const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', {
 /** A match is only "stuck" if it is well past its kickoff (chat 40). */
 const OVERDUE_MS = 5 * 60 * 1000
 
+/**
+ * How long until kickoff, in words (chat 40).
+ *
+ * Drey -- the first manager who was not Ola -- said a played match should show
+ * its time, not just "R23". He was right: without it you cannot tell whether
+ * you lost at ten in the morning or ten at night. The kickoff now sits under
+ * every fixture, played or not.
+ *
+ * Which left the right-hand side repeating the clock for matches not yet
+ * played, so it counts down instead.
+ */
+function timeUntil(kickoff: string, now: number): string {
+  const ms = new Date(kickoff).getTime() - now
+  if (ms <= 0) return 'Kicking off'
+
+  const minutes = Math.round(ms / 60000)
+  if (minutes < 60) return `in ${minutes}m`
+
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `in ${hours}h ${minutes % 60}m`
+
+  const days = Math.floor(hours / 24)
+  return `in ${days}d ${hours % 24}h`
+}
+
 type Tab = 'all' | 'upcoming' | 'results'
 
 const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
@@ -145,9 +170,8 @@ export default function FixturesPage() {
   function statusLabel(f: Fixture) {
     if (f.status === 'completed') return 'Result'
     if (!f.kickoff) return 'To be confirmed'
-    const kickoff = new Date(f.kickoff).getTime()
-    if (kickoff <= now) return 'Kicking off'
-    return TIME_FORMAT.format(new Date(f.kickoff))
+    // the clock is under the fixture now, so this says how long to wait
+    return timeUntil(f.kickoff, now)
   }
 
   const shown = fixtures.filter((f) => {
@@ -255,7 +279,10 @@ export default function FixturesPage() {
                             {f.atHome ? f.opponent : clubName}
                           </b>
                         </span>
-                        <small>{f.atHome ? 'Home' : 'Away'}</small>
+                        <small>
+                          {f.atHome ? 'Home' : 'Away'}
+                          {f.kickoff && ` · ${TIME_FORMAT.format(new Date(f.kickoff))} WAT`}
+                        </small>
                       </span>
 
                       {f.status === 'live' ? (
