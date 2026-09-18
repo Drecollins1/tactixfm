@@ -71,7 +71,8 @@ async function managerFrom(request: Request) {
 const FIELDS =
   'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, ' +
   'commentary, match_stats, full_time_at, started_at, league_id, engine_state, ' +
-  'paused_until, pause_started_at, pause_minute, pause_requests, subs_used, ready, lineup_before'
+  'paused_until, pause_started_at, pause_minute, pause_requests, subs_used, ready, lineup_before, ' +
+  'home_formation, away_formation, home_tactic, away_tactic'
 
 async function readMatch(id: string) {
   const { data, error } = await supabaseAdmin.from('matches').select(FIELDS).eq('id', id).maybeSingle()
@@ -204,8 +205,18 @@ export async function GET(request: Request) {
         pausedSides: pausedUntil > now ? asked : {},
         waiting: waitingNow,
         stopAt: Number.isFinite(Number(requests.stopAt)) ? Number(requests.stopAt) : null,
-        tactic: (mine === 'home' ? home?.selected_tactic : away?.selected_tactic) ?? 'balanced',
-        formation: (mine === 'home' ? home?.selected_formation : away?.selected_formation) ?? DEFAULT_FORMATION,
+        // What is being played RIGHT NOW. A shape or tactic picked during a
+        // match is stored on the MATCH, so it lasts until the whistle and no
+        // longer (chat 41). The club's standing choice shows when nothing has
+        // been changed today.
+        tactic:
+          (mine === 'home'
+            ? m.home_tactic ?? home?.selected_tactic
+            : m.away_tactic ?? away?.selected_tactic) ?? 'balanced',
+        formation:
+          (mine === 'home'
+            ? m.home_formation ?? home?.selected_formation
+            : m.away_formation ?? away?.selected_formation) ?? DEFAULT_FORMATION,
         formations: Object.keys(SHAPES),
         shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
         ready: m.ready ?? {},
@@ -279,8 +290,8 @@ export async function GET(request: Request) {
         homeKit: home?.home_kit_color ?? '#1F7A4D',
         awayKit: away?.away_kit_color ?? '#EDE7D9',
         // the pitch draws each side in its own shape
-        homeShape: (SHAPES[home?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
-        awayShape: (SHAPES[away?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
+        homeShape: (SHAPES[m.home_formation ?? home?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
+        awayShape: (SHAPES[m.away_formation ?? away?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
       },
       msPerMinute,
       // the server's own match minute: the page shows this rather than
@@ -400,10 +411,18 @@ export async function POST(request: Request) {
         // conjure a fourth defender, so a shape that does not fit is ALLOWED:
         // the engine simply rates the thin line on fewer players. The page
         // warns what it costs. (Ola's rule: advise, do not block.)
+        //
+        // THIS MATCH ONLY (chat 41, Ola's decision). It used to be written to
+        // the club, which made a reaction in the 70th minute the club's
+        // permanent formation. Worse, combined with the rule just above, the
+        // club was left set to a shape its own eleven did not fit -- and the
+        // squad page then refused every swap, including a keeper for a keeper,
+        // because it judged the whole side rather than the change. Da Newbreed
+        // FC and Kaduna Kings were both found in that state.
         const { error } = await supabaseAdmin
-          .from('clubs')
-          .update({ selected_formation: formation })
-          .eq('id', club.id)
+          .from('matches')
+          .update(side === 'home' ? { home_formation: formation } : { away_formation: formation })
+          .eq('id', id)
         if (error) throw new Error(`Could not change formation: ${error.message}`)
         line = formation
       } else if (action === 'sub') {
@@ -426,10 +445,13 @@ export async function POST(request: Request) {
             { status: 400 },
           )
         }
+        // THIS MATCH ONLY, the same as the shape above (chat 41). Switching to
+        // counter to hold a lead should not quietly become how the club plays
+        // every week; the standing tactic lives on the squad page.
         const { error } = await supabaseAdmin
-          .from('clubs')
-          .update({ selected_tactic: tactic })
-          .eq('id', club.id)
+          .from('matches')
+          .update(side === 'home' ? { home_tactic: tactic } : { away_tactic: tactic })
+          .eq('id', id)
         if (error) throw new Error(`Could not change tactic: ${error.message}`)
         line = `${tactic}`
       }

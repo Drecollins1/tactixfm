@@ -55,6 +55,18 @@ export interface MatchRow {
   subs_used: Record<string, number> | null
   ready: Record<string, boolean> | null
   lineup_before: unknown
+  /**
+   * A shape or a tactic chosen DURING this match belongs to THIS MATCH ONLY
+   * (chat 41, Ola's decision). Null means the club's standing choice. These
+   * used to be written straight onto the club, so a 70th-minute switch became
+   * the club's permanent formation -- and because a mismatched shape is
+   * deliberately allowed mid-match, the squad page was then left refusing
+   * every swap, keeper for keeper included.
+   */
+  home_formation?: string | null
+  away_formation?: string | null
+  home_tactic?: string | null
+  away_tactic?: string | null
 }
 
 export const isStoppage = (e: MatchEvent) => STOPPAGES.includes(e.type)
@@ -99,7 +111,11 @@ export function stoppageFrom(m: MatchRow, fromMinute: number): MatchEvent | null
   return events.find((e) => Number(e.minute) >= fromMinute && isStoppage(e)) ?? null
 }
 
-async function teamFor(clubId: string): Promise<Team> {
+async function teamFor(
+  clubId: string,
+  formationOverride?: string | null,
+  tacticOverride?: string | null,
+): Promise<Team> {
   const { data: club, error: clubErr } = await supabaseAdmin
     .from('clubs')
     .select('name, selected_formation, selected_tactic, stadium_level')
@@ -120,13 +136,16 @@ async function teamFor(clubId: string): Promise<Team> {
 
   if (playerErr) throw new Error(`Could not read a squad: ${playerErr.message}`)
 
-  const tactic = TACTICS.includes(club.selected_tactic as Tactic)
-    ? (club.selected_tactic as Tactic)
+  // what this match is being played with: the in-match choice if there is
+  // one, otherwise the club's standing choice
+  const chosen = tacticOverride ?? club.selected_tactic
+  const tactic = TACTICS.includes(chosen as Tactic)
+    ? (chosen as Tactic)
     : 'balanced'
 
   return {
     name: club.name,
-    formation: club.selected_formation ?? '4-4-2',
+    formation: formationOverride ?? club.selected_formation ?? '4-4-2',
     // a match that resumes after a pause must be played in the same ground
     stadium: club.stadium_level ?? 1,
     tactic,
@@ -204,8 +223,8 @@ export async function resumeAfterPause(
   }
 
   const [home, away] = await Promise.all([
-    teamFor(m.home_club_id),
-    teamFor(m.away_club_id),
+    teamFor(m.home_club_id, m.home_formation, m.home_tactic),
+    teamFor(m.away_club_id, m.away_formation, m.away_tactic),
   ])
 
   const result = simulateMatch(home, away, { resumeFrom: resumeState, announce })
