@@ -66,8 +66,9 @@ export default function SignupPage() {
           <section className="ce-done">
             <h1 className="ce-title">Check your email.</h1>
             <p className="ce-lede">
-              {done.username}, check your email. We have sent a link to{' '}
-              <strong>{done.email}</strong>. Click it and your club is waiting.
+              {done.username}, we have sent a six-digit code to{' '}
+              <strong>{done.email}</strong>. Type it in and your club is
+              waiting.
             </p>
 
             <dl className="ce-sheet">
@@ -81,7 +82,7 @@ export default function SignupPage() {
               </div>
               <div className="ce-row">
                 <dt>Next</dt>
-                <dd>Click the link, then sign in</dd>
+                <dd>Enter the code</dd>
               </div>
             </dl>
 
@@ -96,8 +97,11 @@ export default function SignupPage() {
               your password if you have forgotten it.
             </p>
 
-            <Link className="ce-go" href="/login">
-              Go to login
+            <Link
+              className="ce-go"
+              href={`/confirm?email=${encodeURIComponent(done.email)}`}
+            >
+              Enter my code
             </Link>
           </section>
         ) : (
