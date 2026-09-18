@@ -33,6 +33,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { profileByName } from '../../lib/engine/attributes'
+import { lineupProblem } from '../../lib/lineup'
 
 interface Player {
   id: string
@@ -210,21 +211,24 @@ export default function SquadPage() {
   const bIn = b ? roleOf(b) === 'Starting XI' : false
   const canSwap = Boolean(a && b && aIn !== bIn)
 
-  // what the Starting XI would look like after the swap, checked before saving
+  /**
+   * What the Starting XI would look like after the swap, checked before saving
+   * -- by the same rule the server uses, so the page can never offer something
+   * the server would refuse (chat 41).
+   *
+   * A keeper for a keeper changes no line and always passes. This used to judge
+   * the whole eleven, so a side that was short anywhere refused every swap in
+   * the squad: Ola was told a goalkeeper swap would leave him a defender short.
+   */
   function swapProblem(): string | null {
     if (!a || !b || aIn === bIn) return null
     const leaving = aIn ? a : b
     const joining = aIn ? b : a
     const next = players.filter((p) => roleOf(p) === 'Starting XI' && p.id !== leaving.id)
     next.push(joining)
-    for (const r of rules) {
-      const n = next.filter((p) => r.positions.includes(p.position)).length
-      if (n < r.min || n > r.max) {
-        const want = r.min === r.max ? `exactly ${r.min}` : `${r.min} to ${r.max}`
-        return `That would leave ${n} ${r.label} in your XI (needs ${want}).`
-      }
-    }
-    return null
+    const chosen = new Set(next.map((p) => p.id))
+    const outside = players.filter((p) => !chosen.has(p.id))
+    return lineupProblem(next, outside, rules)
   }
 
   const problem = swapProblem()

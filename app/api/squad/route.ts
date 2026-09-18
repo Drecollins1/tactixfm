@@ -26,6 +26,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
+import { lineupProblem } from '../../../lib/lineup'
 
 export const FORMATIONS = Object.keys(SHAPES)
 
@@ -175,25 +176,25 @@ export async function POST(request: Request) {
     }
 
     // Changing formation alone must leave a legal side, so the XI is checked
-    // against the new shape even when no XI was sent.
+    // against the new shape even when no XI was sent. A line is allowed to be
+    // short only when the squad cannot fill it, so the rest of the squad has to
+    // be read too, not just the eleven (chat 41).
     if (formation && !startingXI) {
       const { data: current } = await supabaseAdmin
         .from('players')
-        .select('position')
+        .select('position, squad_role, injured_for')
         .eq('club_id', club.id)
-        .eq('squad_role', 'Starting XI')
 
-      for (const rule of xiRulesFor(formation)) {
-        const n = (current ?? []).filter((p) => rule.positions.includes(p.position)).length
-        if (n !== rule.min) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error: `${formation} needs ${rule.min} ${rule.label}. Your side has ${n}. Change your Starting XI first.`,
-            },
-            { status: 400 },
-          )
-        }
+      const all = current ?? []
+      const inXi = all.filter((p) => p.squad_role === 'Starting XI')
+      const outside = all.filter((p) => p.squad_role !== 'Starting XI')
+
+      const wrong = lineupProblem(inXi, outside, xiRulesFor(formation))
+      if (wrong) {
+        return NextResponse.json(
+          { ok: false, error: `${formation}: ${wrong} Change your Starting XI first.` },
+          { status: 400 },
+        )
       }
     }
 
@@ -242,23 +243,18 @@ export async function POST(request: Request) {
         )
       }
 
-      // the shape is judged against the formation being saved, or the one
-      // already chosen if the manager is only changing the side
-      for (const rule of xiRulesFor(formation ?? club.selected_formation)) {
-        const n = chosen.filter((p) => rule.positions.includes(p!.position)).length
-        if (n < rule.min || n > rule.max) {
-          const want =
-            rule.min === rule.max
-              ? `exactly ${rule.min}`
-              : `between ${rule.min} and ${rule.max}`
-          return NextResponse.json(
-            {
-              ok: false,
-              error: `Your Starting XI needs ${want} ${rule.label}. You have ${n}.`,
-            },
-            { status: 400 },
-          )
-        }
+      // The shape is judged against the formation being saved, or the one
+      // already chosen if the manager is only changing the side. A line may go
+      // short only when there is nobody fit left to fill it (chat 41).
+      const chosenIds = new Set(unique)
+      const outside = (squad ?? []).filter((p) => !chosenIds.has(p.id as string))
+      const wrong = lineupProblem(
+        chosen as { position: string; injured_for?: number | null }[],
+        outside,
+        xiRulesFor(formation ?? club.selected_formation),
+      )
+      if (wrong) {
+        return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
       }
 
       // the bench: the manager's choice, else the best 7 of everyone else
