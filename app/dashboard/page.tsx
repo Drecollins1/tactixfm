@@ -510,6 +510,11 @@ export default function DashboardPage() {
             <button className="ce-signout" onClick={signOut}>
               Sign out
             </button>
+
+            {/* quiet on purpose, but findable (chat 40) */}
+            <p className="ce-leaving">
+              <a href="/account">Account settings</a>
+            </p>
           </>
         )}
       </div>
@@ -984,6 +989,13 @@ const css = `
 }
 
 .ce-callout a { color: var(--lamp); }
+
+.ce-leaving {
+  margin: 1rem 0 0;
+  text-align: center;
+  font-size: 0.85rem;
+}
+.ce-leaving a { color: var(--muted); }
 
 .ce-signout {
   display: block;
