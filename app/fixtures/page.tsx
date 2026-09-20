@@ -174,13 +174,38 @@ export default function FixturesPage() {
     return timeUntil(f.kickoff, now)
   }
 
-  const shown = fixtures.filter((f) => {
-    if (tab === 'results') return f.status === 'completed'
-    if (tab === 'upcoming') return f.status !== 'completed'
-    return true
-  })
+  /**
+   * THE ORDER (chat 41, from Dare's test). A season is one week, so by Friday
+   * the page opened on Monday's matches and the thing he actually wanted -- how
+   * the last one went -- was a long scroll down.
+   *
+   *   All       the most recent matchday first, then what is still to come,
+   *             then the rest of the season going backwards
+   *   Upcoming  soonest first
+   *   Results   most recent first, going back
+   *
+   * Whole matchdays move together, never single matches, so a day heading
+   * cannot appear twice on the page.
+   */
+  const when = (f: Fixture) => (f.kickoff ? new Date(f.kickoff).getTime() : 0)
+  const dayKey = (f: Fixture) => (f.kickoff ? DAY_KEY.format(new Date(f.kickoff)) : '')
 
-  // group into matchdays, preserving the order the server sent
+  const played = fixtures.filter((f) => f.status === 'completed').sort((a, b) => when(a) - when(b))
+  const toCome = fixtures.filter((f) => f.status !== 'completed').sort((a, b) => when(a) - when(b))
+
+  let shown: Fixture[]
+  if (tab === 'results') {
+    shown = [...played].reverse()
+  } else if (tab === 'upcoming') {
+    shown = toCome
+  } else {
+    const latestDay = played.length ? dayKey(played[played.length - 1]) : null
+    const today = played.filter((f) => dayKey(f) === latestDay).reverse()
+    const before = played.filter((f) => dayKey(f) !== latestDay).reverse()
+    shown = [...today, ...toCome, ...before]
+  }
+
+  // group into matchdays, preserving the order chosen just above
   const days: { key: string; label: string; games: Fixture[] }[] = []
   for (const f of shown) {
     if (!f.kickoff) continue
@@ -555,5 +580,3 @@ a.ce-result:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px;
   border-radius: 2px;
 }
 `
-
-
