@@ -320,10 +320,14 @@ export async function createLeagueInstance(
       away_club_id: f.awayClubId,
       match_date: f.kickoff.toISOString(),
       status: 'scheduled',
-      home_formation: '4-4-2',
-      away_formation: '4-4-2',
-      home_tactic: 'balanced',
-      away_tactic: 'balanced',
+      // NO OVERRIDE AT KICKOFF (chat 41). home_formation / away_formation /
+      // home_tactic / away_tactic mean "changed during THIS match" and nothing
+      // else. They were being filled in here with 4-4-2 and balanced, which was
+      // harmless only while the engine ignored them -- the moment it started
+      // reading them, every match in the game was played 4-4-2 and balanced
+      // whatever the club page said, and Ola lost matches to it before anyone
+      // spotted why. Left unset, they mean "whatever the club has chosen".
+      // A trigger (028) now blanks them on insert whatever any writer does.
       stats_applied: false,
     })),
   )
@@ -337,5 +341,3 @@ export async function createLeagueInstance(
     fixtureCount: scheduled.length,
   }
 }
-
-
