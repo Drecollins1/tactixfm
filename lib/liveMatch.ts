@@ -80,9 +80,22 @@ export const isStoppage = (e: MatchEvent) => STOPPAGES.includes(e.type)
  * the match longer, which used to make the clock jump forward.
  */
 export function minuteNow(m: MatchRow, at = Date.now()): number {
-  const paused = m.paused_until ? new Date(m.paused_until).getTime() : 0
-  // while paused, the clock stands still at the minute the pause began
-  if (paused > at && m.pause_minute !== null) return m.pause_minute
+  /**
+   * The clock stands still from the moment a pause begins until the moment the
+   * match is actually resumed -- NOT until the 30 seconds are up.
+   *
+   * Those are different instants. resumeAfterPause is what pushes started_at
+   * forward by the time the match stood still, and it only runs when someone
+   * loads the page. In the gap between the pause expiring and that resume
+   * landing, the old test (paused_until > now) had already let go, so the clock
+   * was worked out from an unshifted started_at -- which still counted the
+   * paused half-minute as match time. Ola saw it at half time in chat 41: the
+   * clock read 51', then dropped back to 45' when the resume arrived.
+   *
+   * pause_minute, pause_started_at and paused_until are all cleared together by
+   * the resume, so holding while pause_started_at is set closes the gap.
+   */
+  if (m.pause_minute !== null && m.pause_started_at) return m.pause_minute
 
   const start = m.started_at
     ? new Date(m.started_at).getTime()
