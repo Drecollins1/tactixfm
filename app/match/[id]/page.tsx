@@ -48,7 +48,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useParams } from 'next/navigation'
+import { useParams, useRouter } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 
@@ -212,6 +212,7 @@ export default function MatchPage() {
   const [liveMinute, setLiveMinute] = useState(0)
   /** so the half-time talk is only ever booked once (chat 41) */
   const bookedTalk = useRef(false)
+  const router = useRouter()
   const dugout = useRef<HTMLElement | null>(null)
   const scrolledFor = useRef<number | null>(null)
   const seenChanges = useRef<Set<string> | null>(null)
@@ -809,8 +810,21 @@ export default function MatchPage() {
 
       <div className={isLive ? 'ce-frame live' : 'ce-frame'}>
         {/* A phone screen is small and a live match needs all of it. The
-            wordmark goes while the match is on (chat 40). */}
-        {!isLive && <p className="ce-mark">Tactix FM</p>}
+            wordmark goes while the match is on (chat 40).
+
+            The way back comes with it (chat 41, from Dare's test): tapping a
+            score to read the stats left him stranded, having to go out to
+            Fixtures and back in again. This returns him wherever he came
+            from -- fixtures, the club page, the table -- rather than guessing
+            at one of them. */}
+        {!isLive && (
+          <div className="ce-top">
+            <button className="ce-back" onClick={() => router.back()}>
+              &larr; Back
+            </button>
+            <p className="ce-mark">Tactix FM</p>
+          </div>
+        )}
 
         {authLoading || loading ? (
           <p className="ce-lede">Loading the match.</p>
@@ -1665,6 +1679,26 @@ const css = `
   color: var(--muted);
   margin: 0 0 2rem;
 }
+
+.ce-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.ce-top .ce-mark { margin-bottom: 2rem; }
+
+.ce-back {
+  background: none;
+  border: 0;
+  padding: 0.2rem 0;
+  color: var(--lamp);
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+.ce-back:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
 
 .ce-frame.live { padding-top: 0.25rem; }
 .ce-frame.live .ce-meta { margin-top: 0; }
