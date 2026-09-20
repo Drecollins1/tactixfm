@@ -73,6 +73,7 @@ export async function GET(request: Request) {
         standing: null,
         position: null,
         nextMatch: null,
+        opponent: null,
         recent: [],
         squadSize: 0,
       })
@@ -190,6 +191,49 @@ export async function GET(request: Request) {
       }
     }
 
+    /**
+     * THE SIDE YOUR NEXT OPPONENT IS LIKELY TO PUT OUT (chat 41, from Dare:
+     * "opponent players to be seen, so it helps managers to decide their
+     * squad").
+     *
+     * Their eleven and their shape -- what a manager would know from having
+     * watched them -- and nothing else. No bench, no reserves, no freshness.
+     * It cuts both ways, and the page says so.
+     *
+     * It lives on the club page beside the fixture, not on the squad page:
+     * there it ran into the manager's own list and the two could not be told
+     * apart (chat 41, Ola's phone test).
+     */
+    let opponent: {
+      name: string
+      formation: string
+      players: { name: string; position: string; overall_rating: number }[]
+    } | null = null
+
+    const nextUp = upcoming && upcoming.length > 0 ? upcoming[0] : null
+    if (nextUp) {
+      const theirId =
+        nextUp.home_club_id === club.id ? nextUp.away_club_id : nextUp.home_club_id
+
+      const [{ data: them }, { data: theirXi }] = await Promise.all([
+        supabaseAdmin.from('clubs').select('name, selected_formation').eq('id', theirId).maybeSingle(),
+        supabaseAdmin
+          .from('players')
+          .select('name, position, overall_rating')
+          .eq('club_id', theirId)
+          .eq('squad_role', 'Starting XI')
+          .order('overall_rating', { ascending: false }),
+      ])
+
+      if (them) {
+        opponent = {
+          name: them.name,
+          formation: them.selected_formation ?? '4-4-2',
+          players: theirXi ?? [],
+        }
+      }
+    }
+
     function describe(m: {
       id: string
       round: number | null
@@ -284,6 +328,7 @@ export async function GET(request: Request) {
       position,
       squadSize: squadSize ?? 0,
       nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
+      opponent,
       liveMatch: live && live.length > 0 ? describe(live[0]) : null,
       recent: (played ?? []).map(describe),
     })

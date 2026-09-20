@@ -18,9 +18,6 @@
  * move any player between the bench and the reserves. Reserves stay at home.
  * Moving one is a named button, never a tap (chat 41, from Dare's test).
  *
- * Who you play next is shown here too, with the side they are likely to put
- * out (chat 41, from Dare's test), because this is where the side is picked.
- *
  * FORMATION (chat 39): the engine uses it now, so the picker is back. The
  * Starting XI must match the shape chosen -- pick 3-5-2 and you field 3
  * defenders, 5 midfielders and 2 forwards. Changing formation checks the side
@@ -61,27 +58,6 @@ function legsClass(freshness: number): string {
   if (freshness >= 45) return 'tiring'
   return 'spent'
 }
-
-/**
- * Who you play next, and the side they are likely to put out (chat 41, from
- * Dare's test). Their shape and their eleven -- what a manager would know from
- * having watched them -- and nothing more.
- */
-interface Opponent {
-  name: string
-  formation: string
-  atHome: boolean
-  kickoff: string | null
-  players: { name: string; position: string; overall_rating: number }[]
-}
-
-/** The lines of a side, in the order they stand. */
-const LINES: { label: string; positions: string[] }[] = [
-  { label: 'Goalkeeper', positions: ['GK'] },
-  { label: 'Defence', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'] },
-  { label: 'Midfield', positions: ['CDM', 'CM', 'CAM', 'LM', 'RM'] },
-  { label: 'Attack', positions: ['ST', 'CF', 'LW', 'RW'] },
-]
 
 interface XiRule {
   label: string
@@ -125,8 +101,6 @@ export default function SquadPage() {
   const [tactic, setTactic] = useState('balanced')
   const [savedTactic, setSavedTactic] = useState('balanced')
   const [rules, setRules] = useState<XiRule[]>([])
-  const [opponent, setOpponent] = useState<Opponent | null>(null)
-  const [showThem, setShowThem] = useState(false)
   const [first, setFirst] = useState<string | null>(null)
   const [second, setSecond] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -159,7 +133,6 @@ export default function SquadPage() {
       setFormation(body.club.formation)
       setSavedFormation(body.club.formation)
       setRules((body.xiRules ?? []) as XiRule[])
-      setOpponent((body.opponent ?? null) as Opponent | null)
       setPlayers((body.players ?? []) as Player[])
     } catch {
       setError('Could not reach the server. Check your connection.')
@@ -674,44 +647,6 @@ export default function SquadPage() {
               </div>
             </div>
 
-            {opponent && (
-              <section className="ce-them">
-                <h2 className="ce-h2">
-                  Next opponent <span>{opponent.atHome ? 'At home' : 'Away'}</span>
-                </h2>
-                <p className="ce-note">
-                  {opponent.name} play {opponent.formation}. They can see your side
-                  too.
-                </p>
-
-                <button className="ce-plain" onClick={() => setShowThem(!showThem)}>
-                  {showThem ? 'Hide their side' : 'Show their side'}
-                </button>
-
-                {showThem &&
-                  LINES.map((line) => {
-                    const men = opponent.players.filter((p) =>
-                      line.positions.includes(p.position),
-                    )
-                    if (men.length === 0) return null
-                    return (
-                      <div key={line.label}>
-                        <p className="ce-line">{line.label}</p>
-                        <ul className="ce-themlist">
-                          {men.map((p) => (
-                            <li key={`${p.name}-${p.position}`}>
-                              <span className="ce-pos">{p.position}</span>
-                              <span>{p.name}</span>
-                              <b>{p.overall_rating}</b>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )
-                  })}
-              </section>
-            )}
-
             <h2 className="ce-h2">
               Substitutes <span>{bench.length}/7</span>
             </h2>
@@ -736,46 +671,6 @@ export default function SquadPage() {
 
 const css = `
 @import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
-
-/* who you play next (chat 41) */
-.ce-them {
-  margin-top: 2.5rem;
-  padding: 0.25rem 0 0.75rem;
-  border-top: 1px solid var(--rule);
-}
-
-.ce-line {
-  margin: 1rem 0 0.35rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.ce-themlist { list-style: none; margin: 0; padding: 0; }
-.ce-themlist li {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  padding: 0.4rem 0;
-  border-bottom: 1px solid var(--rule);
-  font-size: 0.95rem;
-}
-.ce-themlist li b { margin-left: auto; color: var(--muted); font-weight: 500; }
-
-.ce-plain {
-  background: none;
-  border: 0;
-  padding: 0.2rem 0;
-  color: var(--lamp);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: underline;
-}
-.ce-plain:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
 
 .ce-page {
   --pitch:  #0B1712;

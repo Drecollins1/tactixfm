@@ -100,61 +100,6 @@ export async function GET(request: Request) {
 
     if (playerErr) throw new Error(`Could not read your squad: ${playerErr.message}`)
 
-    /**
-     * WHO YOU PLAY NEXT (chat 41, from Dare's test: "opponent players to be
-     * seen, so it helps managers to decide their squad").
-     *
-     * Their likely eleven and their shape -- what a manager would know from
-     * having watched them -- and nothing more. No freshness, no bench, no
-     * reserves: picking your side should be a decision, not a calculation.
-     * It cuts both ways, since they can read yours too.
-     */
-    let opponent: {
-      name: string
-      formation: string
-      atHome: boolean
-      kickoff: string | null
-      players: { name: string; position: string; overall_rating: number }[]
-    } | null = null
-
-    const { data: nextMatch } = await supabaseAdmin
-      .from('matches')
-      .select('home_club_id, away_club_id, match_date')
-      .eq('status', 'scheduled')
-      .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-      .order('match_date', { ascending: true })
-      .limit(1)
-      .maybeSingle()
-
-    if (nextMatch) {
-      const theirId =
-        nextMatch.home_club_id === club.id ? nextMatch.away_club_id : nextMatch.home_club_id
-
-      const [{ data: them }, { data: theirXi }] = await Promise.all([
-        supabaseAdmin
-          .from('clubs')
-          .select('name, selected_formation')
-          .eq('id', theirId)
-          .maybeSingle(),
-        supabaseAdmin
-          .from('players')
-          .select('name, position, overall_rating')
-          .eq('club_id', theirId)
-          .eq('squad_role', 'Starting XI')
-          .order('overall_rating', { ascending: false }),
-      ])
-
-      if (them) {
-        opponent = {
-          name: them.name,
-          formation: them.selected_formation ?? '4-4-2',
-          atHome: nextMatch.home_club_id === club.id,
-          kickoff: nextMatch.match_date ?? null,
-          players: theirXi ?? [],
-        }
-      }
-    }
-
     return NextResponse.json({
       ok: true,
       club: {
@@ -170,7 +115,6 @@ export async function GET(request: Request) {
       shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
       tactics: TACTICS,
       xiRules: xiRulesFor(club.selected_formation),
-      opponent,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not load your squad.'

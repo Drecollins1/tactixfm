@@ -33,6 +33,21 @@ interface NewsItem {
   mine: boolean
 }
 
+/** The side your next opponent is likely to put out (chat 41, from Dare). */
+interface Opponent {
+  name: string
+  formation: string
+  players: { name: string; position: string; overall_rating: number }[]
+}
+
+/** The lines of a side, in the order they stand. */
+const LINES: { label: string; positions: string[] }[] = [
+  { label: 'Goalkeeper', positions: ['GK'] },
+  { label: 'Defence', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'] },
+  { label: 'Midfield', positions: ['CDM', 'CM', 'CAM', 'LM', 'RM'] },
+  { label: 'Attack', positions: ['ST', 'CF', 'LW', 'RW'] },
+]
+
 interface Fixture {
   id: string
   round: number | null
@@ -123,11 +138,13 @@ export default function DashboardPage() {
     stadium: Stadium | null
     news: NewsItem[]
     nextMatch: Fixture | null
+    opponent: Opponent | null
     liveMatch: Fixture | null
     recent: Fixture[]
     target: { name: string; rating: number; price: number; star: boolean } | null
   } | null>(null)
 
+  const [showThem, setShowThem] = useState(false)
   const [now, setNow] = useState(Date.now())
   const [building, setBuilding] = useState(false)
   const [buildError, setBuildError] = useState<string | null>(null)
@@ -173,6 +190,7 @@ export default function DashboardPage() {
   const standing = data?.standing
   const live = data?.liveMatch ?? null
   const next = data?.nextMatch ?? null
+  const them = data?.opponent ?? null
   const anyPlayed = (standing?.played ?? 0) > 0
   const news = data?.news ?? []
   const ground = data?.stadium ?? null
@@ -417,6 +435,47 @@ export default function DashboardPage() {
                 <span className="ce-round">
                   Round {next.round} &middot; {next.atHome ? 'Home' : 'Away'}
                 </span>
+
+                {/*
+                  The side they are likely to put out (chat 41, from Dare). It
+                  sits with the fixture, where the opponent is already named --
+                  on the squad page it ran into the manager's own list and the
+                  two could not be told apart.
+                */}
+                {them && (
+                  <div className="ce-them">
+                    <button className="ce-plain" onClick={() => setShowThem(!showThem)}>
+                      {showThem ? 'Hide their side' : 'Show their side'}
+                    </button>
+                    {showThem && (
+                      <>
+                        <p className="ce-themnote">
+                          {them.name} play {them.formation}. They can see your side too.
+                        </p>
+                        {LINES.map((line) => {
+                          const men = them.players.filter((p) =>
+                            line.positions.includes(p.position),
+                          )
+                          if (men.length === 0) return null
+                          return (
+                            <div key={line.label}>
+                              <p className="ce-line">{line.label}</p>
+                              <ul className="ce-themlist">
+                                {men.map((p) => (
+                                  <li key={`${p.name}-${p.position}`}>
+                                    <span>{p.position}</span>
+                                    <span className="ce-themname">{p.name}</span>
+                                    <b>{p.overall_rating}</b>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )
+                        })}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <p className="ce-lede">No match scheduled.</p>
@@ -749,6 +808,51 @@ const css = `
   color: var(--lamp);
   margin: 0 0 0.6rem;
 }
+
+/* who you play next, and the side they will put out (chat 41) */
+.ce-them { margin-top: 0.9rem; border-top: 1px solid var(--rule); padding-top: 0.75rem; }
+
+.ce-plain {
+  background: none;
+  border: 0;
+  padding: 0.2rem 0;
+  color: var(--lamp);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.ce-plain:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+
+.ce-themnote {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ce-line {
+  margin: 0.8rem 0 0.3rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ce-themlist { list-style: none; margin: 0; padding: 0; }
+.ce-themlist li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.7rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.ce-themlist li .ce-themname { color: var(--cream); font-weight: 500; }
+.ce-themlist li b { margin-left: auto; font-weight: 500; }
 
 .ce-fixture {
   display: block;
@@ -1110,5 +1214,3 @@ const css = `
 
 .ce-targetprice small { display: block; font-size: 0.7rem; color: var(--muted); font-weight: 600; }
 `
-
-
