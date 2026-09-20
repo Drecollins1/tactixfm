@@ -270,7 +270,9 @@ export async function GET(request: Request) {
       const clubId = mine === 'home' ? m.home_club_id : m.away_club_id
       const { data } = await supabaseAdmin
         .from('players')
-        .select('id, name, position, overall_rating, squad_role')
+        // freshness comes too: at a stoppage the question is who has legs left
+        // (chat 41, from Dare's test -- he could not tell who to take off)
+        .select('id, name, position, overall_rating, squad_role, freshness, injured_for')
         .eq('club_id', clubId)
         .in('squad_role', ['Starting XI', 'Bench', 'Used'])
         .order('overall_rating', { ascending: false })

@@ -126,7 +126,29 @@ interface Squad {
   position: string
   overall_rating: number
   squad_role: string
+  /** his legs, 100 down to 0 (chat 41) */
+  freshness?: number | null
+  injured_for?: number | null
 }
+
+/** The same three bands the squad page uses, so a bar means the same thing. */
+function legsClass(freshness: number): string {
+  if (freshness >= 75) return 'fresh'
+  if (freshness >= 45) return 'tiring'
+  return 'spent'
+}
+
+/**
+ * The lines of a side, in the order they stand. Dare could read "CB" and "LW"
+ * but not picture the shape from a flat list (chat 41), so the pitch list is
+ * grouped: keeper, then defence, midfield, attack.
+ */
+const LINES: { label: string; positions: string[] }[] = [
+  { label: 'Goalkeeper', positions: ['GK'] },
+  { label: 'Defence', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'] },
+  { label: 'Midfield', positions: ['CDM', 'CM', 'CAM', 'LM', 'RM'] },
+  { label: 'Attack', positions: ['ST', 'CF', 'LW', 'RW'] },
+]
 
 interface SideStats {
   offsides: number
@@ -768,6 +790,17 @@ export default function MatchPage() {
     return list.filter((p) => sets[group].includes(p.position)).length
   }
 
+  /** A man's legs, drawn the same way the squad page draws them (chat 41). */
+  const legsOf = (p: Squad) => {
+    const hurt = (p.injured_for ?? 0) > 0
+    const left = typeof p.freshness === 'number' ? Math.max(0, Math.min(100, p.freshness)) : 100
+    return (
+      <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(left)}`}>
+        <i style={{ width: `${hurt ? 100 : left}%` }} />
+      </span>
+    )
+  }
+
   const onPitch = squad.filter((p) => p.squad_role === 'Starting XI')
   const onBench = squad.filter((p) => p.squad_role === 'Bench')
   const canPlay = (formation: string) => {
@@ -1007,22 +1040,40 @@ export default function MatchPage() {
                               </div>
                             )}
 
+                            {/*
+                              Grouped by line, with every man's legs under his
+                              name (chat 41, from Dare's test): at a stoppage the
+                              two questions are who is where and who is spent,
+                              and neither could be answered from the old list.
+                            */}
                             <h3 className="ce-sub">On the pitch</h3>
-                            <ul className="ce-players">
-                              {onPitch.map((p) => (
-                                <li key={p.id}>
-                                  <button
-                                    className={pickedOff === p.id ? 'ce-p on' : 'ce-p'}
-                                    disabled={working || control.subsLeft <= 0}
-                                    onClick={() => setPickedOff(pickedOff === p.id ? null : p.id)}
-                                  >
-                                    <span className="ce-p-pos">{p.position}</span>
-                                    <span className="ce-p-name">{p.name}</span>
-                                    <span className="ce-p-rate">{p.overall_rating}</span>
-                                  </button>
-                                </li>
-                              ))}
-                            </ul>
+                            {LINES.map((line) => {
+                              const men = onPitch.filter((p) => line.positions.includes(p.position))
+                              if (men.length === 0) return null
+                              return (
+                                <div key={line.label}>
+                                  <p className="ce-line">{line.label}</p>
+                                  <ul className="ce-players">
+                                    {men.map((p) => (
+                                      <li key={p.id}>
+                                        <button
+                                          className={pickedOff === p.id ? 'ce-p on' : 'ce-p'}
+                                          disabled={working || control.subsLeft <= 0}
+                                          onClick={() => setPickedOff(pickedOff === p.id ? null : p.id)}
+                                        >
+                                          <span className="ce-p-pos">{p.position}</span>
+                                          <span className="ce-p-name">
+                                            <span>{p.name}</span>
+                                            {legsOf(p)}
+                                          </span>
+                                          <span className="ce-p-rate">{p.overall_rating}</span>
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )
+                            })}
 
                             <h3 className="ce-sub">Substitutes</h3>
                             <ul className="ce-players">
@@ -1034,7 +1085,10 @@ export default function MatchPage() {
                                     onClick={() => setPickedOn(pickedOn === p.id ? null : p.id)}
                                   >
                                     <span className="ce-p-pos">{p.position}</span>
-                                    <span className="ce-p-name">{p.name}</span>
+                                    <span className="ce-p-name">
+                                      <span>{p.name}</span>
+                                      {legsOf(p)}
+                                    </span>
                                     <span className="ce-p-rate">{p.overall_rating}</span>
                                   </button>
                                 </li>
@@ -1700,6 +1754,32 @@ const css = `
 }
 .ce-back:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
 
+/* his legs at a stoppage, and the line he stands in (chat 41) */
+.ce-line {
+  margin: 0.9rem 0 0.35rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ce-legs {
+  display: block;
+  height: 0.22rem;
+  margin-top: 0.3rem;
+  background: var(--rule);
+  border-radius: 2px;
+  overflow: hidden;
+  max-width: 7rem;
+}
+.ce-legs i { display: block; height: 100%; border-radius: 2px; }
+.ce-legs.fresh i  { background: #2E7D52; }
+.ce-legs.tiring i { background: var(--lamp); }
+.ce-legs.spent i  { background: #C0563E; }
+.ce-legs.hurtbar i { background: #7A3B2E; }
+
 .ce-frame.live { padding-top: 0.25rem; }
 .ce-frame.live .ce-meta { margin-top: 0; }
 .ce-frame.live .ce-score { padding-bottom: 0.85rem; margin-bottom: 0.85rem; }
@@ -2191,6 +2271,9 @@ const css = `
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 1.05rem;
+  /* the name sits above his legs now (chat 41) */
+  display: block;
+  min-width: 0;
 }
 
 .ce-p-rate {
