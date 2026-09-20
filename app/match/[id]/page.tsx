@@ -1538,14 +1538,27 @@ function Pitch({
   }
 
   // The team stretches and squeezes rather than sliding as one block: the
-  // keeper barely moves, defenders hold back, forwards push on, and each
-  // player drifts a little on his own.
+  // keeper barely moves, defenders hold a line behind the ball, forwards push
+  // beyond it, and each player drifts a little on his own.
   const pull = restart || frozen ? 0 : ball[0] - MID_X
   const drift = restart || frozen ? 0 : ball[1] - MID_Y
 
-  /** how much each shirt follows the ball, by line: GK, DEF, MID, FWD */
-  const FOLLOW_X = [0.05, 0.22, 0.45, 0.72]
-  const FOLLOW_Y = [0.10, 0.20, 0.32, 0.40]
+  /**
+   * How much each shirt follows the ball, by line: GK, DEF, MID, FWD.
+   *
+   * Dare, chat 41: "only the forwards get across the center, others stay
+   * behind, although they move." He was right, and the numbers said why --
+   * a defender followed at 0.22 of the ball's travel, which from his own
+   * starting spot could not reach the halfway line however far the ball went.
+   * Only the forwards, at 0.72, ever crossed.
+   *
+   * A real side moves up as a block and stretches, it does not leave its back
+   * line rooted. The lines now travel far enough that defenders reach halfway
+   * when their team is camped in the other half, and midfielders get well into
+   * it -- while the keeper still stays home.
+   */
+  const FOLLOW_X = [0.12, 0.72, 0.88, 0.98]
+  const FOLLOW_Y = [0.12, 0.26, 0.38, 0.44]
 
   function team(home: boolean) {
     const spots = shapePositions(home ? homeShape : awayShape)
@@ -1561,10 +1574,13 @@ function Pitch({
       const bx = home ? x : W - x
       // each player has his own small habits, steady for the whole match
       const own = seeded(i * 131 + (home ? 7 : 4001))
-      const ownX = 0.6 + own() * 0.8
-      const ownY = 0.6 + own() * 0.8
+      // Each man has his own habits, but a narrower spread than before: at the
+      // old width one defender could travel twice as far as the man beside him
+      // and the back line lost its shape entirely (chat 41).
+      const ownX = 0.85 + own() * 0.3
+      const ownY = 0.8 + own() * 0.4
       // each player has his own pace, so the team never moves as one block
-      const lag = 0.5 + own() * 0.5
+      const lag = 0.7 + own() * 0.3
 
       // ...and his own slow wander, at his own speed and in his own direction,
       // so a back four never slides across in lockstep
@@ -1573,7 +1589,21 @@ function Pitch({
       const clock = now / 3000
       const jx = restart || frozen ? 0 : Math.sin(clock * speed + phase) * 26
       const jy = restart || frozen ? 0 : Math.cos(clock * speed * 0.8 + phase * 1.7) * 22
-      const px = clampN(bx + pull * FOLLOW_X[line] * ownX * lag + jx, 16, W - 16)
+      /**
+       * Nobody gets ahead of the ball except the forwards. Without this the
+       * back line now travels far enough to end up in front of play, which
+       * looks worse than not moving at all. A defender holds a line behind it,
+       * a midfielder may get just past it, a forward runs beyond it. The
+       * keeper is held in his own third whatever happens.
+       */
+      const AHEAD = [-150, -25, 45, 260]
+      const forward = home ? 1 : -1
+      const limit = ball[0] + forward * AHEAD[line]
+
+      let px = bx + pull * FOLLOW_X[line] * ownX * lag + jx
+      px = home ? Math.min(px, limit) : Math.max(px, limit)
+      px = clampN(px, 16, W - 16)
+
       const py = clampN(y + drift * FOLLOW_Y[line] * ownY * lag + jy, 16, H - 16)
       return (
         <g
