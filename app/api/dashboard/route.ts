@@ -393,6 +393,16 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       .from('transfers')
       .select('id, player_id, to_club_id, price, transfer_type, created_at')
       .in('to_club_id', ids)
+      // A SIGNING IS NEWS FOR 48 HOURS (chat 41, Ola's decision). After that
+      // it is simply a fact about somebody's squad. The window is Monday and
+      // Tuesday, so the news is full of business at the start of a season and
+      // back to results by the weekend.
+      //
+      // This also fixes signings outliving the season they happened in: the
+      // other two kinds of news are worked out from matches, which the rollover
+      // wipes, while the transfers table is kept. Last week's business was
+      // still being announced in a new season.
+      .gte('created_at', new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString())
       .order('created_at', { ascending: false })
       .limit(8)
 
