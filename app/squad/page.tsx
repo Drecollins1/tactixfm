@@ -16,6 +16,7 @@
  * The bench is the 7 substitutes for a match -- only they can come on during
  * a match (chat 39). It starts as the best 7 of the rest, and a manager can
  * move any player between the bench and the reserves. Reserves stay at home.
+ * Moving one is a named button, never a tap (chat 41, from Dare's test).
  *
  * FORMATION (chat 39): the engine uses it now, so the picker is back. The
  * Starting XI must match the shape chosen -- pick 3-5-2 and you field 3
@@ -407,9 +408,14 @@ export default function SquadPage() {
       <li key={p.id} className="pick">
         <button
           className={picked ? 'ce-row picked' : inXi ? 'ce-row on' : 'ce-row'}
-          onClick={() =>
-            where === 'xi' || first !== null ? tap(p.id) : moveBench(p, where === 'bench' ? 'reserve' : 'bench')
-          }
+          /*
+            A TAP ONLY EVER HIGHLIGHTS (chat 41, from Dare's test). It used to
+            move a bench player straight to the reserves when nothing was
+            selected -- he tapped five players to look at them and sent all five
+            home without knowing he had done anything. Moving someone is now a
+            named button in the panel below, chosen on purpose.
+          */
+          onClick={() => tap(p.id)}
           aria-pressed={picked}
         >
           <span className="ce-pos">{p.position}</span>
@@ -580,10 +586,39 @@ export default function SquadPage() {
                 ) : (
                   <>
                     <p className="ce-note">
-                      {a.name} selected. Now tap another player to compare.
+                      {a.name} selected. Tap another player to compare them
+                      {roleOf(a) === 'Bench'
+                        ? ', or send him home.'
+                        : roleOf(a) === 'Reserve'
+                          ? ', or name him a substitute.'
+                          : '.'}
                     </p>
                     <div className="ce-compare-actions">
                       <button onClick={clear}>Cancel</button>
+                      {roleOf(a) === 'Bench' && (
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            const p = a
+                            clear()
+                            void moveBench(p, 'reserve')
+                          }}
+                        >
+                          {busy ? 'Saving' : 'To reserves'}
+                        </button>
+                      )}
+                      {roleOf(a) === 'Reserve' && (
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            const p = a
+                            clear()
+                            void moveBench(p, 'bench')
+                          }}
+                        >
+                          {busy ? 'Saving' : 'To substitutes'}
+                        </button>
+                      )}
                     </div>
                   </>
                 )}
