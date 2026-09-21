@@ -77,7 +77,7 @@ export async function GET(request: Request) {
 
     const { data: club, error: clubErr } = await supabaseAdmin
       .from('clubs')
-      .select('id, name, league_tier, selected_formation, selected_tactic, squad_selected_at')
+      .select('id, name, league_tier, selected_formation, selected_tactic, squad_selected_at, training_facilities_level')
       .eq('claimed_by', who.managerId)
       .maybeSingle()
 
@@ -93,7 +93,7 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, plays, push, retiring, apps, pace, shooting, passing, defending',
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, plays, push, retiring, apps, training_focus, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
@@ -109,6 +109,8 @@ export async function GET(request: Request) {
         formation: club.selected_formation ?? '4-4-2',
         tactic: club.selected_tactic ?? 'balanced',
         squadPicked: Boolean(club.squad_selected_at),
+        // how many players can be on training focus (chat 41)
+        trainingSlots: Number(club.training_facilities_level ?? 1),
       },
       players: players ?? [],
       formations: FORMATIONS,
@@ -148,6 +150,29 @@ export async function POST(request: Request) {
       : null
 
     const playerAction = body?.action === 'player'
+
+    /**
+     * TRAINING FOCUS (chat 41): body { action: 'focus', playerId, on }.
+     * Decided inside set_training_focus(), which locks the club, so two quick
+     * taps can never put more players on focus than the hub has room for.
+     */
+    if (body?.action === 'focus') {
+      const { data, error } = await supabaseAdmin.rpc('set_training_focus', {
+        p_manager: who.managerId,
+        p_player: String(body?.playerId ?? ''),
+        p_on: Boolean(body?.on),
+      })
+      if (error) {
+        const m = error.message
+        const text = m.includes('FOCUS_FULL')
+          ? 'Your training hub is full. Take someone off focus, or build the hub up.'
+          : m.includes('NOT_YOURS')
+            ? 'That player is not in your squad.'
+            : 'Could not change training focus just now.'
+        return NextResponse.json({ ok: false, error: text }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, result: data })
+    }
 
     if (!formation && !tactic && !startingXI && !playerAction) {
       return NextResponse.json(

@@ -25,6 +25,17 @@ interface Stadium {
   canAfford: boolean
 }
 
+/** The training hub (chat 41): how many players can be on training focus. */
+interface Training {
+  level: number
+  max: number
+  slots: number
+  used: number
+  capped: boolean
+  nextCost: number | null
+  canAfford: boolean
+}
+
 interface NewsItem {
   id: string
   kind: 'signing' | 'result' | 'top' | 'retirement'
@@ -136,6 +147,7 @@ export default function DashboardPage() {
     position: number | null
     squadSize: number
     stadium: Stadium | null
+    training?: Training | null
     news: NewsItem[]
     nextMatch: Fixture | null
     opponent: Opponent | null
@@ -194,6 +206,35 @@ export default function DashboardPage() {
   const anyPlayed = (standing?.played ?? 0) > 0
   const news = data?.news ?? []
   const ground = data?.stadium ?? null
+  const hub = data?.training ?? null
+
+  async function buildHub() {
+    if (building) return
+    setBuilding(true)
+    setBuildError(null)
+    try {
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) {
+        setBuildError('Your session has expired. Sign in again.')
+        return
+      }
+      const res = await fetch('/api/training', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const body = await res.json()
+      if (!body.ok) {
+        setBuildError(body.error ?? 'Could not build your training hub.')
+        return
+      }
+      await load()
+    } catch {
+      setBuildError('Could not reach the server. Try again.')
+    } finally {
+      setBuilding(false)
+    }
+  }
 
   async function buildGround() {
     if (building) return
@@ -551,6 +592,44 @@ export default function DashboardPage() {
                   <p className="ce-builderror" role="alert">
                     {buildError}
                   </p>
+                )}
+              </section>
+            )}
+
+            {/* THE TRAINING HUB (chat 41). How many players can be on
+                training focus; choosing them is on the squad page. */}
+            {hub && (
+              <section className="ce-ground">
+                <div className="ce-groundhead">
+                  <span className="ce-groundlabel">Training hub</span>
+                  <b>Level {hub.level}</b>
+                  <span className="ce-groundcap">
+                    {hub.used} of {hub.slots} on focus
+                  </span>
+                </div>
+
+                <div className="ce-bars" aria-hidden="true">
+                  {Array.from({ length: hub.max }, (_, i) => (
+                    <i key={i} className={i < hub.level ? 'built' : 'open'} />
+                  ))}
+                </div>
+
+                <p className="ce-groundnote">
+                  Players on training focus grow faster each season, young ones even from
+                  the bench, and older ones decline more slowly. Choose them on the squad
+                  page.
+                </p>
+
+                {!hub.capped && hub.nextCost !== null && (
+                  <button
+                    className="ce-build"
+                    onClick={buildHub}
+                    disabled={building || !hub.canAfford}
+                  >
+                    {building
+                      ? 'Building'
+                      : `Build level ${hub.level + 1} — ${fmt(hub.nextCost)} coins`}
+                  </button>
                 )}
               </section>
             )}

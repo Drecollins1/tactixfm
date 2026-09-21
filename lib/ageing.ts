@@ -37,6 +37,9 @@
  *               line from the bench, then the reserves, then a youth player.
  *   The market  retirees simply leave the pool; it tops itself up.
  *
+ * TRAINING FOCUS adds to all of this for the few players a manager chooses:
+ * see the growth rules below.
+ *
  * Also here, because they belong to the same moment and the same single step:
  * the top three are paid (chat 41), and every player's legs and injuries reset
  * for the new season.
@@ -92,6 +95,7 @@ interface Row {
   retiring: boolean | null
   apps: number | null
   is_star: boolean | null
+  training_focus: boolean | null
   [attr: string]: unknown
 }
 
@@ -150,7 +154,7 @@ export async function buildAgeingPlan(
     const { data, error } = await db
       .from('players')
       .select(
-        'id, club_id, market_tier, position, age, overall_rating, potential_rating, squad_role, retiring, apps, is_star, ' +
+        'id, club_id, market_tier, position, age, overall_rating, potential_rating, squad_role, retiring, apps, is_star, training_focus, ' +
           'pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
       )
       .or('club_id.not.is.null,market_tier.not.is.null')
@@ -195,11 +199,16 @@ export async function buildAgeingPlan(
     const potential = Math.max(rating, p.potential_rating ?? rating)
     const share = Math.min(1, (p.apps ?? 0) / FULL_GROWTH_APPS)
 
+    // TRAINING FOCUS (chat 41): chosen at the club's training hub. A young man
+    // gains 1-2 more -- even from the bench, which playing time alone cannot
+    // do; 24-29 one more; 30 and over, a point less decline. Never past his
+    // potential, whatever is spent.
+    const focus = Boolean(p.training_focus)
     let next = rating
-    if (age <= 23) next = Math.min(potential, rating + Math.round(int(2, 5) * share + int(0, 1) * (1 - share)))
-    else if (age <= 29) next = Math.min(potential, rating + Math.round(int(1, 2) * share))
-    else if (age <= 32) next = rating - int(1, 2)
-    else next = rating - int(1, 3)
+    if (age <= 23) next = Math.min(potential, rating + Math.round(int(2, 5) * share + int(0, 1) * (1 - share)) + (focus ? int(1, 2) : 0))
+    else if (age <= 29) next = Math.min(potential, rating + Math.round(int(1, 2) * share) + (focus ? 1 : 0))
+    else if (age <= 32) next = rating - Math.max(0, int(1, 2) - (focus ? 1 : 0))
+    else next = rating - Math.max(0, int(1, 3) - (focus ? 1 : 0))
     next = Math.max(40, Math.min(99, next))
 
     if (next > rating) summary.grew++

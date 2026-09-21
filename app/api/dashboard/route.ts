@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     const { data: club, error: clubErr } = await supabaseAdmin
       .from('clubs')
       .select(
-        'id, name, league_tier, badge_color, selected_formation, selected_tactic, setup_completed_at, squad_selected_at, stadium_level',
+        'id, name, league_tier, badge_color, selected_formation, selected_tactic, setup_completed_at, squad_selected_at, stadium_level, training_facilities_level',
       )
       .eq('claimed_by', managerId)
       .maybeSingle()
@@ -306,9 +306,31 @@ export async function GET(request: Request) {
       canAfford: capped ? false : Number(manager.coins ?? 0) >= Number(nextCost ?? Infinity),
     }
 
+    // ---- the training hub (chat 41) -----------------------------------------
+    const hub = Number(club.training_facilities_level ?? 1)
+    const [{ data: hubCost }, { count: focused }] = await Promise.all([
+      supabaseAdmin.rpc('training_cost', { p_level: hub + 1 }),
+      supabaseAdmin
+        .from('players')
+        .select('id', { count: 'exact', head: true })
+        .eq('club_id', club.id)
+        .eq('training_focus', true),
+    ])
+    const hubCapped = hubCost === null || hubCost === undefined
+    const training = {
+      level: hub,
+      max: 5,
+      slots: hub,
+      used: focused ?? 0,
+      capped: hubCapped,
+      nextCost: hubCapped ? null : Number(hubCost),
+      canAfford: hubCapped ? false : Number(manager.coins ?? 0) >= Number(hubCost),
+    }
+
     return NextResponse.json({
       ok: true,
       stadium,
+      training,
       news,
       target,
       manager,

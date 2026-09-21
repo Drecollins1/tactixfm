@@ -58,6 +58,8 @@ interface Player {
   retiring?: boolean
   /** appearances this season; a young player needs about 19 to grow fully (chat 41) */
   apps?: number
+  /** on training focus at the club's hub (chat 41) */
+  training_focus?: boolean
 }
 
 /** Green while he has legs, amber when he is going, red when he is spent. */
@@ -172,6 +174,8 @@ export default function SquadPage() {
   const [players, setPlayers] = useState<Player[]>([])
   const [clubName, setClubName] = useState('')
   const [squadPicked, setSquadPicked] = useState(true)
+  /** how many players the training hub allows on focus (chat 41) */
+  const [trainingSlots, setTrainingSlots] = useState(1)
   const [tactics, setTactics] = useState<string[]>([])
   const [formations, setFormations] = useState<string[]>([])
   const [shapes, setShapes] = useState<Record<string, { def: number; mid: number; fwd: number }>>({})
@@ -204,6 +208,7 @@ export default function SquadPage() {
 
       setClubName(body.club.name)
       setSquadPicked(body.club.squadPicked)
+      setTrainingSlots(Number(body.club.trainingSlots ?? 1))
       setTactic(body.club.tactic)
       setSavedTactic(body.club.tactic)
       setTactics(body.tactics ?? [])
@@ -428,6 +433,14 @@ export default function SquadPage() {
     )
   }
 
+  /** Put a man on training focus, or take him off it (chat 41). */
+  async function focus(p: Player, on: boolean) {
+    await post(
+      { action: 'focus', playerId: p.id, on },
+      on ? `${p.name} is on training focus.` : `${p.name} is off training focus.`,
+    )
+  }
+
   /** Tell a man to push up, hold back, or play as normal (chat 41). */
   async function instruct(p: Player, push: number) {
     const said = push > 0 ? 'pushes up' : push < 0 ? 'holds back' : 'plays as normal'
@@ -555,6 +568,7 @@ export default function SquadPage() {
                 `${p.age} yrs`
               )}
               {p.retiring && <b className="ce-retiring">Retiring after this season</b>}
+              {p.training_focus && <b className="ce-focus">Focus</b>}
             </small>
             {/* his legs, at a glance -- the whole point of resting anyone */}
             <span className={`ce-legs ${hurt(p) ? 'hurtbar' : legsClass(legs(p))}`}>
@@ -790,6 +804,29 @@ export default function SquadPage() {
                         </p>
                       </div>
                     )}
+                    {/* TRAINING FOCUS (chat 41), for anyone in the squad */}
+                    <div className="ce-role">
+                      <p className="ce-rolehead">
+                        Training focus &middot;{' '}
+                        {players.filter((x) => x.training_focus).length} of {trainingSlots} used
+                      </p>
+                      <div className="ce-rolerow">
+                        <button
+                          className={a.training_focus ? 'on' : ''}
+                          disabled={busy}
+                          onClick={() => void focus(a, !a.training_focus)}
+                        >
+                          <b>{a.training_focus ? 'On focus' : 'Put on focus'}</b>
+                          <small>
+                            {a.age <= 23
+                              ? 'grows faster, even on the bench'
+                              : a.age <= 29
+                                ? 'one extra point a season'
+                                : 'declines more slowly'}
+                          </small>
+                        </button>
+                      </div>
+                    </div>
                     <div className="ce-compare-actions">
                       <button onClick={clear}>Cancel</button>
                       {roleOf(a) === 'Bench' && (
@@ -1189,6 +1226,7 @@ const css = `
 .ce-rolerow button:disabled:not(.on) { opacity: 0.5; cursor: default; }
 .ce-shirtpos.moved { color: #FFD27A; }
 .ce-retiring { color: #D98B6A; margin-left: 0.35rem; font-weight: 600; }
+.ce-focus { color: #7FC8A0; margin-left: 0.35rem; font-weight: 600; }
 
 .ce-compare-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
 
