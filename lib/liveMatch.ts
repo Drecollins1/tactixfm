@@ -67,7 +67,17 @@ export interface MatchRow {
   away_formation?: string | null
   home_tactic?: string | null
   away_tactic?: string | null
+  /**
+   * Where a manager has moved his men and what he has told them, DURING this
+   * match and for this match only (chat 41): { playerId: { plays, push } }.
+   * Laid over each player's standing settings from the squad page.
+   */
+  home_orders?: Orders | null
+  away_orders?: Orders | null
 }
+
+/** A manager's in-match orders for his players (chat 41). */
+export type Orders = Record<string, { plays?: string | null; push?: number }>
 
 export const isStoppage = (e: MatchEvent) => STOPPAGES.includes(e.type)
 
@@ -128,6 +138,7 @@ async function teamFor(
   clubId: string,
   formationOverride?: string | null,
   tacticOverride?: string | null,
+  orders?: Orders | null,
 ): Promise<Team> {
   const { data: club, error: clubErr } = await supabaseAdmin
     .from('clubs')
@@ -142,7 +153,7 @@ async function teamFor(
     // written out in full on purpose: Supabase types this string at compile
     // time and a variable in it breaks every column (chat 40)
     .select(
-      'name, position, overall_rating, profile, freshness, plays, push, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
+      'id, name, position, overall_rating, profile, freshness, plays, push, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
     )
     .eq('club_id', clubId)
     .eq('squad_role', 'Starting XI')
@@ -162,7 +173,12 @@ async function teamFor(
     // a match that resumes after a pause must be played in the same ground
     stadium: club.stadium_level ?? 1,
     tactic,
-    players: (players ?? []).map((p) => ({
+    players: (players ?? []).map((p) => {
+      // an order given during this match wins over his standing setting
+      const o = orders?.[String(p.id)]
+      const plays = o && 'plays' in o ? o.plays : p.plays
+      const push = o && typeof o.push === 'number' ? o.push : p.push
+      return {
       name: p.name,
       position: p.position as Position,
       rating: p.overall_rating,
@@ -170,13 +186,15 @@ async function teamFor(
       // how much is left in his legs (chat 40)
       freshness: typeof p.freshness === 'number' ? p.freshness : 100,
       // where the manager has put him, and whether he is told to push up or
-      // hold back (chat 41) -- read again here so a resumed match keeps them
-      plays: (p.plays ?? undefined) as Position | undefined,
-      push: typeof p.push === 'number' ? p.push : 0,
+      // hold back (chat 41) -- read again here so a resumed match keeps them,
+      // with anything changed during this match laid on top
+      plays: (plays ?? undefined) as Position | undefined,
+      push: typeof push === 'number' ? push : 0,
       // the same reading of a player as at kickoff, so a match that resumes
       // after a pause plays out exactly as it would have done (chat 40)
       attributes: attributesFrom(p as unknown as Record<string, unknown>),
-    })),
+      }
+    }),
   }
 }
 
@@ -240,8 +258,8 @@ export async function resumeAfterPause(
   }
 
   const [home, away] = await Promise.all([
-    teamFor(m.home_club_id, m.home_formation, m.home_tactic),
-    teamFor(m.away_club_id, m.away_formation, m.away_tactic),
+    teamFor(m.home_club_id, m.home_formation, m.home_tactic, m.home_orders),
+    teamFor(m.away_club_id, m.away_formation, m.away_tactic, m.away_orders),
   ])
 
   const result = simulateMatch(home, away, { resumeFrom: resumeState, announce })

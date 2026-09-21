@@ -24,7 +24,7 @@ import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { SECONDS_PER_MINUTE } from '../../../lib/playMatch'
 import {
   MAX_PAUSES, MAX_SUBS, PAUSE_SECONDS,
-  minuteNow, stoppageFrom, resumeAfterPause, type MatchRow,
+  minuteNow, stoppageFrom, resumeAfterPause, type MatchRow, type Orders,
 } from '../../../lib/liveMatch'
 import type { MatchEvent } from '../../../lib/engine/types'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
@@ -74,7 +74,7 @@ const FIELDS =
   'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, ' +
   'commentary, match_stats, full_time_at, started_at, league_id, engine_state, ' +
   'paused_until, pause_started_at, pause_minute, pause_requests, subs_used, ready, lineup_before, ' +
-  'home_formation, away_formation, home_tactic, away_tactic'
+  'home_formation, away_formation, home_tactic, away_tactic, home_orders, away_orders'
 
 async function readMatch(id: string) {
   const { data, error } = await supabaseAdmin.from('matches').select(FIELDS).eq('id', id).maybeSingle()
@@ -272,11 +272,21 @@ export async function GET(request: Request) {
         .from('players')
         // freshness comes too: at a stoppage the question is who has legs left
         // (chat 41, from Dare's test -- he could not tell who to take off)
-        .select('id, name, position, overall_rating, squad_role, freshness, injured_for')
+        .select('id, name, position, overall_rating, squad_role, freshness, injured_for, plays, push')
         .eq('club_id', clubId)
         .in('squad_role', ['Starting XI', 'Bench', 'Used'])
         .order('overall_rating', { ascending: false })
-      squad = data ?? []
+      // what each man is doing IN THIS MATCH: his standing setting, with any
+      // order given during the match laid on top (chat 41)
+      const orders = ((mine === 'home' ? m.home_orders : m.away_orders) ?? {}) as Orders
+      squad = (data ?? []).map((p) => {
+        const o = orders[String(p.id)]
+        return {
+          ...p,
+          plays: o && 'plays' in o ? o.plays ?? null : p.plays ?? null,
+          push: o && typeof o.push === 'number' ? o.push : p.push ?? 0,
+        }
+      })
     }
 
     return NextResponse.json({
@@ -326,6 +336,14 @@ export async function GET(request: Request) {
     const message = err instanceof Error ? err.message : 'Could not load the match.'
     return NextResponse.json({ ok: false, error: message }, { status: 400 })
   }
+}
+
+/** Which line each position belongs to: 0 keeper, 1 defence, 2 midfield, 3 attack. */
+const LINE_OF: Record<string, number> = {
+  GK: 0,
+  CB: 1, LB: 1, RB: 1, LWB: 1, RWB: 1,
+  CDM: 2, CM: 2, CAM: 2, LM: 2, RM: 2,
+  ST: 3, CF: 3, LW: 3, RW: 3,
 }
 
 export async function POST(request: Request) {
@@ -439,7 +457,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true })
     }
 
-    if (action === 'sub' || action === 'tactic' || action === 'formation') {
+    if (action === 'sub' || action === 'tactic' || action === 'formation' || action === 'orders') {
       // A tactic change needs no pause: it is allowed at any moment and takes
       // effect at the next stoppage. Only substitutions need the ball out of
       // play. (chat 39, after Ola's test)
@@ -493,6 +511,72 @@ export async function POST(request: Request) {
           .eq('id', id)
         if (error) throw new Error(`Could not change formation: ${error.message}`)
         line = formation
+      } else if (action === 'orders') {
+        /**
+         * WHERE A MAN PLAYS AND WHAT HE IS TOLD, DURING THE MATCH (chat 41).
+         *
+         * body: { action: 'orders', playerId, plays?, push?, swapWith? }
+         *
+         * The same controls as the squad page, for this match only -- like a
+         * shape or tactic changed during play, they are gone at full time and
+         * the squad page's settings come back. Allowed in play; they take
+         * effect from the next stoppage.
+         */
+        const playerId = String(body?.playerId ?? '')
+        const swapWith = body?.swapWith ? String(body.swapWith) : null
+        const ids = swapWith ? [playerId, swapWith] : [playerId]
+        const { data: men } = await supabaseAdmin
+          .from('players')
+          .select('id, name, position, squad_role, plays, push')
+          .in('id', ids)
+          .eq('club_id', club.id)
+        const man = (men ?? []).find((x) => x.id === playerId)
+        const other = swapWith ? (men ?? []).find((x) => x.id === swapWith) : null
+        if (!man || man.squad_role !== 'Starting XI' || (swapWith && (!other || other.squad_role !== 'Starting XI'))) {
+          return NextResponse.json({ ok: false, error: 'Only a man on the pitch can be moved.' }, { status: 400 })
+        }
+
+        const orders = { ...(((side === 'home' ? m.home_orders : m.away_orders) ?? {}) as Orders) }
+        const spot = (x: { id: string; position: string; plays: string | null }) => {
+          const o = orders[x.id]
+          return (o && 'plays' in o ? o.plays : x.plays) ?? x.position
+        }
+
+        if (swapWith && other) {
+          if (LINE_OF[man.position] !== LINE_OF[other.position] || man.position === 'GK') {
+            return NextResponse.json({ ok: false, error: 'Only men of the same line can swap.' }, { status: 400 })
+          }
+          const a = spot(man), b = spot(other)
+          orders[man.id] = { ...(orders[man.id] ?? {}), plays: b === man.position ? null : b }
+          orders[other.id] = { ...(orders[other.id] ?? {}), plays: a === other.position ? null : a }
+          line = `${man.name} and ${other.name} swap places`
+        } else {
+          const mine = { ...(orders[man.id] ?? {}) }
+          if (body && 'plays' in body) {
+            const want = body.plays === null || body.plays === '' ? null : String(body.plays)
+            if (want !== null && (!(want in LINE_OF) || LINE_OF[want] !== LINE_OF[man.position] || man.position === 'GK')) {
+              return NextResponse.json({ ok: false, error: 'He can only be moved within his own line.' }, { status: 400 })
+            }
+            mine.plays = want === null || want === man.position ? null : want
+            line = `${man.name} moves to ${want ?? man.position}`
+          } else if (body && 'push' in body) {
+            const n = Number(body.push)
+            if (![-1, 0, 1].includes(n) || (man.position === 'GK' && n !== 0)) {
+              return NextResponse.json({ ok: false, error: 'That is not an instruction.' }, { status: 400 })
+            }
+            mine.push = n
+            line = `${man.name} ${n > 0 ? 'pushes up' : n < 0 ? 'holds back' : 'plays as normal'}`
+          } else {
+            return NextResponse.json({ ok: false, error: 'Nothing to change.' }, { status: 400 })
+          }
+          orders[man.id] = mine
+        }
+
+        const { error } = await supabaseAdmin
+          .from('matches')
+          .update(side === 'home' ? { home_orders: orders } : { away_orders: orders })
+          .eq('id', id)
+        if (error) throw new Error(`Could not give that order: ${error.message}`)
       } else if (action === 'sub') {
         const { data, error } = await supabaseAdmin.rpc('make_sub', {
           p_manager: who.managerId,
@@ -531,7 +615,7 @@ export async function POST(request: Request) {
         p_match: id,
         p_kind: action === 'sub' ? 'substitution' : 'tactic',
         p_text:
-          action === 'sub'
+          action === 'sub' || action === 'orders'
             ? `${club.name} — ${line}`
             : action === 'formation'
               ? `${club.name} switch to ${line}`
@@ -544,7 +628,7 @@ export async function POST(request: Request) {
 
       // A tactic change outside a pause: play the rest of the match with it,
       // from the next stoppage, exactly as a pause would.
-      if ((action === 'tactic' || action === 'formation') && pausedUntil <= Date.now()) {
+      if ((action === 'tactic' || action === 'formation' || action === 'orders') && pausedUntil <= Date.now()) {
         const fresh = await readMatch(id)
         if (fresh && fresh.status === 'live') {
           const minute = minuteNow(fresh)

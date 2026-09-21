@@ -129,6 +129,17 @@ interface Squad {
   /** his legs, 100 down to 0 (chat 41) */
   freshness?: number | null
   injured_for?: number | null
+  /** where he is playing in this match, if not his own position (chat 41) */
+  plays?: string | null
+  /** what he is told this match: -1 hold back, 0 normal, 1 push up (chat 41) */
+  push?: number
+}
+
+/** The slots of each line, left to right, for moving a man during a match (chat 41). */
+const LINE_SLOTS: Record<string, string[]> = {
+  Defence: ['LWB', 'LB', 'CB', 'RB', 'RWB'],
+  Midfield: ['LM', 'CDM', 'CM', 'CAM', 'RM'],
+  Attack: ['LW', 'ST', 'CF', 'RW'],
 }
 
 /** The same three bands the squad page uses, so a bar means the same thing. */
@@ -224,6 +235,8 @@ export default function MatchPage() {
     return () => clearTimeout(t)
   }, [control?.formation])
   const [squad, setSquad] = useState<Squad[]>([])
+  /** the Positions & instructions panel, open or shut (chat 41) */
+  const [showOrders, setShowOrders] = useState(false)
   const [pickedOff, setPickedOff] = useState<string | null>(null)
   const [pickedOn, setPickedOn] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
@@ -989,6 +1002,94 @@ export default function MatchPage() {
                         </div>
                       </div>
                     )}
+
+                    {/*
+                      POSITIONS AND INSTRUCTIONS, DURING THE MATCH (chat 41).
+                      Ola: "I expect that this function would work during the
+                      match too." The same controls as the squad page, for this
+                      match only, in play or at a stoppage; they take effect
+                      from the next time the ball goes out.
+                    */}
+                    <div className="ce-orders">
+                      <button
+                        className="ce-pill wide"
+                        disabled={working}
+                        onClick={() => setShowOrders(!showOrders)}
+                      >
+                        {showOrders ? 'Hide positions & instructions' : 'Positions & instructions'}
+                      </button>
+                      {showOrders &&
+                        LINES.filter((l) => l.label !== 'Goalkeeper').map((line) => {
+                          const men = squad.filter(
+                            (p) => p.squad_role === 'Starting XI' && line.positions.includes(p.position),
+                          )
+                          if (men.length === 0) return null
+                          return (
+                            <div key={line.label}>
+                              <p className="ce-line">{line.label}</p>
+                              <ul className="ce-orderlist">
+                                {men.map((p) => {
+                                  const at = p.plays ?? p.position
+                                  return (
+                                    <li key={p.id}>
+                                      <span className="ce-oname">{p.name}</span>
+                                      <select
+                                        value={at}
+                                        disabled={working}
+                                        aria-label={`Where ${p.name} plays`}
+                                        onChange={(e) => {
+                                          const slot = e.target.value
+                                          // a slot a team-mate holds: the two swap
+                                          const holder = men.find(
+                                            (x) => x.id !== p.id && (x.plays ?? x.position) === slot,
+                                          )
+                                          void act(
+                                            holder
+                                              ? { action: 'orders', playerId: p.id, swapWith: holder.id }
+                                              : { action: 'orders', playerId: p.id, plays: slot },
+                                          )
+                                        }}
+                                      >
+                                        {(LINE_SLOTS[line.label] ?? []).map((slot) => (
+                                          <option key={slot} value={slot}>
+                                            {slot}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <span className="ce-pushpick">
+                                        {([
+                                          [-1, '\u2193', 'Hold back'],
+                                          [0, '\u2013', 'Normal'],
+                                          [1, '\u2191', 'Push up'],
+                                        ] as [number, string, string][]).map(([n, mark, label]) => {
+                                          const on = (p.push ?? 0) === n
+                                          return (
+                                            <button
+                                              key={n}
+                                              className={on ? 'on' : ''}
+                                              disabled={working || on}
+                                              aria-label={`${label}: ${p.name}`}
+                                              onClick={() => void act({ action: 'orders', playerId: p.id, push: n })}
+                                            >
+                                              {mark}
+                                            </button>
+                                          )
+                                        })}
+                                      </span>
+                                    </li>
+                                  )
+                                })}
+                              </ul>
+                            </div>
+                          )
+                        })}
+                      {showOrders && (
+                        <p className="ce-note">
+                          &uarr; push up, &darr; hold back. Changes take effect from the
+                          next stoppage and last for this match only.
+                        </p>
+                      )}
+                    </div>
 
                     {control.paused ? (
                       <>
@@ -1835,6 +1936,49 @@ const css = `
 .ce-legs.tiring i { background: var(--lamp); }
 .ce-legs.spent i  { background: #C0563E; }
 .ce-legs.hurtbar i { background: #7A3B2E; }
+
+/* positions and instructions during a match (chat 41) */
+.ce-orders { margin: 0.9rem 0 0.4rem; }
+.ce-orderlist { list-style: none; margin: 0; padding: 0; }
+.ce-orderlist li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ce-oname {
+  flex: 1;
+  min-width: 0;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ce-orderlist select {
+  background: var(--raised);
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.3rem 0.35rem;
+  font: inherit;
+  font-size: 0.9rem;
+}
+.ce-pushpick { display: inline-flex; gap: 0.25rem; }
+.ce-pushpick button {
+  width: 2.1rem;
+  height: 2.1rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--cream);
+  font-size: 1rem;
+  cursor: pointer;
+}
+.ce-pushpick button.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
+.ce-pushpick button:disabled:not(.on) { opacity: 0.5; cursor: default; }
 
 .ce-frame.live { padding-top: 0.25rem; }
 .ce-frame.live .ce-meta { margin-top: 0; }
