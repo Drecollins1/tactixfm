@@ -111,10 +111,12 @@ export function generateRounds(
  * Attach kickoff times.
  *
  * Monday-Saturday: 6 rounds per day  (10:00, 12:00, 14:00, 16:00, 19:00, 22:00 WAT)
- * Sunday:          2 rounds          (19:00, 22:00 WAT)
+ * Sunday:          2 rounds          (08:00, 14:00 WAT -- chat 41; was 19:00, 22:00)
  *
  * 6 x 6 = 36 rounds Mon-Sat, + 2 on Sunday = 38 rounds in a 7-day season.
- * Sunday rollover runs after the 22:00 round completes.
+ * The rollover waits until 22:00 WAT on the Sunday whatever time the last
+ * match ends (chat 41), so the final table has an evening before it is wiped
+ * and the Sunday market has time to work.
  *
  * WAT is UTC+1 year-round (no DST), so UTC hour = WAT hour - 1.
  */
@@ -132,9 +134,9 @@ export function generateRounds(
  * a time, and ten of them wanting to start in the same minute is what it used
  * to be asked to do.
  *
- * THE LAST ROUND OF THE WEEK IS NOT STAGGERED (Ola's decision). Sunday's 22:00
- * round is what the rollover waits for, and spreading it to 22:54 would push
- * promotion, relegation and the whole of next season back by an hour.
+ * THE LAST ROUND OF THE WEEK IS NOT STAGGERED (Ola's decision). It was what the
+ * rollover waited for. The rollover now waits for 22:00 on the Sunday anyway,
+ * but a final round that all kicks off together is still the better finish.
  */
 export const STAGGER_MINUTES = 6
 
@@ -142,8 +144,13 @@ export const STAGGER_MINUTES = 6
 /** WAT kickoff hours for a normal Mon-Sat matchday. */
 const WEEKDAY_SLOTS_WAT = [10, 12, 14, 16, 19, 22]
 
-/** WAT kickoff hours for the lighter Sunday matchday. */
-const SUNDAY_SLOTS_WAT = [19, 22]
+/**
+ * WAT kickoff hours for the lighter Sunday matchday. 08:00 and 14:00 since
+ * chat 41 (Dare's suggestion, Ola's decision): a Sunday morning and afternoon
+ * of football, with the market opening in between so a signing can be tried
+ * before the season ends.
+ */
+const SUNDAY_SLOTS_WAT = [8, 14]
 
 const ROUNDS_PER_WEEKDAY = WEEKDAY_SLOTS_WAT.length   // 6
 const WEEKDAYS = 6                                    // Mon-Sat
@@ -210,5 +217,7 @@ export type TransferWindowState = 'open' | 'locked'
 
 export function transferWindowForDay(dayIndex: number): TransferWindowState {
   // 0=Mon 1=Tue 2=Wed 3=Thu 4=Fri 5=Sat 6=Sun
-  return dayIndex <= 1 ? 'open' : 'locked'
+  // Sunday opens at 09:15 WAT, once the staggered morning round is over (chat 41); by day alone
+  // it counts as open
+  return dayIndex <= 1 || dayIndex === 6 ? 'open' : 'locked'
 }

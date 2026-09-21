@@ -71,7 +71,35 @@ function checkSecret(request: Request): NextResponse | null {
   return null
 }
 
+/**
+ * NOT BEFORE 22:00 WAT ON THE SEASON'S LAST SUNDAY (chat 41, Ola's decision).
+ * Sunday's matches moved to 08:00 and 14:00, so the season is over by mid
+ * afternoon; rolling over at once would wipe the final table within minutes.
+ * The season's end_date is its Sunday; 22:00 WAT is 21:00 UTC.
+ */
+async function tooEarly(): Promise<boolean> {
+  const { data } = await supabaseAdmin
+    .from('seasons')
+    .select('end_date')
+    .eq('is_active', true)
+    .maybeSingle()
+  if (!data?.end_date) return false
+  const end = new Date(data.end_date as string)
+  const gate = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate(), 21, 0, 0)
+  return Date.now() < gate
+}
+
 async function apply() {
+  if (await tooEarly()) {
+    const aged = await ageIfDue()
+    return NextResponse.json({
+      ok: true,
+      rolled: false,
+      aged,
+      reason: 'The rollover waits until 22:00 WAT on the season\'s last Sunday.',
+    })
+  }
+
   const build = await buildRolloverPlan(supabaseAdmin, { requireReady: true })
 
   if (!build.ready || !build.plan) {

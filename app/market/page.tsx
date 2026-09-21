@@ -16,7 +16,8 @@
  * A purchase or sale needs two taps (the button asks "Sure?") so a mis-tap on
  * a phone does not spend coins.
  *
- * Open Monday and Tuesday, locked the rest of the week (Lagos time). The rule
+ * Open Sunday from 09:15, Monday and Tuesday; locked Wednesday to Saturday
+ * (Lagos time, chat 41). The rule
  * lives in transfer_window_open() in the database; this page only shows what
  * the server tells it.
  */
@@ -297,8 +298,8 @@ export default function MarketPage() {
 
             <p className="ce-note">
               {windowOpen
-                ? `Buy and sell until Tuesday night. Squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. Selling returns 70% of a player's price.`
-                : 'The window opens again on Monday, and runs until Tuesday night.'}
+                ? `Open from Sunday morning until Tuesday night. Squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. Selling returns 70% of a player's price.`
+                : 'The window opens again on Sunday at 09:15, after the morning round, and runs until Tuesday night.'}
             </p>
 
             <div className="ce-tabs">

@@ -21,7 +21,8 @@
  *     charged; 'expected' guards against a price changing in between.
  *   - Squad stays between 18 and 28, with at least 2 goalkeepers. A Starting
  *     XI player cannot be sold -- take him out of the XI first.
- *   - The window is whatever transfer_window_open() says (Monday and Tuesday
+ *   - The window is whatever transfer_window_open() says (Sunday from 09:15 WAT,
+ *     Monday and Tuesday since chat 41; Monday and Tuesday
  *     as of chat 40). This route no longer keeps its own copy of the rule.
  *
  * Buying and selling are done by buy_player() / sell_player() in the
@@ -73,7 +74,7 @@ const SQUAD_MAX = 28
 
 const MESSAGES: Record<string, string> = {
   ONE_FREE_A_SEASON: 'You have already signed your free veteran this season.',
-  WINDOW_CLOSED: 'The transfer window is closed. It opens again on Monday.',
+  WINDOW_CLOSED: 'The transfer window is closed. It opens again on Sunday morning.',
   NO_CLUB: 'You have not claimed a club yet.',
   SQUAD_NOT_PICKED: 'Pick your squad before using the market.',
   NOT_AVAILABLE: 'That player has just been signed by someone else.',
