@@ -100,15 +100,28 @@ const roleOf = (p: Player) => p.squad_role ?? 'Reserve'
  * full-backs. It is the picture of what his position already means -- the
  * engine still reads the line he is in, not where his shirt is drawn.
  */
-const SIDE: Record<string, number> = {
-  LB: 0, LWB: 0, LM: 0, LW: 0,
-  RB: 2, RWB: 2, RM: 2, RW: 2,
+/** Slots of each line, left to right: the order a line is drawn in. */
+const LINE_SLOTS_ORDER: Record<'def' | 'mid' | 'fwd', string[]> = {
+  def: ['LWB', 'LB', 'CB', 'RB', 'RWB'],
+  mid: ['LM', 'CDM', 'CM', 'CAM', 'RM'],
+  fwd: ['LW', 'ST', 'CF', 'RW'],
 }
 /** Where a man stands: the slot he has been put in, else his own position (chat 41). */
 const spotOf = (p: Player) => p.plays ?? p.position
-const sideOf = (p: Player) => SIDE[spotOf(p)] ?? 1
+/**
+ * A line is drawn in SLOT order, left to right, and men sharing a slot keep a
+ * fixed order between them (chat 41). It used to sort by side and then by
+ * rating, so moving one man rippled across the line: Ola sent B. Keita to the
+ * right and watched Diallo and Nwachukwu slide over to fill the gap. Now
+ * nobody moves unless the manager moves him.
+ */
+const slotIndex = (p: Player) => {
+  const all = [...LINE_SLOTS_ORDER.def, ...LINE_SLOTS_ORDER.mid, ...LINE_SLOTS_ORDER.fwd]
+  const i = all.indexOf(spotOf(p))
+  return i < 0 ? 99 : i
+}
 const leftToRight = (a: Player, b: Player) =>
-  sideOf(a) - sideOf(b) || b.overall_rating - a.overall_rating
+  slotIndex(a) - slotIndex(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 
 /**
@@ -388,8 +401,23 @@ export default function SquadPage() {
   }
 
   /** Move a player between the substitutes and the reserves. */
-  /** Put a man in a slot of his own line (chat 41). */
+  /**
+   * Put a man in a slot of his own line (chat 41). If a team-mate already
+   * stands in that slot, the two SWAP -- Ola: "if I move B. Keita to C. Keita's
+   * position, I expect them to swap." Otherwise the man simply moves there.
+   */
   async function place(p: Player, slot: string) {
+    const holder = players.find(
+      (x) =>
+        x.id !== p.id &&
+        roleOf(x) === 'Starting XI' &&
+        lineKeyOf(x.position) === lineKeyOf(p.position) &&
+        spotOf(x) === slot,
+    )
+    if (holder) {
+      await swapPlaces(p, holder)
+      return
+    }
     await post(
       { action: 'player', playerId: p.id, plays: slot },
       slot === p.position ? `${p.name} is back in his own position.` : `${p.name} plays ${slot}.`,
