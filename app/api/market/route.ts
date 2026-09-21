@@ -32,13 +32,25 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { generateSelectionPool, generateStar, type Tier } from '../../../lib/playerGenerator'
+import { generateSelectionPool, generateStar, generateVeteran, type Tier } from '../../../lib/playerGenerator'
 
 export const maxDuration = 30
 
 const TIERS: Tier[] = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Elite']
 const POOL_SIZE = 30
 const STARS_PER_TIER = 3
+
+/**
+ * Free veterans on each tier's market (chat 41): no fee to sign, nothing back
+ * when sold. Older players near the end -- worth a season or two.
+ *
+ * Ola's rules: THREE per tier, listed ONCE a season and not replaced when
+ * signed, and a manager may sign only ONE a season -- "otherwise a manager
+ * online can sign all 5 veterans." The one-a-season limit lives in
+ * buy_player() in the database, so it cannot be dodged.
+ */
+const FREE_VETERANS = 3
+const VETERAN_POSITIONS = ['CB', 'CM', 'ST', 'CB', 'CM', 'ST', 'GK', 'LB', 'RB', 'LM', 'RM', 'CAM', 'CDM'] as const
 
 /**
  * Where a star's hidden asking price sits, against the price shown.
@@ -60,6 +72,7 @@ const SQUAD_MIN = 18
 const SQUAD_MAX = 28
 
 const MESSAGES: Record<string, string> = {
+  ONE_FREE_A_SEASON: 'You have already signed your free veteran this season.',
   WINDOW_CLOSED: 'The transfer window is closed. It opens again on Monday.',
   NO_CLUB: 'You have not claimed a club yet.',
   SQUAD_NOT_PICKED: 'Pick your squad before using the market.',
@@ -118,6 +131,49 @@ async function managerFrom(request: Request) {
 }
 
 /** Keep a tier's pool stocked with stars: when one is signed, another appears. */
+/**
+ * List this season's free veterans for a tier -- once (chat 41). The first
+ * market visit of a season claims the listing; every later visit finds it
+ * taken and does nothing, so a signed veteran is never replaced mid-season.
+ * Last season's unsigned veterans leave the market as the new ones arrive.
+ */
+async function topUpVeterans(tier: Tier) {
+  const { data: season } = await supabaseAdmin
+    .from('seasons')
+    .select('id')
+    .eq('is_active', true)
+    .maybeSingle()
+  if (!season) return
+
+  const { data: claimed, error } = await supabaseAdmin
+    .from('veteran_listings')
+    .upsert({ season_id: season.id, tier }, { onConflict: 'season_id,tier', ignoreDuplicates: true })
+    .select('season_id')
+  if (error) throw new Error(`Could not read the market: ${error.message}`)
+  if (!claimed || claimed.length === 0) return
+
+  await supabaseAdmin
+    .from('players')
+    .update({ market_tier: null, squad_role: 'Retired', retired_at: new Date().toISOString() })
+    .is('club_id', null)
+    .eq('market_tier', tier)
+    .eq('no_fee', true)
+
+  const fresh = Array.from({ length: FREE_VETERANS }, () => {
+    const position = VETERAN_POSITIONS[Math.floor(Math.random() * VETERAN_POSITIONS.length)]
+    return {
+      ...generateVeteran(tier, position),
+      club_id: null,
+      market_tier: tier,
+      squad_role: 'Reserve',
+      no_fee: true,
+    }
+  })
+
+  const { error: insertErr } = await supabaseAdmin.from('players').insert(fresh)
+  if (insertErr) throw new Error(`Could not find free players: ${insertErr.message}`)
+}
+
 async function topUpStars(tier: Tier) {
   const { count, error } = await supabaseAdmin
     .from('players')
@@ -140,14 +196,16 @@ async function topUpStars(tier: Tier) {
   const { data: made, error: insertErr } = await supabaseAdmin
     .from('players')
     .insert(fresh)
-    .select('id, overall_rating')
+    .select('id, overall_rating, age')
 
   if (insertErr) throw new Error(`Could not find a star: ${insertErr.message}`)
 
   // his asking price, hidden from everyone: somewhere around the guide
   for (const p of made ?? []) {
+    // the guide allows for his age, the same as every other price (chat 41)
     const { data: guide } = await supabaseAdmin.rpc('player_price', {
       p_rating: p.overall_rating,
+      p_age: p.age,
     })
     const base = Number(guide) || 0
     const asking = Math.round((base * (ASK_LOW + Math.random() * (ASK_HIGH - ASK_LOW))) / 500) * 500
@@ -163,6 +221,8 @@ async function topUpPool(tier: Tier) {
     .is('club_id', null)
     .eq('market_tier', tier)
     .eq('is_star', false)
+    // the free veterans are topped up on their own (chat 41)
+    .eq('no_fee', false)
 
   if (error) throw new Error(`Could not read the market: ${error.message}`)
 
@@ -199,7 +259,7 @@ export async function GET(request: Request) {
 
     const tier = TIERS.includes(club.league_tier as Tier) ? (club.league_tier as Tier) : 'Bronze'
 
-    await Promise.all([topUpPool(tier), topUpStars(tier)])
+    await Promise.all([topUpPool(tier), topUpStars(tier), topUpVeterans(tier)])
 
     const [
       { data: pool, error: poolErr },

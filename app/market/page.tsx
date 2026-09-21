@@ -427,7 +427,7 @@ export default function MarketPage() {
                           disabled={block !== null || busy}
                           onClick={() => deal('buy', p.id, p.price, p.name)}
                         >
-                          {asking ? 'Sure? Buy' : fmt(p.price)}
+                          {asking ? 'Sure? Buy' : p.price === 0 ? 'Free' : fmt(p.price)}
                           {block && <span className="ce-why">{block}</span>}
                         </button>
                       )}
@@ -455,7 +455,7 @@ export default function MarketPage() {
                         disabled={block !== null || busy}
                         onClick={() => deal('sell', p.id, p.value, p.name)}
                       >
-                        {asking ? 'Sure? Sell' : `Sell ${fmt(p.value)}`}
+                        {asking ? 'Sure? Sell' : p.value === 0 ? 'Release' : `Sell ${fmt(p.value)}`}
                         {block && <span className="ce-why">{block}</span>}
                       </button>
                     </li>
@@ -788,5 +788,3 @@ const css = `
   line-height: 1.45;
 }
 `
-
-

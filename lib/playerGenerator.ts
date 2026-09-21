@@ -332,6 +332,27 @@ export function generateYouth(tier: Tier, position: Position): GeneratedPlayer {
 }
 
 /**
+ * A veteran for nothing (chat 41). Ola: "mix them, give older players that
+ * are about to retire like 70; when they play 1 or 2 seasons, they retire."
+ *
+ * 32 to 35, rated from the middle of his tier to five points above its top --
+ * a Bronze veteran is 57 to 70. He costs no fee, and because of that he sells
+ * for nothing either, wherever he goes. Ageing does the rest: at his age he
+ * declines every season and is likely to retire within one or two.
+ */
+export function generateVeteran(tier: Tier, position: Position): GeneratedPlayer {
+  const band = TIER_RATINGS[tier]
+  const rating = clamp(band.avg + Math.floor(Math.random() * (band.max + 5 - band.avg + 1)), band.min, 97)
+  const player = buildPlayer(tier, position, new Set<string>(), rating)
+  return {
+    ...player,
+    age: 32 + Math.floor(Math.random() * 4),
+    potential_rating: rating,
+    is_youth_player: false,
+  }
+}
+
+/**
  * The same player at a new rating (chat 41).
  *
  * When a man grows or declines, his attributes must follow, or the engine --
