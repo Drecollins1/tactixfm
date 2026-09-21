@@ -81,6 +81,33 @@ function byPosition(a: Player, b: Player) {
 
 const roleOf = (p: Player) => p.squad_role ?? 'Reserve'
 
+/**
+ * WHERE ON THE PITCH A MAN STANDS, left to right and up and down (chat 41).
+ *
+ * Each line used to be drawn in POSITION_ORDER -- CDM, CM, CAM, LM, RM -- which
+ * is a sensible order for a list and a wrong one for a pitch: a CM always came
+ * before an LM, so he was drawn on the far left. Ola bought A. Diallo, a CM,
+ * and found him "forced to left wing". He was always playing CM; he was only
+ * drawn out wide.
+ *
+ * Now each line runs left-sided players, then central, then right-sided. And a
+ * man's own position sets his depth a little: an attacking midfielder stands
+ * ahead of the midfield line, a holding one behind it, a wing-back ahead of the
+ * full-backs. It is the picture of what his position already means -- the
+ * engine still reads the line he is in, not where his shirt is drawn.
+ */
+const SIDE: Record<string, number> = {
+  LB: 0, LWB: 0, LM: 0, LW: 0,
+  RB: 2, RWB: 2, RM: 2, RW: 2,
+}
+const sideOf = (p: Player) => SIDE[p.position] ?? 1
+const leftToRight = (a: Player, b: Player) =>
+  sideOf(a) - sideOf(b) || b.overall_rating - a.overall_rating
+
+const DEPTH: Record<string, 'up' | 'down'> = {
+  CAM: 'up', LWB: 'up', RWB: 'up', CF: 'down', CDM: 'down',
+}
+
 export default function SquadPage() {
   const { loading: authLoading, signedIn } = useManager({
     requireAuth: true,
@@ -360,9 +387,9 @@ export default function SquadPage() {
   function pitch() {
     const shapeNow = shapes[savedFormation] ?? { def: 4, mid: 4, fwd: 2 }
     const lines: { key: string; players: Player[] }[] = [
-      { key: 'fwd', players: xi.filter((p) => ['ST', 'CF', 'LW', 'RW'].includes(p.position)) },
-      { key: 'mid', players: xi.filter((p) => ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(p.position)) },
-      { key: 'def', players: xi.filter((p) => ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(p.position)) },
+      { key: 'fwd', players: xi.filter((p) => ['ST', 'CF', 'LW', 'RW'].includes(p.position)).sort(leftToRight) },
+      { key: 'mid', players: xi.filter((p) => ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(p.position)).sort(leftToRight) },
+      { key: 'def', players: xi.filter((p) => ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(p.position)).sort(leftToRight) },
       { key: 'gk', players: xi.filter((p) => p.position === 'GK') },
     ]
 
@@ -373,10 +400,11 @@ export default function SquadPage() {
           <div key={line.key} className={`ce-line w-${lineWidth(line.key, line.players.length)}`}>
             {line.players.map((p) => {
               const picked = p.id === first || p.id === second
+              const depth = DEPTH[p.position]
               return (
                 <button
                   key={p.id}
-                  className={picked ? 'ce-shirt picked' : 'ce-shirt'}
+                  className={['ce-shirt', picked ? 'picked' : '', depth ?? ''].filter(Boolean).join(' ')}
                   onClick={() => tap(p.id)}
                   aria-pressed={picked}
                 >
@@ -1067,6 +1095,10 @@ const css = `
   .ce-side { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; }
   .ce-side .ce-list { margin-bottom: 0; }
 }
+/* a man's position sets his depth a little within his line (chat 41) */
+.ce-shirt.up   { transform: translateY(-0.9rem); }
+.ce-shirt.down { transform: translateY(0.7rem); }
+
 .ce-line.w-narrow { width: 62%; margin: 0 auto; }
 .ce-line.w-mid { width: 82%; margin: 0 auto; }
 .ce-line.w-wide { width: 100%; }
