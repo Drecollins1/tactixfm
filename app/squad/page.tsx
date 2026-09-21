@@ -33,8 +33,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
-import { profileByName, slotFit } from '../../lib/engine/attributes'
-import type { Position } from '../../lib/engine/types'
+import { profileByName } from '../../lib/engine/attributes'
 import { lineupProblem } from '../../lib/lineup'
 
 interface Player {
@@ -111,15 +110,18 @@ const sideOf = (p: Player) => SIDE[spotOf(p)] ?? 1
 const leftToRight = (a: Player, b: Player) =>
   sideOf(a) - sideOf(b) || b.overall_rating - a.overall_rating
 
-const DEPTH: Record<string, 'up' | 'down'> = {
-  CAM: 'up', LWB: 'up', RWB: 'up', CF: 'down', CDM: 'down',
-}
 
-/** A man's depth on the pitch: his instruction first, then his slot (chat 41). */
+/**
+ * A man's depth on the pitch comes from HIS MANAGER and nobody else (chat 41).
+ * The first version drew attacking midfielders forward by default, and Ola:
+ * "why did you push Adeyemi by yourself? I want to be able to do that as a
+ * MANAGER." Every shirt in a line now starts level; only Push up or Hold back
+ * moves one.
+ */
 function depthOf(p: Player): 'up' | 'down' | undefined {
   if ((p.push ?? 0) > 0) return 'up'
   if ((p.push ?? 0) < 0) return 'down'
-  return DEPTH[spotOf(p)]
+  return undefined
 }
 
 /**
@@ -138,11 +140,6 @@ const lineKeyOf = (position: string) =>
       : LINE_SLOTS.fwd.includes(position) ? 'fwd'
         : 'gk'
 
-/** "best", or what he gives up in that slot, e.g. "-10%". */
-function fitLabel(own: string, slot: string): string {
-  const f = slotFit(own as Position, slot as Position)
-  return f >= 1 ? 'best' : `-${Math.round((1 - f) * 100)}%`
-}
 
 const INSTRUCTIONS: [number, string][] = [[-1, 'Hold back'], [0, 'Normal'], [1, 'Push up']]
 
@@ -665,7 +662,7 @@ export default function SquadPage() {
                         (canSwap
                           ? 'Rating says how good he is; his profile says what he is good at. Swap them?'
                           : aIn && bIn && lineKeyOf(a.position) === lineKeyOf(b.position) && a.position !== 'GK'
-                            ? `Swap places: ${a.name} would play ${spotOf(b)} (${fitLabel(a.position, spotOf(b))}), ${b.name} would play ${spotOf(a)} (${fitLabel(b.position, spotOf(a))}).`
+                            ? `Swap places: ${a.name} would play ${spotOf(b)} and ${b.name} ${spotOf(a)}.`
                             : 'Both are ' + (aIn ? 'in' : 'out of') + ' your Starting XI, so there is nothing to swap.')}
                     </p>
                     <div className="ce-compare-actions">
@@ -703,8 +700,8 @@ export default function SquadPage() {
                     {roleOf(a) === 'Starting XI' && a.position !== 'GK' && (
                       /*
                         WHERE HE PLAYS, AND HOW (chat 41). Any slot of his own
-                        line, with what he gives up out of his own position,
-                        and an instruction that trades attack for defence.
+                        line at full strength, and an instruction that trades
+                        attack for defence against the right opponent.
                       */
                       <div className="ce-role">
                         <p className="ce-rolehead">Plays as</p>
@@ -719,7 +716,7 @@ export default function SquadPage() {
                                 onClick={() => void place(a, slot)}
                               >
                                 <b>{slot}</b>
-                                <small>{fitLabel(a.position, slot)}</small>
+                                {slot === a.position && <small>his own</small>}
                               </button>
                             )
                           })}

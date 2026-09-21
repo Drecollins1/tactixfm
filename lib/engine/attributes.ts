@@ -392,16 +392,17 @@ export function freshnessFactor(freshness: number | undefined): number {
 /**
  * HOW WELL A MAN FITS THE SLOT HE IS PUT IN (chat 41).
  *
- * Ola: moving a player from the left to the centre "must be effective". It is
- * effective because a man in the slot that matches his own position gives
- * everything, and one out of it gives a little less -- in the same way a tired
- * man does. So putting people where they belong makes a side stronger, and
- * that is the whole of the reward. Nothing here ever adds strength.
+ * ANYWHERE IN HIS OWN LINE, AT FULL STRENGTH. The first version charged a man
+ * for moving within his line -- a CM out wide gave 10 per cent less -- and Ola
+ * rejected it outright: "a player as expensive as Diallo can only play one
+ * position?! This is rubbish." When he asked that a move "must be effective"
+ * he meant it must actually take effect, not that it must cost. A manager
+ * arranges his line as he likes; what changes results is his instruction.
  *
- *   his own position                               1.00
- *   the same job, a different flavour (CM as CAM)  0.97
- *   the other flank (LM as RM)                     0.93
- *   central out wide, or wide in the centre        0.90
+ * Moving a man into ANOTHER line is not offered anywhere in the game, but the
+ * engine still answers sensibly if it ever happens:
+ *
+ *   anywhere in his own line                       1.00
  *   the next line (midfielder up front)            0.85
  *   two lines away (defender up front)             0.75
  *   an outfielder in goal, or a keeper outfield    0.50
@@ -412,12 +413,6 @@ const LINE: Record<Position, number> = {
   CDM: 2, CM: 2, CAM: 2, LM: 2, RM: 2,
   ST: 3, CF: 3, LW: 3, RW: 3,
 }
-const FLANK: Record<Position, 'L' | 'C' | 'R'> = {
-  GK: 'C',
-  CB: 'C', LB: 'L', RB: 'R', LWB: 'L', RWB: 'R',
-  CDM: 'C', CM: 'C', CAM: 'C', LM: 'L', RM: 'R',
-  ST: 'C', CF: 'C', LW: 'L', RW: 'R',
-}
 
 export function slotFit(own: Position, slot: Position): number {
   if (own === slot) return 1
@@ -425,10 +420,7 @@ export function slotFit(own: Position, slot: Position): number {
   const gap = Math.abs(LINE[own] - LINE[slot])
   if (gap >= 2) return 0.75
   if (gap === 1) return 0.85
-  const a = FLANK[own], b = FLANK[slot]
-  if (a === b) return 0.97
-  if (a !== 'C' && b !== 'C') return 0.93
-  return 0.90
+  return 1
 }
 
 /** What a man gives on the day: his legs, and how well he fits his slot. */
