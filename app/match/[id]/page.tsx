@@ -761,16 +761,18 @@ export default function MatchPage() {
   const homeTally = tally('home')
   const awayTally = tally('away')
 
-  // what the manager's own club earned from this result
+  // what the manager's own club earned from this result -- the same figures
+  // finish_matches() pays: 3,000 a win, 1,000 a draw since chat 41 (Ola; it
+  // was 1,500 and 500)
   const myScore = mine === 'home' ? homeScore : mine === 'away' ? awayScore : null
   const theirScore = mine === 'home' ? awayScore : mine === 'away' ? homeScore : null
   const earned =
     myScore === null || theirScore === null
       ? null
       : myScore > theirScore
-        ? 1500
+        ? 3000
         : myScore === theirScore
-          ? 500
+          ? 1000
           : 0
 
   function item(e: MatchEvent, key: string) {
