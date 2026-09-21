@@ -565,6 +565,7 @@ export interface MatchState {
   awayScore: number;
   stats: { home: TeamStats; away: TeamStats };
   htInjury: number;        // first-half stoppage time, once it is known (0 = not yet)
+  ftInjury?: number;       // second-half stoppage time, once it is known (0 = not yet) -- chat 42
   halfTimeDone: boolean;
 }
 
@@ -630,6 +631,7 @@ export function simulateMatch(
   const already = allEvents.some((e) => e.type === "full_time");
   let lastPlayed = resume ? resume.fromMinute - 1 : 0;
   let htInjury = resume ? resume.htInjury : 0;
+  let ftInjury = resume ? (resume.ftInjury ?? 0) : 0;
   let halfTimeDone = resume ? resume.halfTimeDone : false;
 
   // announcements (substitutions, tactic changes) go in before play resumes
@@ -647,7 +649,7 @@ export function simulateMatch(
       winner: homeScore > awayScore ? "home" : awayScore > homeScore ? "away" : "draw",
       events: allEvents, stats: { home: homeStats, away: awayStats },
       state: { fromMinute: 999, events: allEvents, homeScore, awayScore,
-               stats: { home: homeStats, away: awayStats }, htInjury, halfTimeDone },
+               stats: { home: homeStats, away: awayStats }, htInjury, ftInjury, halfTimeDone },
     };
   }
 
@@ -674,7 +676,10 @@ export function simulateMatch(
     // from wherever the match had got to.
     if (lastPlayed >= secondHalfEnd && (stopAt === null || stopAt > secondHalfEnd)) {
       const ftFrom = Math.max(secondHalfEnd + 1, lastPlayed + 1);
-      const ftInjury = Math.max(randInt(2, 6), ftFrom - secondHalfEnd);
+      // Decided ONCE (chat 42). It used to be re-rolled every time the match
+      // resumed during stoppage, so a match resumed there ended early.
+      if (ftInjury === 0) ftInjury = randInt(2, 6);
+      ftInjury = Math.max(ftInjury, ftFrom - secondHalfEnd);
       const ends = secondHalfEnd + ftInjury;
       runMinutes(ftFrom, ends);
       if (stopAt === null || stopAt >= ends) {
@@ -694,7 +699,7 @@ export function simulateMatch(
       fromMinute: finished ? 999 : lastPlayed + 1,
       events: allEvents, homeScore, awayScore,
       stats: { home: homeStats, away: awayStats },
-      htInjury, halfTimeDone,
+      htInjury, ftInjury, halfTimeDone,
     },
   };
 }
