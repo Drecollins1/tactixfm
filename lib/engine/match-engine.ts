@@ -8,12 +8,15 @@
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
-import { teamQuality, QUALITIES, playerQuality, freshnessFactor } from "./attributes";
+import { teamQuality, QUALITIES, playerQuality, onTheDay } from "./attributes";
 
 /** What a side down to ten men keeps of its strength (chat 41: was 0.80). */
 export const TEN_MEN = 0.70;
 
 function rand(): number { return Math.random(); }
+
+/** The line a man is playing in: his slot if he has one, else his own position (chat 41). */
+function at(p: Player): Position { return p.plays ?? p.position; }
 function randInt(min: number, max: number): number { return Math.floor(rand() * (max - min + 1)) + min; }
 function pick<T>(arr: T[]): T { return arr[Math.floor(rand() * arr.length)]; }
 function clamp(v: number, min: number, max: number): number { return Math.max(min, Math.min(max, v)); }
@@ -31,8 +34,9 @@ const ATK_POSITIONS: Position[] = ["LW","RW","ST","CF"];
  * A player's RATING is untouched -- this is what he gives on the day.
  */
 function avgRating(players: Player[], positions: Position[]): number {
-  const worth = (p: Player) => p.rating * freshnessFactor(p.freshness);
-  const filtered = players.filter((p) => positions.includes(p.position));
+  // tired legs and a slot that does not suit him both count for less (chat 41)
+  const worth = (p: Player) => p.rating * onTheDay(p);
+  const filtered = players.filter((p) => positions.includes(at(p)));
   if (filtered.length === 0) return players.reduce((s,p) => s + worth(p), 0) / players.length;
   return filtered.reduce((s,p) => s + worth(p), 0) / filtered.length;
 }
@@ -56,6 +60,17 @@ function avgRating(players: Player[], positions: Position[]): number {
  * point of the game.
  */
 export const TUNE = {
+  // PUSH UP / HOLD BACK (chat 41), per outfielder: attack gained, defence
+  // given up, and how much less deep the side sits. Set by measurement so that
+  // leaning forward is a trade, not a win -- see the installer for the numbers.
+  pushAttack: 0.012,
+  pushDefence: 0.012,
+  pushDeepness: 0.02,
+  // ...and what it is worth against each kind of opponent, per man leaning
+  counterVsPush: 0.020,     // a counter-attacking side into the space behind men pushed up
+  pushVsDefensive: 0.016,   // men pushed up against a deep block: more bodies to break it
+  holdVsAttacking: 0.016,   // men held back against an attacking side: nothing to run into
+
   // 0.325 in chat 39. Trimmed in chat 40 when both halves were given a full
   // 45 minutes: the extra stoppage time pushed a match from 2.63 goals to
   // 2.70, and the tuning is worth more than the round number.
@@ -173,6 +188,19 @@ interface TeamStrength {
   stoppingEdge: number; distributionEdge: number;
   /** how deep this side sits, 0 (committed forward) to 1 (a packed box) */
   deepness: number;
+  /** how far forward the side leans from its players' instructions, -10..10 (chat 41) */
+  lean: number;
+}
+
+/**
+ * How far forward a side leans, from its players' instructions (chat 41):
+ * the sum of push over the ten outfielders, so 0 is neutral, +10 is everyone
+ * pushed up. Keepers are never counted.
+ */
+function pushOf(team: Team): number {
+  return team.players
+    .filter((p) => at(p) !== "GK")
+    .reduce((s, p) => s + clamp(Math.round(p.push ?? 0), -1, 1), 0);
 }
 
 /** How much of the pitch a side gives up, from its shape and its tactic. */
@@ -183,7 +211,9 @@ function deepnessOf(team: Team): number {
     team.tactic === "defensive" ? 0.35 :
     team.tactic === "counter"   ? 0.20 :
     team.tactic === "attacking" ? -0.20 : 0;
-  return clamp(fromShape + fromTactic, 0, 1);
+  // a side pushed up leaves more room behind it (chat 41)
+  const fromPush = -TUNE.pushDeepness * pushOf(team);
+  return clamp(fromShape + fromTactic + fromPush, 0, 1);
 }
 
 function calcStrength(team: Team): TeamStrength {
@@ -194,9 +224,13 @@ function calcStrength(team: Team): TeamStrength {
   const defBase = avgRating(team.players, DEF_POSITIONS);
   const gkBase  = avgRating(team.players, GK_POSITIONS);
 
-  const attack      = clamp(atkBase * mod.attackMult * form.attackMult, 1, 99);
+  // PUSH UP / HOLD BACK (chat 41). Each outfielder told to push up takes a
+  // little from the defence and gives it to the attack; one held back does
+  // the reverse. It moves strength, it never adds any.
+  const lean = pushOf(team);
+  const attack      = clamp(atkBase * mod.attackMult * form.attackMult * (1 + TUNE.pushAttack * lean), 1, 99);
   const midfield    = clamp(midBase * form.midfieldMult, 1, 99);
-  const defense     = clamp(defBase * mod.defenseMult * form.defenseMult, 1, 99);
+  const defense     = clamp(defBase * mod.defenseMult * form.defenseMult * (1 - TUNE.pushDefence * lean), 1, 99);
   const goalkeeping = gkBase;
   const overall     = attack*0.35 + midfield*0.25 + defense*0.28 + goalkeeping*0.12;
 
@@ -215,6 +249,7 @@ function calcStrength(team: Team): TeamStrength {
     stoppingEdge:     q(GK_POSITIONS,  "GK",  "stopping",     gkBase),
     distributionEdge: q(GK_POSITIONS,  "GK",  "distribution", gkBase),
     deepness: deepnessOf(team),
+    lean,
   };
 }
 
@@ -249,8 +284,8 @@ function calcPossession(
 }
 
 function scorer(team: Team): Player {
-  const attackers = team.players.filter((p) => ATK_POSITIONS.includes(p.position));
-  const mids      = team.players.filter((p) => MID_POSITIONS.includes(p.position));
+  const attackers = team.players.filter((p) => ATK_POSITIONS.includes(at(p)));
+  const mids      = team.players.filter((p) => MID_POSITIONS.includes(at(p)));
   const pool      = attackers.length > 0 ? [...attackers, ...attackers, ...mids] : team.players;
   // who gets on the end of it: the man who finds the space and puts it away,
   // not simply the highest-rated player on the pitch (chat 40)
@@ -262,13 +297,13 @@ function scorer(team: Team): Player {
 }
 
 function cardRecipient(team: Team): Player {
-  const defenders = team.players.filter((p) => DEF_POSITIONS.includes(p.position));
-  const mids      = team.players.filter((p) => MID_POSITIONS.includes(p.position));
+  const defenders = team.players.filter((p) => DEF_POSITIONS.includes(at(p)));
+  const mids      = team.players.filter((p) => MID_POSITIONS.includes(at(p)));
   return pick(defenders.length > 0 ? [...defenders, ...mids] : team.players);
 }
 
 function cornerTaker(team: Team): Player {
-  const mids = team.players.filter((p) => MID_POSITIONS.includes(p.position));
+  const mids = team.players.filter((p) => MID_POSITIONS.includes(at(p)));
   return pick(mids.length > 0 ? mids : team.players);
 }
 
@@ -315,7 +350,21 @@ function simulateMinute(
   const exposed =
     defTactic === "attacking" ? TUNE.defenceWhenAttacking : 1.0;
 
-  const attackMult    = redAttack * counterPunish * pressedBack * breakDown * smothered;
+  // PUSH, READ AGAINST THE OPPONENT (chat 41). Leaning forward is a bet on
+  // the other side: it pays against a deep block and costs against a side
+  // waiting to counter. Holding back pays against a side coming at you.
+  // Against a balanced side it is close to a straight trade.
+  const atkLean = attackingStr.lean;
+  const defLean = defendingStr.lean;
+  const intoSpace =
+    atkTactic === "counter" ? 1 + TUNE.counterVsPush * Math.max(0, defLean) : 1.0;
+  const moreBodies =
+    defTactic === "defensive" ? 1 + TUNE.pushVsDefensive * Math.max(0, atkLean) : 1.0;
+  const absorbed =
+    atkTactic === "attacking" ? 1 - TUNE.holdVsAttacking * Math.max(0, -defLean) : 1.0;
+
+  const attackMult    = redAttack * counterPunish * pressedBack * breakDown * smothered
+                        * intoSpace * moreBodies * absorbed;
   const defenseMult   = redDefence * exposed;
   // a bigger ground is a louder one: the home side attacks with more behind it
   const homeEdge = homeAttacks

@@ -33,7 +33,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
-import { profileByName } from '../../lib/engine/attributes'
+import { profileByName, slotFit } from '../../lib/engine/attributes'
+import type { Position } from '../../lib/engine/types'
 import { lineupProblem } from '../../lib/lineup'
 
 interface Player {
@@ -50,6 +51,10 @@ interface Player {
   freshness?: number
   /** matches still to sit out, 0 if fit (chat 40) */
   injured_for?: number
+  /** where the manager has put him within his line, if not his own position (chat 41) */
+  plays?: string | null
+  /** his instruction: -1 hold back, 0 normal, 1 push up (chat 41) */
+  push?: number
 }
 
 /** Green while he has legs, amber when he is going, red when he is spent. */
@@ -100,13 +105,46 @@ const SIDE: Record<string, number> = {
   LB: 0, LWB: 0, LM: 0, LW: 0,
   RB: 2, RWB: 2, RM: 2, RW: 2,
 }
-const sideOf = (p: Player) => SIDE[p.position] ?? 1
+/** Where a man stands: the slot he has been put in, else his own position (chat 41). */
+const spotOf = (p: Player) => p.plays ?? p.position
+const sideOf = (p: Player) => SIDE[spotOf(p)] ?? 1
 const leftToRight = (a: Player, b: Player) =>
   sideOf(a) - sideOf(b) || b.overall_rating - a.overall_rating
 
 const DEPTH: Record<string, 'up' | 'down'> = {
   CAM: 'up', LWB: 'up', RWB: 'up', CF: 'down', CDM: 'down',
 }
+
+/** A man's depth on the pitch: his instruction first, then his slot (chat 41). */
+function depthOf(p: Player): 'up' | 'down' | undefined {
+  if ((p.push ?? 0) > 0) return 'up'
+  if ((p.push ?? 0) < 0) return 'down'
+  return DEPTH[spotOf(p)]
+}
+
+/**
+ * THE SLOTS IN EACH LINE, left to right (chat 41). A man may be put in any of
+ * the slots of his own line; out of his own position he gives a little less,
+ * which is what makes moving someone matter.
+ */
+const LINE_SLOTS: Record<string, string[]> = {
+  def: ['LWB', 'LB', 'CB', 'RB', 'RWB'],
+  mid: ['LM', 'CDM', 'CM', 'CAM', 'RM'],
+  fwd: ['LW', 'ST', 'CF', 'RW'],
+}
+const lineKeyOf = (position: string) =>
+  LINE_SLOTS.def.includes(position) ? 'def'
+    : LINE_SLOTS.mid.includes(position) ? 'mid'
+      : LINE_SLOTS.fwd.includes(position) ? 'fwd'
+        : 'gk'
+
+/** "best", or what he gives up in that slot, e.g. "-10%". */
+function fitLabel(own: string, slot: string): string {
+  const f = slotFit(own as Position, slot as Position)
+  return f >= 1 ? 'best' : `-${Math.round((1 - f) * 100)}%`
+}
+
+const INSTRUCTIONS: [number, string][] = [[-1, 'Hold back'], [0, 'Normal'], [1, 'Push up']]
 
 export default function SquadPage() {
   const { loading: authLoading, signedIn } = useManager({
@@ -353,6 +391,30 @@ export default function SquadPage() {
   }
 
   /** Move a player between the substitutes and the reserves. */
+  /** Put a man in a slot of his own line (chat 41). */
+  async function place(p: Player, slot: string) {
+    await post(
+      { action: 'player', playerId: p.id, plays: slot },
+      slot === p.position ? `${p.name} is back in his own position.` : `${p.name} plays ${slot}.`,
+    )
+  }
+
+  /** Tell a man to push up, hold back, or play as normal (chat 41). */
+  async function instruct(p: Player, push: number) {
+    const said = push > 0 ? 'pushes up' : push < 0 ? 'holds back' : 'plays as normal'
+    await post({ action: 'player', playerId: p.id, push }, `${p.name} ${said}.`)
+  }
+
+  /** Two men of the same line trade places (chat 41). */
+  async function swapPlaces(x: Player, y: Player) {
+    const sx = spotOf(x)
+    const sy = spotOf(y)
+    const first = await post({ action: 'player', playerId: x.id, plays: sy }, '')
+    if (!first) return
+    await post({ action: 'player', playerId: y.id, plays: sx }, `${x.name} and ${y.name} swap places.`)
+    clear()
+  }
+
   async function moveBench(p: Player, to: 'bench' | 'reserve') {
     const current = players.filter((x) => roleOf(x) === 'Bench').map((x) => x.id)
     const next =
@@ -400,7 +462,8 @@ export default function SquadPage() {
           <div key={line.key} className={`ce-line w-${lineWidth(line.key, line.players.length)}`}>
             {line.players.map((p) => {
               const picked = p.id === first || p.id === second
-              const depth = DEPTH[p.position]
+              const depth = depthOf(p)
+              const moved = Boolean(p.plays && p.plays !== p.position)
               return (
                 <button
                   key={p.id}
@@ -410,7 +473,10 @@ export default function SquadPage() {
                 >
                   <span className="ce-num">{p.overall_rating}</span>
                   <span className="ce-shirtname">{p.name}</span>
-                  <span className="ce-shirtpos">{p.position}</span>
+                  <span className={moved ? 'ce-shirtpos moved' : 'ce-shirtpos'}>
+                    {spotOf(p)}
+                    {(p.push ?? 0) > 0 ? ' \u2191' : (p.push ?? 0) < 0 ? ' \u2193' : ''}
+                  </span>
                 </button>
               )
             })}
@@ -598,17 +664,30 @@ export default function SquadPage() {
                       {problem ??
                         (canSwap
                           ? 'Rating says how good he is; his profile says what he is good at. Swap them?'
-                          : 'Both are ' + (aIn ? 'in' : 'out of') + ' your Starting XI, so there is nothing to swap.')}
+                          : aIn && bIn && lineKeyOf(a.position) === lineKeyOf(b.position) && a.position !== 'GK'
+                            ? `Swap places: ${a.name} would play ${spotOf(b)} (${fitLabel(a.position, spotOf(b))}), ${b.name} would play ${spotOf(a)} (${fitLabel(b.position, spotOf(a))}).`
+                            : 'Both are ' + (aIn ? 'in' : 'out of') + ' your Starting XI, so there is nothing to swap.')}
                     </p>
                     <div className="ce-compare-actions">
                       <button onClick={clear}>Cancel</button>
-                      <button
-                        className="primary"
-                        onClick={swap}
-                        disabled={!canSwap || problem !== null || busy}
-                      >
-                        {busy ? 'Saving' : 'Swap'}
-                      </button>
+                      {aIn && bIn && lineKeyOf(a.position) === lineKeyOf(b.position) && a.position !== 'GK' ? (
+                        // two men of the same line trade places (chat 41)
+                        <button
+                          className="primary"
+                          onClick={() => void swapPlaces(a, b)}
+                          disabled={busy}
+                        >
+                          {busy ? 'Saving' : 'Swap places'}
+                        </button>
+                      ) : (
+                        <button
+                          className="primary"
+                          onClick={swap}
+                          disabled={!canSwap || problem !== null || busy}
+                        >
+                          {busy ? 'Saving' : 'Swap'}
+                        </button>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -621,6 +700,53 @@ export default function SquadPage() {
                           ? ', or name him a substitute.'
                           : '.'}
                     </p>
+                    {roleOf(a) === 'Starting XI' && a.position !== 'GK' && (
+                      /*
+                        WHERE HE PLAYS, AND HOW (chat 41). Any slot of his own
+                        line, with what he gives up out of his own position,
+                        and an instruction that trades attack for defence.
+                      */
+                      <div className="ce-role">
+                        <p className="ce-rolehead">Plays as</p>
+                        <div className="ce-rolerow">
+                          {LINE_SLOTS[lineKeyOf(a.position)].map((slot) => {
+                            const on = spotOf(a) === slot
+                            return (
+                              <button
+                                key={slot}
+                                className={on ? 'on' : ''}
+                                disabled={busy || on}
+                                onClick={() => void place(a, slot)}
+                              >
+                                <b>{slot}</b>
+                                <small>{fitLabel(a.position, slot)}</small>
+                              </button>
+                            )
+                          })}
+                        </div>
+                        <p className="ce-rolehead">Instruction</p>
+                        <div className="ce-rolerow">
+                          {INSTRUCTIONS.map(([n, label]) => {
+                            const on = (a.push ?? 0) === n
+                            return (
+                              <button
+                                key={n}
+                                className={on ? 'on' : ''}
+                                disabled={busy || on}
+                                onClick={() => void instruct(a, n)}
+                              >
+                                <b>{label}</b>
+                              </button>
+                            )
+                          })}
+                        </div>
+                        <p className="ce-note">
+                          Pushing up adds to your attack and gives the same away at the
+                          back: it pays against a side sitting deep and costs against
+                          one waiting to counter. Holding back is the reverse.
+                        </p>
+                      </div>
+                    )}
                     <div className="ce-compare-actions">
                       <button onClick={clear}>Cancel</button>
                       {roleOf(a) === 'Bench' && (
@@ -986,6 +1112,39 @@ const css = `
 .ce-card .big.better { color: var(--lamp); }
 
 .ce-card small { display: block; color: var(--muted); font-size: 0.8rem; line-height: 1.5; }
+
+/* where he plays, and how (chat 41) */
+.ce-role { margin-top: 0.5rem; }
+.ce-rolehead {
+  margin: 0.9rem 0 0.4rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ce-rolerow { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.ce-rolerow button {
+  flex: 1 1 3.6rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--cream);
+  padding: 0.5rem 0.3rem;
+  font: inherit;
+  cursor: pointer;
+}
+.ce-rolerow button b { font-family: 'Barlow Semi Condensed', system-ui, sans-serif; font-weight: 700; font-size: 0.95rem; }
+.ce-rolerow button small { font-size: 0.72rem; color: var(--muted); }
+.ce-rolerow button.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
+.ce-rolerow button.on small { color: #14100A; }
+.ce-rolerow button:disabled:not(.on) { opacity: 0.5; cursor: default; }
+.ce-shirtpos.moved { color: #FFD27A; }
 
 .ce-compare-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
 

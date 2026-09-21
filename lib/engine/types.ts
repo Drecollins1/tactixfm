@@ -31,6 +31,19 @@ export interface Player {
    * plays exactly as before.
    */
   freshness?: number;
+  /**
+   * WHERE HE PLAYS, when that is not his own position (chat 41). His line on
+   * the pitch comes from here; his skills still come from `position`. A CM put
+   * in the LM slot plays on the left with a central midfielder's feet, and
+   * gives a little less for it. Absent means he plays his own position.
+   */
+  plays?: Position;
+  /**
+   * An instruction: -1 hold back, 0 as normal, 1 push up (chat 41). Moves a
+   * little of the side's strength from defence to attack or back -- never
+   * adds any. Absent means 0.
+   */
+  push?: number;
 }
 export interface Team {
   name: string;

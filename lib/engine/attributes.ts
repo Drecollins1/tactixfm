@@ -387,6 +387,55 @@ export function freshnessFactor(freshness: number | undefined): number {
   return 1 - EXHAUSTED_PENALTY * ((100 - f) / 100)
 }
 
+// ---------------------------------------------------------------- slots
+
+/**
+ * HOW WELL A MAN FITS THE SLOT HE IS PUT IN (chat 41).
+ *
+ * Ola: moving a player from the left to the centre "must be effective". It is
+ * effective because a man in the slot that matches his own position gives
+ * everything, and one out of it gives a little less -- in the same way a tired
+ * man does. So putting people where they belong makes a side stronger, and
+ * that is the whole of the reward. Nothing here ever adds strength.
+ *
+ *   his own position                               1.00
+ *   the same job, a different flavour (CM as CAM)  0.97
+ *   the other flank (LM as RM)                     0.93
+ *   central out wide, or wide in the centre        0.90
+ *   the next line (midfielder up front)            0.85
+ *   two lines away (defender up front)             0.75
+ *   an outfielder in goal, or a keeper outfield    0.50
+ */
+const LINE: Record<Position, number> = {
+  GK: 0,
+  CB: 1, LB: 1, RB: 1, LWB: 1, RWB: 1,
+  CDM: 2, CM: 2, CAM: 2, LM: 2, RM: 2,
+  ST: 3, CF: 3, LW: 3, RW: 3,
+}
+const FLANK: Record<Position, 'L' | 'C' | 'R'> = {
+  GK: 'C',
+  CB: 'C', LB: 'L', RB: 'R', LWB: 'L', RWB: 'R',
+  CDM: 'C', CM: 'C', CAM: 'C', LM: 'L', RM: 'R',
+  ST: 'C', CF: 'C', LW: 'L', RW: 'R',
+}
+
+export function slotFit(own: Position, slot: Position): number {
+  if (own === slot) return 1
+  if (own === 'GK' || slot === 'GK') return 0.5
+  const gap = Math.abs(LINE[own] - LINE[slot])
+  if (gap >= 2) return 0.75
+  if (gap === 1) return 0.85
+  const a = FLANK[own], b = FLANK[slot]
+  if (a === b) return 0.97
+  if (a !== 'C' && b !== 'C') return 0.93
+  return 0.90
+}
+
+/** What a man gives on the day: his legs, and how well he fits his slot. */
+export function onTheDay(p: { position: Position; plays?: Position; freshness?: number }): number {
+  return freshnessFactor(p.freshness) * slotFit(p.position, p.plays ?? p.position)
+}
+
 // ---------------------------------------------------------------- teams
 
 /**
@@ -395,10 +444,10 @@ export function freshnessFactor(freshness: number | undefined): number {
  * average player of his rating, so he behaves exactly as he did before.
  */
 export function playerQuality(
-  player: { position: Position; rating: number; attributes?: Partial<Attributes>; freshness?: number },
+  player: { position: Position; rating: number; attributes?: Partial<Attributes>; freshness?: number; plays?: Position },
   quality: Quality,
 ): number {
-  const legs = freshnessFactor(player.freshness)
+  const legs = onTheDay(player)
   if (!player.attributes) return player.rating * legs
   const norm = qualityNorm(player.position, quality)
   if (norm <= 0) return player.rating
@@ -425,14 +474,15 @@ export function playerQuality(
  * attributes, which is exactly what the engine did before chat 40.
  */
 export function teamQuality(
-  players: { position: Position; rating: number; attributes?: Partial<Attributes>; freshness?: number }[],
+  players: { position: Position; rating: number; attributes?: Partial<Attributes>; freshness?: number; plays?: Position }[],
   positions: Position[],
   group: Group,
   qualityName: string,
 ): number {
   const quality = QUALITIES[group].find((q) => q.name === qualityName)
   if (!quality) return 0
-  const inGroup = players.filter((p) => positions.includes(p.position))
+  // his line is where he PLAYS (chat 41); his skills are still his own
+  const inGroup = players.filter((p) => positions.includes(p.plays ?? p.position))
   const pool = inGroup.length > 0 ? inGroup : players
   if (pool.length === 0) return 0
   return pool.reduce((s, p) => s + playerQuality(p, quality), 0) / pool.length

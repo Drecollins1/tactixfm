@@ -86,6 +86,10 @@ function toEngineTeam(club: DbClub, players: DbPlayer[]): Team {
       profile: p.profile ?? null,
       // how much is left in his legs (chat 40)
       freshness: typeof p.freshness === 'number' ? p.freshness : 100,
+      // where the manager has put him, and his instruction (chat 41). A man
+      // with no slot plays his own position; with no instruction, as normal.
+      plays: (typeof p.plays === 'string' ? p.plays : undefined) as Position | undefined,
+      push: typeof p.push === 'number' ? p.push : 0,
       // what he is actually good at (chat 40). Undefined for a row without
       // attributes, and the engine then reads him as an average player.
       attributes: attributesFrom(p as unknown as Record<string, unknown>),
@@ -173,7 +177,7 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
       // so it has to be written out in full -- a variable here turns every
       // column into a type error (chat 40).
       .select(
-        'id, club_id, name, position, overall_rating, squad_role, profile, freshness, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
+        'id, club_id, name, position, overall_rating, squad_role, profile, freshness, plays, push, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
       )
       .in('club_id', [home.id, away.id])
       .in('squad_role', ['Starting XI', 'Bench'])

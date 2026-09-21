@@ -93,7 +93,7 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, pace, shooting, passing, defending',
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, plays, push, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
@@ -122,6 +122,14 @@ export async function GET(request: Request) {
   }
 }
 
+/** Which line each position belongs to: 0 keeper, 1 defence, 2 midfield, 3 attack. */
+const LINE_OF: Record<string, number> = {
+  GK: 0,
+  CB: 1, LB: 1, RB: 1, LWB: 1, RWB: 1,
+  CDM: 2, CM: 2, CAM: 2, LM: 2, RM: 2,
+  ST: 3, CF: 3, LW: 3, RW: 3,
+}
+
 export async function POST(request: Request) {
   try {
     const who = await managerFrom(request)
@@ -139,7 +147,9 @@ export async function POST(request: Request) {
       ? body.bench.map((x: unknown) => String(x))
       : null
 
-    if (!formation && !tactic && !startingXI) {
+    const playerAction = body?.action === 'player'
+
+    if (!formation && !tactic && !startingXI && !playerAction) {
       return NextResponse.json(
         { ok: false, error: 'Nothing to save.' },
         { status: 400 },
@@ -173,6 +183,77 @@ export async function POST(request: Request) {
         { ok: false, error: 'You have not claimed a club yet.' },
         { status: 400 },
       )
+    }
+
+    /**
+     * ONE PLAYER: WHERE HE PLAYS, AND HIS INSTRUCTION (chat 41).
+     *
+     * body: { action: 'player', playerId, plays?: position | null, push?: -1 | 0 | 1 }
+     *
+     * A man may be moved anywhere within his own line -- a CM to the left, a
+     * CAM into the middle -- and plays a little worse out of his own position
+     * (the engine's slotFit). He is never moved into another line from here:
+     * who plays in which line is what the Starting XI and the formation decide.
+     * Nobody is moved into goal, and a keeper is never moved out of it.
+     */
+    if (playerAction) {
+      const playerId = String(body?.playerId ?? '')
+      const { data: man, error: manErr } = await supabaseAdmin
+        .from('players')
+        .select('id, position, squad_role')
+        .eq('id', playerId)
+        .eq('club_id', club.id)
+        .maybeSingle()
+      if (manErr) throw new Error(`Could not read that player: ${manErr.message}`)
+      if (!man) {
+        return NextResponse.json({ ok: false, error: 'That player is not in your squad.' }, { status: 400 })
+      }
+      if (man.squad_role !== 'Starting XI') {
+        return NextResponse.json(
+          { ok: false, error: 'Only a man in your Starting XI can be moved or given an instruction.' },
+          { status: 400 },
+        )
+      }
+
+      const change: { plays?: string | null; push?: number } = {}
+
+      if ('plays' in (body ?? {})) {
+        const want = body.plays === null || body.plays === '' ? null : String(body.plays)
+        if (want !== null && !(want in LINE_OF)) {
+          return NextResponse.json({ ok: false, error: 'That is not a position.' }, { status: 400 })
+        }
+        if (want !== null && LINE_OF[want] !== LINE_OF[man.position]) {
+          return NextResponse.json(
+            { ok: false, error: 'He can only be moved within his own line.' },
+            { status: 400 },
+          )
+        }
+        // back in his own position is the same as having no slot at all
+        change.plays = want === null || want === man.position ? null : want
+      }
+
+      if ('push' in (body ?? {})) {
+        const n = Number(body.push)
+        if (![-1, 0, 1].includes(n)) {
+          return NextResponse.json({ ok: false, error: 'That is not an instruction.' }, { status: 400 })
+        }
+        if (man.position === 'GK' && n !== 0) {
+          return NextResponse.json(
+            { ok: false, error: 'A goalkeeper stays in his goal.' },
+            { status: 400 },
+          )
+        }
+        change.push = n
+      }
+
+      if (Object.keys(change).length === 0) {
+        return NextResponse.json({ ok: false, error: 'Nothing to save.' }, { status: 400 })
+      }
+
+      const { error: saveErr } = await supabaseAdmin.from('players').update(change).eq('id', man.id)
+      if (saveErr) throw new Error(`Could not save: ${saveErr.message}`)
+
+      return NextResponse.json({ ok: true, player: { id: man.id, ...change } })
     }
 
     // Changing formation alone must leave a legal side, so the XI is checked
@@ -294,6 +375,14 @@ export async function POST(request: Request) {
           .map((p) => p.id as string)
       }
 
+      // Anyone coming INTO the XI arrives in his own position with no
+      // instruction, even if he had one the last time he played (chat 41).
+      await supabaseAdmin
+        .from('players')
+        .update({ plays: null, push: 0 })
+        .eq('club_id', club.id)
+        .neq('squad_role', 'Starting XI')
+
       const { error: lineupErr } = await supabaseAdmin.rpc('set_lineup', {
         p_club_id: club.id,
         p_xi: unique,
@@ -305,6 +394,14 @@ export async function POST(request: Request) {
           `Could not save your Starting XI: ${lineupErr.message.replace('BAD_LINEUP: ', '')}. Nothing was changed.`,
         )
       }
+
+      // A man who leaves the XI takes no slot and no instruction with him, so
+      // one brought back later starts fresh in his own position (chat 41).
+      await supabaseAdmin
+        .from('players')
+        .update({ plays: null, push: 0 })
+        .eq('club_id', club.id)
+        .neq('squad_role', 'Starting XI')
     }
 
     // ---- tactic (and formation, still stored) --------------------------------
