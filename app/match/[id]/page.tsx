@@ -958,6 +958,7 @@ export default function MatchPage() {
                   awayShape={awayOnPitch}
                   homeColor={homeKit}
                   awayColor={awayKit}
+                  swapped={halfTimeGone}
                 />
 
                 {recent.length > 0 && <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>}
@@ -1354,6 +1355,7 @@ export default function MatchPage() {
                       awayShape={awayOnPitch}
                       homeColor={homeKit}
                       awayColor={awayKit}
+                      swapped={halfTimeGone}
                     />
                     {recent.length > 0 && (
                       <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
@@ -1505,6 +1507,11 @@ interface PitchProps {
   pausedFor: number | null
   homeColor: string
   awayColor: string
+  /**
+   * The sides have changed ends: true once the half-time whistle has gone
+   * (chat 41). Ola and Dare both noticed the teams never swapped.
+   */
+  swapped: boolean
 }
 
 const W = 680
@@ -1611,7 +1618,7 @@ function spot(e: MatchEvent | null): [number, number] {
  */
 function Pitch({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
-  homeShape, awayShape, homeColor, awayColor,
+  homeShape, awayShape, homeColor, awayColor, swapped,
 }: PitchProps) {
   const a = spot(prev)
   let ball: [number, number] = a
@@ -1765,6 +1772,13 @@ function Pitch({
         <rect x="0" y={MID_Y - 30} width="6" height="60" />
         <rect x={W - 6} y={MID_Y - 30} width="6" height="60" />
       </g>
+      {/*
+        EVERYTHING THAT MOVES, mirrored in the second half so the sides change
+        ends as they do in football (chat 41). The pitch itself is symmetrical,
+        so only players, ball and the goal flash need turning round; the ticker
+        and the stoppage card stay as they are so their text reads normally.
+      */}
+      <g transform={swapped ? `translate(${W} 0) scale(-1 1)` : undefined}>
       {/* the net flashes where the goal went in */}
       {scored && Date.now() < scored.at + 3000 && (
         <g className="ce-net">
@@ -1792,6 +1806,7 @@ function Pitch({
       {team(false)}
       <g style={{ transform: `translate(${ball[0]}px, ${ball[1]}px)`, transition: 'transform 1s ease-in-out' }}>
         <circle r="7" fill="#FFFFFF" stroke="#0B1712" strokeWidth="2" />
+      </g>
       </g>
 
       {/* the stoppage, shown on the pitch itself */}
