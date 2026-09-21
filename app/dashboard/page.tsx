@@ -442,8 +442,13 @@ export default function DashboardPage() {
                   on the squad page it ran into the manager's own list and the
                   two could not be told apart.
                 */}
+                {/*
+                  The button sits under the OPPONENT, on whichever side of the
+                  card he is on (chat 41, Ola): left-aligned it sat under the
+                  manager's own crest at home and read as "show MY side".
+                */}
                 {them && (
-                  <div className="ce-them">
+                  <div className={next.atHome ? 'ce-them theirs-right' : 'ce-them'}>
                     <button className="ce-plain" onClick={() => setShowThem(!showThem)}>
                       {showThem ? 'Hide their side' : 'Show their side'}
                     </button>
@@ -811,6 +816,9 @@ const css = `
 
 /* who you play next, and the side they will put out (chat 41) */
 .ce-them { margin-top: 0.9rem; border-top: 1px solid var(--rule); padding-top: 0.75rem; }
+/* the opponent is on the right when you are at home: the button goes with him */
+.ce-them.theirs-right > .ce-plain { display: block; margin-left: auto; }
+.ce-them.theirs-right > .ce-themnote { text-align: right; }
 
 .ce-plain {
   background: none;
