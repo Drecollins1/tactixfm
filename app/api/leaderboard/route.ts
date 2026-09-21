@@ -10,6 +10,10 @@
  *   allTime  every season played: titles, then promotions, then top-three
  *            finishes, then points per game -- a record of who is actually good
  *
+ *   players  (chat 41 -- what Dare actually asked for) the top scorers,
+ *            assists and clean sheets in the manager's own league this season,
+ *            AI clubs included, counted after every match
+ *
  * Read with the service key: season_results is not public. Nothing here is
  * private, but only a signed-in manager is shown it, with his own row marked.
  */
@@ -152,8 +156,72 @@ export async function GET(request: Request) {
           a.club.localeCompare(b.club),
       )
 
+    // ---- players: the Golden Boot and friends, in this manager's league
+    const leaders: Record<'goals' | 'assists' | 'cleanSheets', unknown[]> = {
+      goals: [],
+      assists: [],
+      cleanSheets: [],
+    }
+    const mine = (clubs ?? []).find((c) => c.claimed_by === who.managerId)
+    if (season && mine) {
+      const { data: seasonLeagues } = await supabaseAdmin
+        .from('leagues')
+        .select('id')
+        .eq('season_id', season.id)
+      const { data: myRow } = await supabaseAdmin
+        .from('league_clubs')
+        .select('league_id')
+        .eq('club_id', mine.id)
+        .in('league_id', (seasonLeagues ?? []).map((l) => l.id as string))
+        .maybeSingle()
+      if (myRow) {
+        const { data: members } = await supabaseAdmin
+          .from('league_clubs')
+          .select('club_id')
+          .eq('league_id', myRow.league_id)
+        const memberIds = (members ?? []).map((m) => m.club_id as string)
+        const { data: memberClubs } = await supabaseAdmin
+          .from('clubs')
+          .select('id, name, badge_color')
+          .in('id', memberIds)
+        const clubInfo = new Map(
+          (memberClubs ?? []).map((c) => [c.id as string, { name: c.name as string, badge_color: (c.badge_color as string) ?? null }]),
+        )
+        const ids = [...clubInfo.keys()]
+        const top = async (col: 'goals' | 'assists' | 'clean_sheets') => {
+          const { data } = await supabaseAdmin
+            .from('players')
+            // a fixed list: a column name built from a variable is mis-typed by
+            // the Supabase library at compile time
+            .select('id, name, position, club_id, apps, goals, assists, clean_sheets')
+            .in('club_id', ids)
+            .gt(col, 0)
+            .order(col, { ascending: false })
+            .order('apps', { ascending: true })
+            .limit(10)
+          return (data ?? []).map((p) => {
+            const c = clubInfo.get(p.club_id as string)
+            return {
+              name: p.name as string,
+              position: p.position as string,
+              club: c?.name ?? '',
+              badge: c?.badge_color ?? null,
+              mine: p.club_id === mine.id,
+              apps: Number(p.apps ?? 0),
+              count: Number((p as Record<string, unknown>)[col] ?? 0),
+            }
+          })
+        }
+        const [g, a, cs] = await Promise.all([top('goals'), top('assists'), top('clean_sheets')])
+        leaders.goals = g
+        leaders.assists = a
+        leaders.cleanSheets = cs
+      }
+    }
+
     return NextResponse.json({
       ok: true,
+      leaders,
       seasonNumber: season?.season_number ?? null,
       season: seasonRows,
       allTime,

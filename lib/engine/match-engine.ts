@@ -63,6 +63,9 @@ export const TUNE = {
   // PUSH UP / HOLD BACK (chat 41), per outfielder: attack gained, defence
   // given up, and how much less deep the side sits. Set by measurement so that
   // leaning forward is a trade, not a win -- see the installer for the numbers.
+  // share of open-play goals that have an assist (chat 41)
+  assistShare: 0.78,
+
   pushAttack: 0.012,
   pushDefence: 0.012,
   pushDeepness: 0.02,
@@ -296,6 +299,34 @@ function scorer(team: Team): Player {
   return pool[pool.length - 1];
 }
 
+/**
+ * WHO SET IT UP (chat 41). The engine only ever named the scorer, so the game
+ * could not keep an assists table. Now most open-play goals have a provider:
+ * a team-mate, most often a midfielder, and more often a good passer or
+ * crosser. Penalties and own goals have none. Chosen after the goal is
+ * decided, so it changes who gets credit, never who wins.
+ */
+function assister(team: Team, scorer: Player): Player | null {
+  if (rand() > TUNE.assistShare) return null;
+  const pool = team.players.filter((p) => p !== scorer && at(p) !== "GK");
+  if (pool.length === 0) return null;
+  // full-backs get forward and cross; centre-backs rarely set anything up
+  const lineWeight = (p: Player) =>
+    MID_POSITIONS.includes(at(p)) ? 1.5
+      : ATK_POSITIONS.includes(at(p)) ? 1.2
+        : at(p) === "CB" ? 0.2 : 0.55;
+  const skill = (p: Player) => {
+    const a = p.attributes;
+    const v = a ? ((a.passing ?? p.rating) + (a.crossing ?? p.rating)) / 2 : p.rating;
+    return Math.max(1, v);
+  };
+  const weights = pool.map((p) => lineWeight(p) * skill(p) * skill(p) / 100);
+  const total = weights.reduce((s, w) => s + w, 0);
+  let roll = rand() * total;
+  for (let i = 0; i < pool.length; i++) { roll -= weights[i]; if (roll <= 0) return pool[i]; }
+  return pool[pool.length - 1];
+}
+
 function cardRecipient(team: Team): Player {
   const defenders = team.players.filter((p) => DEF_POSITIONS.includes(at(p)));
   const mids      = team.players.filter((p) => MID_POSITIONS.includes(at(p)));
@@ -465,7 +496,16 @@ function simulateMinute(
           const og = pick(ownPool);
           events.push({ minute, type: "own_goal", team: side, player: og.name, commentary: getCommentary("own_goal", og.name, defendingTeam.name, minute) });
         } else {
-          events.push({ minute, type: "goal", team: side, player: player.name, commentary: getCommentary("goal", player.name, attackingTeam.name, minute) });
+          const provider = assister(attackingTeam, player);
+          events.push({
+            minute, type: "goal", team: side, player: player.name,
+            assist: provider ? provider.name : null,
+            // the goal lines end with the minute, so the provider goes before it
+            commentary: provider
+              ? getCommentary("goal", player.name, attackingTeam.name, minute)
+                  .replace(new RegExp(` ${minute}'$`), ` Set up by ${provider.name}. ${minute}'`)
+              : getCommentary("goal", player.name, attackingTeam.name, minute),
+          });
         }
         if (homeAttacks) homeGoals++; else awayGoals++;
       } else {

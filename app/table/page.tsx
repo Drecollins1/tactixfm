@@ -20,6 +20,17 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 
+/** One player on a leaders' list: goals, assists or clean sheets (chat 41). */
+interface Leader {
+  name: string
+  position: string
+  club: string
+  badge: string | null
+  mine: boolean
+  apps: number
+  count: number
+}
+
 /** One manager on the leaderboard, this season (chat 41). */
 interface SeasonRow {
   manager: boolean
@@ -78,7 +89,15 @@ export default function TablePage() {
    */
   const [view, setView] = useState<'league' | 'board'>('league')
   const [boardTab, setBoardTab] = useState<'season' | 'allTime'>('season')
-  const [board, setBoard] = useState<{ season: SeasonRow[]; allTime: AllTimeRow[]; seasonNumber: number | null } | null>(null)
+  /** players first: what Dare asked for; managers second (chat 41) */
+  const [who, setWho] = useState<'players' | 'managers'>('players')
+  const [stat, setStat] = useState<'goals' | 'assists' | 'cleanSheets'>('goals')
+  const [board, setBoard] = useState<{
+    season: SeasonRow[]
+    allTime: AllTimeRow[]
+    seasonNumber: number | null
+    leaders: { goals: Leader[]; assists: Leader[]; cleanSheets: Leader[] }
+  } | null>(null)
   const [boardError, setBoardError] = useState<string | null>(null)
 
   const loadBoard = useCallback(async () => {
@@ -96,7 +115,12 @@ export default function TablePage() {
         setBoardError(body.error ?? 'Could not load the leaderboard.')
         return
       }
-      setBoard({ season: body.season ?? [], allTime: body.allTime ?? [], seasonNumber: body.seasonNumber ?? null })
+      setBoard({
+        season: body.season ?? [],
+        allTime: body.allTime ?? [],
+        seasonNumber: body.seasonNumber ?? null,
+        leaders: body.leaders ?? { goals: [], assists: [], cleanSheets: [] },
+      })
     } catch {
       setBoardError('Could not reach the server. Try again.')
     }
@@ -232,6 +256,67 @@ export default function TablePage() {
             </div>
 
             <h1 className="ce-title">Leaderboard</h1>
+
+            <div className="ce-switch small" role="tablist">
+              <button role="tab" aria-selected={who === 'players'} className={who === 'players' ? 'on' : ''} onClick={() => setWho('players')}>
+                Players
+              </button>
+              <button role="tab" aria-selected={who === 'managers'} className={who === 'managers' ? 'on' : ''} onClick={() => setWho('managers')}>
+                Managers
+              </button>
+            </div>
+
+            {who === 'players' ? (
+              <>
+                <p className="ce-lede">
+                  Your league, season {board?.seasonNumber ?? ''}. Counted after every match.
+                </p>
+                <div className="ce-switch small" role="tablist">
+                  {([
+                    ['goals', 'Goals'],
+                    ['assists', 'Assists'],
+                    ['cleanSheets', 'Clean sheets'],
+                  ] as const).map(([k, label]) => (
+                    <button key={k} role="tab" aria-selected={stat === k} className={stat === k ? 'on' : ''} onClick={() => setStat(k)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {boardError ? (
+                  <p className="ce-lede">{boardError}</p>
+                ) : !board ? (
+                  <p className="ce-lede">Loading the leaderboard.</p>
+                ) : board.leaders[stat].length === 0 ? (
+                  <p className="ce-lede">Nobody yet. The first match of the season fills this in.</p>
+                ) : (
+                  <table className="ce-table">
+                    <thead>
+                      <tr>
+                        <th className="num">#</th>
+                        <th>Player</th>
+                        <th className="num">Apps</th>
+                        <th className="num pts">{stat === 'goals' ? 'Goals' : stat === 'assists' ? 'Assists' : 'Clean'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {board.leaders[stat].map((r, i) => (
+                        <tr key={`${r.name}-${r.club}-${i}`} className={r.mine ? 'mine' : ''}>
+                          <td className="num pos">{i + 1}</td>
+                          <td className="club">
+                            <span className="dot" style={{ background: r.badge ?? '#26372D' }} />
+                            {r.name}
+                            <span className="ce-tag">{r.club}</span>
+                          </td>
+                          <td className="num">{r.apps}</td>
+                          <td className="num pts">{r.count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </>
+            ) : (
+            <>
             <p className="ce-lede">
               Every manager in the game.{' '}
               {boardTab === 'season'
@@ -330,6 +415,8 @@ export default function TablePage() {
             <p className="ce-note">
               The top three in every division are paid at the end of each season.
             </p>
+            </>
+            )}
           </>
         ) : (
           <>
