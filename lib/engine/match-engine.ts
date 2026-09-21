@@ -10,6 +10,9 @@ import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
 import { teamQuality, QUALITIES, playerQuality, freshnessFactor } from "./attributes";
 
+/** What a side down to ten men keeps of its strength (chat 41: was 0.80). */
+export const TEN_MEN = 0.70;
+
 function rand(): number { return Math.random(); }
 function randInt(min: number, max: number): number { return Math.floor(rand() * (max - min + 1)) + min; }
 function pick<T>(arr: T[]): T { return arr[Math.floor(rand() * arr.length)]; }
@@ -287,8 +290,13 @@ function simulateMinute(
   const side          = (homeAttacks ? "home" : "away") as "home" | "away";
   const atkStats      = homeAttacks ? homeStats : awayStats;
   const defStats      = homeAttacks ? awayStats : homeStats;
-  const redAttack     = (homeAttacks && homeRedded) || (!homeAttacks && awayRedded) ? 0.80 : 1.0;
-  const redDefence    = (!homeAttacks && homeRedded) || (homeAttacks && awayRedded) ? 0.80 : 1.0;
+  // TEN MEN (chat 41, Ola's decision). A side with a man sent off plays at
+  // TEN_MEN of its strength in attack and in defence for the rest of the
+  // match. It was 0.80, which measured at a quarter of a point for a red at
+  // 30 minutes and almost nothing for one at 80 -- mild, when in real football
+  // an early red is usually close to decisive. Now 0.70.
+  const redAttack     = (homeAttacks && homeRedded) || (!homeAttacks && awayRedded) ? TEN_MEN : 1.0;
+  const redDefence    = (!homeAttacks && homeRedded) || (homeAttacks && awayRedded) ? TEN_MEN : 1.0;
 
   // Tactics answer each other, as they do in football: a counter-attacking
   // side punishes one that has committed forward, and an attacking side
@@ -601,5 +609,3 @@ export function simulateMatch(
     },
   };
 }
-
-

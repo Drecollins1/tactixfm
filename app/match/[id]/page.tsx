@@ -676,6 +676,32 @@ export default function MatchPage() {
   const halfTimeGone = Boolean(halfTimeAt)
 
   /**
+   * TEN MEN ON THE PITCH (chat 41). A side shown a red card is drawn with one
+   * dot fewer from that moment on. Ola: "when Newbreed FC got a red card, I
+   * still had 11 players on the pitch" -- the dots came from the formation
+   * alone, so nobody ever left.
+   *
+   * The engine never records who covers for the man sent off, so the line that
+   * loses him is a manager's usual choice: a forward if there are two or more,
+   * otherwise a midfielder, otherwise a defender. Worked out from the events
+   * shown so far, so it is right for a live match and for a replay alike, and
+   * the dot goes at the moment the card is shown -- not before.
+   */
+  const sentOff = (side: 'home' | 'away') =>
+    shown.filter((e) => e.type === 'red_card' && e.team === side).length
+  const shortOf = (shape: { def: number; mid: number; fwd: number }, reds: number) => {
+    let { def, mid, fwd } = shape
+    for (let i = 0; i < reds; i++) {
+      if (fwd > 1) fwd--
+      else if (mid > 2) mid--
+      else if (def > 2) def--
+    }
+    return { def, mid, fwd }
+  }
+  const homeOnPitch = shortOf(homeShape, sentOff('home'))
+  const awayOnPitch = shortOf(awayShape, sentOff('away'))
+
+  /**
    * HALF TIME BOOKS ITSELF (chat 41, Ola: "can half time team talk not happen
    * automatically? not needing to click any button?").
    *
@@ -913,8 +939,8 @@ export default function MatchPage() {
                   scored={banner ? { team: banner.ev.team, at: banner.at } : null}
                   ticker={ticker}
                   pausedFor={control?.paused ? secondsLeft : null}
-                  homeShape={homeShape}
-                  awayShape={awayShape}
+                  homeShape={homeOnPitch}
+                  awayShape={awayOnPitch}
                   homeColor={homeKit}
                   awayColor={awayKit}
                 />
@@ -1221,8 +1247,8 @@ export default function MatchPage() {
                       scored={banner ? { team: banner.ev.team, at: banner.at } : null}
                       ticker={ticker}
                       pausedFor={null}
-                      homeShape={homeShape}
-                      awayShape={awayShape}
+                      homeShape={homeOnPitch}
+                      awayShape={awayOnPitch}
                       homeColor={homeKit}
                       awayColor={awayKit}
                     />
