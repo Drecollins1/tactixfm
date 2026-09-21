@@ -20,6 +20,31 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 
+/** One manager on the leaderboard, this season (chat 41). */
+interface SeasonRow {
+  manager: boolean
+  club: string
+  badge: string | null
+  tier: string
+  played: number
+  points: number
+  ppg: number
+  gd: number
+}
+
+/** One manager on the leaderboard, all time (chat 41). */
+interface AllTimeRow {
+  manager: boolean
+  club: string
+  badge: string | null
+  tier: string
+  seasons: number
+  titles: number
+  promotions: number
+  topThree: number
+  ppg: number
+}
+
 const PROMOTED = 3
 const RELEGATED = 3
 
@@ -46,6 +71,40 @@ export default function TablePage() {
   const [loading, setLoading] = useState(true)
   const [rows, setRows] = useState<Row[]>([])
   const [error, setError] = useState<string | null>(null)
+
+  /**
+   * THE LEADERBOARD (chat 41, from Dare; Ola chose both tabs). Every manager in
+   * the game, this season and all time. Loaded only when someone asks for it.
+   */
+  const [view, setView] = useState<'league' | 'board'>('league')
+  const [boardTab, setBoardTab] = useState<'season' | 'allTime'>('season')
+  const [board, setBoard] = useState<{ season: SeasonRow[]; allTime: AllTimeRow[]; seasonNumber: number | null } | null>(null)
+  const [boardError, setBoardError] = useState<string | null>(null)
+
+  const loadBoard = useCallback(async () => {
+    setBoardError(null)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) {
+        setBoardError('Your session has expired. Sign in again.')
+        return
+      }
+      const res = await fetch('/api/leaderboard', { headers: { Authorization: `Bearer ${token}` } })
+      const body = await res.json()
+      if (!body.ok) {
+        setBoardError(body.error ?? 'Could not load the leaderboard.')
+        return
+      }
+      setBoard({ season: body.season ?? [], allTime: body.allTime ?? [], seasonNumber: body.seasonNumber ?? null })
+    } catch {
+      setBoardError('Could not reach the server. Try again.')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (view === 'board' && !board) void loadBoard()
+  }, [view, board, loadBoard])
 
   const load = useCallback(async (leagueId: string) => {
     try {
@@ -165,8 +224,120 @@ export default function TablePage() {
               to join one.
             </p>
           </>
+        ) : view === 'board' ? (
+          <>
+            <div className="ce-switch" role="tablist">
+              <button role="tab" aria-selected={false} onClick={() => setView('league')}>League</button>
+              <button role="tab" aria-selected className="on">Leaderboard</button>
+            </div>
+
+            <h1 className="ce-title">Leaderboard</h1>
+            <p className="ce-lede">
+              Every manager in the game.{' '}
+              {boardTab === 'season'
+                ? `Season ${board?.seasonNumber ?? ''}, by points per game so every division counts the same.`
+                : 'Every season played: titles, then promotions, then top-three finishes.'}
+            </p>
+
+            <div className="ce-switch small" role="tablist">
+              <button
+                role="tab"
+                aria-selected={boardTab === 'season'}
+                className={boardTab === 'season' ? 'on' : ''}
+                onClick={() => setBoardTab('season')}
+              >
+                This season
+              </button>
+              <button
+                role="tab"
+                aria-selected={boardTab === 'allTime'}
+                className={boardTab === 'allTime' ? 'on' : ''}
+                onClick={() => setBoardTab('allTime')}
+              >
+                All time
+              </button>
+            </div>
+
+            {boardError ? (
+              <p className="ce-lede">{boardError}</p>
+            ) : !board ? (
+              <p className="ce-lede">Loading the leaderboard.</p>
+            ) : boardTab === 'season' ? (
+              <table className="ce-table">
+                <thead>
+                  <tr>
+                    <th className="num">#</th>
+                    <th>Club</th>
+                    <th className="num">P</th>
+                    <th className="num">GD</th>
+                    <th className="num pts">Per game</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {board.season.map((r, i) => (
+                    <tr key={`${r.club}-${i}`} className={r.manager ? 'mine' : ''}>
+                      <td className="num pos">{r.played > 0 ? i + 1 : '–'}</td>
+                      <td className="club">
+                        <span className="dot" style={{ background: r.badge ?? '#26372D' }} />
+                        {r.club}
+                        <span className="ce-tag">{r.tier}</span>
+                      </td>
+                      <td className="num">{r.played}</td>
+                      <td className="num">
+                        {r.gd > 0 ? '+' : ''}
+                        {r.gd}
+                      </td>
+                      <td className="num pts">{r.ppg.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : board.allTime.length === 0 ? (
+              <p className="ce-lede">No season has finished yet. The first rollover fills this in.</p>
+            ) : (
+              <table className="ce-table">
+                <thead>
+                  <tr>
+                    <th className="num">#</th>
+                    <th>Club</th>
+                    <th className="num" title="Titles">T</th>
+                    <th className="num" title="Promotions">Up</th>
+                    <th className="num" title="Top-three finishes">Top 3</th>
+                    <th className="num pts">Per game</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {board.allTime.map((r, i) => (
+                    <tr key={`${r.club}-${i}`} className={r.manager ? 'mine' : ''}>
+                      <td className="num pos">{i + 1}</td>
+                      <td className="club">
+                        <span className="dot" style={{ background: r.badge ?? '#26372D' }} />
+                        {r.club}
+                        <span className="ce-tag">
+                          {r.seasons} {r.seasons === 1 ? 'season' : 'seasons'}
+                        </span>
+                      </td>
+                      <td className="num">{r.titles}</td>
+                      <td className="num">{r.promotions}</td>
+                      <td className="num">{r.topThree}</td>
+                      <td className="num pts">{r.ppg.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+
+            <p className="ce-note">
+              The top three in every division are paid at the end of each season.
+            </p>
+          </>
         ) : (
           <>
+            <div className="ce-switch" role="tablist">
+              <button role="tab" aria-selected className="on">League</button>
+              <button role="tab" aria-selected={false} onClick={() => setView('board')}>Leaderboard</button>
+            </div>
+
             <h1 className="ce-title">{league.name}</h1>
             <p className="ce-lede">
               {rule} AI clubs and new managers stay where they are this week.
@@ -237,6 +408,31 @@ export default function TablePage() {
 }
 
 const css = `
+/* League / Leaderboard, and This season / All time (chat 41) */
+.ce-switch {
+  display: flex;
+  gap: 0.35rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 0.25rem;
+  margin: 0 0 1.5rem;
+}
+.ce-switch button {
+  flex: 1;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 1rem;
+  padding: 0.55rem 0.5rem;
+  cursor: pointer;
+}
+.ce-switch button.on { background: var(--cream); color: #14100A; }
+.ce-switch.small { margin-top: -0.5rem; }
+.ce-switch.small button { font-size: 0.9rem; padding: 0.4rem 0.5rem; }
 @import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
 
 .ce-page {
