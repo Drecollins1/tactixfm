@@ -149,6 +149,13 @@ export interface RolloverPlan {
 }
 
 export interface RolloverSummary {
+  /** what each eligibility call compared, kept in rollover_log (chat 41) */
+  eligibility: {
+    club: string
+    squadSelectedAt: string | null
+    firstKickoff: string
+    eligible: boolean
+  }[]
   closingSeason: number
   openingSeason: number
   reusesExistingSeason: boolean
@@ -323,6 +330,7 @@ export async function buildRolloverPlan(
   if (firstErr) throw new Error(`Could not read fixtures: ${firstErr.message}`)
 
   const firstKickoff = new Date(firstMatch?.match_date ?? season.start_date)
+  const evidence: RolloverSummary['eligibility'] = []
 
   // ---- the season being opened ----------------------------------------
   const nextStart = new Date(new Date(season.start_date).getTime() + WEEK_MS)
@@ -458,6 +466,17 @@ export async function buildRolloverPlan(
       const eligible =
         club.squad_selected_at !== null &&
         new Date(club.squad_selected_at).getTime() <= firstKickoff.getTime()
+
+      // WRITTEN DOWN (chat 41). Season 5 ruled Da Newbreed ineligible with a
+      // squad date three days before the season's first kickoff, and nobody
+      // could say why: the rollover deletes the old fixtures, so the evidence
+      // went with them. Now every decision is kept with what it compared.
+      evidence.push({
+        club: club.name,
+        squadSelectedAt: club.squad_selected_at,
+        firstKickoff: firstKickoff.toISOString(),
+        eligible,
+      })
 
       let outcome: Outcome = 'stayed'
       if (eligible && pos <= PROMOTED && tierIdx < TIERS.length - 1) outcome = 'promoted'
@@ -670,6 +689,7 @@ export async function buildRolloverPlan(
   }, null)
 
   const summary: RolloverSummary = {
+    eligibility: evidence,
     closingSeason: season.season_number,
     openingSeason: newSeason.season_number,
     reusesExistingSeason: Boolean(existingNext),

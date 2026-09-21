@@ -54,6 +54,10 @@ interface Player {
   plays?: string | null
   /** his instruction: -1 hold back, 0 normal, 1 push up (chat 41) */
   push?: number
+  /** retires at the end of this season -- decided a season ahead (chat 41) */
+  retiring?: boolean
+  /** appearances this season; a young player needs about 19 to grow fully (chat 41) */
+  apps?: number
 }
 
 /** Green while he has legs, amber when he is going, red when he is spent. */
@@ -550,6 +554,7 @@ export default function SquadPage() {
               ) : (
                 `${p.age} yrs`
               )}
+              {p.retiring && <b className="ce-retiring">Retiring after this season</b>}
             </small>
             {/* his legs, at a glance -- the whole point of resting anyone */}
             <span className={`ce-legs ${hurt(p) ? 'hurtbar' : legsClass(legs(p))}`}>
@@ -576,6 +581,19 @@ export default function SquadPage() {
           <br />
           Potential {p.potential_rating}
           <br />
+          {/* young players grow by playing (chat 41) */}
+          {p.age <= 29 && (
+            <>
+              {p.apps ?? 0} {(p.apps ?? 0) === 1 ? 'appearance' : 'appearances'} this season
+              <br />
+            </>
+          )}
+          {p.retiring && (
+            <>
+              Retiring after this season
+              <br />
+            </>
+          )}
           {roleOf(p)}
           <br />
           {hurt(p)
@@ -1170,6 +1188,7 @@ const css = `
 .ce-rolerow button.on small { color: #14100A; }
 .ce-rolerow button:disabled:not(.on) { opacity: 0.5; cursor: default; }
 .ce-shirtpos.moved { color: #FFD27A; }
+.ce-retiring { color: #D98B6A; margin-left: 0.35rem; font-weight: 600; }
 
 .ce-compare-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
 

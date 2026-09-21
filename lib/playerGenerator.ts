@@ -309,5 +309,57 @@ export function generateSelectionPool(tier: Tier): GeneratedPlayer[] {
   return SELECTION_POOL_SHAPE.map((pos) => buildPlayer(tier, pos, used))
 }
 
+// ---------------------------------------------------------------- ageing (chat 41)
+
+/**
+ * A youth player for the intake that replaces a retirement (chat 41).
+ *
+ * 17 to 19 years old, rated at the bottom of his club's tier, with room to
+ * grow: potential 4 to 10 above his rating. Whether he gets there is up to his
+ * manager -- young players only grow properly when they play.
+ */
+export function generateYouth(tier: Tier, position: Position): GeneratedPlayer {
+  const band = TIER_RATINGS[tier]
+  const rating = band.min + Math.floor(Math.random() * 6)
+  const player = buildPlayer(tier, position, new Set<string>(), rating)
+  const age = 17 + Math.floor(Math.random() * 3)
+  return {
+    ...player,
+    age,
+    potential_rating: Math.min(99, rating + 4 + Math.floor(Math.random() * 7)),
+    is_youth_player: true,
+  }
+}
+
+/**
+ * The same player at a new rating (chat 41).
+ *
+ * When a man grows or declines, his attributes must follow, or the engine --
+ * which reads attributes as well as rating -- would half ignore the change.
+ * Every attribute is scaled by the same factor, then corrected with the same
+ * zero-sum passes buildPlayer uses, so a Poacher stays a Poacher: better or
+ * worse at everything in proportion, never suddenly a different player.
+ */
+export function rescaleAttributes(
+  position: Position,
+  attrs: Partial<Attributes>,
+  newRating: number,
+): Attributes {
+  const scaled = {} as Record<AttributeName, number>
+  for (const attr of ATTRIBUTE_NAMES) {
+    const v = attrs[attr]
+    scaled[attr] = typeof v === 'number' ? v : newRating
+  }
+  const out = {} as Attributes
+  for (let pass = 0; pass < 6; pass++) {
+    for (const attr of ATTRIBUTE_NAMES) out[attr] = clamp(Math.round(scaled[attr]), 20, 99)
+    const strength = groupStrengthOf({ position, ...out })
+    if (strength <= 0 || Math.abs(strength - newRating) < 0.02) break
+    const correction = newRating / strength
+    for (const attr of ATTRIBUTE_NAMES) scaled[attr] *= correction
+  }
+  return out
+}
+
 /** Every attribute column the database stores, for callers that need the list. */
 export const ATTRIBUTE_COLUMNS: AttributeName[] = [...ATTRIBUTE_NAMES]

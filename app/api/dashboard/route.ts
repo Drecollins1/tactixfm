@@ -340,7 +340,7 @@ export async function GET(request: Request) {
 
 export interface NewsItem {
   id: string
-  kind: 'signing' | 'result' | 'top'
+  kind: 'signing' | 'result' | 'top' | 'retirement'
   at: string | null
   text: string
   /** the club it is about, so the manager's own news can stand out */
@@ -437,6 +437,41 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
           star ? ', for a club record' : ''
         } — ${Number(m.price ?? 0).toLocaleString('en-GB')} coins.`,
       })
+    }
+
+    // ---- retirements (chat 41) -------------------------------------------
+    // Ola: "announce in news when a star player, or player with high rating
+    // retires." Anyone rated 65 or more, or a star, for 48 hours like a signing.
+    const { data: goodbyes } = await supabaseAdmin
+      .from('transfers')
+      .select('id, player_id, from_club_id, created_at')
+      .eq('transfer_type', 'retired')
+      .in('from_club_id', ids)
+      .gte('created_at', new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString())
+      .order('created_at', { ascending: false })
+      .limit(8)
+
+    const goneIds = (goodbyes ?? []).map((g) => g.player_id).filter(Boolean)
+    if (goneIds.length > 0) {
+      const { data: gone } = await supabaseAdmin
+        .from('players')
+        .select('id, name, age, overall_rating, is_star')
+        .in('id', goneIds)
+      const byId = new Map((gone ?? []).map((g) => [g.id as string, g]))
+      for (const g of goodbyes ?? []) {
+        const who = byId.get(g.player_id as string)
+        const club = nameOf.get(g.from_club_id as string)
+        if (!who || !club) continue
+        if (!who.is_star && Number(who.overall_rating) < 65) continue
+        items.push({
+          id: `r-${g.id}`,
+          kind: 'retirement',
+          at: (g.created_at as string) ?? null,
+          clubId: g.from_club_id as string,
+          mine: g.from_club_id === myClubId,
+          text: `${who.name} of ${club} has retired at ${who.age}, still rated ${who.overall_rating}.`,
+        })
+      }
     }
 
     // ---- a heavy win ------------------------------------------------------

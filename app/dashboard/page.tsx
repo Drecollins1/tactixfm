@@ -27,7 +27,7 @@ interface Stadium {
 
 interface NewsItem {
   id: string
-  kind: 'signing' | 'result' | 'top'
+  kind: 'signing' | 'result' | 'top' | 'retirement'
   at: string | null
   text: string
   mine: boolean
@@ -562,7 +562,13 @@ export default function DashboardPage() {
                   {news.map((n) => (
                     <li key={n.id} className={n.mine ? 'mine' : undefined}>
                       <span className={`ce-newskind ${n.kind}`}>
-                        {n.kind === 'signing' ? 'Signing' : n.kind === 'result' ? 'Result' : 'Table'}
+                        {n.kind === 'signing'
+                          ? 'Signing'
+                          : n.kind === 'result'
+                            ? 'Result'
+                            : n.kind === 'retirement'
+                              ? 'Retired'
+                              : 'Table'}
                       </span>
                       <span className="ce-newstext">{n.text}</span>
                     </li>
@@ -1046,6 +1052,7 @@ const css = `
 }
 .ce-newskind.signing { color: var(--lamp); border-color: var(--lamp); }
 .ce-newskind.result { color: var(--cream); }
+.ce-newskind.retirement { color: var(--muted); }
 
 .ce-results { list-style: none; margin: 0 0 1.5rem; padding: 0; }
 
