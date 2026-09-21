@@ -12,7 +12,7 @@
  *   - STARS (chat 39): 3 per tier, rated a band above it -- a Bronze star is
  *     66-73 where Bronze tops out at 65. They are what coins are for. A star
  *     is not simply bought: the manager makes an OFFER against a hidden
- *     asking price (90-130% of the guide), so the choice is bid high and be
+ *     asking price (95-110% of the guide since chat 41), so the choice is bid high and be
  *     sure, or bid low and risk another manager signing him. When one is
  *     signed another appears, so there is always something to chase.
  *   - Price by rating: 50=10k, 60=30k, 70=80k, 80=200k, 90=500k, smooth in
@@ -41,12 +41,16 @@ const POOL_SIZE = 30
 const STARS_PER_TIER = 3
 
 /**
- * Where a star's hidden asking price sits, against the price shown. Centred
- * on it rather than above it, so bidding the asking figure sometimes works
- * and a manager who reads him well is properly rewarded.
+ * Where a star's hidden asking price sits, against the price shown.
+ *
+ * 95 to 110 per cent since chat 41. It was 85 to 120 -- and older stars had
+ * been made at up to 130 -- so K. Mokoena, shown at 66,000, wanted 83,500. Dare
+ * offered 70,000, was turned down, and called the market difficult. Ola: relax
+ * it. Now an offer at the shown price often works and one ten per cent over it
+ * always does. Still a judgement, no longer a trap.
  */
-const ASK_LOW = 0.85
-const ASK_HIGH = 1.2
+const ASK_LOW = 0.95
+const ASK_HIGH = 1.1
 
 /** Offers a manager may make for one star in a day. */
 const OFFERS_A_DAY = 3
