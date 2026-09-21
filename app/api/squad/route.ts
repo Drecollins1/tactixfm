@@ -354,11 +354,20 @@ export async function POST(request: Request) {
       // short only when there is nobody fit left to fill it (chat 41).
       const chosenIds = new Set(unique)
       const outside = (squad ?? []).filter((p) => !chosenIds.has(p.id as string))
-      const wrong = lineupProblem(
-        chosen as { position: string; injured_for?: number | null }[],
-        outside,
-        xiRulesFor(formation ?? club.selected_formation),
-      )
+      // The same eleven as now, sent only because the SUBSTITUTES changed, is
+      // not judged again (chat 42, from Dare): moving a tired substitute to the
+      // reserves must never be refused over the shape of the side.
+      const sameEleven =
+        !formation &&
+        (squad ?? []).filter((p) => p.squad_role === 'Starting XI').length === XI_SIZE &&
+        (squad ?? []).every((p) => (p.squad_role === 'Starting XI') === chosenIds.has(p.id as string))
+      const wrong = sameEleven
+        ? null
+        : lineupProblem(
+            chosen as { position: string; injured_for?: number | null }[],
+            outside,
+            xiRulesFor(formation ?? club.selected_formation),
+          )
       if (wrong) {
         return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
       }

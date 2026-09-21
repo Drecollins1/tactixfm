@@ -297,6 +297,41 @@ export default function SquadPage() {
   const canSwap = Boolean(a && b && aIn !== bIn)
 
   /**
+   * A substitute and a reserve trade places (chat 42, from Dare: "I can't rest
+   * a player on substitute to reserve"). He tapped a tired substitute and a
+   * fresh reserve and was told there was nothing to swap. Now there is. Only
+   * the keeper rule applies: a keeper stays among the substitutes if the
+   * squad has one to spare.
+   */
+  const benchSwap = Boolean(a && b && !aIn && !bIn && roleOf(a) !== roleOf(b))
+  const benchOut = benchSwap ? (roleOf(a!) === 'Bench' ? a : b) : null
+  const benchIn = benchSwap ? (roleOf(a!) === 'Bench' ? b : a) : null
+  function benchSwapProblem(): string | null {
+    if (!benchOut || !benchIn) return null
+    const next = players.filter((p) => roleOf(p) === 'Bench' && p.id !== benchOut.id)
+    next.push(benchIn)
+    const spareKeeper = players.some((p) => roleOf(p) !== 'Starting XI' && p.position === 'GK')
+    if (spareKeeper && !next.some((p) => p.position === 'GK')) {
+      return 'Keep one goalkeeper among your substitutes.'
+    }
+    return null
+  }
+  const benchProblem = benchSwapProblem()
+
+  async function swapBench() {
+    if (!benchOut || !benchIn || benchProblem) return
+    const next = players
+      .filter((p) => roleOf(p) === 'Bench' && p.id !== benchOut.id)
+      .map((p) => p.id)
+    next.push(benchIn.id)
+    const ok = await post(
+      { startingXI: players.filter((x) => roleOf(x) === 'Starting XI').map((x) => x.id), bench: next },
+      `${benchIn.name} is a substitute. ${benchOut.name} moves to the reserves.`,
+    )
+    if (ok) clear()
+  }
+
+  /**
    * What the Starting XI would look like after the swap, checked before saving
    * -- by the same rule the server uses, so the page can never offer something
    * the server would refuse (chat 41).
@@ -718,7 +753,10 @@ export default function SquadPage() {
                       {card(b, a)}
                     </div>
                     <p className="ce-note">
-                      {problem ??
+                      {benchSwap
+                        ? benchProblem ??
+                          `${benchOut!.name} goes to the reserves and ${benchIn!.name} becomes a substitute.`
+                        : problem ??
                         (canSwap
                           ? 'Rating says how good he is; his profile says what he is good at. Swap them?'
                           : aIn && bIn && lineKeyOf(a.position) === lineKeyOf(b.position) && a.position !== 'GK'
@@ -735,6 +773,15 @@ export default function SquadPage() {
                           disabled={busy}
                         >
                           {busy ? 'Saving' : 'Swap places'}
+                        </button>
+                      ) : benchSwap ? (
+                        // a substitute and a reserve trade places (chat 42)
+                        <button
+                          className="primary"
+                          onClick={() => void swapBench()}
+                          disabled={benchProblem !== null || busy}
+                        >
+                          {busy ? 'Saving' : 'Swap'}
                         </button>
                       ) : (
                         <button
