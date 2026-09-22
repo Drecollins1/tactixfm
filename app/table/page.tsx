@@ -455,8 +455,11 @@ export default function TablePage() {
                   // faded one, so the places are visible and the rule is still
                   // honest.
                   const up = anyPlayed && canGoUp && pos <= PROMOTED
-                  const down = anyPlayed && canGoDown && pos > rows.length - RELEGATED
-                  const faded = (up || down) && !r.eligible
+                  // No relegation marks (chat 42, Ola): going down is in the
+                  // line above the table, and a red edge on the bottom rows
+                  // said nothing a manager wanted to look at.
+                  const down = false && canGoDown && pos > rows.length - RELEGATED
+                  const faded = up && !r.eligible
                   const gd = r.goalsFor - r.goalsAgainst
 
                   return (
@@ -502,20 +505,17 @@ export default function TablePage() {
               <p className="ce-key">
                 {canGoUp && (
                   <span className="ce-keyitem">
-                    <i className="up" /> going up
-                  </span>
-                )}
-                {canGoDown && (
-                  <span className="ce-keyitem">
-                    <i className="down" /> going down
+                    <i className="up" /> promotion
                   </span>
                 )}
                 <span className="ce-keyitem">
                   <i className="mine" /> your club
                 </span>
-                <span className="ce-keyitem">
-                  <i className="faded" /> place taken by a club that cannot move
-                </span>
+                {canGoUp && (
+                  <span className="ce-keyitem">
+                    <i className="faded" /> place held by a club that cannot go up
+                  </span>
+                )}
               </p>
             )}
 
