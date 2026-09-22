@@ -1365,4 +1365,29 @@ const css = `
 .ce-ground, .ce-target, .ce-callout { border-radius: 14px; }
 .ce-newskind { border-radius: 6px; }
 .ce-build { border-radius: 10px; }
+
+/* the shape and the tactic, as chips rather than little grey boxes */
+.ce-setup span {
+  border-radius: 999px;
+  padding: 0.3rem 0.8rem;
+  font-size: 0.9rem;
+  letter-spacing: 0.01em;
+}
+.ce-setup span:first-child {
+  background: linear-gradient(160deg, #1B3427, var(--raised));
+  border-color: #2E7D5255;
+  color: var(--cream);
+}
+.ce-setup span:nth-child(2) {
+  background: linear-gradient(160deg, #3A2B12, var(--raised));
+  border-color: #E9A13B55;
+  color: var(--lamp);
+}
+.ce-setup a {
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 0.3rem 0.85rem;
+  text-decoration: none;
+}
 `
