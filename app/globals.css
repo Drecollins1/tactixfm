@@ -51,6 +51,13 @@ body {
     box-shadow: 0 1.5rem 3.5rem rgba(0, 0, 0, 0.55);
   }
 
+  /* Headlines are sized against the WINDOW (clamp with vw), so inside a
+     480px panel on a 1,400px screen they jumped to their maximum and read
+     far bigger than they do on a phone. Cap them to what a phone shows. */
+  body > main .ce-title {
+    font-size: 2.9rem;
+  }
+
   /* the menu belongs to the panel, not to the screen */
   .ce-nav {
     left: 50%;
