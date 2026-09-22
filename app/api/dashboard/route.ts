@@ -455,9 +455,16 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
         at: (m.created_at as string) ?? null,
         clubId: m.to_club_id as string,
         mine: m.to_club_id === myClubId,
+        // A free veteran costs nothing, and "0 coins" read like a bug
+        // (chat 42, from Ola's screenshot: "Arsenal have signed I. Keita,
+        // Full-Back (Attacking) — 0 coins").
         text: `${buyer} have signed ${who.name}, ${who.profile ?? 'rated ' + who.rating}${
           star ? ', for a club record' : ''
-        } — ${Number(m.price ?? 0).toLocaleString('en-GB')} coins.`,
+        } — ${
+          Number(m.price ?? 0) > 0
+            ? `${Number(m.price).toLocaleString('en-GB')} coins.`
+            : 'on a free transfer.'
+        }`,
       })
     }
 
