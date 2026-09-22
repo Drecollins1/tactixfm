@@ -58,8 +58,12 @@ body {
     font-size: 2.9rem;
   }
 
-  /* the menu belongs to the panel, not to the screen */
-  .ce-nav {
+  /* The menu belongs to the panel, not to the screen. Written as
+     body > nav.ce-nav on purpose: the menu carries its own styles inside the
+     component, which land AFTER this sheet, so a plain .ce-nav rule lost the
+     left/right and the bar ended up half off the left edge (chat 42, spotted
+     by Dare on a laptop). */
+  body > nav.ce-nav {
     left: 50%;
     right: auto;
     transform: translateX(-50%);
