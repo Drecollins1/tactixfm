@@ -86,7 +86,12 @@ export default function Nav() {
 const css = `
 /* Keeps the last row of any page clear of the fixed bar. Applied to the
    body so it works no matter what height an individual page sets. */
-body.ce-has-nav { padding-bottom: 4rem; }
+body.ce-has-nav {
+  /* 4rem was the bar itself with nothing to spare, so the last card on a page
+     sat against it, and on a phone with a gesture bar the bar sat under the
+     phone's own (chat 42, from Ola's screenshots). Room for both. */
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+}
 
 .ce-nav {
   position: fixed;
@@ -97,6 +102,8 @@ body.ce-has-nav { padding-bottom: 4rem; }
   display: flex;
   background: #0B1712;
   border-top: 1px solid #26372D;
+  /* clear of the phone's own bar at the foot of the screen */
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
 }
 
