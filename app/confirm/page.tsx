@@ -153,11 +153,20 @@ function ConfirmForm() {
         {busy ? 'Checking' : 'Confirm'}
       </button>
 
+      {/* A BUTTON, NOT A WORD IN A SENTENCE (chat 42). This was plain text at
+          the end of the spam note, so a manager who never got his code did not
+          see that he could ask for another one. */}
+      <button
+        className="ce-again"
+        onClick={() => void resend()}
+        disabled={busy || !email}
+      >
+        {busy ? 'Working' : 'Send another code'}
+      </button>
+
       <p className="ce-note">
-        No code? Look in your spam folder — it comes from hello@tactixfm.com.{' '}
-        <button className="ce-plain" onClick={resend} disabled={busy || !email}>
-          Send another
-        </button>
+        No code? Look in your spam folder — it comes from hello@tactixfm.com. A
+        code can take a few minutes to arrive.
       </p>
 
       <p className="ce-note">
@@ -279,6 +288,23 @@ const css = `
   font-size: 0.95rem;
   line-height: 1.45;
 }
+
+.ce-again {
+  width: 100%;
+  margin-top: 1rem;
+  background: transparent;
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.05rem;
+  padding: 0.85rem 1rem;
+  cursor: pointer;
+}
+
+.ce-again:disabled { opacity: 0.5; cursor: default; }
+.ce-again:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px; }
 
 .ce-note {
   margin: 1.25rem 0 0;
