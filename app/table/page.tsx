@@ -484,6 +484,27 @@ export default function TablePage() {
               </tbody>
             </table>
 
+            {/* What the coloured edges mean (chat 42, Ola). Only managed clubs
+                that are eligible are marked: an AI club top of the league does
+                not go up, so it carries no mark. */}
+            {anyPlayed && (
+              <p className="ce-key">
+                {canGoUp && (
+                  <span className="ce-keyitem">
+                    <i className="up" /> going up
+                  </span>
+                )}
+                {canGoDown && (
+                  <span className="ce-keyitem">
+                    <i className="down" /> going down
+                  </span>
+                )}
+                <span className="ce-keyitem">
+                  <i className="mine" /> your club
+                </span>
+              </p>
+            )}
+
             <p className="ce-note">
               Level on points is split by goal difference, then goals scored.
             </p>
@@ -675,4 +696,41 @@ tr.mine td:first-child { box-shadow: inset 3px 0 0 var(--lamp); }
 tr.mine .pts { color: var(--lamp); }
 
 .ce-table .pts { color: var(--cream); }
+
+/* IT MUST FIT THE PHONE (chat 42, Ola: "overflooding to right side"). The
+   points column was pushed off the right edge: eight columns, roomier dots
+   and a "New manager" pill. Everything tightens, the club name wraps, and
+   nothing is cut off. */
+.ce-table { table-layout: fixed; }
+.ce-table th, .ce-table td { padding-left: 0.15rem; padding-right: 0.15rem; }
+.ce-table td { font-size: 0.95rem; }
+.ce-table .num { width: 1.6rem; }
+.ce-table .pts { width: 2rem; font-size: 1.05rem; }
+.ce-table .pos { width: 1.3rem; }
+.ce-table .club { min-width: 0; flex-wrap: wrap; gap: 0.35rem; }
+.dot { width: 0.85rem; height: 0.85rem; box-shadow: none; }
+.ce-tag { font-size: 0.62rem; padding: 0.05rem 0.4rem; }
+
+/* the key to the coloured edges */
+.ce-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem;
+  margin: 0.8rem 0 0;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.ce-keyitem { display: flex; align-items: center; gap: 0.35rem; }
+
+.ce-keyitem i {
+  width: 3px;
+  height: 0.85rem;
+  border-radius: 2px;
+  display: block;
+}
+.ce-keyitem i.up { background: var(--up); }
+.ce-keyitem i.down { background: var(--down); }
+.ce-keyitem i.mine { background: var(--lamp); }
 `
