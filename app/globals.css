@@ -24,3 +24,41 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* ---------------------------------------------------------------------------
+   THE GAME KEEPS A PHONE'S SHAPE ON A LAPTOP  (chat 42)
+   Tactix FM is phone-first, but on a wide screen every page stretched the
+   full width and looked thin and unfinished -- the bottom menu worst of all,
+   five tabs spread across 1,400 pixels. Ola, after seeing a mock-up that
+   holds its shape: "his looks like a mobile, even if you open it on the
+   laptop."
+   So above 700px the game sits in a rounded panel of phone width in the
+   middle of a dark backdrop, and the bottom menu sits with it. Nothing
+   changes on a phone, which is where the managers are.
+--------------------------------------------------------------------------- */
+@media (min-width: 700px) {
+  body {
+    background: #05090B;
+  }
+
+  body > main.ce-page,
+  body > main.ce-load {
+    width: 100%;
+    max-width: 30rem;
+    margin: 1.5rem auto;
+    min-height: calc(100dvh - 3rem);
+    border-radius: 1.75rem;
+    box-shadow: 0 1.5rem 3.5rem rgba(0, 0, 0, 0.55);
+  }
+
+  /* the menu belongs to the panel, not to the screen */
+  .ce-nav {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: 100%;
+    max-width: 30rem;
+    bottom: 1.5rem;
+    border-radius: 0 0 1.75rem 1.75rem;
+  }
+}
