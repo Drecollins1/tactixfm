@@ -636,4 +636,43 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
   padding: 0.05rem 0.3rem;
   white-space: nowrap;
 }
+
+/* ===========================================================================
+   POLISH (chat 42)
+   The table said everything it needed to and looked like a spreadsheet. Now:
+   your club on a gold-edged card, promotion and relegation marked down the
+   left edge in colour, round club dots, points in gold, pill switches.
+   Colour only -- the rows, the order and the rules are untouched.
+=========================================================================== */
+.ce-switch button { border-radius: 999px; }
+.ce-tag { border-radius: 999px; padding: 0.1rem 0.5rem; }
+
+.ce-table th {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ce-table td { border-bottom: 1px solid #1C2A22; }
+
+.dot {
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px #0B171280;
+}
+
+/* going up, going down: a coloured edge rather than a coloured number */
+tr.up td:first-child { box-shadow: inset 3px 0 0 var(--up); }
+tr.down td:first-child { box-shadow: inset 3px 0 0 var(--down); }
+
+/* your own club, unmistakable */
+tr.mine td {
+  background: linear-gradient(90deg, #22301C33, var(--raised));
+  border-bottom-color: #E9A13B33;
+}
+tr.mine td:first-child { box-shadow: inset 3px 0 0 var(--lamp); }
+tr.mine .pts { color: var(--lamp); }
+
+.ce-table .pts { color: var(--cream); }
 `
