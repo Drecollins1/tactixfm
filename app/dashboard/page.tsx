@@ -347,6 +347,12 @@ export default function DashboardPage() {
               </p>
             )}
 
+            {/* the rules, written down once (chat 42): new managers were
+                arriving with nothing to tell them how the game works */}
+            <p className="ce-guide">
+              <a href="/guide">How Tactix FM works &rarr;</a>
+            </p>
+
             {/* ---- record ---------------------------------------------- */}
             <section className="ce-boxes">
               <div className="ce-box">
@@ -1194,6 +1200,10 @@ const css = `
   font-size: 0.85rem;
 }
 .ce-leaving a { color: var(--muted); }
+
+.ce-guide { margin: -0.5rem 0 1.5rem; font-size: 0.9rem; }
+.ce-guide a { color: var(--lamp); text-decoration: none; font-weight: 500; }
+.ce-guide a:hover, .ce-guide a:focus-visible { text-decoration: underline; }
 
 .ce-signout {
   display: block;

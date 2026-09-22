@@ -1,0 +1,165 @@
+/**
+ * Tactix FM — How the game works  (/guide)
+ *
+ * Written down once, in plain words (chat 42). New managers were arriving with
+ * nothing to tell them when matches are, what a pause is, or how promotion
+ * works. Facts only, no advice: Ola, "the system will not say anything,
+ * otherwise it will worry managers" -- how to play well is theirs to find out,
+ * but the rules they play by must be knowable.
+ *
+ * Keep it true. When a rule changes, change it here in the same commit.
+ * Linked from the Club page, just under the club card.
+ */
+
+export const metadata = { title: 'How Tactix FM works' }
+
+const SECTIONS: { title: string; lines: string[] }[] = [
+  {
+    title: 'The season',
+    lines: [
+      'One season is one week: 38 matches.',
+      'Monday to Saturday: six rounds a day, at 10:00, 12:00, 14:00, 16:00, 18:00 and 20:00 WAT. Sunday: 08:00 and 14:00.',
+      'A match lasts about six and a half minutes.',
+    ],
+  },
+  {
+    title: 'Your squad',
+    lines: [
+      'Eleven start, seven sit on the bench, and the rest are reserves, who stay at home.',
+      'Injured players cannot be picked.',
+      'Every player has legs. A tired player plays below his best, and rest brings him back.',
+    ],
+  },
+  {
+    title: 'During a match',
+    lines: [
+      'You have three pauses a match, each 30 seconds, taken at the next stoppage. The half-time talk is free.',
+      'Up to five substitutions, from your bench only.',
+      'Tactic, shape and player instructions can be changed during play.',
+      'Anything changed in a match lasts for that match only.',
+    ],
+  },
+  {
+    title: 'Coins and prizes',
+    lines: [
+      '3,000 coins for a win, 1,000 for a draw.',
+      'The top three in each Bronze league win 40,000, 25,000 and 15,000.',
+    ],
+  },
+  {
+    title: 'Promotion',
+    lines: [
+      'Finish in the top three to go up. 18th to 20th go down. There is no relegation from Bronze.',
+      "Your squad must be picked before the season's first kickoff to move up.",
+      'Join mid-season and manage at least 19 matches, and a top-three finish still pays half the prize.',
+    ],
+  },
+  {
+    title: 'The transfer market',
+    lines: [
+      'Open Sunday from 09:15 WAT, Monday and Tuesday. Closed Wednesday to Saturday.',
+      'Players over 29 get cheaper each year.',
+      'Three free veterans are listed in each tier every season. You may sign one per season, and he leaves for nothing.',
+    ],
+  },
+  {
+    title: 'Age and growth',
+    lines: [
+      'A season is a year. Young players who play grow; players over 30 decline.',
+      'From 33, a player may announce he will retire at the end of the next season.',
+    ],
+  },
+  {
+    title: 'Training',
+    lines: [
+      'Your training hub has five levels, with one training-focus place per level.',
+      'A player on focus grows faster, or declines more slowly.',
+    ],
+  },
+]
+
+export default function GuidePage() {
+  return (
+    <main className="ce-page">
+      <style>{css}</style>
+      <div className="ce-frame">
+        <p className="ce-mark">Tactix FM</p>
+        <h1 className="ce-title">How it works</h1>
+        <p className="ce-lede">The rules every manager plays by. All times WAT.</p>
+
+        {SECTIONS.map((s) => (
+          <section key={s.title} className="ce-sec">
+            <h2 className="ce-h2">{s.title}</h2>
+            {s.lines.map((l) => (
+              <p key={l} className="ce-line">
+                {l}
+              </p>
+            ))}
+          </section>
+        ))}
+
+        <p className="ce-back">
+          <a href="/dashboard">&larr; Back to your club</a>
+        </p>
+      </div>
+    </main>
+  )
+}
+
+const css = `
+@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
+
+.ce-page {
+  --pitch:  #0B1712;
+  --raised: #132019;
+  --rule:   #26372D;
+  --cream:  #EDE7D9;
+  --muted:  #869A8D;
+  --lamp:   #E9A13B;
+
+  min-height: 100dvh;
+  background: var(--pitch);
+  color: var(--cream);
+  font-family: 'Barlow', system-ui, sans-serif;
+  display: flex;
+  justify-content: center;
+  padding: 2rem 1.25rem 3rem;
+}
+
+.ce-frame { width: 100%; max-width: 30rem; }
+
+.ce-mark {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--muted);
+  margin: 0 0 2.5rem;
+}
+
+.ce-title {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: clamp(2.2rem, 10vw, 3rem);
+  line-height: 1;
+  margin: 0 0 0.4rem;
+}
+
+.ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 2rem; }
+
+.ce-sec { margin: 0 0 1.75rem; }
+
+.ce-h2 {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--lamp);
+  margin: 0 0 0.6rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ce-line { font-size: 0.97rem; line-height: 1.5; margin: 0 0 0.5rem; }
+
+.ce-back { margin: 2.5rem 0 0; font-size: 0.9rem; }
+.ce-back a { color: var(--muted); }
+`
