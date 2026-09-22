@@ -19,6 +19,7 @@
 
 import { supabase } from '../lib/supabase'
 import ConfirmBanner from './ConfirmBanner'
+import SignedInRedirect from '../components/SignedInRedirect'
 
 // the numbers may be a minute stale; nobody is watching them that closely
 export const revalidate = 60
@@ -102,6 +103,9 @@ export default async function Home() {
             read. Without this the page said nothing at all and a confirmed
             manager had no idea it had worked (chat 40). */}
         <ConfirmBanner />
+
+        {/* already signed in on this phone: straight to the club (chat 42) */}
+        <SignedInRedirect />
 
         <h1 className="ce-title">
           Take a club.

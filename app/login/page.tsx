@@ -11,6 +11,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '../../lib/supabase'
+import SignedInRedirect from '../../components/SignedInRedirect'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -47,6 +48,8 @@ export default function LoginPage() {
   return (
     <main className="ce-page">
       <style>{css}</style>
+      {/* already signed in on this phone: no need to sign in again (chat 42) */}
+      <SignedInRedirect />
 
       <div className="ce-frame">
         <p className="ce-mark">Tactix FM</p>
