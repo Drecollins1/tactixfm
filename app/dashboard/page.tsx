@@ -1317,4 +1317,52 @@ const css = `
 .ce-targetprice { font-weight: 700; text-align: right; }
 
 .ce-targetprice small { display: block; font-size: 0.7rem; color: var(--muted); font-weight: 600; }
+
+/* ===========================================================================
+   POLISH (chat 42)
+   A manager said the game looked basic beside a mock-up of the same screens.
+   Comparing them, nothing was missing -- the difference was the treatment:
+   soft corners, the record in colour, a bolder crest. Last in the sheet so it
+   overrides what is above without disturbing it. Colour only, no new layout.
+=========================================================================== */
+.ce-top { border-radius: 16px; padding: 1.05rem 1rem; }
+
+.ce-badge {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 14px;
+  font-size: 1.4rem;
+  font-weight: 700;
+  border: 0;
+  color: #0B1712;
+}
+
+/* the record, read at a glance: won green, drawn amber, lost red */
+.ce-box { border-radius: 14px; padding: 0.85rem 0.3rem; }
+.ce-boxes .ce-box:nth-child(1) strong { color: #4FBF87; }
+.ce-boxes .ce-box:nth-child(2) strong { color: var(--lamp); }
+.ce-boxes .ce-box:nth-child(3) strong { color: #D4674A; }
+.ce-box.lamp {
+  background: linear-gradient(160deg, #3A2B12, var(--raised));
+  border-color: #E9A13B55;
+}
+.ce-box.lamp strong { color: var(--lamp); }
+
+.ce-strip {
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  padding: 0.75rem 0.4rem;
+}
+
+.ce-dot { width: 1.55rem; height: 1.55rem; font-size: 0.82rem; }
+.ce-dot.W { background: #2E7D52; border-color: #3E9A68; }
+.ce-dot.D { background: #3A2E17; border-color: #6B5320; color: var(--lamp); }
+.ce-dot.L { background: #7A3B2E; border-color: #9C4E3D; }
+
+.ce-crest { border-radius: 10px; }
+.ce-fixture { border-radius: 16px; }
+.ce-results a { border-radius: 10px; }
+.ce-ground, .ce-target, .ce-callout { border-radius: 14px; }
+.ce-newskind { border-radius: 6px; }
+.ce-build { border-radius: 10px; }
 `
