@@ -309,9 +309,32 @@ export async function createLeagueInstance(
   if (standingsErr) throw new Error(`Failed to create standings: ${standingsErr.message}`)
 
   // -------- fixtures ----------------------------------------------------
-  const scheduled = scheduleFixtures(generateRounds(clubIds, true), seasonStart)
+  const allRounds = scheduleFixtures(generateRounds(clubIds, true), seasonStart)
 
-  const { error: fixtureErr } = await db.from('matches').insert(
+  /**
+   * A LEAGUE BUILT MID-SEASON PLAYS ONLY THE ROUNDS THAT ARE LEFT (chat 42).
+   *
+   * When a tier fills up, the 21st signup gets a brand-new league. Its season
+   * start is the ACTIVE season's -- last Monday -- so every round already in
+   * the past was being created as overdue, and the scheduler plays overdue
+   * matches at once: the new manager's first minutes would have been his
+   * club playing round after round back to back, before he had picked a man.
+   *
+   * So a whole round is left out if its first kickoff is in the past or less
+   * than ten minutes away (a round is staggered over 54 minutes, so judging
+   * match by match would split a round and leave the table uneven). Every club
+   * in the league plays the same rounds; next season it runs a full 38.
+   */
+  const cutoff = Date.now() + 10 * 60 * 1000
+  const firstKickoff = new Map<number, number>()
+  for (const f of allRounds) {
+    const t = f.kickoff.getTime()
+    firstKickoff.set(f.round, Math.min(firstKickoff.get(f.round) ?? t, t))
+  }
+  const scheduled = allRounds.filter((f) => (firstKickoff.get(f.round) ?? 0) >= cutoff)
+
+  // late on a Sunday there may be no rounds left at all: nothing to insert
+  const { error: fixtureErr } = scheduled.length === 0 ? { error: null } : await db.from('matches').insert(
     scheduled.map((f) => ({
       league_id: leagueId,
       season_id: seasonId,
