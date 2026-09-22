@@ -289,7 +289,7 @@ export default function TablePage() {
                 ) : board.leaders[stat].length === 0 ? (
                   <p className="ce-lede">Nobody yet. The first match of the season fills this in.</p>
                 ) : (
-                  <table className="ce-table">
+                  <table className="ce-table board">
                     <thead>
                       <tr>
                         <th className="num">#</th>
@@ -348,7 +348,7 @@ export default function TablePage() {
             ) : !board ? (
               <p className="ce-lede">Loading the leaderboard.</p>
             ) : boardTab === 'season' ? (
-              <table className="ce-table">
+              <table className="ce-table board">
                 <thead>
                   <tr>
                     <th className="num">#</th>
@@ -380,7 +380,7 @@ export default function TablePage() {
             ) : board.allTime.length === 0 ? (
               <p className="ce-lede">No season has finished yet. The first rollover fills this in.</p>
             ) : (
-              <table className="ce-table">
+              <table className="ce-table board">
                 <thead>
                   <tr>
                     <th className="num">#</th>
@@ -748,6 +748,15 @@ tr.mine .pts { color: var(--lamp); }
 .ce-keyitem i.down { background: var(--down); }
 .ce-keyitem i.mine { background: var(--lamp); }
 .ce-keyitem i.faded { background: var(--up); opacity: 0.3; }
+
+/* The leaderboard has wider headings than the league table -- Apps, Goals,
+   Per game -- and the fixed narrow columns cut them off at both edges
+   (chat 42, Ola's screenshot). Its own widths, and the tag under the name. */
+.ce-table.board .num { width: 2.9rem; }
+.ce-table.board .pts { width: 3.6rem; font-size: 1rem; }
+.ce-table.board th { font-size: 0.68rem; }
+.ce-table.board td { font-size: 0.92rem; }
+.ce-table.board .club { flex-wrap: wrap; gap: 0.3rem 0.4rem; }
 
 /* your club keeps the gold name and the warm row; the left edge belongs to
    the zone now, so both can be seen at once (chat 42) */

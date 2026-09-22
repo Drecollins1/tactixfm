@@ -36,6 +36,13 @@ body {
    middle of a dark backdrop, and the bottom menu sits with it. Nothing
    changes on a phone, which is where the managers are.
 --------------------------------------------------------------------------- */
+/* Less room above the wordmark (chat 42, Ola: "too much space at the top").
+   Every page opened with 2rem of padding and another 2.5-3.5rem under the
+   Tactix FM mark, so on a phone the first real thing on the page started a
+   third of the way down. Applies to every page at once. */
+body > main.ce-page { padding-top: 1.1rem; }
+body > main.ce-page .ce-mark { margin-bottom: 1.35rem; }
+
 @media (min-width: 700px) {
   body {
     background: #05090B;
