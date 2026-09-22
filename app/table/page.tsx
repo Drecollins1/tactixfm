@@ -448,15 +448,26 @@ export default function TablePage() {
                 {rows.map((r, i) => {
                   const pos = i + 1
                   const mine = club?.id === r.clubId
-                  const up = anyPlayed && canGoUp && r.eligible && pos <= PROMOTED
-                  const down =
-                    anyPlayed && canGoDown && r.eligible && pos > rows.length - RELEGATED
+                  // THE ZONE IS MARKED, NOT JUST THE CLUB (chat 42, Ola:
+                  // "nothing beside top 3 clubs"). Every club in a promotion
+                  // or relegation place gets the edge; one that cannot take it
+                  // -- an AI club, or a manager who joined this week -- gets a
+                  // faded one, so the places are visible and the rule is still
+                  // honest.
+                  const up = anyPlayed && canGoUp && pos <= PROMOTED
+                  const down = anyPlayed && canGoDown && pos > rows.length - RELEGATED
+                  const faded = (up || down) && !r.eligible
                   const gd = r.goalsFor - r.goalsAgainst
 
                   return (
                     <tr
                       key={r.clubId}
-                      className={[mine ? 'mine' : '', up ? 'up' : '', down ? 'down' : '']
+                      className={[
+                        mine ? 'mine' : '',
+                        up ? 'up' : '',
+                        down ? 'down' : '',
+                        faded ? 'faded' : '',
+                      ]
                         .filter(Boolean)
                         .join(' ')}
                     >
@@ -501,6 +512,9 @@ export default function TablePage() {
                 )}
                 <span className="ce-keyitem">
                   <i className="mine" /> your club
+                </span>
+                <span className="ce-keyitem">
+                  <i className="faded" /> place taken by a club that cannot move
                 </span>
               </p>
             )}
@@ -733,4 +747,12 @@ tr.mine .pts { color: var(--lamp); }
 .ce-keyitem i.up { background: var(--up); }
 .ce-keyitem i.down { background: var(--down); }
 .ce-keyitem i.mine { background: var(--lamp); }
+.ce-keyitem i.faded { background: var(--up); opacity: 0.3; }
+
+/* your club keeps the gold name and the warm row; the left edge belongs to
+   the zone now, so both can be seen at once (chat 42) */
+tr.mine td:first-child { box-shadow: none; }
+tr.mine.up td:first-child { box-shadow: inset 3px 0 0 var(--up); }
+tr.mine.down td:first-child { box-shadow: inset 3px 0 0 var(--down); }
+tr.faded td:first-child { opacity: 0.4; }
 `
