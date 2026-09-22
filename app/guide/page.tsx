@@ -83,6 +83,9 @@ export default function GuidePage() {
     <main className="ce-page">
       <style>{css}</style>
       <div className="ce-frame">
+        <p className="ce-top">
+          <a href="/dashboard">&larr; Back to your club</a>
+        </p>
         <p className="ce-mark">Tactix FM</p>
         <h1 className="ce-title">How it works</h1>
         <p className="ce-lede">The rules every manager plays by. All times WAT.</p>
@@ -161,5 +164,7 @@ const css = `
 .ce-line { font-size: 0.97rem; line-height: 1.5; margin: 0 0 0.5rem; }
 
 .ce-back { margin: 2.5rem 0 0; font-size: 0.9rem; }
+.ce-top { margin: 0 0 1.5rem; font-size: 0.9rem; }
+.ce-top a { color: var(--muted); }
 .ce-back a { color: var(--muted); }
 `
