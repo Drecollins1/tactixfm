@@ -259,8 +259,13 @@ export default function MarketPage() {
   const keepers = squad.filter((p) => p.position === 'GK').length
   const full = squad.length >= squadMax
 
+  /**
+   * Why a deal cannot be done. NOT the window (chat 42, Ola): the header
+   * already carries "Window closed", and repeating it under every button on
+   * every row said the same thing thirty times. The buttons still go dead.
+   */
   function buyBlock(p: PoolPlayer): string | null {
-    if (!windowOpen) return 'Window closed'
+    if (!windowOpen) return ''
     if (!squadPicked) return 'Pick squad first'
     if (full) return 'Squad full'
     if (coins < p.price) return 'Not enough coins'
@@ -268,7 +273,7 @@ export default function MarketPage() {
   }
 
   function sellBlock(p: SquadPlayer): string | null {
-    if (!windowOpen) return 'Window closed'
+    if (!windowOpen) return ''
     if (p.squad_role === 'Starting XI') return 'In Starting XI'
     if (squad.length <= squadMin) return `Need ${squadMin}+ players`
     if (p.position === 'GK' && keepers <= 2) return 'Need 2 keepers'
@@ -412,8 +417,13 @@ export default function MarketPage() {
                         {p.is_star && <span className="ce-star">Star</span>}
                         <small>
                           {p.profile ? <b className="ce-profile">{p.profile}</b> : null}
-                          {p.age} yrs &middot; rated {p.overall_rating}, potential {p.potential_rating}
+                          {p.age} yrs
                         </small>
+                      </span>
+                      {/* the number a manager looks at first (chat 42) */}
+                      <span className="ce-rate">
+                        {p.overall_rating}
+                        <small>{p.potential_rating}</small>
                       </span>
                       {p.is_star ? (
                         <button
@@ -456,9 +466,10 @@ export default function MarketPage() {
                         {p.name}
                         <small>
                           {p.profile ? <b className="ce-profile">{p.profile}</b> : null}
-                          {p.age} yrs &middot; rated {p.overall_rating} &middot; {p.squad_role ?? 'Reserve'}
+                          {p.age} yrs &middot; {p.squad_role ?? 'Reserve'}
                         </small>
                       </span>
+                      <span className="ce-rate">{p.overall_rating}</span>
                       <button
                         className={asking ? 'ce-deal confirm' : 'ce-deal'}
                         disabled={block !== null || busy}
@@ -843,4 +854,31 @@ const css = `
 .ce-tabs button { border-radius: 999px; }
 .ce-bank { border-radius: 14px; }
 .ce-star { border-radius: 999px; padding: 0.05rem 0.45rem; }
+
+/* the rating badge: what he is now, and what he could be */
+.ce-rate {
+  flex: none;
+  min-width: 2.5rem;
+  text-align: center;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.15rem;
+  line-height: 1;
+  color: var(--cream);
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 0.3rem 0.35rem;
+}
+
+.ce-rate small {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-top: 0.1rem;
+}
+
+/* nothing to say under a dead button */
+.ce-why:empty { display: none; }
 `
