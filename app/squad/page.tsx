@@ -619,8 +619,17 @@ export default function SquadPage() {
     )
   }
 
+  /**
+   * One man's card, beside another's (chat 42, Ola's screenshot).
+   *
+   *  - the same rows in the same order on both sides, so the eye can run
+   *    across: appearances showed on one card and not the other
+   *  - what a profile MEANS is printed only when the two differ: two Target
+   *    Men said "wins every header" twice and took a third of the panel
+   */
   function card(p: Player, other: Player | null) {
     const better = other ? p.overall_rating > other.overall_rating : false
+    const sameKind = Boolean(other && p.profile && other.profile === p.profile)
     return (
       <div className="ce-card">
         <b>{p.name}</b>
@@ -630,13 +639,9 @@ export default function SquadPage() {
           <br />
           Potential {p.potential_rating}
           <br />
-          {/* young players grow by playing (chat 41) */}
-          {p.age <= 29 && (
-            <>
-              {p.apps ?? 0} {(p.apps ?? 0) === 1 ? 'appearance' : 'appearances'} this season
-              <br />
-            </>
-          )}
+          {/* shown either side so the rows line up, even past 29 */}
+          {p.apps ?? 0} {(p.apps ?? 0) === 1 ? 'app' : 'apps'} this season
+          <br />
           {p.retiring && (
             <>
               Retiring after this season
@@ -652,7 +657,9 @@ export default function SquadPage() {
         {p.profile && (
           <p className="ce-kind">
             <b>{p.profile}</b>
-            {profileByName(p.profile) ? <span>{profileByName(p.profile)!.blurb}</span> : null}
+            {!sameKind && profileByName(p.profile) ? (
+              <span>{profileByName(p.profile)!.blurb}</span>
+            ) : null}
           </p>
         )}
       </div>
@@ -758,7 +765,7 @@ export default function SquadPage() {
                           `${benchOut!.name} goes to the reserves and ${benchIn!.name} becomes a substitute.`
                         : problem ??
                         (canSwap
-                          ? 'Rating says how good he is; his profile says what he is good at. Swap them?'
+                          ? `Swap ${a.name} and ${b.name}?`
                           : aIn && bIn && lineKeyOf(a.position) === lineKeyOf(b.position) && a.position !== 'GK'
                             ? `Swap places: ${a.name} would play ${spotOf(b)} and ${b.name} ${spotOf(a)}.`
                             : 'Both are ' + (aIn ? 'in' : 'out of') + ' your Starting XI, so there is nothing to swap.')}
@@ -1245,6 +1252,19 @@ const css = `
   border: 1px solid var(--lamp);
   border-radius: 999px;
   box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.55);
+}
+
+/* a dark strip behind the pinned bar, so a squad row does not show around it */
+.ce-compare-actions::before {
+  content: '';
+  position: absolute;
+  left: -0.75rem;
+  right: -0.75rem;
+  top: -0.75rem;
+  bottom: -0.75rem;
+  background: var(--pitch);
+  border-radius: 999px;
+  z-index: -1;
 }
 
 .ce-compare-actions button {
