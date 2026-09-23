@@ -90,7 +90,7 @@ export async function GET(request: Request) {
 
     let { data: manager, error: managerErr } = await supabaseAdmin
       .from('managers')
-      .select('id, username, email, coins, cash_balance')
+      .select('id, username, email, coins, cash_balance, last_seen_at')
       .eq('id', managerId)
       .maybeSingle()
 
@@ -117,7 +117,7 @@ export async function GET(request: Request) {
 
       const { data: fresh } = await supabaseAdmin
         .from('managers')
-        .select('id, username, email, coins, cash_balance')
+        .select('id, username, email, coins, cash_balance, last_seen_at')
         .eq('id', managerId)
         .maybeSingle()
 
@@ -133,6 +133,27 @@ export async function GET(request: Request) {
         },
         { status: 400 },
       )
+    }
+
+    /**
+     * LAST SEEN (chat 42).
+     *
+     * Ola asked how often his managers play. Supabase records only the last
+     * SIGN-IN, and since a phone keeps a manager signed in for weeks, his own
+     * row said 15 September on a day he had played all morning. Counting
+     * pauses was no better: it misses anyone who does not pause.
+     *
+     * Every page passes through here, so here is where the clock is stamped.
+     * At most once every five minutes per manager, so a page that polls costs
+     * nothing extra, and never in the way of the answer.
+     */
+    const seenAt = manager.last_seen_at ? new Date(manager.last_seen_at).getTime() : 0
+    if (Date.now() - seenAt > 5 * 60 * 1000) {
+      void supabaseAdmin
+        .from('managers')
+        .update({ last_seen_at: new Date().toISOString() })
+        .eq('id', managerId)
+        .then(() => undefined)
     }
 
     const { data: club, error: clubErr } = await supabaseAdmin
