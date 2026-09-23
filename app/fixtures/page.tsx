@@ -580,4 +580,51 @@ a.ce-result:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px;
   padding: 0.15rem 0.45rem;
   border-radius: 2px;
 }
+
+/* ===========================================================================
+   POLISH (chat 42)
+   Fixtures read as a long grey list. The round is a chip, each match sits on
+   its own soft row, the result badge is a round W / D / L, and the next match
+   to be played is the one lit up. Colour only: the order (upcoming first,
+   then played newest first, Ola's rule from chat 41) is untouched.
+=========================================================================== */
+.ce-list li {
+  padding: 0.65rem 0.55rem;
+  border-bottom: 1px solid #1C2A22;
+  border-radius: 12px;
+}
+
+.ce-list li.played { opacity: 0.68; }
+
+/* the next one to come: the row a manager is looking for */
+.ce-list li:not(.played):first-child {
+  background: linear-gradient(90deg, #3A2B1233, var(--raised));
+  border-bottom-color: #E9A13B33;
+}
+
+.ce-when { width: auto; }
+.ce-when b {
+  display: inline-block;
+  min-width: 2.2rem;
+  text-align: center;
+  font-size: 0.75rem;
+  padding: 0.2rem 0.35rem;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  color: var(--muted);
+}
+
+.ce-list li:not(.played):first-child .ce-when b {
+  border-color: #E9A13B66;
+  color: var(--lamp);
+}
+
+.ce-outcome { border-radius: 999px; width: 1.6rem; height: 1.6rem; font-weight: 700; }
+.ce-outcome.W { background: #2E7D52; }
+.ce-outcome.D { background: #3A2E17; color: var(--lamp); }
+.ce-outcome.L { background: #7A3B2E; }
+
+.ce-live { border-radius: 999px; padding: 0.2rem 0.55rem; }
+.ce-play { border-radius: 999px; padding: 0.4rem 1rem; }
 `
