@@ -1254,6 +1254,17 @@ const css = `
   box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.55);
 }
 
+/*
+  Room for the pinned bar (chat 42): the bar floats over the page, so the last
+  rows of the squad could never be scrolled clear of it. The list ends above
+  the bar instead of behind it.
+*/
+.ce-list:last-of-type { padding-bottom: 7.5rem; }
+
+/* and a little air under the cards, so the panel's edge does not cut through
+   a player's legs bar */
+.ce-compare { padding-bottom: 1rem; }
+
 /* a dark strip behind the pinned bar, so a squad row does not show around it */
 .ce-compare-actions::before {
   content: '';
