@@ -1225,8 +1225,33 @@ const css = `
 .ce-compare .ce-rolehead { margin: 0 0 0.3rem; }
 .ce-compare .ce-rolerow button { padding: 0.4rem 0.3rem; }
 .ce-compare .ce-note.tiny { font-size: 0.78rem; line-height: 1.35; margin: 0.4rem 0 0; }
-.ce-compare-actions { margin-top: 0.6rem; }
-.ce-compare-actions button { padding: 0.55rem 0.8rem; border-radius: 999px; }
+/*
+  THE BUTTONS COME TO THE THUMB (chat 42, Ola: "you have to scroll back up to
+  click Swap, no matter how far down you have scrolled, that's not cool").
+  Choosing the second player means scrolling down the squad; the buttons now
+  sit above the menu at the foot of the screen for as long as anyone is
+  selected, so Swap is always a thumb away.
+*/
+.ce-compare-actions {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px));
+  z-index: 8;
+  width: min(100% - 2.5rem, 27.5rem);
+  margin: 0;
+  padding: 0.45rem;
+  background: var(--raised);
+  border: 1px solid var(--lamp);
+  border-radius: 999px;
+  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.55);
+}
+
+.ce-compare-actions button {
+  flex: 1;
+  padding: 0.6rem 0.5rem;
+  border-radius: 999px;
+}
 
 .ce-compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 
