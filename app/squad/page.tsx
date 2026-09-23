@@ -844,10 +844,11 @@ export default function SquadPage() {
                             )
                           })}
                         </div>
-                        <p className="ce-note">
-                          Pushing up adds to your attack and gives the same away at the
-                          back: it pays against a side sitting deep and costs against
-                          one waiting to counter. Holding back is the reverse.
+                        {/* Said once, small (chat 42): the paragraph took a
+                            third of the panel and pushed the squad off the
+                            screen. It is in the guide in full. */}
+                        <p className="ce-note tiny">
+                          Push up trades defence for attack. Hold back is the reverse.
                         </p>
                       </div>
                     )}
@@ -864,13 +865,6 @@ export default function SquadPage() {
                           onClick={() => void focus(a, !a.training_focus)}
                         >
                           <b>{a.training_focus ? 'On focus' : 'Put on focus'}</b>
-                          <small>
-                            {a.age <= 23
-                              ? 'grows faster, even on the bench'
-                              : a.age <= 29
-                                ? 'one extra point a season'
-                                : 'declines more slowly'}
-                          </small>
                         </button>
                       </div>
                     </div>
@@ -1214,10 +1208,25 @@ const css = `
   z-index: 3;
   background: var(--raised);
   border: 1px solid var(--lamp);
-  border-radius: 2px;
-  padding: 0.85rem;
-  margin: 0 0 1.25rem;
+  border-radius: 12px;
+  padding: 0.7rem;
+  margin: 0 0 1rem;
+  /*
+    IT MUST NOT SWALLOW THE SQUAD (chat 42, Ola's screenshot: after tapping a
+    player, everything below was one keeper and half a name). The panel keeps
+    to half the screen and scrolls inside itself, so the list is always there
+    to tap the second player from.
+  */
+  max-height: 52dvh;
+  overflow-y: auto;
 }
+
+.ce-compare .ce-role { margin-top: 0.6rem; }
+.ce-compare .ce-rolehead { margin: 0 0 0.3rem; }
+.ce-compare .ce-rolerow button { padding: 0.4rem 0.3rem; }
+.ce-compare .ce-note.tiny { font-size: 0.78rem; line-height: 1.35; margin: 0.4rem 0 0; }
+.ce-compare-actions { margin-top: 0.6rem; }
+.ce-compare-actions button { padding: 0.55rem 0.8rem; border-radius: 999px; }
 
 .ce-compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 
