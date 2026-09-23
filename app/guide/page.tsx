@@ -45,6 +45,7 @@ const SECTIONS: { title: string; lines: string[] }[] = [
     lines: [
       '3,000 coins for a win, 1,000 for a draw.',
       'The top three in each Bronze league win 40,000, 25,000 and 15,000.',
+      'Higher divisions pay more: Silver 100,000, 62,500 and 37,500; Gold 220,000, 137,500 and 82,500. Each division up is worth more again.',
     ],
   },
   {

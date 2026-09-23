@@ -67,8 +67,11 @@ const retireChance = (age: number) => (age >= 38 ? 1 : RETIRE_CHANCE[age] ?? 0)
 /**
  * The top three of each league, paid on the tier's scale (chat 41). Bronze is
  * Ola's 40,000 / 25,000 / 15,000. Higher tiers scale with what a stadium level
- * costs there, since that is what the money is for -- NOT yet confirmed by
- * Ola; no human club is above Bronze today.
+ * costs there, since that is what the money is for.
+ *
+ * CONFIRMED by Ola, chat 42: Silver 100,000 / 62,500 / 37,500, Gold 220,000 /
+ * 137,500 / 82,500, and so on up. No human club is above Bronze yet, but
+ * eleven managers are playing Bronze League 1 and somebody goes up on Sunday.
  */
 const PRIZE_BRONZE = [40000, 25000, 15000]
 const TIER_SCALE: Record<string, number> = { Bronze: 1, Silver: 2.5, Gold: 5.5, Platinum: 11.25, Elite: 22.5 }
