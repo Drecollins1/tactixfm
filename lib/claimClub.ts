@@ -66,7 +66,24 @@ async function claimFirstAvailable(
   for (const clubId of clubIds) {
     const { data, error } = await supabaseAdmin
       .from('clubs')
-      .update({ claimed_by: managerId })
+      .update({
+        claimed_by: managerId,
+        /**
+         * A CLUB HANDED ON STARTS AGAIN (chat 42).
+         *
+         * Closola Fc had been a test club, freed back to the AI when those
+         * accounts were deleted. Freeing it cleared the owner but left
+         * setup_completed_at and squad_selected_at from the old one, so when
+         * Mac claimed it tonight the game believed he had already named his
+         * club and picked his squad: he was walked past both, inherited
+         * someone else's side, and his club looked -- to the rollover -- as
+         * though it had been ready since 18 September.
+         *
+         * Whoever takes a club, takes it fresh.
+         */
+        setup_completed_at: null,
+        squad_selected_at: null,
+      })
       .eq('id', clubId)
       .is('claimed_by', null)
       .is('manager_id', null)
