@@ -62,6 +62,14 @@ const GROUPS: { key: string; label: string; positions: string[] }[] = [
 
 const fmt = (n: number) => n.toLocaleString('en-GB')
 
+/**
+ * Which line a position belongs to, for the colour of its chip (chat 42):
+ * keepers gold, defenders blue, midfielders green, forwards red. The market is
+ * a long list of names, and the colour is how a manager finds his way down it.
+ */
+const lineOf = (position: string) =>
+  GROUPS.find((g) => g.positions.includes(position))?.key.toLowerCase() ?? 'mid'
+
 export default function MarketPage() {
   const { loading: authLoading, signedIn } = useManager({
     requireAuth: true,
@@ -398,7 +406,7 @@ export default function MarketPage() {
                   const asking = confirming === p.id
                   return (
                     <li key={p.id} className={p.is_star ? 'star' : undefined}>
-                      <span className="ce-pos">{p.position}</span>
+                      <span className={`ce-pos ${lineOf(p.position)}`}>{p.position}</span>
                       <span className="ce-name">
                         {p.name}
                         {p.is_star && <span className="ce-star">Star</span>}
@@ -443,7 +451,7 @@ export default function MarketPage() {
                   const asking = confirming === p.id
                   return (
                     <li key={p.id}>
-                      <span className="ce-pos">{p.position}</span>
+                      <span className={`ce-pos ${lineOf(p.position)}`}>{p.position}</span>
                       <span className="ce-name">
                         {p.name}
                         <small>
@@ -788,4 +796,51 @@ const css = `
   font-size: 0.9rem;
   line-height: 1.45;
 }
+
+/* ===========================================================================
+   POLISH (chat 42)
+   The market is the busiest screen of the week and read as a wall of names.
+   Position chips in colour, the rating as a badge, prices as pills, rounded
+   rows. Colour only -- prices, rules and who is listed are untouched.
+=========================================================================== */
+.ce-pos {
+  width: auto;
+  min-width: 2.6rem;
+  text-align: center;
+  font-size: 0.72rem;
+  padding: 0.2rem 0.4rem;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  color: var(--cream);
+}
+.ce-pos.gk  { background: #3A2B12; border-color: #E9A13B66; color: #E9A13B; }
+.ce-pos.def { background: #16283A; border-color: #4A7FB066; color: #7FB3E3; }
+.ce-pos.mid { background: #1B3427; border-color: #3E9A6866; color: #6FC79A; }
+.ce-pos.fwd { background: #3A1E18; border-color: #D4674A66; color: #E28A70; }
+
+.ce-list li {
+  gap: 0.6rem;
+  padding: 0.6rem 0.5rem;
+  border-bottom: 1px solid #1C2A22;
+  border-radius: 12px;
+}
+.ce-list li.star {
+  background: linear-gradient(90deg, #3A2B1233, var(--raised));
+  border-bottom-color: #E9A13B33;
+}
+
+.ce-rating { font-size: 1.25rem; }
+
+.ce-deal {
+  border-radius: 999px;
+  padding: 0.45rem 0.85rem;
+  min-width: 6.2rem;
+}
+.ce-deal.confirm { border-radius: 999px; }
+
+.ce-filter { border-radius: 999px; }
+.ce-tabs button { border-radius: 999px; }
+.ce-bank { border-radius: 14px; }
+.ce-star { border-radius: 999px; padding: 0.05rem 0.45rem; }
 `
