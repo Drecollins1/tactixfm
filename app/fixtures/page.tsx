@@ -87,12 +87,6 @@ const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Lagos',
   hour: '2-digit',
   minute: '2-digit',
-})
-
-const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Africa/Lagos',
-  hour: '2-digit',
-  minute: '2-digit',
   hour12: false,
 })
 
