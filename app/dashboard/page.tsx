@@ -719,9 +719,10 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   const ticker = (lead: string) => {
     // Ola: bars, not dots -- and the news keeps the heading it had on the page
     // below, which has gone now that it rides up here.
-    const line = [lead, ...(headlines.length ? ['AROUND THE LEAGUE'] : []), ...headlines].join(
-      '  \u2502  ',
-    )
+    const line =
+      [lead, ...(headlines.length ? ['AROUND THE LEAGUE'] : [])].join('  \u2502  ') +
+      // a colon after the heading, bars between the headlines themselves
+      (headlines.length ? ':  ' + headlines.join('  \u2502  ') : '')
     const seconds = Math.max(16, Math.round(line.length / 7))
     return (
       <span className="ce-wtrack">
