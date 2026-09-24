@@ -280,6 +280,8 @@ export default function DashboardPage() {
           </>
         ) : (
           <>
+            <TransferWindow />
+
             {/* The rules, written down once (chat 42). Moved above the club
                 card (Ola): floating between the card and the record it read as
                 a stray line, and a manager looking for it has not scrolled
@@ -676,6 +678,80 @@ export default function DashboardPage() {
         )}
       </div>
     </main>
+  )
+}
+
+/**
+ * THE WINDOW, AT THE TOP OF THE CLUB PAGE (chat 42, Ola).
+ *
+ * Open: how long is left, so a manager knows whether to hurry. Closed: when it
+ * next opens, and how long away -- he asked for nothing at all when shut, then
+ * chose this instead, because a manager who cannot see a window coming has no
+ * reason to come back for it.
+ *
+ * Worked out here rather than asked of the server: WAT is UTC+1 all year, with
+ * no daylight saving, so the browser can do it exactly and for nothing. It
+ * must match transfer_window_open() in the database -- if one changes, change
+ * both.
+ *
+ *   Sunday from 09:15, all Monday, all Tuesday
+ *   Thursday 18:00 to 22:00
+ */
+const WINDOWS: [number, number][] = [
+  [0 * 1440 + 555, 3 * 1440], // Sun 09:15 -> Wed 00:00
+  [4 * 1440 + 1080, 4 * 1440 + 1320], // Thu 18:00 -> 22:00
+]
+const WEEK = 7 * 1440
+
+function lagosWeekMinute(at = Date.now()): number {
+  const l = new Date(at + 60 * 60 * 1000) // WAT = UTC+1
+  return l.getUTCDay() * 1440 + l.getUTCHours() * 60 + l.getUTCMinutes()
+}
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+function away(minutes: number): string {
+  if (minutes < 60) return `${Math.max(1, minutes)}m`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+  return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`
+}
+
+function TransferWindow() {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(tick)
+  }, [])
+
+  const minute = lagosWeekMinute(now)
+  const open = WINDOWS.find(([from, to]) => minute >= from && minute < to)
+
+  if (open) {
+    return (
+      <p className="ce-window open">
+        Transfer window &middot; <b>{away(open[1] - minute)}</b> left
+      </p>
+    )
+  }
+
+  let soonest = WEEK
+  let opensAt = WINDOWS[0][0]
+  for (const [from] of WINDOWS) {
+    const wait = (from - minute + WEEK) % WEEK
+    if (wait < soonest) {
+      soonest = wait
+      opensAt = from
+    }
+  }
+  const day = DAYS[Math.floor(opensAt / 1440)]
+  const hh = String(Math.floor((opensAt % 1440) / 60)).padStart(2, '0')
+  const mm = String(opensAt % 60).padStart(2, '0')
+
+  return (
+    <p className="ce-window">
+      Transfer window opens {day} {hh}:{mm} &middot; <b>{away(soonest)}</b>
+    </p>
   )
 }
 
@@ -1202,6 +1278,20 @@ const css = `
   font-size: 0.85rem;
 }
 .ce-leaving a { color: var(--muted); }
+
+.ce-window {
+  margin: 0 0 0.6rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.ce-window b { color: var(--cream); font-weight: 700; }
+
+.ce-window.open { color: var(--lamp); }
+.ce-window.open b { color: var(--lamp); }
 
 .ce-guide { margin: 0 0 0.85rem; font-size: 0.9rem; }
 .ce-guide a { color: var(--lamp); text-decoration: none; font-weight: 500; }
