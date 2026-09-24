@@ -90,6 +90,19 @@ export default function GuidePage() {
         </p>
         <p className="ce-mark">Tactix FM</p>
         <h1 className="ce-title">How it works</h1>
+        {/*
+          Said plainly, first (chat 42). A new manager: "some of the features
+          were making it look like a betting platform to me". He was not
+          objecting -- he simply had no idea what the game was, and coins and
+          prizes fill that gap badly. So: what it is, before any of the rules.
+        */}
+        <p className="ce-lede">
+          Tactix FM is a football management game. You take over a club, pick
+          your side and choose how it plays, and the matches are simulated.
+          There is nothing to wager and nothing to lose: coins are won by
+          managing well and spent on players, training and your ground. It is
+          free to play.
+        </p>
         <p className="ce-lede">The rules every manager plays by. All times WAT.</p>
 
         {SECTIONS.map((s) => (
