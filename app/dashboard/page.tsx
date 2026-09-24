@@ -280,6 +280,14 @@ export default function DashboardPage() {
           </>
         ) : (
           <>
+            {/* The rules, written down once (chat 42). Moved above the club
+                card (Ola): floating between the card and the record it read as
+                a stray line, and a manager looking for it has not scrolled
+                yet. */}
+            <p className="ce-guide">
+              <a href="/guide">How Tactix FM works &rarr;</a>
+            </p>
+
             {/* ---- header ---------------------------------------------- */}
             <header
               className="ce-top"
@@ -346,12 +354,6 @@ export default function DashboardPage() {
                 You have not picked your squad yet. <a href="/squad/select">Pick it now</a>.
               </p>
             )}
-
-            {/* the rules, written down once (chat 42): new managers were
-                arriving with nothing to tell them how the game works */}
-            <p className="ce-guide">
-              <a href="/guide">How Tactix FM works &rarr;</a>
-            </p>
 
             {/* ---- record ---------------------------------------------- */}
             <section className="ce-boxes">
@@ -1201,7 +1203,7 @@ const css = `
 }
 .ce-leaving a { color: var(--muted); }
 
-.ce-guide { margin: -0.5rem 0 1.5rem; font-size: 0.9rem; }
+.ce-guide { margin: 0 0 0.85rem; font-size: 0.9rem; }
 .ce-guide a { color: var(--lamp); text-decoration: none; font-weight: 500; }
 .ce-guide a:hover, .ce-guide a:focus-visible { text-decoration: underline; }
 
