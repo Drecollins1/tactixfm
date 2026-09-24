@@ -733,12 +733,18 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
     )
   }
 
+  // COLOUR MEANS SOMETHING (chat 42, a manager's suggestion): blue while the
+  // window is shut, green while it is open, red for the last half hour.
   if (open) {
+    const left = open[1] - minute
+    const closing = left <= 30
     return (
-      <div className="ce-window open" role="status">
-        <span className="ce-wtag">OPEN NOW</span>
+      <div className={closing ? 'ce-window closing' : 'ce-window open'} role="status">
+        <span className="ce-wtag">{closing ? 'LAST CALL' : 'OPEN NOW'}</span>
         {ticker(
-          `TRANSFER WINDOW IS OPEN \u00b7 ${away(open[1] - minute)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
+          closing
+            ? `TRANSFER WINDOW SHUTS IN ${away(left)} \u00b7 LAST CHANCE TO BUY AND SELL`
+            : `TRANSFER WINDOW IS OPEN \u00b7 ${away(left)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
         )}
       </div>
     )
@@ -1308,7 +1314,22 @@ const css = `
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
 }
 
-.ce-window.open { background: linear-gradient(90deg, #7A1F14, #C43A22); }
+.ce-window.open { background: linear-gradient(90deg, #14532D, #2E9E5B); }
+
+/* the last half hour */
+.ce-window.closing {
+  background: linear-gradient(90deg, #7A1F14, #C43A22);
+  animation: ce-urgent 2s ease-in-out infinite;
+}
+
+@keyframes ce-urgent {
+  0%, 100% { filter: brightness(1); }
+  50%      { filter: brightness(1.28); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-window.closing { animation: none; }
+}
 
 .ce-wtag {
   flex: none;
