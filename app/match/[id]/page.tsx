@@ -241,6 +241,20 @@ export default function MatchPage() {
   const [pickedOn, setPickedOn] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+
+  /**
+   * A MESSAGE BELONGS TO ITS MOMENT (chat 42, Ola, watching his club play his
+   * brother's): "Play has already restarted" sat on screen beside "Play
+   * resumes in 21s", and he was sure he had tapped nothing. He had -- minutes
+   * earlier. The message was only ever cleared by the NEXT tap, so a refusal
+   * from the 20th minute was still there at the 52nd, next to somebody else's
+   * pause. It now clears itself after eight seconds.
+   */
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 8000)
+    return () => clearTimeout(timer)
+  }, [notice])
   // changes that slide across the pitch, newest first
   const [ticker, setTicker] = useState<{ ev: MatchEvent; at: number }[]>([])
   // the server's match minute (never counted locally: see the note above)
