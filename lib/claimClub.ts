@@ -83,6 +83,17 @@ async function claimFirstAvailable(
          */
         setup_completed_at: null,
         squad_selected_at: null,
+        /**
+         * AND THE POOL (chat 42, the same day, the same lesson twice).
+         *
+         * Clearing the two dates by hand freed six clubs but left their old
+         * selection_pool on them. BARCA KINGS FC then claimed one and was
+         * offered a pool generated before players had profiles at all, so his
+         * eighteen picks arrived with no profile and his keepers with no
+         * keeping. Freeing a club means clearing EVERYTHING the next manager
+         * should get fresh.
+         */
+        selection_pool: null,
       })
       .eq('id', clubId)
       .is('claimed_by', null)
