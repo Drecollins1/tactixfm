@@ -727,11 +727,20 @@ function TransferWindow() {
   const minute = lagosWeekMinute(now)
   const open = WINDOWS.find(([from, to]) => minute >= from && minute < to)
 
+  // A BANNER, NOT A FOOTNOTE (chat 42, Ola: "too small and does not look like
+  // an information... use all the space, bold, colourful, something catchy").
+  // It scrolls, so it moves on a page where nothing else does.
   if (open) {
     return (
-      <p className="ce-window open">
-        Transfer window &middot; <b>{away(open[1] - minute)}</b> left
-      </p>
+      <div className="ce-window open" role="status">
+        <span className="ce-wtag">OPEN NOW</span>
+        <span className="ce-wtrack">
+          <span className="ce-wtext">
+            TRANSFER WINDOW IS OPEN &nbsp;&middot;&nbsp; {away(open[1] - minute)} LEFT
+            &nbsp;&middot;&nbsp; BUY AND SELL BEFORE IT SHUTS &nbsp;&middot;&nbsp;
+          </span>
+        </span>
+      </div>
     )
   }
 
@@ -749,9 +758,16 @@ function TransferWindow() {
   const mm = String(opensAt % 60).padStart(2, '0')
 
   return (
-    <p className="ce-window">
-      Transfer window opens {day} {hh}:{mm} &middot; <b>{away(soonest)}</b>
-    </p>
+    <div className="ce-window" role="status">
+      <span className="ce-wtag">BREAKING</span>
+      <span className="ce-wtrack">
+        <span className="ce-wtext">
+          TRANSFER WINDOW OPENS {day.toUpperCase()} {hh}:{mm} &nbsp;&middot;&nbsp;{' '}
+          {away(soonest)} TO GO &nbsp;&middot;&nbsp; GET YOUR COINS READY
+          &nbsp;&middot;&nbsp;
+        </span>
+      </span>
+    </div>
   )
 }
 
@@ -1279,19 +1295,61 @@ const css = `
 }
 .ce-leaving a { color: var(--muted); }
 
+/* the transfer window banner (chat 42) */
 .ce-window {
-  margin: 0 0 0.6rem;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  margin: 0 0 0.9rem;
+  border-radius: 10px;
+  overflow: hidden;
+  background: linear-gradient(90deg, #12315C, #1D4E8F);
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.82rem;
-  letter-spacing: 0.02em;
-  color: var(--muted);
 }
 
-.ce-window b { color: var(--cream); font-weight: 700; }
+.ce-window.open { background: linear-gradient(90deg, #7A1F14, #C43A22); }
 
-.ce-window.open { color: var(--lamp); }
-.ce-window.open b { color: var(--lamp); }
+.ce-wtag {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0.7rem;
+  background: rgba(0, 0, 0, 0.32);
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+}
+
+.ce-wtrack {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0;
+}
+
+.ce-wtext {
+  display: inline-block;
+  white-space: nowrap;
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 0.9rem;
+  letter-spacing: 0.04em;
+  padding-left: 100%;
+  animation: ce-crawl 16s linear infinite;
+}
+
+@keyframes ce-crawl {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-100%); }
+}
+
+/* a phone that asks for less movement gets the words, standing still */
+@media (prefers-reduced-motion: reduce) {
+  .ce-wtext { animation: none; padding-left: 0.7rem; }
+}
 
 .ce-guide { margin: 0 0 0.85rem; font-size: 0.9rem; }
 .ce-guide a { color: var(--lamp); text-decoration: none; font-weight: 500; }
