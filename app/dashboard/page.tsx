@@ -704,6 +704,18 @@ function away(minutes: number): string {
 function TransferWindow({ news }: { news: NewsItem[] }) {
   const [now, setNow] = useState(() => Date.now())
 
+  /**
+   * THE TAG KEEPS UP WITH THE WORDS (chat 42, Ola: "open now remains and it
+   * talks about signings, transfers, results").
+   *
+   * The tag stood still while everything scrolled past it, so OPEN NOW ended
+   * up beside somebody's signing. The ticker takes two turns instead: the
+   * window's own line under its own tag, then the league's news under LATEST,
+   * then round again. Each turn lasts exactly as long as its words take to
+   * cross, so the two can never drift apart.
+   */
+  const [turn, setTurn] = useState<'window' | 'news'>('window')
+
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(tick)
@@ -725,17 +737,25 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   ]
     .slice(0, 8)
     .map((n) => n.text.toUpperCase())
-  const ticker = (lead: string) => {
-    // Ola: bars, not dots -- and the news keeps the heading it had on the page
-    // below, which has gone now that it rides up here.
-    const line =
-      [lead, ...(headlines.length ? ['AROUND THE LEAGUE'] : [])].join('  \u2502  ') +
-      // a colon after the heading, bars between the headlines themselves
-      (headlines.length ? ':  ' + headlines.join('  \u2502  ') : '')
-    const seconds = Math.max(16, Math.round(line.length / 7))
+  // Ola: bars between the headlines, a colon after the heading.
+  const newsLine = headlines.length
+    ? 'AROUND THE LEAGUE:  ' + headlines.join('  \u2502  ')
+    : ''
+  const showNews = turn === 'news' && newsLine.length > 0
+
+  const ticker = (line: string) => {
+    const seconds = Math.max(12, Math.round(line.length / 7))
     return (
       <span className="ce-wtrack">
-        <span className="ce-wtext" style={{ animationDuration: `${seconds}s` }}>
+        <span
+          key={line}
+          className="ce-wtext"
+          style={{ animationDuration: `${seconds}s` }}
+          onAnimationIteration={() => {
+            // hand over at the end of a pass, never in the middle of a word
+            if (newsLine) setTurn((t) => (t === 'window' ? 'news' : 'window'))
+          }}
+        >
           {line} &nbsp;&nbsp;
         </span>
       </span>
@@ -748,12 +768,21 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
     const left = open[1] - minute
     const closing = left <= 30
     return (
-      <div className={closing ? 'ce-window closing' : 'ce-window open'} role="status">
-        <span className="ce-wtag">{closing ? 'LAST CALL' : 'OPEN NOW'}</span>
+      <div
+        className={
+          showNews ? 'ce-window news' : closing ? 'ce-window closing' : 'ce-window open'
+        }
+        role="status"
+      >
+        <span className="ce-wtag">
+          {showNews ? 'LATEST' : closing ? 'LAST CALL' : 'OPEN NOW'}
+        </span>
         {ticker(
-          closing
-            ? `TRANSFER WINDOW SHUTS IN ${away(left)} \u00b7 LAST CHANCE TO BUY AND SELL`
-            : `TRANSFER WINDOW IS OPEN \u00b7 ${away(left)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
+          showNews
+            ? newsLine
+            : closing
+              ? `TRANSFER WINDOW SHUTS IN ${away(left)} \u00b7 LAST CHANCE TO BUY AND SELL`
+              : `TRANSFER WINDOW IS OPEN \u00b7 ${away(left)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
         )}
       </div>
     )
@@ -773,10 +802,12 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   const mm = String(opensAt % 60).padStart(2, '0')
 
   return (
-    <div className="ce-window" role="status">
-      <span className="ce-wtag">BREAKING</span>
+    <div className={showNews ? 'ce-window news' : 'ce-window'} role="status">
+      <span className="ce-wtag">{showNews ? 'LATEST' : 'BREAKING'}</span>
       {ticker(
-        `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
+        showNews
+          ? newsLine
+          : `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
       )}
     </div>
   )
@@ -1324,6 +1355,9 @@ const css = `
 }
 
 .ce-window.open { background: linear-gradient(90deg, #14532D, #2E9E5B); }
+
+/* the league's news takes its turn in the same bar */
+.ce-window.news { background: linear-gradient(90deg, #14251D, #1F3A2C); }
 
 /* the last half hour */
 .ce-window.closing {
