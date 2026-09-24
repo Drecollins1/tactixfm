@@ -60,7 +60,7 @@ const SECTIONS: { title: string; lines: string[] }[] = [
   {
     title: 'The transfer market',
     lines: [
-      'Open Sunday from 09:15 WAT, Monday and Tuesday. Closed Wednesday to Saturday.',
+      'Open Sunday from 09:15 WAT, all Monday and all Tuesday, and again on Thursday between 18:00 and 22:00. Closed the rest of the week.',
       'Players over 29 get cheaper each year.',
       'Three free veterans are listed in each tier every season. You may sign one per season, and he leaves for nothing.',
     ],
