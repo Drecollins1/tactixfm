@@ -428,7 +428,10 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       items.push({
         id: 'notice-keeper-gift',
         kind: 'notice',
-        at: null,
+        // Dated NOW on purpose (chat 42). Items with no date are sorted to the
+        // end and the list is cut to eight, so the notice fell off a busy day
+        // and Ola saw everything except the announcement.
+        at: new Date().toISOString(),
         clubId: null,
         mine: false,
         text:
