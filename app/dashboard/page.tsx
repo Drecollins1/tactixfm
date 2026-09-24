@@ -715,7 +715,13 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   // The league's news rides along with it (chat 42, Ola: "can we add Around
   // the league to it? So we don't have to scroll down to read the news"). The
   // longer the line, the slower it must crawl, or it would fly past.
-  const headlines = news.slice(0, 8).map((n) => n.text.toUpperCase())
+  // A notice from the game leads the ticker while it lasts (chat 42).
+  const headlines = [
+    ...news.filter((n) => n.kind === 'notice'),
+    ...news.filter((n) => n.kind !== 'notice'),
+  ]
+    .slice(0, 8)
+    .map((n) => n.text.toUpperCase())
   const ticker = (lead: string) => {
     // Ola: bars, not dots -- and the news keeps the heading it had on the page
     // below, which has gone now that it rides up here.

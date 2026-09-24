@@ -362,7 +362,7 @@ export async function GET(request: Request) {
 
 export interface NewsItem {
   id: string
-  kind: 'signing' | 'result' | 'top' | 'retirement'
+  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice'
   at: string | null
   text: string
   /** the club it is about, so the manager's own news can stand out */
@@ -409,6 +409,33 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
     const nameOf = new Map(clubs.map((c) => [c.id as string, c.name as string]))
     const ids = clubs.map((c) => c.id as string)
     if (ids.length === 0) return []
+
+    /**
+     * A NOTICE FROM THE GAME (chat 42).
+     *
+     * Goalkeepers at every club founded after the middle of September were
+     * saved without their keeping attributes -- handling, reflexes, kicking --
+     * so the engine read them as ordinary players in goal. It went unnoticed
+     * for days. Ola gifted every club 30,000 coins by way of apology, and a
+     * gift nobody is told about is no apology at all.
+     *
+     * Written here, in code, rather than in a table: it is one announcement,
+     * it expires on its own, and nothing else in the game needs to know about
+     * it. If this becomes a habit, it wants a table of its own.
+     */
+    const NOTICE_UNTIL = Date.parse('2026-10-01T23:00:00Z')
+    if (Date.now() < NOTICE_UNTIL) {
+      items.push({
+        id: 'notice-keeper-gift',
+        kind: 'notice',
+        at: null,
+        clubId: null,
+        mine: false,
+        text:
+          'Every club has been gifted 30,000 coins. Goalkeepers at the newer clubs were ' +
+          'missing their keeping attributes for a few days. That is fixed, and this is the apology.',
+      })
+    }
 
     // ---- signings --------------------------------------------------------
     const { data: moves } = await supabaseAdmin
