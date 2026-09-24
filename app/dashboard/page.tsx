@@ -280,7 +280,7 @@ export default function DashboardPage() {
           </>
         ) : (
           <>
-            <TransferWindow />
+            <TransferWindow news={news} />
 
             {/* The rules, written down once (chat 42). Moved above the club
                 card (Ola): floating between the card and the record it read as
@@ -716,7 +716,7 @@ function away(minutes: number): string {
   return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`
 }
 
-function TransferWindow() {
+function TransferWindow({ news }: { news: NewsItem[] }) {
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
@@ -730,16 +730,29 @@ function TransferWindow() {
   // A BANNER, NOT A FOOTNOTE (chat 42, Ola: "too small and does not look like
   // an information... use all the space, bold, colourful, something catchy").
   // It scrolls, so it moves on a page where nothing else does.
+  // The league's news rides along with it (chat 42, Ola: "can we add Around
+  // the league to it? So we don't have to scroll down to read the news"). The
+  // longer the line, the slower it must crawl, or it would fly past.
+  const headlines = news.slice(0, 8).map((n) => n.text.toUpperCase())
+  const ticker = (lead: string) => {
+    const line = [lead, ...headlines].join('  \u00b7  ')
+    const seconds = Math.max(16, Math.round(line.length / 7))
+    return (
+      <span className="ce-wtrack">
+        <span className="ce-wtext" style={{ animationDuration: `${seconds}s` }}>
+          {line} &nbsp;&nbsp;
+        </span>
+      </span>
+    )
+  }
+
   if (open) {
     return (
       <div className="ce-window open" role="status">
         <span className="ce-wtag">OPEN NOW</span>
-        <span className="ce-wtrack">
-          <span className="ce-wtext">
-            TRANSFER WINDOW IS OPEN &nbsp;&middot;&nbsp; {away(open[1] - minute)} LEFT
-            &nbsp;&middot;&nbsp; BUY AND SELL BEFORE IT SHUTS &nbsp;&middot;&nbsp;&nbsp;
-          </span>
-        </span>
+        {ticker(
+          `TRANSFER WINDOW IS OPEN \u00b7 ${away(open[1] - minute)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
+        )}
       </div>
     )
   }
@@ -760,12 +773,9 @@ function TransferWindow() {
   return (
     <div className="ce-window" role="status">
       <span className="ce-wtag">BREAKING</span>
-      <span className="ce-wtrack">
-        <span className="ce-wtext">
-          TRANSFER WINDOW OPENS {day.toUpperCase()} {hh}:{mm} &nbsp;&middot;&nbsp;{' '}
-          {away(soonest)} TO GO &nbsp;&middot;&nbsp;&nbsp;
-        </span>
-      </span>
+      {ticker(
+        `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
+      )}
     </div>
   )
 }
