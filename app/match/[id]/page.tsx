@@ -2529,6 +2529,35 @@ const css = `
 .ce-swapactions { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
 
 .ce-swapactions .ce-pill { flex: 1; }
+
+/*
+  THE SWAP COMES TO THE THUMB (chat 42, Ola: "during the live match and you try
+  to make subs, you still have to scroll up to click Swap"). Picking the man
+  coming on means scrolling down to the substitutes, and the box with both
+  names and the button stayed at the top of the panel -- during a 30-second
+  pause, with the match waiting. Same fix as the squad page, different screen.
+
+  Three things share the foot of the screen while a pause is running, so they
+  stack: the menu, then "Done -- restart play", then the swap box.
+*/
+.ce-donebar {
+  bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px));
+}
+
+.ce-swapbox {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(8.6rem + env(safe-area-inset-bottom, 0px));
+  z-index: 9;
+  width: min(100% - 2.5rem, 27.5rem);
+  margin: 0;
+  border-radius: 16px;
+  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.6);
+}
+
+/* so the last substitute can be scrolled clear of all of it */
+.ce-bench { padding-bottom: 8rem; }
 /* a tighter live screen, so the pitch, the action and the controls all fit */
 .ce-frame { padding-bottom: 0.5rem; }
 
