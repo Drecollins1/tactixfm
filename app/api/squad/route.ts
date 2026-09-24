@@ -403,8 +403,22 @@ export async function POST(request: Request) {
           )
         }
       } else {
-        bench = rest
-          .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
+        /**
+         * AN INJURED MAN IS NOT A SUBSTITUTE (chat 42, Ola: "I am moving
+         * injured A. Diallo to reserves but he is coming back to substitute").
+         *
+         * When only the eleven is sent, the bench is chosen here: the best
+         * seven outside the XI. It took the highest ratings and ignored
+         * injuries, so Ola's injured 73 -- the best man in the squad -- was
+         * picked again every time he changed anything, taking one of the seven
+         * places for a player who cannot come on. A fit man is always
+         * preferred; an injured one only fills a place nobody else can.
+         */
+        const fit = rest.filter((p) => (p.injured_for ?? 0) === 0)
+        const hurt = rest.filter((p) => (p.injured_for ?? 0) > 0)
+        const byRating = (a: { overall_rating?: number | null }, b: { overall_rating?: number | null }) =>
+          (b.overall_rating ?? 0) - (a.overall_rating ?? 0)
+        bench = [...fit.sort(byRating), ...hurt.sort(byRating)]
           .slice(0, BENCH_SIZE)
           .map((p) => p.id as string)
       }
