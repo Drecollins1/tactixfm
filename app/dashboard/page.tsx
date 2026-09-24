@@ -737,7 +737,7 @@ function TransferWindow() {
         <span className="ce-wtrack">
           <span className="ce-wtext">
             TRANSFER WINDOW IS OPEN &nbsp;&middot;&nbsp; {away(open[1] - minute)} LEFT
-            &nbsp;&middot;&nbsp; BUY AND SELL BEFORE IT SHUTS &nbsp;&middot;&nbsp;
+            &nbsp;&middot;&nbsp; BUY AND SELL BEFORE IT SHUTS &nbsp;&middot;&nbsp;&nbsp;
           </span>
         </span>
       </div>
@@ -763,8 +763,7 @@ function TransferWindow() {
       <span className="ce-wtrack">
         <span className="ce-wtext">
           TRANSFER WINDOW OPENS {day.toUpperCase()} {hh}:{mm} &nbsp;&middot;&nbsp;{' '}
-          {away(soonest)} TO GO &nbsp;&middot;&nbsp; GET YOUR COINS READY
-          &nbsp;&middot;&nbsp;
+          {away(soonest)} TO GO &nbsp;&middot;&nbsp;&nbsp;
         </span>
       </span>
     </div>
@@ -1295,8 +1294,13 @@ const css = `
 }
 .ce-leaving a { color: var(--muted); }
 
-/* the transfer window banner (chat 42) */
+/* The transfer window banner (chat 42). Pinned to the top of the screen
+   (Ola): it scrolled away with the page, and a manager halfway down his squad
+   is exactly the one who needs to know the window is coming. */
 .ce-window {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: stretch;
   gap: 0;
