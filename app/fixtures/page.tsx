@@ -69,7 +69,25 @@ function timeUntil(kickoff: string, now: number): string {
   return `in ${days}d ${hours % 24}h`
 }
 
-type Tab = 'all' | 'upcoming' | 'results'
+type Tab = 'all' | 'upcoming' | 'results' | 'league'
+
+/** One of today's matches somewhere else in the league (chat 42). */
+interface LeagueMatch {
+  id: string
+  round: number | null
+  kickoff: string | null
+  home: string
+  away: string
+  homeScore: number
+  awayScore: number
+  mine: boolean
+}
+
+const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Lagos',
+  hour: '2-digit',
+  minute: '2-digit',
+})
 
 const TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Lagos',
@@ -101,6 +119,45 @@ export default function FixturesPage() {
   const [playing, setPlaying] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('all')
   const [error, setError] = useState<string | null>(null)
+
+  /**
+   * TODAY, ACROSS THE LEAGUE (chat 42, a manager's suggestion).
+   *
+   * He asked for the day's scores to run past on the club page. Sixty matches
+   * a day would take a ticker five minutes to get through, so the ticker keeps
+   * the headlines and the rest are here. Fetched only when the tab is opened:
+   * a manager looking at his own fixtures should not pay for it.
+   */
+  const [leagueName, setLeagueName] = useState<string | null>(null)
+  const [today, setToday] = useState<LeagueMatch[] | null>(null)
+  const [loadingToday, setLoadingToday] = useState(false)
+
+  const loadToday = useCallback(async () => {
+    setLoadingToday(true)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) return
+      const res = await fetch('/api/league-today', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const body = await res.json()
+      if (!body.ok) {
+        setError(body.error ?? "Could not load today's results.")
+        return
+      }
+      setLeagueName(body.league ?? null)
+      setToday((body.matches ?? []) as LeagueMatch[])
+    } catch {
+      setError('Could not reach the server. Check your connection.')
+    } finally {
+      setLoadingToday(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'league' && today === null && !loadingToday) void loadToday()
+  }, [tab, today, loadingToday, loadToday])
 
   const load = useCallback(async () => {
     const { data } = await supabase.auth.getSession()
@@ -253,6 +310,7 @@ export default function FixturesPage() {
                 ['all', 'All'],
                 ['upcoming', 'Upcoming'],
                 ['results', 'Results'],
+                ['league', 'League today'],
               ] as [Tab, string][]).map(([key, label]) => (
                 <button
                   key={key}
@@ -272,7 +330,42 @@ export default function FixturesPage() {
               </p>
             )}
 
-            {days.length === 0 && (
+            {tab === 'league' ? (
+              <section className="ce-today">
+                {loadingToday && today === null ? (
+                  <p className="ce-lede">Loading today&apos;s results.</p>
+                ) : (today ?? []).length === 0 ? (
+                  <p className="ce-lede">No matches played yet today.</p>
+                ) : (
+                  <>
+                    <h2 className="ce-h2">
+                      {leagueName ?? 'Your league'}
+                      <span className="ce-count">
+                        {(today ?? []).length}{' '}
+                        {(today ?? []).length === 1 ? 'match' : 'matches'}
+                      </span>
+                    </h2>
+                    <ul className="ce-todaylist">
+                      {(today ?? []).map((m) => (
+                        <li key={m.id} className={m.mine ? 'mine' : undefined}>
+                          <span className="ce-todaywhen">
+                            {m.kickoff ? TIME_FORMAT.format(new Date(m.kickoff)) : ''}
+                            <small>R{m.round ?? '?'}</small>
+                          </span>
+                          <span className="ce-todayside home">{m.home}</span>
+                          <span className="ce-todayscore">
+                            {m.homeScore}&ndash;{m.awayScore}
+                          </span>
+                          <span className="ce-todayside">{m.away}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </section>
+            ) : null}
+
+            {tab !== 'league' && days.length === 0 && (
               <p className="ce-lede">
                 {tab === 'results'
                   ? 'No matches played yet.'
@@ -280,7 +373,7 @@ export default function FixturesPage() {
               </p>
             )}
 
-            {days.map((day) => (
+            {tab !== 'league' && days.map((day) => (
               <section key={day.key}>
                 <h2 className="ce-h2">
                   {day.label}
@@ -437,6 +530,47 @@ const css = `
 }
 
 .ce-tabs button.on { background: var(--cream); color: #14100A; font-weight: 700; }
+
+/* today, across the league (chat 42) */
+.ce-todaylist { list-style: none; margin: 0 0 1.5rem; padding: 0; }
+
+.ce-todaylist li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.4rem;
+  border-bottom: 1px solid #1C2A22;
+  border-radius: 10px;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.95rem;
+}
+
+.ce-todaylist li.mine {
+  background: linear-gradient(90deg, #3A2B1233, var(--raised));
+  border-bottom-color: #E9A13B33;
+}
+
+.ce-todaywhen {
+  flex: none;
+  width: 3.1rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.1;
+}
+
+.ce-todaywhen small { display: block; font-size: 0.7rem; opacity: 0.8; }
+
+.ce-todayside { flex: 1; min-width: 0; font-weight: 600; }
+.ce-todayside.home { text-align: right; }
+
+.ce-todayscore {
+  flex: none;
+  font-weight: 700;
+  color: var(--lamp);
+  background: var(--raised);
+  border-radius: 999px;
+  padding: 0.15rem 0.5rem;
+}
 .ce-tabs button:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
 
 /* the round and the date, down the left (chat 40) */
