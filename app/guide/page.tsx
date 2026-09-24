@@ -25,6 +25,7 @@ const SECTIONS: { title: string; lines: string[] }[] = [
   {
     title: 'Your squad',
     lines: [
+      'Every player has two numbers: the big one is his rating, how good he is now; the small one under it is his potential, the best he can become. Neither is a shirt number.',
       'Eleven start, seven sit on the bench, and the rest are reserves, who stay at home.',
       'Injured players cannot be picked.',
       'Every player has legs. A tired player plays below his best.',
