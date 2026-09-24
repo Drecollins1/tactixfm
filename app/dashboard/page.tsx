@@ -644,27 +644,9 @@ export default function DashboardPage() {
               </section>
             )}
 
-            {news.length > 0 && (
-              <>
-                <h2 className="ce-h2">Around the league</h2>
-                <ul className="ce-news">
-                  {news.map((n) => (
-                    <li key={n.id} className={n.mine ? 'mine' : undefined}>
-                      <span className={`ce-newskind ${n.kind}`}>
-                        {n.kind === 'signing'
-                          ? 'Signing'
-                          : n.kind === 'result'
-                            ? 'Result'
-                            : n.kind === 'retirement'
-                              ? 'Retired'
-                              : 'Table'}
-                      </span>
-                      <span className="ce-newstext">{n.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
+            {/* "Around the league" lived here as a list. It is in the ticker
+                at the top now (chat 42, Ola), so the page does not say the
+                same thing twice. */}
 
             <button className="ce-signout" onClick={signOut}>
               Sign out
@@ -735,7 +717,11 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   // longer the line, the slower it must crawl, or it would fly past.
   const headlines = news.slice(0, 8).map((n) => n.text.toUpperCase())
   const ticker = (lead: string) => {
-    const line = [lead, ...headlines].join('  \u00b7  ')
+    // Ola: bars, not dots -- and the news keeps the heading it had on the page
+    // below, which has gone now that it rides up here.
+    const line = [lead, ...(headlines.length ? ['AROUND THE LEAGUE'] : []), ...headlines].join(
+      '  \u2502  ',
+    )
     const seconds = Math.max(16, Math.round(line.length / 7))
     return (
       <span className="ce-wtrack">
