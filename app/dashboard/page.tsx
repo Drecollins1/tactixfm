@@ -38,7 +38,10 @@ interface Training {
 
 interface NewsItem {
   id: string
-  kind: 'signing' | 'result' | 'top' | 'retirement'
+  // 'notice' is an announcement from the game itself (chat 42). This page
+  // keeps its own copy of the shape the server sends; when one gains a kind,
+  // so must the other.
+  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice'
   at: string | null
   text: string
   mine: boolean
