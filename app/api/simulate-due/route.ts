@@ -157,6 +157,22 @@ async function run(limit: number, leagueId: string | null) {
     await restoreFinished()
     let finished = await finishDueMatches()
 
+    /**
+     * A NIGHT'S REST (chat 42, from Dare: "whenever I wake up I still see them
+     * tired and they didn't do anything throughout the night").
+     *
+     * Legs came back only when a club played, so the fourteen hours between
+     * the last whistle at night and the first kickoff in the morning counted
+     * for nothing. Now every club gets a THIRD of what it is missing back,
+     * once a day, before the first round -- enough that a tired side wakes up
+     * better, not so much that resting men during the day stops mattering.
+     * Ola chose the third over a full recovery for exactly that reason.
+     *
+     * The database claims the day, so this can run on every tick and only the
+     * first one does anything.
+     */
+    const { data: rested } = await supabaseAdmin.rpc('apply_overnight_rest')
+
     // ---- 1b. cover injuries in sides about to play ------------------------
     const covered = await coverInjuriesSoon()
 
@@ -209,6 +225,7 @@ async function run(limit: number, leagueId: string | null) {
 
     return NextResponse.json({
       ok: true,
+      rested,
       finished,
       coveredClubs: covered,
       played: played.length,
