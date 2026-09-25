@@ -310,9 +310,18 @@ export default function SquadPage() {
     if (!benchOut || !benchIn) return null
     const next = players.filter((p) => roleOf(p) === 'Bench' && p.id !== benchOut.id)
     next.push(benchIn)
-    const spareKeeper = players.some((p) => roleOf(p) !== 'Starting XI' && p.position === 'GK')
-    if (spareKeeper && !next.some((p) => p.position === 'GK')) {
-      return 'Keep one goalkeeper among your substitutes.'
+    /**
+     * A FIT keeper, and say what to do about it (chat 42, from Opefc: the
+     * Swap button worked and nothing happened). The rule counted an injured
+     * keeper as cover, and the refusal said only that a keeper must stay on
+     * the bench -- not which man to move instead.
+     */
+    const fitSpare = players.some(
+      (p) => roleOf(p) !== 'Starting XI' && p.position === 'GK' && (p.injured_for ?? 0) === 0,
+    )
+    const fitOnBench = next.some((p) => p.position === 'GK' && (p.injured_for ?? 0) === 0)
+    if (fitSpare && !fitOnBench) {
+      return 'Keep a fit goalkeeper among your substitutes. Swap him for one of your reserve keepers instead.'
     }
     return null
   }

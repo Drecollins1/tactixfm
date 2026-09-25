@@ -392,13 +392,24 @@ export async function POST(request: Request) {
             { status: 400 },
           )
         }
-        // keep a substitute goalkeeper if the squad has a spare one at all
+        /**
+         * Keep a FIT substitute keeper, if the squad has one to spare (chat
+         * 42). An injured keeper counted as cover, which is how Opefc ended up
+         * with an injured man holding the only bench keeper's place -- and,
+         * when his starting keeper was hurt two minutes before kickoff, with
+         * no keeper on the pitch at all.
+         */
+        const fit = (p: { injured_for?: number | null }) => (p.injured_for ?? 0) === 0
         const benchKeepers = rest.filter(
-          (p) => bench.includes(p.id as string) && p.position === 'GK',
+          (p) => bench.includes(p.id as string) && p.position === 'GK' && fit(p),
         ).length
-        if (benchKeepers < 1 && rest.some((p) => p.position === 'GK')) {
+        if (benchKeepers < 1 && rest.some((p) => p.position === 'GK' && fit(p))) {
           return NextResponse.json(
-            { ok: false, error: 'Keep one goalkeeper among your substitutes.' },
+            {
+              ok: false,
+              error:
+                'Keep a fit goalkeeper among your substitutes. Swap him for one of your reserve keepers instead.',
+            },
             { status: 400 },
           )
         }
