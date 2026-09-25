@@ -30,6 +30,7 @@ const SECTIONS: { title: string; lines: string[] }[] = [
       'Injured players cannot be picked.',
       'Every player has legs. A tired player plays below his best.',
       'Legs come back whenever your club plays: a man left out of the eleven recovers half of what he is missing each match, so a day of rest brings him back to near his best. A man who starts every match settles at about 55.',
+      'Every club also gets a third of what it is missing back overnight, before the first round of the day.',
     ],
   },
   {
