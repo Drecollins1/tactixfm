@@ -380,6 +380,17 @@ export interface NewsItem {
  *   - a heavy win, from the matches
  *   - who is top, from the table
  */
+/** The division above, so an announcement can name it (chat 42, Ola). */
+const TIER_LADDER = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Elite']
+const tierAbove = (tier: string | null) => {
+  const at = TIER_LADDER.indexOf(String(tier ?? ''))
+  return at >= 0 && at < TIER_LADDER.length - 1 ? TIER_LADDER[at + 1] : null
+}
+const tierBelow = (tier: string | null) => {
+  const at = TIER_LADDER.indexOf(String(tier ?? ''))
+  return at > 0 ? TIER_LADDER[at - 1] : null
+}
+
 async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[]> {
   const items: NewsItem[] = []
 
@@ -471,7 +482,7 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       if (closed?.id && agedAt > 0 && Date.now() - agedAt < threeDays) {
         const { data: finishes } = await supabaseAdmin
           .from('season_results')
-          .select('club_id, club_name, league_name, position, points, outcome')
+          .select('club_id, club_name, league_name, position, points, outcome, tier')
           .eq('season_id', closed.id)
           .order('position', { ascending: true })
           .limit(6)
@@ -483,8 +494,18 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
 
         for (const r of finishes ?? []) {
           const where = String(r.outcome ?? '')
+          const up = tierAbove(String(r.tier ?? ''))
+          const down = tierBelow(String(r.tier ?? ''))
           const ending =
-            where === 'promoted' ? ' and go up' : where === 'relegated' ? ' and go down' : ''
+            where === 'promoted'
+              ? up
+                ? ` and go up to ${up}`
+                : ' and go up'
+              : where === 'relegated'
+                ? down
+                  ? ` and go down to ${down}`
+                  : ' and go down'
+                : ''
           items.push({
             id: `season-${closed.season_number}-${r.club_id}`,
             kind: 'notice',
@@ -667,6 +688,13 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
     const decided = (leftToPlay ?? 0) === 0 && standings.length > 0
 
     if (decided) {
+      const { data: thisLeague } = await supabaseAdmin
+        .from('leagues')
+        .select('name, tier')
+        .eq('id', leagueId)
+        .maybeSingle()
+      const leagueName = (thisLeague?.name as string) ?? null
+      const upTier = tierAbove((thisLeague?.tier as string) ?? null)
       const champion = standings[0]
       const name = nameOf.get(champion.club_id as string)
       if (name) {
@@ -676,7 +704,7 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
           at: new Date().toISOString(),
           clubId: champion.club_id as string,
           mine: champion.club_id === myClubId,
-          text: `${name} are champions with ${champion.points} points. The season closes tonight.`,
+          text: `${name} are champions of ${leagueName ?? 'the league'} with ${champion.points} points. The season closes tonight.`,
         })
       }
 
@@ -689,7 +717,9 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
           at: new Date().toISOString(),
           clubId: row.club_id as string,
           mine: row.club_id === myClubId,
-          text: `${up} finish ${i === 0 ? '2nd' : '3rd'} on ${row.points} points and go up if they are eligible.`,
+          text: `${up} finish ${i === 0 ? '2nd' : '3rd'} on ${row.points} points${
+            upTier ? ` and go up to ${upTier}` : ''
+          } if they are eligible.`,
         })
       }
     }
