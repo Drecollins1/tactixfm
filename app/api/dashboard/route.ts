@@ -440,6 +440,68 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       })
     }
 
+    /**
+     * THE SEASON JUST GONE (chat 42, Ola, an hour before the first rollover:
+     * "is there an announcement who wins the league and promotes to silver?").
+     *
+     * There was none. The table simply emptied on Sunday night and Monday
+     * began, so a manager who had just won his division was told nothing at
+     * all. Every human club's finish is now announced for three days: where
+     * they came, and whether they went up or down.
+     *
+     * Read from season_results, which the rollover writes as it closes the
+     * season. It holds a row per HUMAN club, so an AI champion cannot be
+     * announced -- worth fixing when a division is not mostly people.
+     *
+     * Deliberately not limited to the manager's own league: a manager who has
+     * gone up should see it, and so should the managers he left behind.
+     */
+    try {
+      const { data: closed } = await supabaseAdmin
+        .from('seasons')
+        .select('id, season_number, aged_at')
+        .eq('is_active', false)
+        .order('season_number', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      const agedAt = closed?.aged_at ? new Date(closed.aged_at as string).getTime() : 0
+      const threeDays = 3 * 24 * 60 * 60 * 1000
+
+      if (closed?.id && agedAt > 0 && Date.now() - agedAt < threeDays) {
+        const { data: finishes } = await supabaseAdmin
+          .from('season_results')
+          .select('club_id, club_name, league_name, position, points, outcome')
+          .eq('season_id', closed.id)
+          .order('position', { ascending: true })
+          .limit(6)
+
+        const place = (n: number) => {
+          const suffix = n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'
+          return `${n}${suffix}`
+        }
+
+        for (const r of finishes ?? []) {
+          const where = String(r.outcome ?? '')
+          const ending =
+            where === 'promoted' ? ' and go up' : where === 'relegated' ? ' and go down' : ''
+          items.push({
+            id: `season-${closed.season_number}-${r.club_id}`,
+            kind: 'notice',
+            at: closed.aged_at as string,
+            clubId: r.club_id as string,
+            mine: r.club_id === myClubId,
+            text:
+              Number(r.position) === 1
+                ? `${r.club_name} won ${r.league_name} with ${r.points} points${ending}.`
+                : `${r.club_name} finished ${place(Number(r.position))} in ${r.league_name} on ${r.points} points${ending}.`,
+          })
+        }
+      }
+    } catch {
+      // an announcement must never stop the club page loading
+    }
+
     // ---- signings --------------------------------------------------------
     const { data: moves } = await supabaseAdmin
       .from('transfers')
