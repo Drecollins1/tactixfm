@@ -645,6 +645,55 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       )
     })
 
+    /**
+     * CHAMPIONS BEFORE THE ROLLOVER (chat 42, Ola, two hours before the last
+     * whistle of the first full season: "I want the announcement before the
+     * rollover").
+     *
+     * The season is decided when the last match ends, but the rollover does
+     * not run until 22:00, so for an hour the league is won and nothing says
+     * so. If no match is left to play, we say it now: who are champions, and
+     * which clubs go up when the season closes tonight.
+     *
+     * The league table is the truth here, not season_results -- that is not
+     * written until the rollover.
+     */
+    const { count: leftToPlay } = await supabaseAdmin
+      .from('matches')
+      .select('id', { count: 'exact', head: true })
+      .eq('league_id', leagueId)
+      .neq('status', 'completed')
+
+    const decided = (leftToPlay ?? 0) === 0 && standings.length > 0
+
+    if (decided) {
+      const champion = standings[0]
+      const name = nameOf.get(champion.club_id as string)
+      if (name) {
+        items.push({
+          id: `champions-${champion.club_id}`,
+          kind: 'notice',
+          at: new Date().toISOString(),
+          clubId: champion.club_id as string,
+          mine: champion.club_id === myClubId,
+          text: `${name} are champions with ${champion.points} points. The season closes tonight.`,
+        })
+      }
+
+      for (const [i, row] of standings.slice(1, 3).entries()) {
+        const up = nameOf.get(row.club_id as string)
+        if (!up) continue
+        items.push({
+          id: `up-${row.club_id}`,
+          kind: 'notice',
+          at: new Date().toISOString(),
+          clubId: row.club_id as string,
+          mine: row.club_id === myClubId,
+          text: `${up} finish ${i === 0 ? '2nd' : '3rd'} on ${row.points} points and go up if they are eligible.`,
+        })
+      }
+    }
+
     const leader = standings[0]
     if (leader && Number(leader.played ?? 0) > 0) {
       const name = nameOf.get(leader.club_id as string)
