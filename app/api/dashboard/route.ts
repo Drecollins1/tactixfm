@@ -499,11 +499,11 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
           const ending =
             where === 'promoted'
               ? up
-                ? ` and go up to ${up}`
+                ? ` and go up to the ${up} league`
                 : ' and go up'
               : where === 'relegated'
                 ? down
-                  ? ` and go down to ${down}`
+                  ? ` and go down to the ${down} league`
                   : ' and go down'
                 : ''
           items.push({
@@ -718,7 +718,7 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
           clubId: row.club_id as string,
           mine: row.club_id === myClubId,
           text: `${up} finish ${i === 0 ? '2nd' : '3rd'} on ${row.points} points${
-            upTier ? ` and go up to ${upTier}` : ''
+            upTier ? ` and go up to the ${upTier} league` : ''
           } if they are eligible.`,
         })
       }
