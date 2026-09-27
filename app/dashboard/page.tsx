@@ -714,7 +714,7 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
    * then round again. Each turn lasts exactly as long as its words take to
    * cross, so the two can never drift apart.
    */
-  const [turn, setTurn] = useState<'window' | 'news'>('window')
+  const [turn, setTurn] = useState<'window' | 'champions' | 'news'>('window')
 
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 30_000)
@@ -741,6 +741,18 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   const newsLine = headlines.length
     ? 'AROUND THE LEAGUE:  ' + headlines.join('  \u2502  ')
     : ''
+
+  /**
+   * A TITLE GETS ITS OWN TURN (chat 42, Ola, on the night his club won the
+   * first championship). Champions and promotions are not "latest news" beside
+   * a signing: they take the bar to themselves, in gold, under CHAMPIONS.
+   */
+  const titleNews = news.filter(
+    (n) =>
+      n.id.startsWith('champions-') || n.id.startsWith('up-') || n.id.startsWith('season-'),
+  )
+  const titleLine = titleNews.map((n) => n.text.toUpperCase()).join('  \u2502  ')
+  const showTitle = turn === 'champions' && titleLine.length > 0
   const showNews = turn === 'news' && newsLine.length > 0
 
   const ticker = (line: string) => {
@@ -753,7 +765,11 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
           style={{ animationDuration: `${seconds}s` }}
           onAnimationIteration={() => {
             // hand over at the end of a pass, never in the middle of a word
-            if (newsLine) setTurn((t) => (t === 'window' ? 'news' : 'window'))
+            setTurn((t) => {
+              if (t === 'window') return titleLine ? 'champions' : newsLine ? 'news' : 'window'
+              if (t === 'champions') return newsLine ? 'news' : 'window'
+              return 'window'
+            })
           }}
         >
           {line} &nbsp;&nbsp;
@@ -770,19 +786,27 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
     return (
       <div
         className={
-          showNews ? 'ce-window news' : closing ? 'ce-window closing' : 'ce-window open'
+          showTitle
+            ? 'ce-window champions'
+            : showNews
+              ? 'ce-window news'
+              : closing
+                ? 'ce-window closing'
+                : 'ce-window open'
         }
         role="status"
       >
         <span className="ce-wtag">
-          {showNews ? 'LATEST' : closing ? 'LAST CALL' : 'OPEN NOW'}
+          {showTitle ? 'CHAMPIONS' : showNews ? 'LATEST' : closing ? 'LAST CALL' : 'OPEN NOW'}
         </span>
         {ticker(
-          showNews
-            ? newsLine
-            : closing
-              ? `TRANSFER WINDOW SHUTS IN ${away(left)} \u00b7 LAST CHANCE TO BUY AND SELL`
-              : `TRANSFER WINDOW IS OPEN \u00b7 ${away(left)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
+          showTitle
+            ? titleLine
+            : showNews
+              ? newsLine
+              : closing
+                ? `TRANSFER WINDOW SHUTS IN ${away(left)} \u00b7 LAST CHANCE TO BUY AND SELL`
+                : `TRANSFER WINDOW IS OPEN \u00b7 ${away(left)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
         )}
       </div>
     )
@@ -802,12 +826,21 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   const mm = String(opensAt % 60).padStart(2, '0')
 
   return (
-    <div className={showNews ? 'ce-window news' : 'ce-window'} role="status">
-      <span className="ce-wtag">{showNews ? 'LATEST' : 'BREAKING'}</span>
+    <div
+      className={
+        showTitle ? 'ce-window champions' : showNews ? 'ce-window news' : 'ce-window'
+      }
+      role="status"
+    >
+      <span className="ce-wtag">
+        {showTitle ? 'CHAMPIONS' : showNews ? 'LATEST' : 'BREAKING'}
+      </span>
       {ticker(
-        showNews
-          ? newsLine
-          : `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
+        showTitle
+          ? titleLine
+          : showNews
+            ? newsLine
+            : `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
       )}
     </div>
   )
@@ -1358,6 +1391,13 @@ const css = `
 
 /* the league's news takes its turn in the same bar */
 .ce-window.news { background: linear-gradient(90deg, #14251D, #1F3A2C); }
+
+/* a title, and the clubs going up: gold, and it says so */
+.ce-window.champions {
+  background: linear-gradient(90deg, #6B4A0E, #E9A13B);
+}
+.ce-window.champions .ce-wtag { color: #14100A; background: rgba(255, 255, 255, 0.45); }
+.ce-window.champions .ce-wtext { color: #14100A; }
 
 /* the last half hour */
 .ce-window.closing {
