@@ -775,18 +775,28 @@ export default function MatchPage() {
   const homeTally = tally('home')
   const awayTally = tally('away')
 
-  // what the manager's own club earned from this result -- the same figures
-  // finish_matches() pays: 3,000 a win, 1,000 a draw since chat 41 (Ola; it
-  // was 1,500 and 500)
+  /**
+   * What the manager's own club earned from this result.
+   *
+   * The same figures finish_matches() pays -- and since chat 42 that scales
+   * with the division: a Silver win is 7,500, not 3,000. This page said 3,000
+   * whatever league it was, so Ola won in Silver, was paid 7,500, and was told
+   * he had earned 3,000 (chat 42). Two places holding the same numbers: when
+   * one changes, change the other.
+   */
+  const PAY_SCALE: Record<string, number> = {
+    Bronze: 1, Silver: 2.5, Gold: 5.5, Platinum: 11.25, Elite: 22.5,
+  }
+  const payScale = PAY_SCALE[String(club?.league_tier ?? '')] ?? 1
   const myScore = mine === 'home' ? homeScore : mine === 'away' ? awayScore : null
   const theirScore = mine === 'home' ? awayScore : mine === 'away' ? homeScore : null
   const earned =
     myScore === null || theirScore === null
       ? null
       : myScore > theirScore
-        ? 3000
+        ? Math.round(3000 * payScale)
         : myScore === theirScore
-          ? 1000
+          ? Math.round(1000 * payScale)
           : 0
 
   function item(e: MatchEvent, key: string) {
