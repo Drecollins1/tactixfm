@@ -27,6 +27,7 @@
 import { supabaseAdmin } from './supabaseAdmin'
 import { attributesFrom } from './engine/attributes'
 import { simulateMatch } from './engine/match-engine'
+import { shapeFor } from './lineup'
 import type { Team, Tactic, Position } from './engine/types'
 
 /** Real seconds per match minute while a match is live. */
@@ -75,7 +76,13 @@ function toEngineTeam(club: DbClub, players: DbPlayer[]): Team {
     : 'balanced'
   return {
     name: club.name,
-    formation: club.selected_formation ?? '4-4-2',
+    // THE SHAPE FOLLOWS THE PLAYERS (chat 42). The manager's choice stands
+    // when his eleven matches it; otherwise the side is judged as the shape he
+    // has actually put out.
+    formation: shapeFor(
+      players as unknown as { position: string; plays?: string | null }[],
+      club.selected_formation,
+    ),
     // the home crowd (chat 40); only ever read for the side playing at home
     stadium: club.stadium_level ?? 1,
     tactic,

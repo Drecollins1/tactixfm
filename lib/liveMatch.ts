@@ -22,6 +22,7 @@ import { supabaseAdmin } from './supabaseAdmin'
 import { simulateMatch, type MatchState } from './engine/match-engine'
 import { attributesFrom } from './engine/attributes'
 import type { MatchEvent, Team, Tactic, Position } from './engine/types'
+import { shapeFor } from './lineup'
 import { SECONDS_PER_MINUTE } from './playMatch'
 
 export const PAUSE_SECONDS = 30
@@ -169,7 +170,12 @@ async function teamFor(
 
   return {
     name: club.name,
-    formation: formationOverride ?? club.selected_formation ?? '4-4-2',
+    // THE SHAPE FOLLOWS THE PLAYERS (chat 42): the chosen formation when the
+    // eleven matches it, otherwise the shape actually on the pitch.
+    formation: shapeFor(
+      (players ?? []) as unknown as { position: string; plays?: string | null }[],
+      formationOverride ?? club.selected_formation,
+    ),
     // a match that resumes after a pause must be played in the same ground
     stadium: club.stadium_level ?? 1,
     tactic,

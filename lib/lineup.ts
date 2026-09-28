@@ -2,24 +2,27 @@
  * Tactix FM — is this side legal?  (lib/lineup.ts)
  *
  * ONE COPY OF THE RULE, USED BY BOTH THE PAGE AND THE ROUTE (chat 41).
- * The transfer window taught us what happens otherwise: three copies of the
- * same rule, one of them stale, and the page cheerfully offering something the
- * server would refuse.
  *
- * THE RULE (Ola's, chat 41)
+ * THE RULE (chat 42: ONLY THE KEEPER IS STRICT)
  *
- * A change is judged on its own terms. Swapping a keeper for a keeper, or a
- * striker for a striker, changes no line and is always allowed -- the old check
- * judged the whole eleven, so one line being short for any reason refused every
- * swap in the squad, keeper for keeper included.
+ * Eleven men, exactly one goalkeeper. Everything else is the manager's
+ * business: play three at the back, or five forwards, or nobody in midfield.
  *
- * A line may go short ONLY when the squad genuinely cannot fill it: everyone
- * who plays there is injured, or there is nobody who plays there at all. Then
- * a player from another line takes the place, which is exactly what a real
- * manager does. If a fit player for that line is sitting on the bench, the
- * side is not short -- it is wrong, and the change is refused.
+ * Until chat 42 a line could only go short when the squad genuinely could not
+ * fill it. Dare hit it first -- "the substitute too strict" -- and then Ola,
+ * having paid 99,000 coins for a right winger he could not put in his side:
+ * "that was why someone said the game is difficult to play". The old rule was
+ * the code deciding for the manager, which is the one thing this game does
+ * not do.
  *
- * Injured men do not count as available. They cannot be picked (chat 40).
+ * THE SHAPE FOLLOWS THE PLAYERS. The engine reads each line's AVERAGE rating,
+ * so a free hand without this would let a manager keep a 4-3-3's attacking
+ * boost while fielding one striker -- his best man's rating, undiluted. So
+ * shapeFor() below works out which formation a side is ACTUALLY playing from
+ * the men in it, and the engine is given that. Field one forward and you get
+ * a one-forward shape, with a one-forward shape's attack.
+ *
+ * Injured men still cannot be picked (chat 40).
  */
 
 export interface LineupPlayer {
@@ -56,25 +59,84 @@ const many = (label: string) => (label.endsWith('s') ? label : `${label}s`)
 export function lineupProblem(
   xi: LineupPlayer[],
   rest: LineupPlayer[],
-  rules: LineRule[],
+  _rules: LineRule[],
 ): string | null {
-  for (const rule of rules) {
-    const have = xi.filter((p) => rule.positions.includes(p.position)).length
-    const want = rule.min
+  const keepers = xi.filter((p) => p.position === 'GK').length
 
-    if (have >= want) continue
-
-    // short: allowed only if nobody fit could have taken the place
-    const spare = rest.filter((p) => rule.positions.includes(p.position) && fit(p)).length
-    if (spare > 0) {
-      return want - have === 1
-        ? `That leaves you ${one(rule.label)} short. Bring one of your fit ${many(rule.label)} in.`
-        : `That leaves you ${want - have} ${many(rule.label)} short. Bring your fit ${many(rule.label)} in.`
-    }
+  if (keepers > 1) {
+    return 'Only one goalkeeper can start. Put the other among your substitutes.'
   }
 
-  // A line can only be over if another is short, and every shortage here has
-  // already been shown to be unavoidable. So there is nothing left to refuse:
-  // the manager is covering a hole with whoever he has, which is allowed.
+  if (keepers === 0) {
+    const spare = rest.some((p) => p.position === 'GK' && fit(p))
+    if (spare) return 'You need a goalkeeper. Bring one of your fit keepers in.'
+  }
+
+  // Everything else is the manager's to decide (chat 42).
   return null
+}
+
+/** Which line a position belongs to. */
+const LINE_OF: Record<string, 'GK' | 'DEF' | 'MID' | 'FWD'> = {
+  GK: 'GK',
+  CB: 'DEF', LB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
+  CDM: 'MID', CM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
+  ST: 'FWD', CF: 'FWD', LW: 'FWD', RW: 'FWD',
+}
+
+/** The shapes the engine knows, as defenders / midfielders / forwards. */
+const SHAPES: [string, number, number, number][] = [
+  ['4-4-2', 4, 4, 2],
+  ['4-3-3', 4, 3, 3],
+  ['3-5-2', 3, 5, 2],
+  ['5-3-2', 5, 3, 2],
+  ['4-2-3-1', 4, 5, 1],
+  ['4-5-1', 4, 5, 1],
+]
+
+/**
+ * WHAT SHAPE IS THIS SIDE ACTUALLY PLAYING (chat 42).
+ *
+ * The manager's chosen formation is used when the men in the side match it.
+ * When they do not -- which is now allowed -- the nearest shape to what he has
+ * actually picked is used instead, so the engine judges the side in front of
+ * it rather than a label. A player's slot (`plays`) counts before his natural
+ * position, because that is where his manager has put him.
+ */
+export function shapeFor(
+  xi: { position: string; plays?: string | null }[],
+  chosen: string | null | undefined,
+): string {
+  let def = 0
+  let mid = 0
+  let fwd = 0
+  for (const p of xi) {
+    const line = LINE_OF[String(p.plays ?? p.position)] ?? 'MID'
+    if (line === 'DEF') def++
+    else if (line === 'MID') mid++
+    else if (line === 'FWD') fwd++
+  }
+
+  if (def + mid + fwd === 0) return chosen ?? '4-4-2'
+
+  const asChosen = SHAPES.find(([name]) => name === chosen)
+  if (asChosen && asChosen[1] === def && asChosen[2] === mid && asChosen[3] === fwd) {
+    return asChosen[0]
+  }
+
+  let best = SHAPES[0]
+  let bestGap = Number.POSITIVE_INFINITY
+  for (const shape of SHAPES) {
+    // Forwards count most and defenders next: the number of men up front is
+    // what a formation's attack is really about, and a side with five at the
+    // back should not be read as a flat four (chat 42, measured against the
+    // six known shapes).
+    const gap =
+      2 * (shape[3] - fwd) ** 2 + 1.5 * (shape[1] - def) ** 2 + (shape[2] - mid) ** 2
+    if (gap < bestGap) {
+      bestGap = gap
+      best = shape
+    }
+  }
+  return best[0]
 }
