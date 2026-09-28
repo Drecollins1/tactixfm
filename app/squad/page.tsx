@@ -863,13 +863,18 @@ export default function SquadPage() {
                                     slots with a line of text under each filled
                                     the screen. A slot out of his own line is
                                     simply gold. */}
+                                {/* Green is his own line, where he is at his
+                                    best; gold is outside it (chat 42, Ola:
+                                    "put 'his own' or 'strong' or something in
+                                    players area of strength"). */}
                                 <b
                                   className={
-                                    lineKeyOf(slot) !== lineKeyOf(a.position) ? 'far' : undefined
+                                    lineKeyOf(slot) !== lineKeyOf(a.position) ? 'far' : 'near'
                                   }
                                 >
                                   {slot}
                                 </b>
+                                {slot === a.position && <small>his own</small>}
                               </button>
                             )
                           })}
@@ -1285,6 +1290,9 @@ const css = `
 
 .ce-rolerow button b { font-size: 0.82rem; }
 .ce-rolerow button b.far { color: var(--lamp); }
+.ce-rolerow button b.near { color: #6FC79A; }
+.ce-rolerow button small { display: block; font-size: 0.6rem; color: var(--muted); }
+.ce-rolerow button.on b.near, .ce-rolerow button.on small { color: inherit; }
 .ce-rolerow button.on b.far { color: inherit; }
 
 .ce-role { margin-top: 0.5rem; }
