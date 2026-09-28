@@ -152,6 +152,7 @@ export default function DashboardPage() {
     stadium: Stadium | null
     training?: Training | null
     news: NewsItem[]
+    offersWaiting?: number
     nextMatch: Fixture | null
     opponent: Opponent | null
     liveMatch: Fixture | null
@@ -292,8 +293,12 @@ export default function DashboardPage() {
             <p className="ce-guide">
               <a href="/guide">How Tactix FM works &rarr;</a>
               {/* offers made and received (chat 42) */}
-              <a className="ce-offers" href="/offers">
-                Offers &rarr;
+              {/* a count, so a manager knows before he taps (chat 42) */}
+              <a
+                className={data?.offersWaiting ? 'ce-offers waiting' : 'ce-offers'}
+                href="/offers"
+              >
+                Offers{data?.offersWaiting ? ` (${data.offersWaiting})` : ''} &rarr;
               </a>
             </p>
 
@@ -1500,6 +1505,13 @@ const css = `
 
 .ce-guide { margin: 0 0 0.85rem; font-size: 0.9rem; }
 .ce-guide { display: flex; gap: 1rem; }
+.ce-guide a.waiting {
+  background: #7A1F14;
+  color: #FFFFFF;
+  border-radius: 999px;
+  padding: 0.1rem 0.6rem;
+  font-weight: 700;
+}
 .ce-guide a { color: var(--lamp); text-decoration: none; font-weight: 500; }
 .ce-guide a:hover, .ce-guide a:focus-visible { text-decoration: underline; }
 

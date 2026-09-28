@@ -327,8 +327,21 @@ export async function GET(request: Request) {
       canAfford: hubCapped ? false : Number(manager.coins ?? 0) >= Number(hubCost),
     }
 
+    /** how many bids are waiting for an answer (chat 42) */
+    let offersWaiting = 0
+    if (club?.id) {
+      const { count } = await supabaseAdmin
+        .from('offers')
+        .select('id', { count: 'exact', head: true })
+        .eq('to_club_id', club.id)
+        .eq('status', 'pending')
+        .gt('expires_at', new Date().toISOString())
+      offersWaiting = count ?? 0
+    }
+
     return NextResponse.json({
       ok: true,
+      offersWaiting,
       stadium,
       training,
       news,
@@ -434,6 +447,57 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
      * it expires on its own, and nothing else in the game needs to know about
      * it. If this becomes a habit, it wants a table of its own.
      */
+    /**
+     * SOMEBODY WANTS ONE OF YOUR MEN (chat 42, Ola: "how will managers know
+     * that they have an offer?").
+     *
+     * An offer dies unanswered after 24 hours, so a manager who never opens
+     * the offers page would lose every deal without knowing one had been
+     * made. Each bid for one of his players is news until he answers it.
+     */
+    try {
+      const { data: bids } = await supabaseAdmin
+        .from('offers')
+        .select('id, fee, player_id, from_club_id, created_at')
+        .eq('to_club_id', myClubId)
+        .eq('status', 'pending')
+        .gt('expires_at', new Date().toISOString())
+        .order('created_at', { ascending: false })
+        .limit(5)
+
+      if ((bids ?? []).length > 0) {
+        const wantedIds = (bids ?? []).map((b) => b.player_id as string)
+        const fromIds = (bids ?? []).map((b) => b.from_club_id as string)
+
+        const { data: wanted } = await supabaseAdmin
+          .from('players')
+          .select('id, name')
+          .in('id', wantedIds)
+        const { data: bidders } = await supabaseAdmin
+          .from('clubs')
+          .select('id, name')
+          .in('id', fromIds)
+
+        const manName = new Map((wanted ?? []).map((p) => [p.id as string, p.name as string]))
+        const clubName = new Map((bidders ?? []).map((c) => [c.id as string, c.name as string]))
+
+        for (const b of bids ?? []) {
+          items.push({
+            id: `notice-offer-${b.id}`,
+            kind: 'notice',
+            at: (b.created_at as string) ?? new Date().toISOString(),
+            clubId: myClubId,
+            mine: true,
+            text: `${clubName.get(b.from_club_id as string) ?? 'A club'} offer ${Number(
+              b.fee,
+            ).toLocaleString('en-GB')} for your ${manName.get(b.player_id as string) ?? 'player'}. Answer it within a day.`,
+          })
+        }
+      }
+    } catch {
+      // an offer notice must never stop the club page loading
+    }
+
     /** Club-to-club offers, from 28 September (chat 42). */
     const OFFERS_UNTIL = Date.parse('2026-10-05T23:00:00Z')
     if (Date.now() < OFFERS_UNTIL) {
