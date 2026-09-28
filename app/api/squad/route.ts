@@ -247,9 +247,24 @@ export async function POST(request: Request) {
         if (want !== null && !(want in LINE_OF)) {
           return NextResponse.json({ ok: false, error: 'That is not a position.' }, { status: 400 })
         }
-        if (want !== null && LINE_OF[want] !== LINE_OF[man.position]) {
+        /**
+         * ANY OUTFIELD SLOT (chat 42). A man could only be moved within his
+         * own line, which is what stopped Ola putting a right winger he had
+         * paid 99,000 coins for into his midfield. He plays where his manager
+         * puts him now; the engine already knows what that costs him -- full
+         * strength in his own line, about 0.85 of himself one line away, 0.75
+         * two lines away. Only the goalkeeper is fixed: a keeper stays in
+         * goal, and nobody else goes in it.
+         */
+        if (want !== null && (want === 'GK') !== (man.position === 'GK')) {
           return NextResponse.json(
-            { ok: false, error: 'He can only be moved within his own line.' },
+            {
+              ok: false,
+              error:
+                man.position === 'GK'
+                  ? 'A goalkeeper stays in goal.'
+                  : 'Only a goalkeeper can play in goal.',
+            },
             { status: 400 },
           )
         }

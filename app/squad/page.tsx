@@ -829,7 +829,10 @@ export default function SquadPage() {
                       <div className="ce-role">
                         <p className="ce-rolehead">Plays as</p>
                         <div className="ce-rolerow">
-                          {LINE_SLOTS[lineKeyOf(a.position)].map((slot) => {
+                          {(a.position === 'GK'
+                            ? ['GK']
+                            : [...LINE_SLOTS.def, ...LINE_SLOTS.mid, ...LINE_SLOTS.fwd]
+                          ).map((slot) => {
                             const on = spotOf(a) === slot
                             return (
                               <button
@@ -839,7 +842,12 @@ export default function SquadPage() {
                                 onClick={() => void place(a, slot)}
                               >
                                 <b>{slot}</b>
-                                {slot === a.position && <small>his own</small>}
+                                {slot === a.position ? (
+                                  <small>his own</small>
+                                ) : lineKeyOf(slot) !== lineKeyOf(a.position) ? (
+                                  // out of his line: the guide says what it costs
+                                  <small>out of line</small>
+                                ) : null}
                               </button>
                             )
                           })}
@@ -1240,6 +1248,10 @@ const css = `
 .ce-compare .ce-role { margin-top: 0.6rem; }
 .ce-compare .ce-rolehead { margin: 0 0 0.3rem; }
 .ce-compare .ce-rolerow button { padding: 0.4rem 0.3rem; }
+
+/* every outfield slot is offered now (chat 42), so they wrap */
+.ce-rolerow { flex-wrap: wrap; }
+.ce-rolerow button { flex: 0 0 auto; min-width: 3.2rem; }
 .ce-compare .ce-note.tiny { font-size: 0.78rem; line-height: 1.35; margin: 0.4rem 0 0; }
 /*
   THE BUTTONS COME TO THE THUMB (chat 42, Ola: "you have to scroll back up to

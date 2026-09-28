@@ -402,10 +402,18 @@ export function freshnessFactor(freshness: number | undefined): number {
  * Moving a man into ANOTHER line is not offered anywhere in the game, but the
  * engine still answers sensibly if it ever happens:
  *
+ * ACROSS LINES IS NOW OFFERED (chat 42). A manager may put any outfield man
+ * in any outfield slot -- Ola, after paying 99,000 coins for a right winger he
+ * could not field in a 3-5-2. It costs him something, because a winger is not
+ * a midfielder:
+ *
  *   anywhere in his own line                       1.00
- *   the next line (midfielder up front)            0.85
+ *   the next line (winger in midfield)             0.90
  *   two lines away (defender up front)             0.75
  *   an outfielder in goal, or a keeper outfield    0.50
+ *
+ * 0.90 rather than the 0.85 this used to answer with: Ola's decision, and the
+ * measurements below are against that figure.
  */
 const LINE: Record<Position, number> = {
   GK: 0,
@@ -419,7 +427,7 @@ export function slotFit(own: Position, slot: Position): number {
   if (own === 'GK' || slot === 'GK') return 0.5
   const gap = Math.abs(LINE[own] - LINE[slot])
   if (gap >= 2) return 0.75
-  if (gap === 1) return 0.85
+  if (gap === 1) return 0.9
   return 1
 }
 

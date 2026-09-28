@@ -28,6 +28,7 @@ const SECTIONS: { title: string; lines: string[] }[] = [
       'Every player has two numbers: the big one is his rating, how good he is now; the small one under it is his potential, the best he can become. Neither is a shirt number.',
       'Eleven start, seven sit on the bench, and the rest are reserves, who stay at home.',
       'You pick any eleven you like. Only the goalkeeper is fixed: one in the side, and keep a fit one among your substitutes. Play three at the back or three up front if you want to.',
+      'You can also put a man in any outfield slot. He is at his best in his own line; out of it he plays below himself, and further out is worse. A keeper only ever plays in goal.',
       'The game reads the side you actually field, not the formation you chose: put one man up front and you attack like a side with one man up front.',
       'Injured players cannot be picked.',
       'Every player has legs. A tired player plays below his best.',
