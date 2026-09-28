@@ -317,7 +317,9 @@ export default function DashboardPage() {
                       woke up in Silver). It was grey small print under the club
                       name; a manager who has just gone up should see where he
                       is before anything else. */}
-                  <p className="ce-league">{data?.league?.name ?? 'No league'}</p>
+                  <p className={`ce-league ${(club.league_tier ?? '').toLowerCase()}`}>
+                    {data?.league?.name ?? 'No league'}
+                  </p>
                   <h1 className="ce-clubname">{club.name}</h1>
                   <p className="ce-sub">{data?.manager.username}</p>
                 </span>
@@ -1506,6 +1508,14 @@ const css = `
   text-transform: uppercase;
   color: var(--lamp);
 }
+
+/* Each division in its own metal (chat 42, Ola: "silver league should be
+   written in silver, not gold"). */
+.ce-league.bronze   { color: #C4793D; }
+.ce-league.silver   { color: #C9CFD6; }
+.ce-league.gold     { color: #E9A13B; }
+.ce-league.platinum { color: #D9E3EC; }
+.ce-league.elite    { color: #9FD8FF; }
 
 /*
   A TIGHTER CARD (chat 42, Ola: "it has too much space, maybe Next match can
