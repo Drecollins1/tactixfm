@@ -314,9 +314,12 @@ export default function DashboardPage() {
                 </span>
                 <span className="ce-names">
                   <h1 className="ce-clubname">{club.name}</h1>
-                  <p className="ce-sub">
-                    {data?.league?.name ?? 'No league'} &middot; {data?.manager.username}
-                  </p>
+                  {/* The division, said properly (chat 42, Ola, the morning he
+                      woke up in Silver): it sat in grey small print under the
+                      club name, and a manager who has just been promoted
+                      should see where he is. */}
+                  <p className="ce-league">{data?.league?.name ?? 'No league'}</p>
+                  <p className="ce-sub">{data?.manager.username}</p>
                 </span>
               </div>
 
@@ -1493,6 +1496,15 @@ const css = `
 }
 
 .ce-names { min-width: 0; }
+
+.ce-league {
+  margin: 0.1rem 0 0.15rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: 0.01em;
+  color: var(--lamp);
+}
 
 .ce-tier {
   display: inline-block;
