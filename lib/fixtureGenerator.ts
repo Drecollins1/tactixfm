@@ -110,7 +110,7 @@ export function generateRounds(
 /**
  * Attach kickoff times.
  *
- * Monday-Saturday: 6 rounds per day  (10:00, 12:00, 14:00, 16:00, 19:00, 22:00 WAT)
+ * Monday-Saturday: 6 rounds per day  (10:00, 12:00, 14:00, 16:00, 18:00, 20:00 WAT)
  * Sunday:          2 rounds          (08:00, 14:00 WAT -- chat 41; was 19:00, 22:00)
  *
  * 6 x 6 = 36 rounds Mon-Sat, + 2 on Sunday = 38 rounds in a 7-day season.
@@ -141,8 +141,18 @@ export function generateRounds(
 export const STAGGER_MINUTES = 6
 
 
-/** WAT kickoff hours for a normal Mon-Sat matchday. */
-const WEEKDAY_SLOTS_WAT = [10, 12, 14, 16, 19, 22]
+/**
+ * WAT kickoff hours for a normal Mon-Sat matchday.
+ *
+ * The evening rounds moved from 19:00 and 22:00 to 18:00 and 20:00 in chat 42
+ * (Ola: "my last match is 10:48pm, that is too late in the night"). A round is
+ * staggered over 54 minutes, so a 20:00 round is finished by about 21:01.
+ *
+ * Until now this list still said 19 and 22, so every rollover built the new
+ * season with the old times and they had to be moved by hand on the Monday --
+ * 240 matches, twice.
+ */
+const WEEKDAY_SLOTS_WAT = [10, 12, 14, 16, 18, 20]
 
 /**
  * WAT kickoff hours for the lighter Sunday matchday. 08:00 and 14:00 since
@@ -156,7 +166,7 @@ const ROUNDS_PER_WEEKDAY = WEEKDAY_SLOTS_WAT.length   // 6
 const WEEKDAYS = 6                                    // Mon-Sat
 const ROUNDS_BEFORE_SUNDAY = ROUNDS_PER_WEEKDAY * WEEKDAYS  // 36
 
-/** The last round of a 38-round week: every match together, at 22:00. */
+/** The last round of a 38-round week: every match together, at 14:00. */
 export const FINAL_ROUND = ROUNDS_BEFORE_SUNDAY + SUNDAY_SLOTS_WAT.length
 
 /** Which day (0 = season start) and WAT hour a given round kicks off at. */
@@ -217,7 +227,8 @@ export type TransferWindowState = 'open' | 'locked'
 
 export function transferWindowForDay(dayIndex: number): TransferWindowState {
   // 0=Mon 1=Tue 2=Wed 3=Thu 4=Fri 5=Sat 6=Sun
-  // Sunday opens at 09:15 WAT, once the staggered morning round is over (chat 41); by day alone
-  // it counts as open
-  return dayIndex <= 1 || dayIndex === 6 ? 'open' : 'locked'
+  // Sunday opens at 09:15 WAT, once the staggered morning round is over (chat
+  // 41); Thursday opens 18:00 to 22:00 (chat 42, Ola, to mirror a deadline
+  // day). By day alone both count as open.
+  return dayIndex <= 1 || dayIndex === 3 || dayIndex === 6 ? 'open' : 'locked'
 }
