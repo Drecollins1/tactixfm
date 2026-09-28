@@ -858,13 +858,18 @@ export default function SquadPage() {
                                 disabled={busy || on}
                                 onClick={() => void place(a, slot)}
                               >
-                                <b>{slot}</b>
-                                {slot === a.position ? (
-                                  <small>his own</small>
-                                ) : lineKeyOf(slot) !== lineKeyOf(a.position) ? (
-                                  // out of his line: the guide says what it costs
-                                  <small>out of line</small>
-                                ) : null}
+                                {/* Slot only (chat 42, Ola: the panel "has
+                                    pushed the squad downwards"). Thirteen
+                                    slots with a line of text under each filled
+                                    the screen. A slot out of his own line is
+                                    simply gold. */}
+                                <b
+                                  className={
+                                    lineKeyOf(slot) !== lineKeyOf(a.position) ? 'far' : undefined
+                                  }
+                                >
+                                  {slot}
+                                </b>
                               </button>
                             )
                           })}
@@ -1266,9 +1271,25 @@ const css = `
 .ce-compare .ce-rolehead { margin: 0 0 0.3rem; }
 .ce-compare .ce-rolerow button { padding: 0.4rem 0.3rem; }
 
-/* every outfield slot is offered now (chat 42), so they wrap */
-.ce-rolerow { flex-wrap: wrap; }
-.ce-rolerow button { flex: 0 0 auto; min-width: 3.2rem; }
+/* every outfield slot is offered now (chat 42), so they wrap -- and they are
+   small, because the squad below them is what a manager came for */
+.ce-rolerow { flex-wrap: wrap; gap: 0.3rem; }
+
+.ce-rolerow button {
+  flex: 0 0 auto;
+  min-width: 2.6rem;
+  padding: 0.3rem 0.35rem;
+  font-size: 0.8rem;
+  line-height: 1.1;
+}
+
+.ce-rolerow button b { font-size: 0.82rem; }
+.ce-rolerow button b.far { color: var(--lamp); }
+.ce-rolerow button.on b.far { color: inherit; }
+
+.ce-role { margin-top: 0.5rem; }
+.ce-rolehead { margin: 0 0 0.25rem; font-size: 0.72rem; }
+.ce-compare .ce-note.tiny { font-size: 0.74rem; margin: 0.3rem 0 0; }
 .ce-compare .ce-note.tiny { font-size: 0.78rem; line-height: 1.35; margin: 0.4rem 0 0; }
 /*
   THE BUTTONS COME TO THE THUMB (chat 42, Ola: "you have to scroll back up to
