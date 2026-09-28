@@ -313,12 +313,12 @@ export default function DashboardPage() {
                   {club.name.slice(0, 1)}
                 </span>
                 <span className="ce-names">
-                  <h1 className="ce-clubname">{club.name}</h1>
-                  {/* The division, said properly (chat 42, Ola, the morning he
-                      woke up in Silver): it sat in grey small print under the
-                      club name, and a manager who has just been promoted
-                      should see where he is. */}
+                  {/* The division first, and big (chat 42, Ola, the morning he
+                      woke up in Silver). It was grey small print under the club
+                      name; a manager who has just gone up should see where he
+                      is before anything else. */}
                   <p className="ce-league">{data?.league?.name ?? 'No league'}</p>
+                  <h1 className="ce-clubname">{club.name}</h1>
                   <p className="ce-sub">{data?.manager.username}</p>
                 </span>
               </div>
@@ -1498,13 +1498,30 @@ const css = `
 .ce-names { min-width: 0; }
 
 .ce-league {
-  margin: 0.1rem 0 0.15rem;
+  margin: 0 0 0.1rem;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
-  font-size: 1.15rem;
-  letter-spacing: 0.01em;
+  font-size: 0.82rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--lamp);
 }
+
+/*
+  A TIGHTER CARD (chat 42, Ola: "it has too much space, maybe Next match can
+  show at a single glance"). Every gap above the fixture trimmed, so the next
+  match is on screen without scrolling.
+*/
+.ce-top { padding: 0.8rem 0.85rem; }
+.ce-who { margin-bottom: 0.7rem; }
+.ce-clubname { line-height: 1; margin: 0; }
+.ce-sub { margin: 0.15rem 0 0; }
+.ce-money { padding: 0.55rem 0.7rem; }
+.ce-boxes { gap: 0.4rem; margin-bottom: 0.45rem; }
+.ce-box { padding: 0.6rem 0.3rem; }
+.ce-strip { padding: 0.55rem 0.4rem; }
+.ce-setup { margin-bottom: 1rem; }
+.ce-h2 { margin-top: 1.1rem; }
 
 .ce-tier {
   display: inline-block;
