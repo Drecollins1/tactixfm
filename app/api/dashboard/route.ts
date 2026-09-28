@@ -333,8 +333,7 @@ export async function GET(request: Request) {
       const { count } = await supabaseAdmin
         .from('offers')
         .select('id', { count: 'exact', head: true })
-        .eq('to_club_id', club.id)
-        .eq('status', 'pending')
+        .or(`and(to_club_id.eq.${club.id},status.eq.pending),and(from_club_id.eq.${club.id},status.eq.countered)`)
         .gt('expires_at', new Date().toISOString())
       offersWaiting = count ?? 0
     }
@@ -456,18 +455,25 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
      * made. Each bid for one of his players is news until he answers it.
      */
     try {
+      /**
+       * Both directions (chat 42, Ola: "when Dare counter bidded, I did not
+       * get any notification"). A bid FOR one of his men, and a club asking
+       * MORE for one of theirs, both need answering and both die in a day.
+       */
       const { data: bids } = await supabaseAdmin
         .from('offers')
-        .select('id, fee, player_id, from_club_id, created_at')
-        .eq('to_club_id', myClubId)
-        .eq('status', 'pending')
+        .select('id, fee, counter_fee, status, player_id, from_club_id, to_club_id, created_at')
+        .or(`and(to_club_id.eq.${myClubId},status.eq.pending),and(from_club_id.eq.${myClubId},status.eq.countered)`)
         .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false })
         .limit(5)
 
       if ((bids ?? []).length > 0) {
         const wantedIds = (bids ?? []).map((b) => b.player_id as string)
-        const fromIds = (bids ?? []).map((b) => b.from_club_id as string)
+        const fromIds = (bids ?? []).flatMap((b) => [
+          b.from_club_id as string,
+          b.to_club_id as string,
+        ])
 
         const { data: wanted } = await supabaseAdmin
           .from('players')
@@ -482,15 +488,21 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
         const clubName = new Map((bidders ?? []).map((c) => [c.id as string, c.name as string]))
 
         for (const b of bids ?? []) {
+          const man = manName.get(b.player_id as string) ?? 'player'
+          const theirs = b.status === 'countered'
           items.push({
             id: `notice-offer-${b.id}`,
             kind: 'notice',
             at: (b.created_at as string) ?? new Date().toISOString(),
             clubId: myClubId,
             mine: true,
-            text: `${clubName.get(b.from_club_id as string) ?? 'A club'} offer ${Number(
-              b.fee,
-            ).toLocaleString('en-GB')} for your ${manName.get(b.player_id as string) ?? 'player'}. Answer it within a day.`,
+            text: theirs
+              ? `${clubName.get(b.to_club_id as string) ?? 'A club'} want ${Number(
+                  b.counter_fee ?? b.fee,
+                ).toLocaleString('en-GB')} for ${man}. Pay it or let it go within a day.`
+              : `${clubName.get(b.from_club_id as string) ?? 'A club'} offer ${Number(
+                  b.fee,
+                ).toLocaleString('en-GB')} for your ${man}. Answer it within a day.`,
           })
         }
       }
