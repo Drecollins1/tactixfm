@@ -534,11 +534,28 @@ export default function SquadPage() {
   /** The side drawn in its shape: goalkeeper at the bottom, forwards at the top. */
   function pitch() {
     const shapeNow = shapes[savedFormation] ?? { def: 4, mid: 4, fwd: 2 }
+    /**
+     * DRAWN WHERE HE PLAYS, NOT WHERE HE WAS BORN (chat 42, Ola: "see where it
+     * went and dropped it, i expected it to pull it backwards").
+     *
+     * A man may now be put in any outfield slot, and the shape counts him
+     * there -- but the pitch was still drawing him by his natural position, so
+     * a winger told to play CM stood among the strikers in a side the game
+     * called 3-5-2. His slot decides his row, as it decides everything else.
+     * His slot label stays gold, so it is plain he is out of his own line.
+     */
+    const rowOf = (p: Player) => {
+      const at = spotOf(p)
+      if (at === 'GK') return 'gk'
+      if (['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(at)) return 'def'
+      if (['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(at)) return 'mid'
+      return 'fwd'
+    }
     const lines: { key: string; players: Player[] }[] = [
-      { key: 'fwd', players: xi.filter((p) => ['ST', 'CF', 'LW', 'RW'].includes(p.position)).sort(leftToRight) },
-      { key: 'mid', players: xi.filter((p) => ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(p.position)).sort(leftToRight) },
-      { key: 'def', players: xi.filter((p) => ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(p.position)).sort(leftToRight) },
-      { key: 'gk', players: xi.filter((p) => p.position === 'GK') },
+      { key: 'fwd', players: xi.filter((p) => rowOf(p) === 'fwd').sort(leftToRight) },
+      { key: 'mid', players: xi.filter((p) => rowOf(p) === 'mid').sort(leftToRight) },
+      { key: 'def', players: xi.filter((p) => rowOf(p) === 'def').sort(leftToRight) },
+      { key: 'gk', players: xi.filter((p) => rowOf(p) === 'gk') },
     ]
 
     return (
