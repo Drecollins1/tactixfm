@@ -434,6 +434,20 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
      * it expires on its own, and nothing else in the game needs to know about
      * it. If this becomes a habit, it wants a table of its own.
      */
+    /** Only the keeper is strict, from 28 September (chat 42). */
+    const FREEDOM_UNTIL = Date.parse('2026-10-05T23:00:00Z')
+    if (Date.now() < FREEDOM_UNTIL) {
+      items.push({
+        id: 'notice-squad-freedom',
+        kind: 'notice',
+        at: new Date().toISOString(),
+        clubId: null,
+        mine: false,
+        // Short, because it goes past at speed. The detail is in the guide.
+        text: 'New: pick any eleven you like. Only the goalkeeper is fixed.',
+      })
+    }
+
     const NOTICE_UNTIL = Date.parse('2026-10-01T23:00:00Z')
     if (Date.now() < NOTICE_UNTIL) {
       items.push({

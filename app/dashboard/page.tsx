@@ -719,7 +719,7 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
    * then round again. Each turn lasts exactly as long as its words take to
    * cross, so the two can never drift apart.
    */
-  const [turn, setTurn] = useState<'window' | 'champions' | 'news'>('window')
+  const [turn, setTurn] = useState<'window' | 'champions' | 'notice' | 'news'>('window')
 
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 30_000)
@@ -756,8 +756,16 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
     (n) =>
       n.id.startsWith('champions-') || n.id.startsWith('up-') || n.id.startsWith('season-'),
   )
+
+  /**
+   * A word from the game itself (chat 42): a new rule, or an apology. Purple,
+   * under NOTICE, so it is plainly the game talking rather than the league.
+   */
+  const noticeNews = news.filter((n) => n.id.startsWith('notice-'))
+  const noticeLine = noticeNews.map((n) => n.text.toUpperCase()).join('  \u2502  ')
   const titleLine = titleNews.map((n) => n.text.toUpperCase()).join('  \u2502  ')
   const showTitle = turn === 'champions' && titleLine.length > 0
+  const showNotice = turn === 'notice' && noticeLine.length > 0
   const showNews = turn === 'news' && newsLine.length > 0
 
   const ticker = (line: string) => {
@@ -771,8 +779,10 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
           onAnimationIteration={() => {
             // hand over at the end of a pass, never in the middle of a word
             setTurn((t) => {
-              if (t === 'window') return titleLine ? 'champions' : newsLine ? 'news' : 'window'
-              if (t === 'champions') return newsLine ? 'news' : 'window'
+              if (t === 'window')
+                return titleLine ? 'champions' : noticeLine ? 'notice' : newsLine ? 'news' : 'window'
+              if (t === 'champions') return noticeLine ? 'notice' : newsLine ? 'news' : 'window'
+              if (t === 'notice') return newsLine ? 'news' : 'window'
               return 'window'
             })
           }}
@@ -793,23 +803,35 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
         className={
           showTitle
             ? 'ce-window champions'
-            : showNews
-              ? 'ce-window news'
-              : closing
-                ? 'ce-window closing'
-                : 'ce-window open'
+            : showNotice
+              ? 'ce-window notice'
+              : showNews
+                ? 'ce-window news'
+                : closing
+                  ? 'ce-window closing'
+                  : 'ce-window open'
         }
         role="status"
       >
         <span className="ce-wtag">
-          {showTitle ? 'CHAMPIONS' : showNews ? 'LATEST' : closing ? 'LAST CALL' : 'OPEN NOW'}
+          {showTitle
+            ? 'CHAMPIONS'
+            : showNotice
+              ? 'NOTICE'
+              : showNews
+                ? 'LATEST'
+                : closing
+                  ? 'LAST CALL'
+                  : 'OPEN NOW'}
         </span>
         {ticker(
           showTitle
             ? titleLine
-            : showNews
-              ? newsLine
-              : closing
+            : showNotice
+              ? noticeLine
+              : showNews
+                ? newsLine
+                : closing
                 ? `TRANSFER WINDOW SHUTS IN ${away(left)} \u00b7 LAST CHANCE TO BUY AND SELL`
                 : `TRANSFER WINDOW IS OPEN \u00b7 ${away(left)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
         )}
@@ -833,19 +855,27 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   return (
     <div
       className={
-        showTitle ? 'ce-window champions' : showNews ? 'ce-window news' : 'ce-window'
+        showTitle
+          ? 'ce-window champions'
+          : showNotice
+            ? 'ce-window notice'
+            : showNews
+              ? 'ce-window news'
+              : 'ce-window'
       }
       role="status"
     >
       <span className="ce-wtag">
-        {showTitle ? 'CHAMPIONS' : showNews ? 'LATEST' : 'BREAKING'}
+        {showTitle ? 'CHAMPIONS' : showNotice ? 'NOTICE' : showNews ? 'LATEST' : 'BREAKING'}
       </span>
       {ticker(
         showTitle
           ? titleLine
-          : showNews
-            ? newsLine
-            : `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
+          : showNotice
+            ? noticeLine
+            : showNews
+              ? newsLine
+              : `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
       )}
     </div>
   )
@@ -1396,6 +1426,9 @@ const css = `
 
 /* the league's news takes its turn in the same bar */
 .ce-window.news { background: linear-gradient(90deg, #14251D, #1F3A2C); }
+
+/* the game speaking for itself: a new rule, or an apology */
+.ce-window.notice { background: linear-gradient(90deg, #3B1D6B, #7B3FBF); }
 
 /* a title, and the clubs going up: gold, and it says so */
 .ce-window.champions {
