@@ -219,6 +219,16 @@ async function run(limit: number, leagueId: string | null) {
      */
     const { data: rested } = await supabaseAdmin.rpc('apply_overnight_rest')
 
+    /**
+     * COMPUTER CLUBS GO SHOPPING (chat 42, Ola). Offers used to run one way:
+     * a manager bid, an AI club answered. Now they come the other way too,
+     * which is what makes a window feel like a window. The database decides
+     * whether it is the right moment: the window must be open, a club is left
+     * alone for 20 hours after the last approach, a man in a side is never
+     * asked for, and a squad of 19 or fewer is not touched.
+     */
+    const { data: aiOffers } = await supabaseAdmin.rpc('ai_offers_round', { p_max: 2 })
+
     // ---- 1b. cover injuries in sides about to play ------------------------
     const covered = await coverInjuriesSoon()
 
@@ -272,6 +282,7 @@ async function run(limit: number, leagueId: string | null) {
     return NextResponse.json({
       ok: true,
       rested,
+      aiOffers,
       liveMoved: live.moved,
       liveErrors: live.failed,
       finished,
