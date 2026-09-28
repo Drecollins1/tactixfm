@@ -291,6 +291,10 @@ export default function DashboardPage() {
                 yet. */}
             <p className="ce-guide">
               <a href="/guide">How Tactix FM works &rarr;</a>
+              {/* offers made and received (chat 42) */}
+              <a className="ce-offers" href="/offers">
+                Offers &rarr;
+              </a>
             </p>
 
             {/* ---- header ---------------------------------------------- */}
@@ -1495,6 +1499,7 @@ const css = `
 }
 
 .ce-guide { margin: 0 0 0.85rem; font-size: 0.9rem; }
+.ce-guide { display: flex; gap: 1rem; }
 .ce-guide a { color: var(--lamp); text-decoration: none; font-weight: 500; }
 .ce-guide a:hover, .ce-guide a:focus-visible { text-decoration: underline; }
 

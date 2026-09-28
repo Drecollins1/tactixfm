@@ -549,7 +549,11 @@ export default function TablePage() {
                           className="dot"
                           style={{ background: r.badge ?? '#26372D' }}
                         />
-                        {r.name}
+                        {/* every club opens (chat 42): its squad, and an offer
+                            for any man in it */}
+                        <a className="ce-clublink" href={`/club/${r.clubId}`}>
+                          {r.name}
+                        </a>
                         {r.human && !r.eligible && <span className="ce-tag">New manager</span>}
                       </td>
                       <td className="num">{r.played}</td>
@@ -787,6 +791,9 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
 }
 
 .ce-worth b { color: var(--lamp); }
+
+.ce-clublink { color: inherit; text-decoration: none; border-bottom: 1px dotted #3C4F44; }
+.ce-clublink:hover, .ce-clublink:focus-visible { color: var(--lamp); }
 
 .ce-table th {
   font-size: 0.72rem;
