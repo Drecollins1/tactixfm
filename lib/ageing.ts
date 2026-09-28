@@ -47,6 +47,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ATTRIBUTE_NAMES } from './engine/attributes'
+import { rolesForShape } from './aiStyle'
 import {
   generateYouth,
   rescaleAttributes,
@@ -82,9 +83,6 @@ const LINE: Record<string, 'GK' | 'D' | 'M' | 'F'> = {
   CDM: 'M', CM: 'M', CAM: 'M', LM: 'M', RM: 'M',
   ST: 'F', CF: 'F', LW: 'F', RW: 'F',
 }
-
-/** How an AI club lines up, as leagueCreator does it. */
-const AI_XI: string[] = ['GK', 'LB', 'CB', 'CB', 'RB', 'LM', 'CM', 'CM', 'RM', 'ST', 'ST']
 
 interface Row {
   id: string
@@ -143,9 +141,15 @@ export async function buildAgeingPlan(
 
   const { data: clubRows, error: clubErr } = await db
     .from('clubs')
-    .select('id, name, league_tier, claimed_by')
+    .select('id, name, league_tier, claimed_by, selected_formation')
   if (clubErr) throw new Error(`Could not read clubs: ${clubErr.message}`)
-  type ClubRow = { id: string; name: string; league_tier: string | null; claimed_by: string | null }
+  type ClubRow = {
+    id: string
+    name: string
+    league_tier: string | null
+    claimed_by: string | null
+    selected_formation: string | null
+  }
   const clubs = new Map<string, ClubRow>(
     ((clubRows ?? []) as ClubRow[]).map((c) => [c.id, c]),
   )
@@ -255,23 +259,20 @@ export async function buildAgeingPlan(
     }
 
     if (!club.claimed_by) {
-      // AI: one youth for each retirement, then the best 4-4-2 again
+      /**
+       * AI: a youth for each retirement, then its side picked again -- FOR THE
+       * SHAPE IT PLAYS (chat 42). This used to re-pick the best 4-4-2 every
+       * season, which would have quietly undone the styles the clubs were
+       * given and put every computer club back to playing the same way.
+       */
       for (const g of gone) addYouth(g.position, 'Reserve')
-      const taken = new Set<string>()
-      for (const slot of AI_XI) {
-        const pickFrom = (exact: boolean) =>
-          squad
-            .filter((x) => !taken.has(x.id) && (exact ? x.position === slot : LINE[x.position] === LINE[slot]))
-            .sort((a, b) => b.rating - a.rating)[0]
-        const man = pickFrom(true) ?? pickFrom(false)
-        if (man) taken.add(man.id)
-      }
-      const rest = squad.filter((x) => !taken.has(x.id)).sort((a, b) => b.rating - a.rating)
-      const bench = new Set(rest.slice(0, 7).map((x) => x.id))
-      for (const x of squad) {
-        const role = taken.has(x.id) ? 'Starting XI' : bench.has(x.id) ? 'Bench' : 'Reserve'
-        if (role !== x.role) plan.roles.push({ id: x.id, squad_role: role })
-      }
+      const roles = rolesForShape(
+        squad.map((x) => ({ position: x.position, overall_rating: x.rating })),
+        club.selected_formation ?? '4-4-2',
+      )
+      squad.forEach((x, i) => {
+        if (roles[i] !== x.role) plan.roles.push({ id: x.id, squad_role: roles[i] })
+      })
       continue
     }
 

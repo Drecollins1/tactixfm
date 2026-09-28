@@ -31,6 +31,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { generateSquad, type GeneratedPlayer, type Tier } from './playerGenerator'
 import { CLUBS_PER_INSTANCE, generateClubNames, seasonWindows } from './leagueCreator'
 import { generateRounds, scheduleFixtures } from './fixtureGenerator'
+import { pickAiStyle, rolesForShape } from './aiStyle'
 
 const TIERS: Tier[] = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Elite']
 const PROMOTED = 3
@@ -135,6 +136,9 @@ export interface RolloverPlan {
     badge_color: string
     home_kit_color: string
     away_kit_color: string
+    /** how this club plays, decided once and kept (chat 42) */
+    selected_formation: string
+    selected_tactic: string
   }[]
   new_players: Record<string, unknown>[]
   tier_changes: { club_id: string; league_tier: string }[]
@@ -616,6 +620,10 @@ export async function buildRolloverPlan(
       const name = freshName(taken)
       const color = AI_COLORS[colorIdx++ % AI_COLORS.length]
 
+      // a style of its own (chat 42): every AI club used to play 4-4-2
+      // balanced, so the right answer against a computer club never changed.
+      const style = pickAiStyle()
+
       newClubs.push({
         id,
         name,
@@ -623,11 +631,15 @@ export async function buildRolloverPlan(
         badge_color: color,
         home_kit_color: color,
         away_kit_color: '#FFFFFF',
+        selected_formation: style.formation,
+        selected_tactic: style.tactic,
       })
 
-      for (const p of aiRoles(generateSquad(l.tier))) {
-        newPlayers.push({ ...p, club_id: id })
-      }
+      const squad = generateSquad(l.tier)
+      const roles = rolesForShape(squad, style.formation)
+      squad.forEach((p, i) => {
+        newPlayers.push({ ...p, squad_role: roles[i], club_id: id })
+      })
 
       l.members.push({ clubId: id, name, human: false, oldSlot: 1000, finalPos: 999 })
       l.newAiClubs++

@@ -8,6 +8,7 @@
  * Used when a manager signs up and no tier instance has an open slot.
  */
 
+import { pickAiStyle, rolesForShape } from './aiStyle'
 import { SupabaseClient } from '@supabase/supabase-js'
 import { generateSquad, Tier, GeneratedPlayer } from './playerGenerator'
 import { generateRounds, scheduleFixtures } from './fixtureGenerator'
@@ -261,6 +262,14 @@ export async function createLeagueInstance(
   const names = generateClubNames(CLUBS_PER_INSTANCE)
   const colors = shuffle(BADGE_COLORS)
 
+  // one style per club, decided before they are written (chat 42)
+  const styles = names.map(() => {
+    const { formation, tactic } = pickAiStyle()
+    return { selected_formation: formation, selected_tactic: tactic }
+  })
+  // the insert hands back only id and name, so the styles are found by name
+  const styleByName = new Map(names.map((name, i) => [name, styles[i]]))
+
   const { data: clubs, error: clubErr } = await db
     .from('clubs')
     .insert(
@@ -270,8 +279,8 @@ export async function createLeagueInstance(
         badge_color: colors[i % colors.length],
         home_kit_color: colors[i % colors.length],
         away_kit_color: '#FFFFFF',
-        selected_formation: '4-4-2',
-        selected_tactic: 'balanced',
+        // a style of its own, kept for as long as the club exists (chat 42)
+        ...styles[i],
         stadium_level: 1,
         coaching_staff_level: 1,
         training_facilities_level: 1,
@@ -289,9 +298,18 @@ export async function createLeagueInstance(
   const clubIds = ordered.map((c) => c.id)
 
   // -------- squads ------------------------------------------------------
-  const allPlayers = ordered.flatMap((club) =>
-    assignSquadRoles(generateSquad(tier)).map((p) => ({ ...p, club_id: club.id })),
-  )
+  // Each club is picked to suit the shape it plays (chat 42): a 3-5-2 club
+  // fields five midfielders, a 4-3-3 club three forwards. The engine reads
+  // the shape a side actually fields, so the style would mean nothing
+  // otherwise.
+  const allPlayers = ordered.flatMap((club) => {
+    const squad = generateSquad(tier)
+    const roles = rolesForShape(
+      squad,
+      styleByName.get(club.name)?.selected_formation ?? '4-4-2',
+    )
+    return squad.map((p, i) => ({ ...p, squad_role: roles[i], club_id: club.id }))
+  })
 
   const { error: playerErr } = await db.from('players').insert(allPlayers)
   if (playerErr) throw new Error(`Failed to create players: ${playerErr.message}`)
