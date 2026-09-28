@@ -65,6 +65,7 @@ const SECTIONS: { title: string; lines: string[] }[] = [
     title: 'The transfer market',
     lines: [
       'Open Sunday from 09:15 WAT, all Monday and all Tuesday, and again on Thursday between 18:00 and 22:00. Closed the rest of the week.',
+      'You can also buy from another club: tap any club in the table to see its squad and bid for a player. A computer club answers at once; a manager has a day to accept, refuse or ask for more. Nobody can be sold below 18 players or a second goalkeeper.',
       'Players over 29 get cheaper each year.',
       'Three free veterans are listed in each tier every season. You may sign one per season, and he leaves for nothing.',
     ],

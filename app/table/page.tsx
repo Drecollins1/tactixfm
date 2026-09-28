@@ -489,6 +489,10 @@ export default function TablePage() {
               </p>
             )}
 
+            {/* nobody knows a club name is tappable unless it says so
+                (chat 42, Ola) */}
+            <p className="ce-hint">Tap a club to see its squad and bid for a player.</p>
+
             <p className="ce-worth">
               <b>{tier || 'This division'}</b> pays {fmt(prize[0])} to the champions,{' '}
               {fmt(prize[1])} for second and {fmt(prize[2])} for third. A win is worth{' '}
@@ -791,6 +795,8 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
 }
 
 .ce-worth b { color: var(--lamp); }
+
+.ce-hint { margin: 0 0 0.7rem; font-size: 0.82rem; color: var(--muted); }
 
 .ce-clublink { color: inherit; text-decoration: none; border-bottom: 1px dotted #3C4F44; }
 .ce-clublink:hover, .ce-clublink:focus-visible { color: var(--lamp); }

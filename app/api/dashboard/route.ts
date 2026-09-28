@@ -434,6 +434,19 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
      * it expires on its own, and nothing else in the game needs to know about
      * it. If this becomes a habit, it wants a table of its own.
      */
+    /** Club-to-club offers, from 28 September (chat 42). */
+    const OFFERS_UNTIL = Date.parse('2026-10-05T23:00:00Z')
+    if (Date.now() < OFFERS_UNTIL) {
+      items.push({
+        id: 'notice-club-offers',
+        kind: 'notice',
+        at: new Date().toISOString(),
+        clubId: null,
+        mine: false,
+        text: 'New: tap any club in the table to see its squad and bid for a player.',
+      })
+    }
+
     /** Only the keeper is strict, from 28 September (chat 42). */
     const FREEDOM_UNTIL = Date.parse('2026-10-05T23:00:00Z')
     if (Date.now() < FREEDOM_UNTIL) {
