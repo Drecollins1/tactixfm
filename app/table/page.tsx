@@ -130,6 +130,41 @@ export default function TablePage() {
     if (view === 'board' && !board) void loadBoard()
   }, [view, board, loadBoard])
 
+  /**
+   * LOOK AT ANY DIVISION (chat 42, from a Bronze manager: "I want to dey see
+   * other divisions oo. Am very sure there should be something attractive in
+   * other divisions").
+   *
+   * He is right that nothing showed a manager what he is climbing towards.
+   * Every league can now be opened from a dropdown, and above each table is
+   * what that division pays: the title, second, third, and what a win is worth
+   * there. The numbers come from the same scale the game pays by.
+   */
+  const [leagues, setLeagues] = useState<{ id: string; name: string; tier: string }[]>([])
+  const [showing, setShowing] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (authLoading || !signedIn) return
+    let gone = false
+    supabase
+      .from('leagues')
+      .select('id, name, tier')
+      .then(({ data }) => {
+        if (gone || !data) return
+        const order = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Elite']
+        setLeagues(
+          [...data].sort(
+            (a, b) =>
+              order.indexOf(String(a.tier)) - order.indexOf(String(b.tier)) ||
+              String(a.name).localeCompare(String(b.name)),
+          ) as { id: string; name: string; tier: string }[],
+        )
+      })
+    return () => {
+      gone = true
+    }
+  }, [authLoading, signedIn])
+
   const load = useCallback(async (leagueId: string) => {
     try {
       const { data: standings, error: standErr } = await supabase
@@ -212,13 +247,22 @@ export default function TablePage() {
       setLoading(false)
       return
     }
-    load(league.id)
-  }, [authLoading, signedIn, league, load])
+    load(showing ?? league.id)
+  }, [authLoading, signedIn, league, showing, load])
 
-  const tier = league?.tier ?? ''
+  const shown = leagues.find((l) => l.id === (showing ?? league?.id)) ?? league
+  const tier = shown?.tier ?? ''
   const canGoUp = tier !== 'Elite'
   const canGoDown = tier !== 'Bronze'
   const anyPlayed = rows.some((r) => r.played > 0)
+
+  /** What a division is worth: the same scale the game pays by (chat 42). */
+  const SCALE: Record<string, number> = {
+    Bronze: 1, Silver: 2.5, Gold: 5.5, Platinum: 11.25, Elite: 22.5,
+  }
+  const scale = SCALE[tier] ?? 1
+  const prize = [40000, 25000, 15000].map((p) => Math.round(p * scale))
+  const fmt = (n: number) => n.toLocaleString('en-GB')
 
   const rule = !canGoDown
     ? `Managed clubs in the top ${PROMOTED} go up on Sunday. Nobody goes down from Bronze.`
@@ -425,7 +469,32 @@ export default function TablePage() {
               <button role="tab" aria-selected={false} onClick={() => setView('board')}>Leaderboard</button>
             </div>
 
-            <h1 className="ce-title">{league.name}</h1>
+            <h1 className="ce-title">{shown?.name ?? league.name}</h1>
+
+            {leagues.length > 1 && (
+              <p className="ce-pick">
+                <label htmlFor="division">Division</label>
+                <select
+                  id="division"
+                  value={showing ?? league.id}
+                  onChange={(e) => setShowing(e.target.value)}
+                >
+                  {leagues.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                      {l.id === league.id ? ' (yours)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </p>
+            )}
+
+            <p className="ce-worth">
+              <b>{tier || 'This division'}</b> pays {fmt(prize[0])} to the champions,{' '}
+              {fmt(prize[1])} for second and {fmt(prize[2])} for third. A win is worth{' '}
+              {fmt(Math.round(3000 * scale))} coins, a draw {fmt(Math.round(1000 * scale))}.
+            </p>
+
             <p className="ce-lede">
               {rule} AI clubs and new managers stay where they are this week.
               {!anyPlayed && ' No matches played yet.'}
@@ -681,6 +750,43 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
 =========================================================================== */
 .ce-switch button { border-radius: 999px; }
 .ce-tag { border-radius: 999px; padding: 0.1rem 0.5rem; }
+
+/* the division picker, and what that division is worth (chat 42) */
+.ce-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 0.75rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.ce-pick select {
+  flex: 1;
+  min-width: 0;
+  background: var(--raised);
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 0.4rem 0.7rem;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.ce-worth {
+  margin: 0 0 0.9rem;
+  padding: 0.6rem 0.75rem;
+  background: linear-gradient(90deg, #3A2B1233, var(--raised));
+  border: 1px solid #E9A13B33;
+  border-radius: 12px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--cream);
+}
+
+.ce-worth b { color: var(--lamp); }
 
 .ce-table th {
   font-size: 0.72rem;
