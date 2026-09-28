@@ -98,7 +98,7 @@ export async function GET(request: Request) {
 
       const { data: running } = await supabaseAdmin
         .from('offers')
-        .select('player_id, fee, status, counter_fee')
+        .select('player_id, fee, status, counter_fee, rounds')
         .eq('from_club_id', mine?.id ?? '')
         .in('status', ['pending', 'countered'])
 
@@ -123,7 +123,7 @@ export async function GET(request: Request) {
 
     const { data: offers } = await supabaseAdmin
       .from('offers')
-      .select('id, player_id, from_club_id, to_club_id, fee, counter_fee, status, message, expires_at, created_at')
+      .select('id, player_id, from_club_id, to_club_id, fee, counter_fee, rounds, status, message, expires_at, created_at')
       .or(`from_club_id.eq.${mine.id},to_club_id.eq.${mine.id}`)
       .in('status', ['pending', 'countered'])
       .order('created_at', { ascending: false })

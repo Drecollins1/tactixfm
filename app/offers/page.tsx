@@ -18,6 +18,7 @@ interface Offer {
   id: string
   fee: number
   counter_fee: number | null
+  rounds?: number
   status: string
   message: string | null
   expires_at: string
@@ -153,16 +154,18 @@ export default function OffersPage() {
                         <button className="ce-go" disabled={busy} onClick={() => void act(o.id, 'accept')}>
                           Accept
                         </button>
-                        <button
-                          className="ce-pill"
-                          disabled={busy}
-                          onClick={() => {
-                            setCountering(o.id)
-                            setCounter(String(Math.round(o.fee * 1.3)))
-                          }}
-                        >
-                          Ask for more
-                        </button>
+                        {(o.rounds ?? 0) < 3 && (
+                          <button
+                            className="ce-pill"
+                            disabled={busy}
+                            onClick={() => {
+                              setCountering(o.id)
+                              setCounter(String(Math.round(o.fee * 1.3)))
+                            }}
+                          >
+                            Ask for more
+                          </button>
+                        )}
                         <button className="ce-pill" disabled={busy} onClick={() => void act(o.id, 'reject')}>
                           Reject
                         </button>
@@ -189,17 +192,55 @@ export default function OffersPage() {
                         : 'Waiting for an answer'}
                       {' · '}
                       {hoursLeft(o.expires_at)}
+                      {(o.rounds ?? 0) >= 3 ? ' · no more haggling' : ''}
                     </p>
-                    <div className="ce-actions">
-                      {o.status === 'countered' && (
-                        <button className="ce-go" disabled={busy} onClick={() => void act(o.id, 'pay')}>
-                          Pay {fmt(Number(o.counter_fee))}
+                    {/* A BUYER CAN COME BACK (chat 42, Ola: "there should be
+                        room for me to either increase or decrease the offer
+                        from this page, then maybe after 2 bargains, only pay
+                        and withdraw would remain"). Three rounds each, then
+                        the haggling is over. */}
+                    {countering === o.id ? (
+                      <div className="ce-form">
+                        <input
+                          inputMode="numeric"
+                          value={counter}
+                          onChange={(e) => setCounter(e.target.value.replace(/[^0-9]/g, ''))}
+                        />
+                        <button
+                          className="ce-go"
+                          disabled={busy}
+                          onClick={() => void act(o.id, 'raise', Number(counter))}
+                        >
+                          Offer it
                         </button>
-                      )}
-                      <button className="ce-pill" disabled={busy} onClick={() => void act(o.id, 'withdraw')}>
-                        Withdraw
-                      </button>
-                    </div>
+                        <button className="ce-pill" onClick={() => setCountering(null)}>
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="ce-actions">
+                        {o.status === 'countered' && (
+                          <button className="ce-go" disabled={busy} onClick={() => void act(o.id, 'pay')}>
+                            Pay {fmt(Number(o.counter_fee))}
+                          </button>
+                        )}
+                        {o.status === 'countered' && (o.rounds ?? 0) < 3 && (
+                          <button
+                            className="ce-pill"
+                            disabled={busy}
+                            onClick={() => {
+                              setCountering(o.id)
+                              setCounter(String(o.fee))
+                            }}
+                          >
+                            New offer
+                          </button>
+                        )}
+                        <button className="ce-pill" disabled={busy} onClick={() => void act(o.id, 'withdraw')}>
+                          Withdraw
+                        </button>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
