@@ -17,6 +17,13 @@
  * The match engine now runs inside the app (lib/engine), not on Render, so a
  * match plays instantly with no sleeping server to wake.
  *
+ * PLAYED AS THE CLOCK RUNS (chat 42): kickoff now plays NOTHING beyond the
+ * kickoff itself. The engine plays each minute when the clock reaches it
+ * (advanceLive in lib/liveMatch.ts), so the result does not exist until it
+ * happens. full_time_at is a placeholder a week ahead until the engine blows
+ * for full time -- finish_matches() would complete a live match whose
+ * full_time_at had passed, half-played or not.
+ *
  * At kickoff the XI and bench each manager picked are recorded, so that
  * substitutions made during the match last for that match only.
  *
@@ -32,6 +39,9 @@ import type { Team, Tactic, Position } from './engine/types'
 
 /** Real seconds per match minute while a match is live. */
 export const SECONDS_PER_MINUTE = 4
+
+/** full_time_at until the engine blows for full time: a week ahead (chat 42). */
+export const FULL_TIME_PLACEHOLDER_MS = 7 * 24 * 60 * 60 * 1000
 
 const TACTICS: Tactic[] = ['attacking', 'balanced', 'defensive', 'counter']
 
@@ -210,9 +220,11 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
     }
 
     // ---- play it (the engine runs right here, in the app) ------------------
+    // kickoff only (chat 42): minute 1 onwards is played as the clock runs
     const result = simulateMatch(
       toEngineTeam(home, homePlayers as DbPlayer[]),
       toEngineTeam(away, awayPlayers as DbPlayer[]),
+      { stopAfter: 0 },
     )
     const homeScore = Number(result.homeScore)
     const awayScore = Number(result.awayScore)
@@ -227,9 +239,8 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
     // once a minute, so a match can be played up to a minute late, and
     // counting from the scheduled time would skip the first minutes.
     const startedAt = new Date()
-    const fullTimeAt = new Date(
-      startedAt.getTime() + (lastMinuteOf(events) + 1) * SECONDS_PER_MINUTE * 1000,
-    )
+    // a placeholder until the engine reaches full time (chat 42)
+    const fullTimeAt = new Date(startedAt.getTime() + FULL_TIME_PLACEHOLDER_MS)
 
     // ---- save it as LIVE ---------------------------------------------------
     // Guarded on 'in_progress' so only the run that claimed it can save it.

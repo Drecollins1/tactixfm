@@ -1025,7 +1025,7 @@ export default function MatchPage() {
                       Ola: "I expect that this function would work during the
                       match too." The same controls as the squad page, for this
                       match only, in play or at a stoppage; they take effect
-                      from the next time the ball goes out.
+                      from the next minute (chat 42, Ola: "A").
                     */}
                     <div className="ce-orders">
                       <button
@@ -1103,7 +1103,7 @@ export default function MatchPage() {
                       {showOrders && (
                         <p className="ce-note">
                           &uarr; push up, &darr; hold back. Changes take effect from the
-                          next stoppage and last for this match only.
+                          next minute and last for this match only.
                         </p>
                       )}
                     </div>

@@ -17,14 +17,21 @@
  * play reaches a stoppage someone asked for, and resumes play (replaying the
  * rest of the match with the new tactics and players) when the pause ends.
  * That way the match keeps moving even if nobody is looking. (chat 39)
+ *
+ * PLAYED AS THE CLOCK RUNS (chat 42): for a match kicked off after the
+ * change, every GET plays the minutes the clock has reached (keepMoving in
+ * lib/liveMatch.ts), a change during play is announced with announce_live
+ * and simply applies from the next minute (Ola: "A"), and nothing is ever
+ * replayed. Matches kicked off before the change finish the old way.
  */
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { SECONDS_PER_MINUTE } from '../../../lib/playMatch'
 import {
-  MAX_PAUSES, MAX_SUBS, PAUSE_SECONDS,
+  MAX_PAUSES, MAX_SUBS,
   minuteNow, stoppageFrom, resumeAfterPause, type MatchRow, type Orders,
+  keepMoving, isLiveEngine, nextHint,
 } from '../../../lib/liveMatch'
 import type { MatchEvent } from '../../../lib/engine/types'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
@@ -83,50 +90,14 @@ async function readMatch(id: string) {
 }
 
 /**
- * Keep a live match moving: start a pause that is due, or resume play when a
- * pause is over. Returns the match as it now stands.
+ * Keep a live match moving (chat 42: the work now lives in keepMoving, shared
+ * with the scheduler). Twice at most: a pause ending, then the minutes after.
  */
 async function advance(m: MatchRow & Record<string, unknown>) {
-  if (m.status !== 'live') return m
-
-  const now = Date.now()
-  const pausedUntil = m.paused_until ? new Date(m.paused_until).getTime() : 0
-
-  // 1. a pause that has finished (or that both managers have finished with)
-  if (pausedUntil > 0) {
-    const ready = (m.ready ?? {}) as Record<string, boolean>
-    const asked = ((m.pause_requests as Record<string, unknown>)?.sides ?? {}) as Record<string, boolean>
-    const everyoneDone =
-      Object.keys(asked).length > 0 && Object.keys(asked).every((side) => ready[side])
-
-    if (now >= pausedUntil || everyoneDone) {
-      const announce = ((m.pause_requests as Record<string, unknown>)?.announce ?? []) as MatchEvent[]
-      const pausedMs = Math.max(0, Math.min(now, pausedUntil) - (Number(m.pause_started_at) || now))
-      await resumeAfterPause(m, announce, pausedMs)
-      return (await readMatch(m.id))!
-    }
-    return m
+  for (let i = 0; i < 2; i++) {
+    if (!(await keepMoving(m))) break
+    m = (await readMatch(m.id))!
   }
-
-  // 2. somebody asked for a pause: start it at the stoppage chosen when they
-  // asked. The minute was fixed then, so it cannot be missed between checks.
-  const requests = (m.pause_requests ?? {}) as Record<string, unknown>
-  const waiting = (requests.waiting ?? {}) as Record<string, boolean>
-  if (Object.keys(waiting).length > 0) {
-    const minute = minuteNow(m, now)
-    const at = Number(requests.stopAt)
-    const target = Number.isFinite(at) ? at : Number(stoppageFrom(m, minute)?.minute ?? NaN)
-
-    if (Number.isFinite(target) && target <= minute) {
-      await supabaseAdmin.rpc('pause_now', {
-        p_match: m.id,
-        p_minute: target,
-        p_seconds: PAUSE_SECONDS,
-      })
-      return (await readMatch(m.id))!
-    }
-  }
-
   return m
 }
 
@@ -182,7 +153,10 @@ export async function GET(request: Request) {
       const minute = liveMinute
       events = all.filter((e) => Number(e.minute) <= minute)
       const upcoming = all.find((e) => Number(e.minute) > minute)
-      if (upcoming && Number.isFinite(kickoff)) {
+      if (isLiveEngine(m)) {
+        // the future does not exist: a guess for the ball, nothing more (chat 42)
+        next = nextHint(m, minute, now)
+      } else if (upcoming && Number.isFinite(kickoff)) {
         // only WHO attacks next and WHEN -- never what happens
         next = { team: upcoming.team, at: now + (Number(upcoming.minute) - minute) * msPerMinute }
       }
@@ -376,7 +350,9 @@ export async function POST(request: Request) {
       const result = (data ?? {}) as Record<string, unknown>
       if (result.waiting) {
         const m = await readMatch(id)
-        if (m) {
+        // minute by minute (chat 42) there is no future to pick a stoppage
+        // from: the pause starts at the first one that happens
+        if (m && !isLiveEngine(m)) {
           const requests = (m.pause_requests ?? {}) as Record<string, unknown>
           if (!Number.isFinite(Number(requests.stopAt))) {
             const minute = minuteNow(m)
@@ -419,7 +395,10 @@ export async function POST(request: Request) {
 
       const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
       const whistle = events.find((e) => e.type === 'half_time')
-      if (!whistle || Number(whistle.minute) <= minuteNow(m)) {
+      const live = isLiveEngine(m)
+      // minute by minute (chat 42) the whistle is not known in advance: the
+      // talk can be booked until it has blown
+      if (live ? Boolean(whistle) : !whistle || Number(whistle.minute) <= minuteNow(m)) {
         return NextResponse.json({ ok: false, error: MESSAGES.HALF_TIME_GONE }, { status: 400 })
       }
 
@@ -435,7 +414,7 @@ export async function POST(request: Request) {
       // book it for the whistle. Read the row back first: request_pause has
       // just rewritten pause_requests.
       const after = await readMatch(id)
-      if (after) {
+      if (after && !live && whistle) {
         const requests = (after.pause_requests ?? {}) as Record<string, unknown>
         await supabaseAdmin
           .from('matches')
@@ -610,7 +589,10 @@ export async function POST(request: Request) {
 
       // Announced INSIDE the database, in one step: two changes in a row can
       // never overwrite each other. The other manager sees it straight away.
-      const { error: sayErr } = await supabaseAdmin.rpc('announce_change', {
+      // minute by minute (chat 42) the line goes in at the minute being
+      // played, pause or no pause, and into the engine's own record too so
+      // the next minute played cannot wipe it
+      const { error: sayErr } = await supabaseAdmin.rpc(isLiveEngine(m) ? 'announce_live' : 'announce_change', {
         p_manager: who.managerId,
         p_match: id,
         p_kind: action === 'sub' ? 'substitution' : 'tactic',
@@ -628,7 +610,9 @@ export async function POST(request: Request) {
 
       // A tactic change outside a pause: play the rest of the match with it,
       // from the next stoppage, exactly as a pause would.
-      if ((action === 'tactic' || action === 'formation' || action === 'orders') && pausedUntil <= Date.now()) {
+      // Minute by minute (chat 42) nothing is replayed: the next minute played
+      // reads the new choice.
+      if (!isLiveEngine(m) && (action === 'tactic' || action === 'formation' || action === 'orders') && pausedUntil <= Date.now()) {
         const fresh = await readMatch(id)
         if (fresh && fresh.status === 'live') {
           const minute = minuteNow(fresh)

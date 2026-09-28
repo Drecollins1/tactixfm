@@ -22,6 +22,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { playMatch, finishDueMatches } from '../../../lib/playMatch'
+import { keepMoving, readLive, LIVE_FIELDS, type MatchRow } from '../../../lib/liveMatch'
 import { supabaseAdmin as db } from '../../../lib/supabaseAdmin'
 
 // Allow up to 60 seconds. The engine on Render sleeps when idle, and the
@@ -112,6 +113,48 @@ async function restoreFinished() {
 }
 
 /**
+ * PLAY ON EVERY LIVE MATCH (chat 42). A match is now played as the clock runs,
+ * a few minutes at a time whenever anyone looks at it. This is the tick that
+ * moves the ones nobody is watching -- without it they would never reach full
+ * time -- and that ends a pause whose manager closed the page.
+ *
+ * Five at a time, inside the run's time budget. Anything left is picked up a
+ * minute later, and a match that is behind simply plays more minutes at once
+ * (measured: same football either way).
+ */
+async function moveLive(started: number) {
+  const { data, error } = await db
+    .from('matches')
+    .select(LIVE_FIELDS)
+    .eq('status', 'live')
+    .eq('stats_applied', false)
+    .limit(200)
+  if (error) throw new Error(`Could not find live matches: ${error.message}`)
+
+  const rows = (data ?? []) as unknown as MatchRow[]
+  let moved = 0
+  const failed: { matchId: string; error: string }[] = []
+  for (let i = 0; i < rows.length; i += 5) {
+    if (Date.now() - started > TIME_BUDGET_MS / 2) break
+    await Promise.all(
+      rows.slice(i, i + 5).map(async (row) => {
+        try {
+          let m: MatchRow | null = row
+          for (let n = 0; n < 2 && m; n++) {
+            if (!(await keepMoving(m))) break
+            moved++
+            m = await readLive(m.id)
+          }
+        } catch (err) {
+          failed.push({ matchId: row.id, error: err instanceof Error ? err.message : 'Unknown error' })
+        }
+      }),
+    )
+  }
+  return { moved, failed }
+}
+
+/**
  * Put out a legal side for anyone with an injured player still in his XI
  * (chat 40).
  *
@@ -151,6 +194,9 @@ async function run(limit: number, leagueId: string | null) {
   const started = Date.now()
 
   try {
+    // ---- 0. play on every live match up to the clock (chat 42) ------------
+    const live = await moveLive(started)
+
     // ---- 1. finish live matches that have reached full time --------------
     // Put every squad back to the XI its manager picked before kickoff first:
     // substitutions made during a match last for that match only.
@@ -226,6 +272,8 @@ async function run(limit: number, leagueId: string | null) {
     return NextResponse.json({
       ok: true,
       rested,
+      liveMoved: live.moved,
+      liveErrors: live.failed,
       finished,
       coveredClubs: covered,
       played: played.length,

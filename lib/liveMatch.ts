@@ -16,6 +16,34 @@
  *     stats so far. The unseen future is replaced.
  *
  * Paused time is added to `full_time_at`, so a paused match simply ends later.
+ *
+ * ---------------------------------------------------------------------------
+ * PLAYED AS THE CLOCK RUNS (chat 42). Everything above describes matches
+ * kicked off before this change. From chat 42 a match is NOT played at
+ * kickoff: the engine plays each minute only when the clock reaches it
+ * (advanceLive), whenever anyone looks at the match or the scheduler ticks
+ * (every minute), so nothing is decided before it happens:
+ *
+ *   - there is no future to leak, and no re-roll: a pause or a change of
+ *     tactic, shape or orders simply applies from the next minute played
+ *     (Ola's choice, chat 42: "A" -- the next minute, not the next stoppage)
+ *   - a pause starts at the end of the first minute, from the moment it is
+ *     asked for, that has a stoppage in it (the whistle only, for the free
+ *     half-time talk)
+ *   - full_time_at is a placeholder a week ahead until the engine actually
+ *     blows for full time. finish_matches() completes any live match whose
+ *     full_time_at has passed, and treats a missing one as passed, so it must
+ *     never be missing or early
+ *   - save_advance() in the database writes a step only if nobody else has
+ *     written one (or an announcement) since it was read, so two viewers and
+ *     the scheduler can never both write the same minutes
+ *
+ * MEASURED before it shipped (chat 42): 20,000 matches played in random
+ * steps of 1-15 minutes, with random pauses, against 20,000 played whole --
+ * same goals, draws, home wins and length.
+ *
+ * isLiveEngine() tells the two kinds apart, so a match already under way
+ * when this is switched on finishes the old way.
  */
 
 import { supabaseAdmin } from './supabaseAdmin'
@@ -333,3 +361,213 @@ const emptyStats = () => ({
   home: { shots: 0, shotsOnTarget: 0, possession: 50, fouls: 0, yellowCards: 0, redCards: 0, corners: 0 },
   away: { shots: 0, shotsOnTarget: 0, possession: 50, fouls: 0, yellowCards: 0, redCards: 0, corners: 0 },
 })
+
+// ===========================================================================
+// PLAYED AS THE CLOCK RUNS (chat 42)
+// ===========================================================================
+
+/** Everything the live code reads from a match row. */
+export const LIVE_FIELDS =
+  'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, ' +
+  'commentary, match_stats, full_time_at, started_at, league_id, engine_state, ' +
+  'paused_until, pause_started_at, pause_minute, pause_requests, subs_used, ready, lineup_before, ' +
+  'home_formation, away_formation, home_tactic, away_tactic, home_orders, away_orders'
+
+export async function readLive(id: string) {
+  const { data, error } = await supabaseAdmin.from('matches').select(LIVE_FIELDS).eq('id', id).maybeSingle()
+  if (error) throw new Error(`Could not load the match: ${error.message}`)
+  return data as unknown as (MatchRow & Record<string, unknown>) | null
+}
+
+/** True for a match played minute by minute; false for one played at kickoff. */
+export function isLiveEngine(m: MatchRow): boolean {
+  const s = m.engine_state as MatchState | null
+  return Boolean(s && typeof s.fromMinute === 'number' && s.fromMinute < 999)
+}
+
+/** What a pause is waiting for: any stoppage, only the half-time whistle, or nothing. */
+export type PauseWanted = 'any' | 'half_time' | null
+
+export function pauseWanted(m: MatchRow): PauseWanted {
+  const req = (m.pause_requests ?? {}) as Record<string, unknown>
+  const waiting = Object.keys((req.waiting ?? {}) as Record<string, boolean>)
+  if (waiting.length === 0) return null
+  const free = (req.freeSides ?? {}) as Record<string, boolean>
+  return waiting.some((side) => !free[side]) ? 'any' : 'half_time'
+}
+
+/**
+ * Play on from `state` up to and including minute `target`.
+ *
+ * With no pause wanted it is one call. With one wanted it goes a minute at a
+ * time and stops at the end of the first minute with a stoppage in it --
+ * measured in chat 41/42: a match played a minute at a time is the same
+ * football as one played whole. The crowd lines ("foul" with no team) are not
+ * stoppages.
+ *
+ * Pure: no database. Exported so it can be measured.
+ */
+export function playOn(
+  home: Team,
+  away: Team,
+  state: MatchState,
+  target: number,
+  wanted: PauseWanted,
+): { result: ReturnType<typeof simulateMatch>; pauseAt: number | null } {
+  if (!wanted) {
+    return { result: simulateMatch(home, away, { resumeFrom: state, stopAfter: target }), pauseAt: null }
+  }
+  let st = state
+  let result = simulateMatch(home, away, { resumeFrom: st, stopAfter: st.fromMinute })
+  for (let k = st.fromMinute; ; ) {
+    const fresh = result.events.slice(st.events.length)
+    const stop = fresh.find(
+      (e) => e.type === 'half_time' || (wanted === 'any' && e.team !== null && isStoppage(e)),
+    )
+    // a stoppage in the minute that ends the match is no pause: it is over
+    if (stop && result.state.fromMinute < 999) return { result, pauseAt: result.state.fromMinute - 1 }
+    st = result.state
+    if (st.fromMinute >= 999) break
+    k = Math.max(k + 1, st.fromMinute)
+    if (k > target) break
+    result = simulateMatch(home, away, { resumeFrom: st, stopAfter: k })
+  }
+  return { result, pauseAt: null }
+}
+
+/**
+ * Bring a live match up to the minute on the clock, and save it. Returns true
+ * if it wrote anything. Cheap when there is nothing to do: the clubs are only
+ * read once a new minute is due.
+ */
+export async function advanceLive(m: MatchRow): Promise<boolean> {
+  if (m.status !== 'live' || m.paused_until || !isLiveEngine(m)) return false
+  const state = m.engine_state as MatchState
+  const target = minuteNow(m)
+  if (state.fromMinute > target) return false
+
+  const [home, away] = await Promise.all([
+    teamFor(m.home_club_id, m.home_formation, m.home_tactic, m.home_orders),
+    teamFor(m.away_club_id, m.away_formation, m.away_tactic, m.away_orders),
+  ])
+
+  const { result, pauseAt } = playOn(home, away, state, target, pauseWanted(m))
+
+  const whistle = result.events.find((e) => e.type === 'full_time')
+  const startMs = m.started_at ? new Date(m.started_at).getTime() : Date.now()
+  const fullTimeAt = whistle
+    ? new Date(startMs + (Number(whistle.minute) + 1) * SECONDS_PER_MINUTE * 1000).toISOString()
+    : null
+
+  const { data, error } = await supabaseAdmin.rpc('save_advance', {
+    p_match: m.id,
+    p_from: state.fromMinute,
+    p_count: state.events.length,
+    p_home: result.homeScore,
+    p_away: result.awayScore,
+    p_commentary: result.events,
+    p_stats: result.stats,
+    p_state: result.state,
+    p_full_time_at: fullTimeAt,
+    p_pause_minute: pauseAt,
+    p_pause_seconds: PAUSE_SECONDS,
+  })
+  if (error) throw new Error(`Could not play on: ${error.message}`)
+  return Boolean(data)
+}
+
+/**
+ * End a pause on a match played minute by minute. Nothing is replayed: the
+ * clock is simply set so that it reads the pause minute now, and the engine
+ * carries on from the next minute when the clock gets there.
+ */
+export async function resumeLive(m: MatchRow): Promise<void> {
+  const startedAt = new Date(Date.now() - (m.pause_minute ?? 0) * SECONDS_PER_MINUTE * 1000)
+  let q = supabaseAdmin
+    .from('matches')
+    .update({
+      started_at: startedAt.toISOString(),
+      paused_until: null,
+      pause_started_at: null,
+      pause_minute: null,
+      ready: {},
+    })
+    .eq('id', m.id)
+    .eq('status', 'live')
+  // only the run that saw this pause may end it
+  if (m.paused_until) q = q.eq('paused_until', m.paused_until)
+  const { error } = await q
+  if (error) throw new Error(`Could not resume the match: ${error.message}`)
+}
+
+/**
+ * Keep a live match moving: end a pause that is over, start one that is due,
+ * or play the minutes the clock has reached. Returns true if anything was
+ * written (read the match again). Used by the match page's every poll and by
+ * the scheduler every minute, so a match nobody is watching still gets to
+ * full time.
+ */
+export async function keepMoving(m: MatchRow): Promise<boolean> {
+  if (m.status !== 'live') return false
+  const now = Date.now()
+  const pausedUntil = m.paused_until ? new Date(m.paused_until).getTime() : 0
+
+  // 1. a pause that has finished (or that everyone involved is done with)
+  if (pausedUntil > 0) {
+    const ready = (m.ready ?? {}) as Record<string, boolean>
+    const asked = ((m.pause_requests as Record<string, unknown>)?.sides ?? {}) as Record<string, boolean>
+    const everyoneDone =
+      Object.keys(asked).length > 0 && Object.keys(asked).every((side) => ready[side])
+    if (now >= pausedUntil || everyoneDone) {
+      if (isLiveEngine(m)) {
+        await resumeLive(m)
+      } else {
+        const announce = ((m.pause_requests as Record<string, unknown>)?.announce ?? []) as MatchEvent[]
+        await resumeAfterPause(m, announce, 0)
+      }
+      return true
+    }
+    return false
+  }
+
+  // 2. minute by minute (chat 42): play up to the clock; pauses start inside
+  if (isLiveEngine(m)) return advanceLive(m)
+
+  // 3. a match kicked off before chat 42: the old way, unchanged
+  const requests = (m.pause_requests ?? {}) as Record<string, unknown>
+  const waiting = (requests.waiting ?? {}) as Record<string, boolean>
+  if (Object.keys(waiting).length > 0) {
+    const minute = minuteNow(m, now)
+    const at = Number(requests.stopAt)
+    const target = Number.isFinite(at) ? at : Number(stoppageFrom(m, minute)?.minute ?? NaN)
+    if (Number.isFinite(target) && target <= minute) {
+      await supabaseAdmin.rpc('pause_now', { p_match: m.id, p_minute: target, p_seconds: PAUSE_SECONDS })
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * The ball's next move on the pitch drawing. The future does not exist any
+ * more, so this is a guess: the side with more of the ball, more often --
+ * fixed per minute so it does not flicker between polls. Decoration only;
+ * it says nothing about what will happen.
+ */
+export function nextHint(
+  m: MatchRow,
+  minute: number,
+  now = Date.now(),
+): { team: 'home' | 'away'; at: number } | null {
+  const s = m.engine_state as MatchState | null
+  const poss = Number(s?.stats?.home?.possession ?? 50)
+  let h = 2166136261
+  for (const ch of `${m.id}:${minute + 1}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619)
+  const r = ((h >>> 0) % 1000) / 10
+  const startMs = m.started_at ? new Date(m.started_at).getTime() : NaN
+  if (!Number.isFinite(startMs)) return null
+  const ms = SECONDS_PER_MINUTE * 1000
+  let at = startMs + (minute + 1) * ms
+  if (at <= now) at = now + ms
+  return { team: r < poss ? 'home' : 'away', at }
+}
