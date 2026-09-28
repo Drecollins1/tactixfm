@@ -489,9 +489,12 @@ export default function TablePage() {
               </p>
             )}
 
-            {/* nobody knows a club name is tappable unless it says so
-                (chat 42, Ola) */}
-            <p className="ce-hint">Tap a club to see its squad and bid for a player.</p>
+            {/* Nobody knows a club name is tappable unless it says so, and
+                grey small print is not saying so -- Ola: "I struggled to find
+                it" (chat 42). */}
+            <p className="ce-hint">
+              <b>New</b> Tap a club to see its squad and bid for a player.
+            </p>
 
             <p className="ce-worth">
               <b>{tier || 'This division'}</b> pays {fmt(prize[0])} to the champions,{' '}
@@ -796,7 +799,30 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
 
 .ce-worth b { color: var(--lamp); }
 
-.ce-hint { margin: 0 0 0.7rem; font-size: 0.82rem; color: var(--muted); }
+.ce-hint {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.8rem;
+  padding: 0.5rem 0.7rem;
+  background: linear-gradient(90deg, #7A1F1433, var(--raised));
+  border: 1px solid #C43A2266;
+  border-radius: 12px;
+  font-size: 0.86rem;
+  color: var(--cream);
+}
+
+.ce-hint b {
+  flex: none;
+  background: #C43A22;
+  color: #fff;
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
 
 .ce-clublink { color: inherit; text-decoration: none; border-bottom: 1px dotted #3C4F44; }
 .ce-clublink:hover, .ce-clublink:focus-visible { color: var(--lamp); }
