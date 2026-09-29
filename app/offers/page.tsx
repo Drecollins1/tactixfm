@@ -89,6 +89,19 @@ export default function OffersPage() {
       }
       setCountering(null)
       setCounter('')
+      // say what happened, rather than leaving the same buttons on screen
+      const r = (body.result ?? {}) as { status?: string; fee?: number }
+      setNotice(
+        r.status === 'accepted'
+          ? `Done${r.fee ? ` at ${fmt(Number(r.fee))}` : ''}.`
+          : r.status === 'rejected'
+            ? 'They said no.'
+            : r.status === 'countered'
+              ? 'Sent. It is with them now.'
+              : r.status === 'withdrawn'
+                ? 'Withdrawn.'
+                : 'Sent.',
+      )
       await load()
     } catch {
       setNotice('Could not reach the server.')
@@ -130,8 +143,15 @@ export default function OffersPage() {
                     <p className="ce-what">
                       <b>{o.fromClub}</b> offer <b>{fmt(o.fee)}</b> for {line(o)}
                     </p>
-                    <p className="ce-when">{hoursLeft(o.expires_at)}</p>
-                    {countering === o.id ? (
+                    <p className="ce-when">
+                      {o.status === 'countered'
+                        ? `You asked for ${fmt(Number(o.counter_fee))} · waiting for them`
+                        : hoursLeft(o.expires_at)}
+                    </p>
+                    {/* An offer already answered is theirs to move, not his
+                        (chat 42, Ola: "I asked for more but the page remains
+                        like this, so I am not sure if it went through"). */}
+                    {o.status === 'countered' ? null : countering === o.id ? (
                       <div className="ce-form">
                         <input
                           inputMode="numeric"
