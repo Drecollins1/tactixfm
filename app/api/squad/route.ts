@@ -53,8 +53,8 @@ export function xiRulesFor(formation: string | null | undefined) {
   ]
 }
 
-/** Which line a position belongs to. */
-const LINE_OF: Record<string, 'GK' | 'def' | 'mid' | 'fwd'> = {
+/** Which line a position belongs to. (LINE_OF is already taken further down.) */
+const SHAPE_LINE: Record<string, 'GK' | 'def' | 'mid' | 'fwd'> = {
   GK: 'GK',
   CB: 'def', LB: 'def', RB: 'def', LWB: 'def', RWB: 'def',
   CDM: 'mid', CM: 'mid', CAM: 'mid', LM: 'mid', RM: 'mid',
@@ -99,7 +99,7 @@ async function slotIntoShape(clubId: string, formation: string) {
 
   // his own line first, best men first
   for (const p of men) {
-    const line = LINE_OF[p.position] ?? 'mid'
+    const line = SHAPE_LINE[p.position] ?? 'mid'
     if (line !== 'GK' && room[line] > 0) {
       room[line]--
       placed.set(p.id as string, null)
@@ -110,7 +110,7 @@ async function slotIntoShape(clubId: string, formation: string) {
 
   // then the rest, into whatever is left, nearest line first
   for (const p of spare) {
-    const from = LINE_OF[p.position] ?? 'mid'
+    const from = SHAPE_LINE[p.position] ?? 'mid'
     const target = order
       .filter((line) => room[line] > 0)
       .sort((a, b) => distance(from, a) - distance(from, b))[0]
