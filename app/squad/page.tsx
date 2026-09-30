@@ -159,6 +159,28 @@ const lineKeyOf = (position: string) =>
       : LINE_SLOTS.fwd.includes(position) ? 'fwd'
         : 'gk'
 
+/** How far a man is from his own line: 0 in it, 1 next to it, 2 beyond. */
+function linesApart(p: { position: string; plays?: string | null }): number {
+  const order = ['def', 'mid', 'fwd']
+  const own = lineKeyOf(p.position)
+  const at = lineKeyOf(p.plays ?? p.position)
+  if (own === 'gk' || at === 'gk') return own === at ? 0 : 2
+  return Math.abs(order.indexOf(own) - order.indexOf(at))
+}
+
+const outOfLine = (p: { position: string; plays?: string | null }) => linesApart(p) > 0
+
+/** What he is worth in the slot he has been given (chat 42). */
+function playingAt(p: {
+  position: string
+  plays?: string | null
+  overall_rating: number
+}): number {
+  const gap = linesApart(p)
+  const factor = gap === 0 ? 1 : gap === 1 ? 0.9 : 0.75
+  return Math.round((p.overall_rating ?? 0) * factor)
+}
+
 
 const INSTRUCTIONS: [number, string][] = [[-1, 'Hold back'], [0, 'Normal'], [1, 'Push up']]
 
@@ -574,7 +596,18 @@ export default function SquadPage() {
                   onClick={() => tap(p.id)}
                   aria-pressed={picked}
                 >
-                  <span className="ce-num">{p.overall_rating}</span>
+                  {/* WHAT HE ACTUALLY PLAYS AT (chat 42, Ola: "if someone is
+                      playing off position, that yellow colour cannot make
+                      sense" -- once a whole side is slotted into a chosen
+                      shape, half of it can be out of line and a wall of gold
+                      says nothing). The big number is what he is worth in the
+                      slot he has been given, his own rating struck through
+                      beside it. Same figures the engine uses: 0.90 one line
+                      away, 0.75 two. */}
+                  <span className={outOfLine(p) ? 'ce-num lowered' : 'ce-num'}>
+                    {playingAt(p)}
+                  </span>
+                  {outOfLine(p) && <span className="ce-was">{p.overall_rating}</span>}
                   <span className="ce-shirtname">{p.name}</span>
                   <span className={moved ? 'ce-shirtpos moved' : 'ce-shirtpos'}>
                     {spotOf(p)}
@@ -1404,6 +1437,16 @@ const css = `
 .ce-rolerow button.on small { color: #14100A; }
 .ce-rolerow button:disabled:not(.on) { opacity: 0.5; cursor: default; }
 .ce-shirtpos.moved { color: #FFD27A; }
+.ce-num.lowered { color: #FFD27A; }
+.ce-was {
+  position: absolute;
+  top: 0.05rem;
+  right: 0.3rem;
+  font-size: 0.58rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.55);
+  text-decoration: line-through;
+}
 .ce-retiring { color: #D98B6A; margin-left: 0.35rem; font-weight: 600; }
 .ce-focus { color: #7FC8A0; margin-left: 0.35rem; font-weight: 600; }
 
@@ -1464,6 +1507,7 @@ const css = `
 .ce-line { display: flex; justify-content: space-evenly; gap: 0.3rem; }
 
 .ce-shirt {
+  position: relative;
   flex: 1;
   max-width: 5.2rem;
   background: transparent;

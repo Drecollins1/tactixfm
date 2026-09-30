@@ -53,6 +53,80 @@ export function xiRulesFor(formation: string | null | undefined) {
   ]
 }
 
+/** Which line a position belongs to. */
+const LINE_OF: Record<string, 'GK' | 'def' | 'mid' | 'fwd'> = {
+  GK: 'GK',
+  CB: 'def', LB: 'def', RB: 'def', LWB: 'def', RWB: 'def',
+  CDM: 'mid', CM: 'mid', CAM: 'mid', LM: 'mid', RM: 'mid',
+  ST: 'fwd', CF: 'fwd', LW: 'fwd', RW: 'fwd',
+}
+
+/** The slot a man takes when he is moved into a line that is not his own. */
+const FILLER: Record<'def' | 'mid' | 'fwd', string> = { def: 'CB', mid: 'CM', fwd: 'ST' }
+
+/**
+ * Put the eleven into the shape the manager has chosen (chat 42).
+ *
+ * A man stays in his own line while that line has room, best first; the rest
+ * fill whatever is still empty, nearest line first, so a winger covers
+ * midfield before a centre-back does. Nobody is refused and nothing is
+ * rearranged behind the manager's back beyond the shape he asked for.
+ */
+async function slotIntoShape(clubId: string, formation: string) {
+  const shape = (SHAPES[formation] ?? SHAPES[DEFAULT_FORMATION]).shape
+  const room: Record<'def' | 'mid' | 'fwd', number> = {
+    def: shape.def,
+    mid: shape.mid,
+    fwd: shape.fwd,
+  }
+
+  const { data: xi } = await supabaseAdmin
+    .from('players')
+    .select('id, position, overall_rating, plays')
+    .eq('club_id', clubId)
+    .eq('squad_role', 'Starting XI')
+
+  const men = (xi ?? [])
+    .filter((p) => p.position !== 'GK')
+    .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
+
+  const order: ('def' | 'mid' | 'fwd')[] = ['def', 'mid', 'fwd']
+  const distance = (from: string, to: string) =>
+    Math.abs(order.indexOf(from as 'def') - order.indexOf(to as 'def'))
+
+  const placed = new Map<string, string | null>()
+  const spare: typeof men = []
+
+  // his own line first, best men first
+  for (const p of men) {
+    const line = LINE_OF[p.position] ?? 'mid'
+    if (line !== 'GK' && room[line] > 0) {
+      room[line]--
+      placed.set(p.id as string, null)
+    } else {
+      spare.push(p)
+    }
+  }
+
+  // then the rest, into whatever is left, nearest line first
+  for (const p of spare) {
+    const from = LINE_OF[p.position] ?? 'mid'
+    const target = order
+      .filter((line) => room[line] > 0)
+      .sort((a, b) => distance(from, a) - distance(from, b))[0]
+    if (!target) {
+      placed.set(p.id as string, null)
+      continue
+    }
+    room[target]--
+    placed.set(p.id as string, FILLER[target])
+  }
+
+  for (const [id, plays] of placed) {
+    await supabaseAdmin.from('players').update({ plays }).eq('id', id)
+  }
+}
+
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
   const token = header.toLowerCase().startsWith('bearer ')
@@ -296,27 +370,25 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, player: { id: man.id, ...change } })
     }
 
-    // Changing formation alone must leave a legal side, so the XI is checked
-    // against the new shape even when no XI was sent. A line is allowed to be
-    // short only when the squad cannot fill it, so the rest of the squad has to
-    // be read too, not just the eleven (chat 41).
+    /**
+     * THE SHAPE IS WHAT THE MANAGER PICKED (chat 42, Ola: "people are really
+     * complaining about the stiffness of the formation... if they are using
+     * 4-4-2 and they want to change to 3-5-2, let the shape be 3-5-2. That is
+     * why some of the managers don't come online again").
+     *
+     * Choosing a formation used to be REFUSED unless the eleven already
+     * matched it -- "3-5-2: that leaves you a midfielder short. Change your
+     * Starting XI first." So a manager had to rebuild his side by hand before
+     * the game would let him play the shape he wanted, which is the code
+     * making him do its work.
+     *
+     * Now the choice stands and the men are moved into it. Each man keeps his
+     * own line where the shape has room for him, by rating; whoever is left
+     * fills the gaps in the nearest line, which costs him something in the
+     * engine (0.90 one line away, 0.75 two) and is shown on the pitch.
+     */
     if (formation && !startingXI) {
-      const { data: current } = await supabaseAdmin
-        .from('players')
-        .select('position, squad_role, injured_for')
-        .eq('club_id', club.id)
-
-      const all = current ?? []
-      const inXi = all.filter((p) => p.squad_role === 'Starting XI')
-      const outside = all.filter((p) => p.squad_role !== 'Starting XI')
-
-      const wrong = lineupProblem(inXi, outside, xiRulesFor(formation))
-      if (wrong) {
-        return NextResponse.json(
-          { ok: false, error: `${formation}: ${wrong} Change your Starting XI first.` },
-          { status: 400 },
-        )
-      }
+      await slotIntoShape(club.id, formation)
     }
 
     // ---- Starting XI ------------------------------------------------------
@@ -476,6 +548,9 @@ export async function POST(request: Request) {
         .update({ plays: null, push: 0 })
         .eq('club_id', club.id)
         .neq('squad_role', 'Starting XI')
+
+      // the new eleven takes the shape the manager has chosen (chat 42)
+      await slotIntoShape(club.id, formation ?? club.selected_formation ?? DEFAULT_FORMATION)
     }
 
     // ---- tactic (and formation, still stored) --------------------------------
