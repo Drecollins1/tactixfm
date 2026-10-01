@@ -464,8 +464,27 @@ export default function SquadPage() {
       }
     }
 
+    /**
+     * NOBODY IS TOLD TO GO AND SIGN A PLAYER (chat 42, Ola: "STOP forcing
+     * formation down their throat... when they change to 5-3-2, give them
+     * 5-3-2").
+     *
+     * This used to give up when the squad had too few men of a line -- three
+     * midfielders and a 4-5-1 wanted five -- and refuse the whole shape. A
+     * manager may play anyone anywhere now, so the places left over are filled
+     * with the best men still available, whatever their position, and the
+     * server slots them into the shape. What it costs each of them is on his
+     * shirt.
+     */
+    for (const p of rest) {
+      if (keep.length >= 11) break
+      if (kept.has(p.id)) continue
+      keep.push(p)
+      kept.add(p.id)
+    }
+
     if (keep.length !== 11) {
-      setError(`Your squad cannot field a ${target}. Sign a player first.`)
+      setError('You need eleven fit players.')
       return
     }
 
