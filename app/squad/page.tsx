@@ -438,8 +438,17 @@ export default function SquadPage() {
     const keep: Player[] = []
     const byGroup: Record<string, Player[]> = { gk: [], def: [], mid: [], fwd: [] }
 
+    /**
+     * AN INJURED MAN IS NOT AVAILABLE (chat 42, Ola: "O. Ndlovu is injured and
+     * I have moved him to reserve, so what is your formation code's business
+     * saying I cannot use 3-5-2?"). He was right: this picked a side without
+     * looking at who was fit, so an injured man was put in the eleven and the
+     * server refused the whole shape. Nobody hurt is picked now.
+     */
+    const available = (p: Player) => (p.injured_for ?? 0) === 0
+
     // keep the best of the current XI in each line, up to what the shape wants
-    for (const p of xi) byGroup[groupOf(p)].push(p)
+    for (const p of xi.filter(available)) byGroup[groupOf(p)].push(p)
     for (const g of Object.keys(need)) {
       byGroup[g]
         .sort((x, y) => y.overall_rating - x.overall_rating)
@@ -450,7 +459,7 @@ export default function SquadPage() {
     // fill any empty places from the rest of the squad, best first
     const kept = new Set(keep.map((p) => p.id))
     const rest = players
-      .filter((p) => !kept.has(p.id))
+      .filter((p) => !kept.has(p.id) && available(p))
       .sort((x, y) => y.overall_rating - x.overall_rating)
 
     for (const g of Object.keys(need)) {
@@ -484,7 +493,7 @@ export default function SquadPage() {
     }
 
     if (keep.length !== 11) {
-      setError('You need eleven fit players.')
+      setError('You do not have eleven fit players.')
       return
     }
 
