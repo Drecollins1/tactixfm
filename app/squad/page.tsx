@@ -853,14 +853,21 @@ export default function SquadPage() {
                         : problem ??
                         (canSwap
                           ? `Swap ${a.name} and ${b.name}?`
-                          : aIn && bIn && lineKeyOf(a.position) === lineKeyOf(b.position) && a.position !== 'GK'
+                          : aIn && bIn && a.position !== 'GK' && b.position !== 'GK'
                             ? `Swap places: ${a.name} would play ${spotOf(b)} and ${b.name} ${spotOf(a)}.`
                             : 'Both are ' + (aIn ? 'in' : 'out of') + ' your Starting XI, so there is nothing to swap.')}
                     </p>
                     <div className="ce-compare-actions">
                       <button onClick={clear}>Cancel</button>
-                      {aIn && bIn && lineKeyOf(a.position) === lineKeyOf(b.position) && a.position !== 'GK' ? (
-                        // two men of the same line trade places (chat 41)
+                      {aIn && bIn && a.position !== 'GK' && b.position !== 'GK' ? (
+                        /* ANY TWO MEN IN THE SIDE CAN TRADE PLACES (chat 42,
+                           Ola: "allow me to swap as I deem fit... formation is
+                           not your business, just do everything freely, if
+                           they lose, their luck"). This used to allow it only
+                           within a line, so a striker and a midfielder --
+                           exactly the swap he wanted -- was refused with
+                           "there is nothing to swap". Only the keeper is
+                           fixed. */
                         <button
                           className="primary"
                           onClick={() => void swapPlaces(a, b)}
