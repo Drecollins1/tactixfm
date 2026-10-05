@@ -111,6 +111,76 @@ function ordinal(n: number) {
   return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`
 }
 
+/** The points at the places a season is decided on (chat 42). */
+interface Race {
+  clubs: number
+  leaderPoints: number
+  thirdPoints: number | null
+  fourthPoints: number | null
+  safePoints: number | null
+  dropPoints: number | null
+}
+
+/**
+ * WHERE HE STANDS AND WHAT IT IS WORTH (chat 42, Ola: the dashboard "looks
+ * too simple, plain, just there").
+ *
+ * The page knew he was 2nd of 20 and said it in the smallest text on the
+ * screen, next to the form dots, while eight equal boxes of arithmetic took
+ * the top. Second in Gold with three going up is the most interesting thing a
+ * manager has, so it leads now, with the one or two gaps that make it mean
+ * something.
+ *
+ * At most two gaps, chosen for where he actually is: chasing promotion, he
+ * wants the leader and the club below the line; mid-table, how far the top
+ * three are and how close the drop is; in trouble, only how far safety is.
+ * Everything else is noise.
+ *
+ * No promotion out of Elite and no relegation out of Bronze, same as the
+ * rollover.
+ */
+function raceNote(
+  position: number | null,
+  points: number,
+  race: Race | null,
+  tier: string | null,
+): { headline: string; detail: string } | null {
+  if (!position || !race) return null
+
+  const t = (tier ?? '').toLowerCase()
+  const canGoUp = t !== 'elite'
+  const canGoDown = t !== 'bronze'
+  const inUp = canGoUp && position <= 3
+  const inDown = canGoDown && position >= 18
+
+  const headline = inUp
+    ? 'In the promotion places.'
+    : inDown
+      ? 'In the relegation places.'
+      : canGoUp
+        ? 'The top three go up.'
+        : 'Nothing above this division.'
+
+  const bits: string[] = []
+  if (inDown) {
+    if (race.safePoints !== null) bits.push(`${race.safePoints - points} from safety`)
+  } else {
+    if (inUp) {
+      if (position > 1) bits.push(`${race.leaderPoints - points} behind 1st`)
+      if (race.fourthPoints !== null) bits.push(`${points - race.fourthPoints} clear of 4th`)
+    } else {
+      if (canGoUp && race.thirdPoints !== null) {
+        bits.push(`${race.thirdPoints - points} off the top three`)
+      }
+      if (canGoDown && race.dropPoints !== null) {
+        bits.push(`${points - race.dropPoints} clear of the drop`)
+      }
+    }
+  }
+
+  return { headline, detail: bits.join(' · ') }
+}
+
 /** "in 6h 12m", "in 4m", or "any moment now". */
 function countdown(kickoff: string | null, now: number) {
   if (!kickoff) return null
@@ -150,6 +220,7 @@ export default function DashboardPage() {
     league: { name: string } | null
     standing: Standing | null
     position: number | null
+    race: Race | null
     squadSize: number
     stadium: Stadium | null
     training?: Training | null
@@ -206,6 +277,15 @@ export default function DashboardPage() {
 
   const club = data?.club
   const standing = data?.standing
+  const race = (() => {
+    const note = raceNote(
+      data?.position ?? null,
+      standing?.points ?? 0,
+      data?.race ?? null,
+      club?.league_tier ?? null,
+    )
+    return note && data?.race ? { ...note, clubs: data.race.clubs } : null
+  })()
   const live = data?.liveMatch ?? null
   const next = data?.nextMatch ?? null
   const them = data?.opponent ?? null
@@ -376,46 +456,61 @@ export default function DashboardPage() {
               </p>
             )}
 
-            {/* ---- record ---------------------------------------------- */}
-            <section className="ce-boxes">
-              <div className="ce-box">
-                <strong>{standing?.won ?? 0}</strong>
-                <span>Wins</span>
-              </div>
-              <div className="ce-box">
-                <strong>{standing?.drawn ?? 0}</strong>
-                <span>Draws</span>
-              </div>
-              <div className="ce-box">
-                <strong>{standing?.lost ?? 0}</strong>
-                <span>Losses</span>
-              </div>
-              <div className="ce-box lamp">
-                <strong>{standing?.points ?? 0}</strong>
-                <span>Points</span>
-              </div>
-            </section>
+            {/* ---- the race ---------------------------------------------
+                Eight equal boxes used to sit here: Wins, Draws, Losses,
+                Points, then Played, Scored, Conceded, Squad. Nothing led, and
+                three of them said the same thing -- wins plus draws plus
+                losses IS played, and points follows from all three. So the
+                page read as a form rather than a club (chat 42, Ola).
 
-            {/* The position is already in the header, so this row says
-                something the manager cannot see anywhere else (chat 40). */}
-            <section className="ce-strip">
+                The position leads now, with what it is worth beside it, and
+                the whole record is one line underneath in the order football
+                writes it. Same facts, a tenth of the noise. */}
+            {anyPlayed && data?.position && race && (
+              <section className="ce-race">
+                <div className="ce-racepos">
+                  <strong>{ordinal(data.position)}</strong>
+                  <span>of {race.clubs}</span>
+                </div>
+                <div className="ce-racenote">
+                  <b>{race.headline}</b>
+                  {race.detail && <span>{race.detail}</span>}
+                </div>
+              </section>
+            )}
+
+            {/* ---- record ---------------------------------------------- */}
+            <section className="ce-record">
               <div>
-                <span>Played</span>
+                <span>P</span>
                 <b>{standing?.played ?? 0}</b>
               </div>
               <div>
-                <span>Scored</span>
+                <span>W</span>
+                <b>{standing?.won ?? 0}</b>
+              </div>
+              <div>
+                <span>D</span>
+                <b>{standing?.drawn ?? 0}</b>
+              </div>
+              <div>
+                <span>L</span>
+                <b>{standing?.lost ?? 0}</b>
+              </div>
+              <div>
+                <span>GF</span>
                 <b>{standing?.goals_for ?? 0}</b>
               </div>
               <div>
-                <span>Conceded</span>
+                <span>GA</span>
                 <b>{standing?.goals_against ?? 0}</b>
               </div>
-              <div>
-                <span>Squad</span>
-                <b>{data?.squadSize ?? 0}</b>
+              <div className="pts">
+                <span>Pts</span>
+                <b>{standing?.points ?? 0}</b>
               </div>
             </section>
+
 
             {/* Dimmed when the coins are not there (chat 40). It is a call to
                 action when you can act on it, and a note of what to save for
@@ -449,6 +544,9 @@ export default function DashboardPage() {
             <section className="ce-setup">
               <span>{club.selected_formation ?? '4-4-2'}</span>
               <span>{club.selected_tactic ?? 'balanced'}</span>
+              {/* squad size moved here from the old strip (chat 42): it says
+                  something about the side he fields, not about the league */}
+              <span>{data?.squadSize ?? 0} players</span>
               <a href="/squad">Change</a>
             </section>
 
@@ -1070,46 +1168,71 @@ const css = `
 
 .ce-moneylabel { font-size: 0.68rem; color: var(--muted); letter-spacing: 0.02em; }
 
-.ce-boxes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 0.6rem; }
-
-.ce-box {
+/* THE RACE (chat 42). One thing leading, instead of eight tiles of the same
+   size with nothing to choose between them. The position is the biggest
+   figure on the page because finishing 2nd of 20 with three going up is the
+   most interesting fact a manager has. */
+.ce-race {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
   background: var(--raised);
   border: 1px solid var(--rule);
+  border-left: 3px solid var(--lamp);
   border-radius: 3px;
-  padding: 0.7rem 0.3rem;
-  text-align: center;
+  padding: 0.75rem 0.9rem;
+  margin-bottom: 0.6rem;
 }
 
-.ce-box strong {
-  display: block;
+.ce-racepos {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  flex: 0 0 auto;
+}
+
+.ce-racepos strong {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
-  font-size: 1.7rem;
-  line-height: 1;
+  font-size: 2.3rem;
+  line-height: 0.9;
+  color: var(--lamp);
 }
 
-.ce-box span { font-size: 0.72rem; color: var(--muted); }
+.ce-racepos span { font-size: 0.72rem; color: var(--muted); }
 
-.ce-box.lamp strong { color: var(--lamp); }
+.ce-racenote {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
 
-.ce-strip {
+.ce-racenote b { font-size: 0.86rem; line-height: 1.2; }
+.ce-racenote span { font-size: 0.74rem; color: var(--muted); line-height: 1.3; }
+
+/* The record, written the way a league table writes it: one line, in order,
+   no box round each number. */
+.ce-record {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0.5rem;
-  padding: 0.6rem 0;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.2rem;
+  padding: 0.55rem 0;
   border-top: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule);
   margin-bottom: 0.9rem;
   text-align: center;
 }
 
-.ce-strip span { display: block; font-size: 0.7rem; color: var(--muted); }
+.ce-record span { display: block; font-size: 0.64rem; color: var(--muted); letter-spacing: 0.04em; }
 
-.ce-strip b {
+.ce-record b {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
-  font-size: 1.15rem;
+  font-size: 1.2rem;
 }
+
+.ce-record .pts b { color: var(--lamp); }
 
 .ce-setup {
   display: flex;
@@ -1598,9 +1721,8 @@ const css = `
 .ce-clubname { line-height: 1; margin: 0; }
 .ce-sub { margin: 0.15rem 0 0; }
 .ce-money { padding: 0.55rem 0.7rem; }
-.ce-boxes { gap: 0.4rem; margin-bottom: 0.45rem; }
-.ce-box { padding: 0.6rem 0.3rem; }
-.ce-strip { padding: 0.55rem 0.4rem; }
+.ce-race { padding: 0.7rem 0.8rem; margin-bottom: 0.45rem; }
+.ce-record { padding: 0.5rem 0.2rem; }
 .ce-setup { margin-bottom: 1rem; }
 .ce-h2 { margin-top: 1.1rem; }
 
@@ -1620,17 +1742,12 @@ const css = `
 }
 
 /* a little depth, so the page is not a flat sheet */
-.ce-box, .ce-fixture, .ce-money {
+.ce-race, .ce-fixture, .ce-money {
   background: linear-gradient(180deg, #16241C, var(--raised));
   box-shadow: 0 1px 0 rgba(255,255,255,0.03) inset;
 }
 
-.ce-box strong { letter-spacing: -0.02em; }
-
-.ce-box.lamp {
-  border-color: rgba(233,161,59,0.45);
-  background: linear-gradient(180deg, #1D2A1E, #16231A);
-}
+.ce-racepos strong, .ce-record b { letter-spacing: -0.02em; }
 
 .ce-fixture { border-radius: 5px; }
 
@@ -1702,21 +1819,23 @@ const css = `
   color: #0B1712;
 }
 
-/* the record, read at a glance: won green, drawn amber, lost red */
-.ce-box { border-radius: 14px; padding: 0.85rem 0.3rem; }
-.ce-boxes .ce-box:nth-child(1) strong { color: #4FBF87; }
-.ce-boxes .ce-box:nth-child(2) strong { color: var(--lamp); }
-.ce-boxes .ce-box:nth-child(3) strong { color: #D4674A; }
-.ce-box.lamp {
-  background: linear-gradient(160deg, #3A2B12, var(--raised));
-  border-color: #E9A13B55;
-}
-.ce-box.lamp strong { color: var(--lamp); }
+/* the record, read at a glance: won green, drawn amber, lost red. Kept from
+   the old boxes (chat 42) -- the colours were the one thing about them that
+   did any work. */
+.ce-record div:nth-child(2) b { color: #4FBF87; }
+.ce-record div:nth-child(3) b { color: var(--lamp); }
+.ce-record div:nth-child(4) b { color: #D4674A; }
 
-.ce-strip {
+.ce-race {
+  border-radius: 14px;
+  border-left-width: 4px;
+  background: linear-gradient(160deg, #1D2A1E, var(--raised));
+}
+
+.ce-record {
   border: 1px solid var(--rule);
   border-radius: 14px;
-  padding: 0.75rem 0.4rem;
+  padding: 0.7rem 0.3rem;
 }
 
 .ce-dot { width: 1.55rem; height: 1.55rem; font-size: 0.82rem; }

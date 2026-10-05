@@ -72,6 +72,7 @@ export async function GET(request: Request) {
         league: null,
         standing: null,
         position: null,
+        race: null,
         nextMatch: null,
         opponent: null,
         recent: [],
@@ -94,6 +95,25 @@ export async function GET(request: Request) {
 
     let league = null
     let position: number | null = null
+    /**
+     * THE RACE (chat 42, Ola: the dashboard "looks too simple, plain, just
+     * there"). The page already knew the manager was 2nd of 20 and said it in
+     * the smallest text on the screen, beside the form dots, while eight equal
+     * boxes of arithmetic took the top of the page. Second in Gold League 1
+     * with three going up is the most interesting fact a manager has, so the
+     * numbers that make it mean something are sent too.
+     *
+     * They cost nothing: the whole table is already sorted here to work the
+     * position out.
+     */
+    let race: {
+      clubs: number
+      leaderPoints: number
+      thirdPoints: number | null
+      fourthPoints: number | null
+      safePoints: number | null
+      dropPoints: number | null
+    } | null = null
 
     if (membership) {
       const { data: leagueRow } = await supabaseAdmin
@@ -135,6 +155,19 @@ export async function GET(request: Request) {
         })
         const idx = sorted.findIndex((r) => r.club_id === club.id)
         position = idx >= 0 ? idx + 1 : null
+
+        // 3rd is the last promotion place and 18th the first relegation one,
+        // so those two and the leader are what a position is measured against
+        const pointsAt = (i: number) => (sorted[i] ? sorted[i].points : null)
+        race = {
+          clubs: sorted.length,
+          leaderPoints: sorted[0].points,
+          thirdPoints: pointsAt(2),
+          fourthPoints: pointsAt(3),
+          // 17th is the last safe place, 18th the first one that goes down
+          safePoints: pointsAt(16),
+          dropPoints: pointsAt(17),
+        }
       }
     }
 
@@ -360,6 +393,7 @@ export async function GET(request: Request) {
           }
         : null,
       position,
+      race,
       squadSize: squadSize ?? 0,
       nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
       opponent,
