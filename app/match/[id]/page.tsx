@@ -1600,6 +1600,30 @@ const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 
 /** Where on the pitch a moment happens. Home attacks to the right. */
+/**
+ * What the moment is, in two or three words, to sit beside the ball while the
+ * commentary says the same thing (chat 42). Managers said they could not tell
+ * what the pitch was doing; the engine knew all along and never put it on the
+ * picture.
+ */
+const SAYS: Record<string, string> = {
+  goal: 'GOAL',
+  own_goal: 'OWN GOAL',
+  penalty_goal: 'PENALTY SCORED',
+  penalty_missed: 'PENALTY MISSED',
+  shot_saved: 'SAVED',
+  shot_missed: 'OFF TARGET',
+  shot_blocked: 'BLOCKED',
+  corner: 'CORNER',
+  offside: 'OFFSIDE',
+  foul: 'FOUL',
+  yellow_card: 'YELLOW CARD',
+  red_card: 'RED CARD',
+  tackle: 'WINS IT BACK',
+  attack: 'ON THE BALL',
+  substitution: 'SUBSTITUTION',
+}
+
 function spot(e: MatchEvent | null): [number, number] {
   if (!e || e.team === null) return [MID_X, MID_Y]
   const rnd = seeded(keyOf(e))
@@ -1665,37 +1689,38 @@ function Pitch({
   // the picture never matched the words. (chat 39, from Ola's test)
   const HOLD = 0.45
 
+  /** true while the ball is still sitting on the moment being read out */
+  let holding = true
+
   if (next && nextAt > prevAt) {
     const b = spot(next)
     const t = clampN((now - prevAt) / (nextAt - prevAt), 0, 1)
-    const r = seeded(keyOf(next) + 17)
-    const dir = next.team === 'home' ? 1 : next.team === 'away' ? -1 : 0
-    const m: [number, number] = [MID_X + dir * 70, MID_Y + (r() - 0.5) * 200]
+    holding = t < HOLD
     if (justScored && t >= HOLD && t < 0.7) {
       // after a goal: everyone back to the centre for the restart
       ball = [MID_X, MID_Y]
       restart = true
     } else if (t < HOLD) {
       ball = a
-    } else if (t < 0.8) {
-      const from: [number, number] = justScored ? [MID_X, MID_Y] : a
-      const k = justScored ? (t - 0.7) / 0.1 : (t - HOLD) / (0.8 - HOLD)
-      ball = [lerp(from[0], m[0], clampN(k, 0, 1)), lerp(from[1], m[1], clampN(k, 0, 1))]
     } else {
-      ball = [lerp(m[0], b[0], (t - 0.8) / 0.2), lerp(m[1], b[1], (t - 0.8) / 0.2)]
+      /**
+       * STRAIGHT THERE (chat 42). The ball used to detour via a random point
+       * -- MID_Y plus or minus 100 -- on its way between two moments, so the
+       * path it took meant nothing and changed every time. Managers said the
+       * dots "don't simulate properly", and this was most of why: the only
+       * part of the picture that is genuinely known, WHERE each moment
+       * happened, was being joined up by invention.
+       */
+      const from: [number, number] = justScored ? [MID_X, MID_Y] : a
+      const start = justScored ? 0.7 : HOLD
+      const k = clampN((t - start) / (1 - start), 0, 1)
+      ball = [lerp(from[0], b[0], k), lerp(from[1], b[1], k)]
     }
   }
 
-  // a little life in the ball and the players, steady within each 1.6s step
-  const wob = seeded(frozen ? 1 : Math.floor(now / 1600))
-  void wob
+  // No wobble. The ball sat jittering by a random 8px every 1.6 seconds even
+  // when nothing at all was happening (chat 42).
   if (restart) ball = [MID_X, MID_Y]
-  else {
-    ball = [
-      clampN(ball[0] + (wob() - 0.5) * 16, 10, W - 10),
-      clampN(ball[1] + (wob() - 0.5) * 16, 10, H - 10),
-    ]
-  }
 
   // The team stretches and squeezes rather than sliding as one block: the
   // keeper barely moves, defenders hold a line behind the ball, forwards push
@@ -1720,11 +1745,15 @@ function Pitch({
   const FOLLOW_X = [0.12, 0.72, 0.88, 0.98]
   const FOLLOW_Y = [0.12, 0.26, 0.38, 0.44]
 
-  function team(home: boolean) {
-    const spots = shapePositions(home ? homeShape : awayShape)
+  /**
+   * Where each shirt stands. Positions are worked out first and drawn second,
+   * so the man nearest the ball can be found and ringed (chat 42).
+   */
+  function placements(home: boolean): { x: number; y: number; lag: number }[] {
+    const shape = home ? homeShape : awayShape
+    const spots = shapePositions(shape)
     const lineOfSpot = (i: number) => {
       if (i === 0) return 0
-      const shape = home ? homeShape : awayShape
       if (i <= shape.def) return 1
       if (i <= shape.def + shape.mid) return 2
       return 3
@@ -1742,13 +1771,19 @@ function Pitch({
       // each player has his own pace, so the team never moves as one block
       const lag = 0.7 + own() * 0.3
 
-      // ...and his own slow wander, at his own speed and in his own direction,
-      // so a back four never slides across in lockstep
-      const phase = own() * Math.PI * 2
-      const speed = 0.9 + own() * 1.3
-      const clock = now / 3000
-      const jx = restart || frozen ? 0 : Math.sin(clock * speed + phase) * 26
-      const jy = restart || frozen ? 0 : Math.cos(clock * speed * 0.8 + phase * 1.7) * 22
+      /**
+       * A FIXED offset, not a moving one (chat 42).
+       *
+       * Every man used to carry a sine wave of 26px across and 22 down,
+       * running the whole match whether the ball moved or not. Twenty-two dots
+       * permanently wandering is why managers said the pitch "doesn't
+       * simulate properly": most of the movement on screen had nothing to do
+       * with the match. The offset stays -- it is what keeps a back four from
+       * sitting in a dead straight line -- but it no longer changes, so a dot
+       * now moves only when play moves.
+       */
+      const offX = (own() - 0.5) * 24
+      const offY = (own() - 0.5) * 20
       /**
        * Nobody gets ahead of the ball except the forwards. Without this the
        * back line now travels far enough to end up in front of play, which
@@ -1760,23 +1795,57 @@ function Pitch({
       const forward = home ? 1 : -1
       const limit = ball[0] + forward * AHEAD[line]
 
-      let px = bx + pull * FOLLOW_X[line] * ownX * lag + jx
+      let px = bx + pull * FOLLOW_X[line] * ownX * lag + offX
       px = home ? Math.min(px, limit) : Math.max(px, limit)
       px = clampN(px, 16, W - 16)
 
-      const py = clampN(y + drift * FOLLOW_Y[line] * ownY * lag + jy, 16, H - 16)
-      return (
-        <g
-          key={`${home ? 'h' : 'a'}${i}`}
-          style={{
-            transform: `translate(${px}px, ${py}px)`,
-            transition: `transform ${(1.1 + lag * 0.9).toFixed(2)}s ease-in-out`,
-          }}
-        >
-          <circle r="11" fill={home ? homeColor : awayColor} stroke="#0B1712" strokeWidth="2.5" />
-        </g>
-      )
+      const py = clampN(y + drift * FOLLOW_Y[line] * ownY * lag + offY, 16, H - 16)
+      return { x: px, y: py, lag }
     })
+  }
+
+  const homeDots = placements(true)
+  const awayDots = placements(false)
+
+  /**
+   * THE MAN ON THE BALL (chat 42). The commentary names someone every moment
+   * and the pitch named nobody, so the words and the picture were two
+   * separate things. The nearest shirt of the side the moment belongs to is
+   * ringed while that moment is being read out.
+   */
+  const actingDots =
+    frozen || restart || !prev?.team ? null : prev.team === 'home' ? homeDots : awayDots
+  let onBall = -1
+  if (actingDots && holding) {
+    let best = Infinity
+    actingDots.forEach((p, i) => {
+      const d = (p.x - ball[0]) ** 2 + (p.y - ball[1]) ** 2
+      if (d < best) {
+        best = d
+        onBall = i
+      }
+    })
+  }
+
+  function team(home: boolean) {
+    const dots = home ? homeDots : awayDots
+    const acting = actingDots === dots
+    return dots.map((p, i) => (
+      <g
+        key={`${home ? 'h' : 'a'}${i}`}
+        style={{
+          transform: `translate(${p.x}px, ${p.y}px)`,
+          // Crisper than it was. At 1.1-2.0s every dot was always mid-glide,
+          // which read as drifting rather than moving (chat 42).
+          transition: `transform ${(0.55 + p.lag * 0.45).toFixed(2)}s ease-out`,
+        }}
+      >
+        {acting && i === onBall && (
+          <circle r="17" fill="none" stroke="#FFFFFF" strokeWidth="2.5" opacity="0.85" />
+        )}
+        <circle r="11" fill={home ? homeColor : awayColor} stroke="#0B1712" strokeWidth="2.5" />
+      </g>
+    ))
   }
 
   return (
@@ -1826,12 +1895,49 @@ function Pitch({
         </g>
       )}
 
+      {/*
+        WHICH WAY EACH SIDE IS ATTACKING (chat 42). Twenty-two coloured dots
+        with no direction on them is most of why a manager could not read the
+        pitch. Inside the mirrored group, so the arrows turn round at half
+        time with everything else.
+      */}
+      <g strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" opacity="0.55">
+        <path d={`M ${MID_X + 34} 22 L ${MID_X + 74} 22 M ${MID_X + 64} 14 L ${MID_X + 74} 22 L ${MID_X + 64} 30`} stroke={homeColor} />
+        <path d={`M ${MID_X - 34} 22 L ${MID_X - 74} 22 M ${MID_X - 64} 14 L ${MID_X - 74} 22 L ${MID_X - 64} 30`} stroke={awayColor} />
+      </g>
+
       {team(true)}
       {team(false)}
-      <g style={{ transform: `translate(${ball[0]}px, ${ball[1]}px)`, transition: 'transform 1s ease-in-out' }}>
+      <g style={{ transform: `translate(${ball[0]}px, ${ball[1]}px)`, transition: 'transform 0.6s ease-out' }}>
         <circle r="7" fill="#FFFFFF" stroke="#0B1712" strokeWidth="2" />
       </g>
       </g>
+
+      {/*
+        WHAT JUST HAPPENED, ON THE PITCH (chat 42). Shown only while the ball
+        is still sitting on the moment the commentary is reading out, so the
+        words and the picture are the same event. Outside the mirrored group
+        on purpose -- inside it the text would come out backwards at half
+        time -- so the ball's position is flipped by hand instead.
+      */}
+      {holding && !frozen && !restart && prev?.player && SAYS[prev.type] && (
+        <g
+          transform={`translate(${clampN(swapped ? W - ball[0] : ball[0], 92, W - 92)}, ${clampN(ball[1] - 30, 20, H - 24)})`}
+        >
+          <rect x={-88} y={-15} width={176} height={26} rx={13} fill="#0B1712" opacity="0.82" />
+          <text
+            x={0}
+            y={3}
+            fill="#EDE7D9"
+            fontSize="14"
+            fontFamily="'Barlow Semi Condensed', system-ui, sans-serif"
+            fontWeight="600"
+            textAnchor="middle"
+          >
+            {`${prev.player} · ${SAYS[prev.type]}`}
+          </text>
+        </g>
+      )}
 
       {/* the stoppage, shown on the pitch itself */}
       {pausedFor !== null && (
