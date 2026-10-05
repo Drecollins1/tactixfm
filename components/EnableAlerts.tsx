@@ -49,14 +49,33 @@ export default function EnableAlerts() {
         setState('unsupported')
         return
       }
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        // an iPhone that has not been added to the home screen lands here:
-        // Safari only exposes PushManager to an installed app
-        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
-        const installed = window.matchMedia('(display-mode: standalone)').matches
-        setState(isIOS && !installed ? 'needs-install' : 'unsupported')
+
+      // iOS FIRST, before anything else is looked at. Safari gives an
+      // uninstalled page neither PushManager nor Notification, so every later
+      // check would read as "this browser cannot do it" when the truth is
+      // "add it to the home screen and it can". Told the wrong thing, a
+      // manager just sees nothing and assumes it is broken.
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+      const installed =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        (window.navigator as { standalone?: boolean }).standalone === true
+      if (isIOS && !installed) {
+        setState('needs-install')
         return
       }
+
+      if (
+        !('serviceWorker' in navigator) ||
+        !('PushManager' in window) ||
+        typeof Notification === 'undefined'
+      ) {
+        // `Notification` missing is the one that bit: reading
+        // Notification.permission where it does not exist throws, the catch
+        // below calls it unsupported, and the manager is shown nothing at all.
+        setState(isIOS ? 'needs-install' : 'unsupported')
+        return
+      }
+
       if (Notification.permission === 'denied') {
         setState('blocked')
         return

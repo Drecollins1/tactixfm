@@ -514,13 +514,6 @@ export default function DashboardPage() {
                 <TeamTalk onGiven={load} />
 
                 {/*
-                  REMINDERS (chat 42). Shows nothing unless there is something
-                  useful to offer: no keys on the server, or a browser with no
-                  push, and it renders nothing at all.
-                */}
-                <EnableAlerts />
-
-                {/*
                   The side they are likely to put out (chat 41, from Dare). It
                   sits with the fixture, where the opponent is already named --
                   on the squad page it ran into the manager's own list and the
@@ -569,6 +562,18 @@ export default function DashboardPage() {
             ) : (
               <p className="ce-lede">No match scheduled.</p>
             )}
+
+            {/*
+              REMINDERS (chat 42). OUTSIDE the fixture block on purpose. It
+              first went inside the Next match card, where it never appeared
+              for a manager whose match was already live or who had no fixture
+              to come -- and being reminded before kick-off is a standing
+              setting, not something about one match. Out here it shows in all
+              three states. It still renders nothing when there is nothing
+              useful to offer: no keys on the server, or a browser with no
+              push at all.
+            */}
+            <EnableAlerts />
 
             {/* ---- recent ---------------------------------------------- */}
             <h2 className="ce-h2">Recent results</h2>
