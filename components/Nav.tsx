@@ -119,7 +119,9 @@ body.ce-has-nav {
      than with the viewport. Promoting it to its own compositing layer is the
      standard way round that, and costs nothing where the bug does not happen.
      The transform is on the bar itself, never on an ancestor: a transformed
-     ANCESTOR would become the containing block and break `fixed` outright. */
+     ANCESTOR would become the containing block and break position:fixed
+     outright, which is the usual cause of exactly this symptom.
+     (No backticks in here -- this whole block is a template literal.) */
   transform: translateZ(0);
   will-change: transform;
   /* belt and braces for older iOS, which honours this spelling */
