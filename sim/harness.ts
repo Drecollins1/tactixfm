@@ -151,6 +151,8 @@ export interface SideSpec {
   plain?: boolean
   /** build the XI at the shape's own positions instead of picking from a squad */
   tailored?: boolean
+  /** how settled the side is, 0-100; absent means 50 and changes nothing */
+  morale?: number
 }
 
 export function buildTeam(name: string, spec: SideSpec): Team {
@@ -166,6 +168,7 @@ export function buildTeam(name: string, spec: SideSpec): Team {
     formation,
     tactic: spec.tactic ?? 'balanced',
     stadium: spec.stadium ?? 1,
+    morale: spec.morale,
     players,
   }
 }
@@ -287,13 +290,30 @@ export function headToHead(pairs: number, a: SideSpec, b: SideSpec): HeadToHead 
   const matches = home.matches + away.matches
 
   const aPoints = 3 * aWins + draws
-  const share = aPoints / (3 * matches)
+  const bPoints = 3 * bWins + draws
 
-  // spread of A's points per match (3 / 1 / 0), for the margin of error
-  const mean = aPoints / matches
-  const variance =
-    (aWins * (3 - mean) ** 2 + draws * (1 - mean) ** 2 + bWins * (0 - mean) ** 2) / matches
-  const margin = (1.96 * Math.sqrt(variance / matches)) / 3
+  /**
+   * A DRAW AWARDS TWO POINTS, NOT THREE.
+   *
+   * This divided by 3 * matches until the morale run showed a side on 50
+   * taking 45.3% against an identical side on 50. Every match with a draw in
+   * it leaves a point unawarded, so the whole pool is smaller than 3 a match
+   * and every share came out about 3.5 points low.
+   *
+   * On its own that was only an offset, but formations.ts adds `share` to one
+   * shape and `100 - share` to the other, so whichever shape came FIRST in the
+   * list was biased down and whichever came LAST was biased up. 4-4-2 is first
+   * and 4-5-1 is last, which is exactly the order it reported. The fix is to
+   * divide by the points actually awarded. See sim/selftest.ts.
+   */
+  const share = aPoints / (aPoints + bPoints)
+
+  // A's points per match are 3 / 1 / 0; the margin comes from their spread
+  const meanA = aPoints / matches
+  const varianceA =
+    (aWins * (3 - meanA) ** 2 + draws * (1 - meanA) ** 2 + bWins * (0 - meanA) ** 2) / matches
+  const perMatchPool = (aPoints + bPoints) / matches
+  const margin = (1.96 * Math.sqrt(varianceA / matches)) / perMatchPool
 
   return {
     matches,

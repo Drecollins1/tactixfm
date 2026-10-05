@@ -9,8 +9,11 @@ They use the real player generator and the real engine, so what they measure is
 what managers get. Nothing here touches the database.
 
 ```bash
+npx --yes tsx sim/selftest.ts      # run this FIRST -- known answers only
 npx --yes tsx sim/baseline.ts      # what a match looks like, per tier
 npx --yes tsx sim/formations.ts    # is any shape simply best?
+npx --yes tsx sim/morale.ts        # what is turning up worth?
+npx --yes tsx sim/tune-formations.ts  # re-fit the shape modifiers
 ```
 
 Flags:
@@ -46,16 +49,37 @@ says whether attributes caused it.
   attacking ones (`qConversion` 0.287, `qAerial` 0.3), so both sides defending
   better is not cancelled out by both sides attacking better.
 - **The formations were not balanced — now fixed.** Chat 39 recorded every
-  shape inside 1.1 points of level; the spread was about 8, and 4-4-2, the
-  shape every club starts on, was the worst in the game, losing to four of the
-  other five beyond any margin of error. It measured that way with attributes,
-  without them, and with each shape given its own natural XI, so it was the
-  modifiers themselves. `sim/tune-formations.ts` re-fitted them and every shape
-  is now within 0.8 of level, 4-4-2 included.
+  shape inside 1.1 points of level; the real spread was about 7, with 4-3-3 on
+  54.4% and 5-3-2 on 47.3%. The front-foot shapes were the strong ones. 4-4-2,
+  the shape every club starts on, was already level at 49.6%.
+  `sim/tune-formations.ts` re-fitted them — nothing moved by more than about 4%
+  — and every shape now sits between 49.5% and 50.8%.
 - **A squad still suits some shapes.** With the modifiers level, picking the
-  best XI out of a real 25-man squad still leaves 5-3-2 near 52% and 4-3-3 near
-  47.5%, because an AI squad holds 9 midfielders and only 5 forwards. That is
-  the squad's doing, not the shape's, and it is not fixable in `FORMATIONS`.
+  best XI out of a real 25-man squad still leaves 5-3-2 near 52.5% and 4-3-3
+  near 46.7%, because an AI squad holds 9 midfielders and only 5 forwards. That
+  is the squad's doing, not the shape's, and it is not fixable in `FORMATIONS`.
+  Ola's decision: keep it, because being short of forwards and playing 5-3-2
+  until you sign one is managing.
+
+## The mistake that made selftest.ts exist
+
+The first version of this harness divided a side's points by three a match.
+A draw awards **two**, so every share came out about 3.5 points low. On its own
+that was just an offset — but `formations.ts` credits one shape with `share`
+and the other with `100 - share`, so whichever shape came **first** in the list
+was pushed down and whichever came **last** was pushed up. It duly reported
+4-4-2 (first in `FORMATIONS`) as the worst shape in the game and 4-5-1 (last)
+as the best, which is very nearly the reverse of the truth. The engine's
+modifiers were re-fitted on that and pushed to production before it was caught.
+
+What caught it was a morale run: a side on morale 50 was losing to an identical
+side on morale 50. An impossible number is worth more than a plausible one.
+
+**So: run `sim/selftest.ts` before trusting anything here, and after touching
+`harness.ts`.** It checks only cases whose answers are known in advance —
+identical sides are level, naming order decides nothing, a Gold side beats a
+Bronze one, reversing a comparison mirrors it. None of the headline numbers in
+this file would have survived it.
 - **Goals do not rise with tier.** Chat 39 recorded Bronze 2.6, Gold 2.85,
   Elite 3.05. Every tier measures flat, around 2.4 with attributes and 2.6
   without. That recorded gradient does not reproduce either way.

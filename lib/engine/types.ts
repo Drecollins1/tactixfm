@@ -56,6 +56,22 @@ export interface Team {
    * caller that has not been updated plays exactly as before.
    */
   stadium?: number;
+  /**
+   * How settled the side is, 0 to 100, with 50 meaning nothing either way
+   * (chat 42). A side that has been talked to runs a little more; one nobody
+   * has spoken to for weeks runs a little less -- the same idea as tired legs,
+   * which the engine already models.
+   *
+   * It exists because every other lever a manager has is PERSISTENT: a tactic
+   * or a shape set once in week 1 is still working in week 8, so a manager who
+   * never logs in is as strong as one who turns up every day. Morale is the
+   * first input that has to be earned again each match, which is what makes
+   * turning up worth anything.
+   *
+   * Absent means 50, so a caller that has not been updated plays exactly as
+   * before.
+   */
+  morale?: number;
 }
 export interface MatchInput { homeTeam: Team; awayTeam: Team; }
 

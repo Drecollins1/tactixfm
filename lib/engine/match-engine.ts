@@ -69,6 +69,12 @@ export const TUNE = {
   pushAttack: 0.012,
   pushDefence: 0.012,
   pushDeepness: 0.02,
+
+  // MORALE (chat 42). How much a fully settled side gains, and a fully flat
+  // one loses, against a side on 50. The whole swing from 0 to 100 is twice
+  // this. Fitted by sim/morale.ts -- see the note on moraleFactor below for
+  // what it is worth in points.
+  moraleSwing: 0.030,
   // ...and what it is worth against each kind of opponent, per man leaning
   counterVsPush: 0.020,     // a counter-attacking side into the space behind men pushed up
   pushVsDefensive: 0.016,   // men pushed up against a deep block: more bodies to break it
@@ -146,12 +152,21 @@ export const TUNE = {
  * BALANCED BY MEASUREMENT -- RE-BALANCED IN CHAT 42.
  *
  * Chat 39 recorded every shape inside 1.1 points of level. When the measuring
- * harness was rebuilt in chat 42 (it had never been committed -- see sim/) that
- * turned out not to hold: the shapes were about 8 points apart and 4-4-2, the
- * shape every club starts on, was the WORST in the game, losing to four of the
- * other five beyond any margin of error. It measured that way with attributes,
- * without them, and with each shape given its own natural XI, so it was these
- * numbers rather than anything added since.
+ * harness was rebuilt in chat 42 (it had never been committed -- see sim/)
+ * that turned out not to hold: the shapes were about 7 points apart, with
+ * 4-3-3 taking 54.4% of the points available and 5-3-2 47.3%. The front-foot
+ * shapes were the strong ones; 4-4-2 was already level at 49.6%.
+ *
+ * READ sim/selftest.ts BEFORE TRUSTING ANY OF THIS. The first attempt at this
+ * re-fit was wrong and was pushed before it was caught. headToHead divided by
+ * three points a match when a draw awards two, which biased every share low,
+ * and because formations.ts credits one shape with `share` and the other with
+ * `100 - share`, whichever shape came first in the list was pushed down and
+ * whichever came last was pushed up. It reported 4-4-2 (first) as the worst
+ * shape in the game and 4-5-1 (last) as the best -- very nearly the reverse of
+ * the truth. A morale run caught it: a side on 50 was losing to an identical
+ * side on 50. The numbers below are fitted against the corrected statistic,
+ * and selftest.ts now checks the cases whose answers are known in advance.
  *
  * They were re-fitted by sim/tune-formations.ts: one strength dial per shape,
  * multiplying its attack, midfield and defence together so a shape's STRENGTH
@@ -160,14 +175,17 @@ export const TUNE = {
  * stronger and goals per match stay where chat 39 put them.
  *
  * Now, over 900 pairings per matchup on a seed never used while fitting: every
- * shape takes between 49.3% and 51.0% of the points available, each with
- * shapes it beats and shapes that beat it.
+ * shape takes between 49.5% and 50.8% of the points available, each with
+ * shapes it beats and shapes that beat it. The dials moved nothing by more
+ * than about 4%, which is roughly how close chat 39 had got.
  *
  * One thing this does NOT fix, and cannot: an AI squad holds 9 midfielders and
  * only 5 forwards, so picking the best XI out of a real squad still leaves
- * 5-3-2 worth about 52% and 4-3-3 about 47%. That belongs to the SQUAD, not to
- * the shape, and compensating for it here would bake one squad's shape into the
- * engine and come apart the moment a manager buys a third striker.
+ * 5-3-2 worth about 52.5% and 4-3-3 about 46.7%. That belongs to the SQUAD,
+ * not to the shape, and compensating for it here would bake one squad's shape
+ * into the engine and come apart the moment a manager buys a third striker.
+ * Ola's decision, chat 42: keep it. Being short of forwards and playing 5-3-2
+ * until you sign one is managing.
  *
  * Re-run sim/formations.ts after touching anything below.
  */
@@ -179,12 +197,12 @@ export interface FormationModifier {
 }
 
 export const FORMATIONS: Record<string, FormationModifier> = {
-  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.052, midfieldMult: 1.052, defenseMult: 1.052 },
-  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.321, midfieldMult: 0.789, defenseMult: 0.887 },
-  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.055, midfieldMult: 1.115, defenseMult: 0.836 },
-  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.875, midfieldMult: 0.915, defenseMult: 1.383 },
-  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.907, midfieldMult: 1.005, defenseMult: 1.065 },
-  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.772, midfieldMult: 1.023, defenseMult: 1.158 },
+  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.001, midfieldMult: 1.001, defenseMult: 1.001 },
+  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.280, midfieldMult: 0.764, defenseMult: 0.860 },
+  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.038, midfieldMult: 1.097, defenseMult: 0.823 },
+  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.877, midfieldMult: 0.918, defenseMult: 1.387 },
+  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.939, midfieldMult: 1.041, defenseMult: 1.103 },
+  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.819, midfieldMult: 1.085, defenseMult: 1.228 },
 };
 
 export const DEFAULT_FORMATION = "4-4-2";
@@ -242,9 +260,28 @@ function deepnessOf(team: Team): number {
   return clamp(fromShape + fromTactic + fromPush, 0, 1);
 }
 
+/**
+ * What morale does to a side, as a multiplier on everything it gives.
+ *
+ * 50 is 1.0 exactly, so a side with no morale set plays as it always did.
+ * It is DELIBERATELY DETERMINISTIC: calcStrength runs again every time a
+ * match is replayed after a tactic change or a substitution, so anything
+ * random in here would be re-rolled mid-match and the score would move under
+ * the manager. The erratic feel of a flat side is left to the match's own
+ * randomness; morale only decides how much the side brings to it.
+ *
+ * Clamped, because morale arrives from the database and nothing good comes of
+ * trusting a column.
+ */
+export function moraleFactor(morale: number | undefined): number {
+  if (typeof morale !== "number" || !Number.isFinite(morale)) return 1;
+  return 1 + TUNE.moraleSwing * ((clamp(morale, 0, 100) - 50) / 50);
+}
+
 function calcStrength(team: Team): TeamStrength {
   const mod  = TACTIC_MODIFIERS[team.tactic];
   const form = formationOf(team.formation);
+  const mor  = moraleFactor(team.morale);
   const atkBase = avgRating(team.players, ATK_POSITIONS);
   const midBase = avgRating(team.players, MID_POSITIONS);
   const defBase = avgRating(team.players, DEF_POSITIONS);
@@ -254,10 +291,10 @@ function calcStrength(team: Team): TeamStrength {
   // little from the defence and gives it to the attack; one held back does
   // the reverse. It moves strength, it never adds any.
   const lean = pushOf(team);
-  const attack      = clamp(atkBase * mod.attackMult * form.attackMult * (1 + TUNE.pushAttack * lean), 1, 99);
-  const midfield    = clamp(midBase * form.midfieldMult, 1, 99);
-  const defense     = clamp(defBase * mod.defenseMult * form.defenseMult * (1 - TUNE.pushDefence * lean), 1, 99);
-  const goalkeeping = gkBase;
+  const attack      = clamp(atkBase * mod.attackMult * form.attackMult * (1 + TUNE.pushAttack * lean) * mor, 1, 99);
+  const midfield    = clamp(midBase * form.midfieldMult * mor, 1, 99);
+  const defense     = clamp(defBase * mod.defenseMult * form.defenseMult * (1 - TUNE.pushDefence * lean) * mor, 1, 99);
+  const goalkeeping = gkBase * mor;
   const overall     = attack*0.35 + midfield*0.25 + defense*0.28 + goalkeeping*0.12;
 
   const q = (positions: Position[], group: "ATK"|"MID"|"DEF"|"GK", name: string, base: number) =>
