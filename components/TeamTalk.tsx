@@ -28,10 +28,19 @@ import { supabase } from '../lib/supabase'
 
 type Choice = 'calm' | 'rally' | 'demand'
 
+/**
+ * Each talk says WHEN IT IS FOR, not what it sounds like (chat 42).
+ *
+ * The blurbs used to be flavour -- "keep their heads", "no excuses out there"
+ * -- which read well and told a manager nothing. Ola's first three talks were
+ * one of each choice and all three were wrong, so the feature was a three-way
+ * guess worth nothing. The situation is now printed above these, and each
+ * button names the situation it suits, so the two can simply be matched.
+ */
 const TALKS: { choice: Choice; label: string; blurb: string }[] = [
-  { choice: 'calm', label: 'Settle them', blurb: 'Keep their heads. Nothing to lose.' },
-  { choice: 'rally', label: 'Rally them', blurb: 'This is there for the taking.' },
-  { choice: 'demand', label: 'Demand more', blurb: 'No excuses out there today.' },
+  { choice: 'calm', label: 'Settle them', blurb: 'they are stronger' },
+  { choice: 'rally', label: 'Rally them', blurb: 'sides are level' },
+  { choice: 'demand', label: 'Demand more', blurb: 'you are stronger' },
 ]
 
 interface TalkState {
@@ -41,6 +50,7 @@ interface TalkState {
   windowMinutes?: number
   yourRating?: number
   theirRating?: number
+  reading?: string
   alreadyGiven?: { choice: Choice; bonus: number } | null
 }
 
@@ -125,7 +135,10 @@ export default function TeamTalk({ onGiven }: { onGiven?: () => void }) {
       ) : (
         <>
           <p className="ce-talkread">
-            Your eleven <b>{state.yourRating}</b> &middot; theirs <b>{state.theirRating}</b>
+            <b>{state.reading}</b>
+            <span>
+              Your eleven {state.yourRating} &middot; theirs {state.theirRating}
+            </span>
           </p>
           <div className="ce-talkrow">
             {TALKS.map((t) => (
@@ -171,8 +184,17 @@ const css = `
         }
         .ce-talkread {
           margin: 0 0 0.55rem;
-          font-size: 0.82rem;
-          opacity: 0.85;
+          display: flex;
+          flex-direction: column;
+          gap: 0.1rem;
+        }
+        /* the reading leads; the two ratings are the evidence under it */
+        .ce-talkread b {
+          font-size: 0.86rem;
+        }
+        .ce-talkread span {
+          font-size: 0.75rem;
+          opacity: 0.6;
         }
         .ce-talkrow {
           display: grid;

@@ -30,7 +30,32 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { MORALE } from '../../../lib/morale'
+import { MORALE, rightTalk, type TalkChoice } from '../../../lib/morale'
+
+/**
+ * The match in plain words (chat 42).
+ *
+ * The card used to show two ratings and nothing else, and expected a manager
+ * to work out that behind-by-three means settle them. Ola's first three talks
+ * were all wrong -- one of each choice, +3 every time -- which made the whole
+ * feature a three-way guess worth nothing. Nobody does that arithmetic two
+ * minutes before kick-off.
+ *
+ * So the SITUATION is stated and the choice is left alone. Reading it right
+ * now takes attention rather than mental arithmetic, which is the thing the
+ * talk is meant to reward.
+ */
+function readingOf(gap: number): string {
+  if (gap <= -3) return 'They are the stronger side.'
+  if (gap >= 3) return 'You are the stronger side.'
+  return 'There is nothing between you.'
+}
+
+const TALK_NAMES: Record<TalkChoice, string> = {
+  calm: 'settling',
+  rally: 'rallying',
+  demand: 'demanding more',
+}
 
 /** how long before kick-off the manager can speak to them */
 const WINDOW_MINUTES = 60
@@ -119,6 +144,9 @@ export async function GET(request: Request) {
       // both ratings, rounded the way the squad page shows them
       yourRating: Math.round(mine * 10) / 10,
       theirRating: Math.round(theirs * 10) / 10,
+      // ...and what that actually means, so the manager is reading a match
+      // rather than doing arithmetic against the clock
+      reading: readingOf(mine - theirs),
       // the talk opens an hour before kick-off
       open: minutesToKickoff <= WINDOW_MINUTES && minutesToKickoff > 0,
       windowMinutes: WINDOW_MINUTES,
@@ -163,13 +191,25 @@ export async function POST(request: Request) {
     }
 
     // give_team_talk answers with its own plain-English refusals
-    const result = (data ?? {}) as { ok?: boolean; error?: string; landed?: boolean; bonus?: number }
+    const result = (data ?? {}) as {
+      ok?: boolean
+      error?: string
+      landed?: boolean
+      bonus?: number
+      gap?: number
+    }
     if (!result.ok) {
       return NextResponse.json(
         { ok: false, error: result.error ?? 'Could not speak to them just now.' },
         { status: 400 },
       )
     }
+
+    // A MISS SAYS WHAT THEY NEEDED (chat 42). "Not quite what they needed" told
+    // a manager nothing he could use, so the same guess came round again next
+    // match -- Ola's first three were one of each, all wrong. Naming it turns
+    // one wasted talk into the last one he gets wrong.
+    const wanted = rightTalk(Number(result.gap ?? 0))
 
     return NextResponse.json({
       ok: true,
@@ -178,7 +218,7 @@ export async function POST(request: Request) {
       // what the manager is told; the engine reads the bonus, not this
       said: result.landed
         ? 'They are right up for it.'
-        : 'They listened, but it was not quite what they needed.',
+        : `They listened, but this one wanted ${TALK_NAMES[wanted]}.`,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not speak to them.'
