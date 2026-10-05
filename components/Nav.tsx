@@ -113,6 +113,17 @@ body.ce-has-nav {
   /* clear of the phone's own bar at the foot of the screen */
   padding-bottom: env(safe-area-inset-bottom, 0px);
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  /* ON ITS OWN LAYER (chat 42). Safari on iOS, and an installed app most of
+     all, will let a fixed bar drift up the page during momentum scrolling and
+     snap back when it stops -- it repaints the bar with the document rather
+     than with the viewport. Promoting it to its own compositing layer is the
+     standard way round that, and costs nothing where the bug does not happen.
+     The transform is on the bar itself, never on an ancestor: a transformed
+     ANCESTOR would become the containing block and break `fixed` outright. */
+  transform: translateZ(0);
+  will-change: transform;
+  /* belt and braces for older iOS, which honours this spelling */
+  -webkit-backface-visibility: hidden;
 }
 
 .ce-nav a,
