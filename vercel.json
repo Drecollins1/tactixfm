@@ -8,6 +8,10 @@
     {
       "path": "/api/rollover",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/remind",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

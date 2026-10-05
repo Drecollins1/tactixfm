@@ -17,6 +17,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import TeamTalk from '../../components/TeamTalk'
+import EnableAlerts from '../../components/EnableAlerts'
 
 interface Stadium {
   level: number
@@ -511,6 +512,13 @@ export default function DashboardPage() {
                   unchanged until there is something to do.
                 */}
                 <TeamTalk onGiven={load} />
+
+                {/*
+                  REMINDERS (chat 42). Shows nothing unless there is something
+                  useful to offer: no keys on the server, or a browser with no
+                  push, and it renders nothing at all.
+                */}
+                <EnableAlerts />
 
                 {/*
                   The side they are likely to put out (chat 41, from Dare). It
