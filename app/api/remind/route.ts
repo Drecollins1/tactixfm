@@ -26,6 +26,25 @@
  *
  * A manager who has already given his talk is not reminded. He has done the
  * thing the reminder is for.
+ *
+ * ONE PER MATCH, WHICH IS SIX A DAY (Ola's decision, chat 42)
+ *
+ * A season is 38 matches in 7 days: six rounds a day Monday to Saturday, and
+ * every club plays in every round. One reminder per match therefore buzzes a
+ * manager's phone six times a day, which is heavy enough that the usual
+ * response is to switch notifications off altogether -- and once off, every
+ * future reminder is lost with them.
+ *
+ * It was put to Ola with quieter alternatives (only the first match of the
+ * day, or only a last call when the hour is nearly up and the talk is still
+ * not given) and he chose to keep all six: the talk is only worth its +3.42
+ * points a season if it is actually taken. This is a deliberate choice, not an
+ * oversight -- do not quietly trim it. If managers start turning reminders
+ * off, THAT is the signal to revisit, and the sign of it is rows vanishing
+ * from push_subscriptions after a 410.
+ *
+ * There is no notification at kick-off itself, only when the talk opens an
+ * hour before. Adding one would double the daily count.
  */
 
 import { NextResponse } from 'next/server'
