@@ -191,10 +191,14 @@ export const TUNE = {
  * 0.89 at the back. The dials average to 1, so the league as a whole is no
  * stronger and goals per match stay where chat 39 put them.
  *
- * Now, over 900 pairings per matchup on a seed never used while fitting: every
- * shape takes between 49.5% and 50.8% of the points available, each with
- * shapes it beats and shapes that beat it. The dials moved nothing by more
- * than about 4%, which is roughly how close chat 39 had got.
+ * Now, on a seed never used while fitting: every shape takes between 48.9% and
+ * 50.6% of the points available, each with shapes it beats and shapes that
+ * beat it.
+ *
+ * Re-fitted twice since. Once when QUALITY_BASELINE stopped attributes costing
+ * 0.25 goals a match -- a higher-scoring game is a different game to balance
+ * in -- and once when 5-4-1 was added, which has to be measured against the
+ * other six rather than slotted in beside them.
  *
  * One thing this does NOT fix, and cannot: an AI squad holds 9 midfielders and
  * only 5 forwards, so picking the best XI out of a real squad still leaves
@@ -214,12 +218,26 @@ export interface FormationModifier {
 }
 
 export const FORMATIONS: Record<string, FormationModifier> = {
-  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.005, midfieldMult: 1.005, defenseMult: 1.005 },
-  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.281, midfieldMult: 0.765, defenseMult: 0.861 },
-  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.045, midfieldMult: 1.104, defenseMult: 0.828 },
-  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.873, midfieldMult: 0.914, defenseMult: 1.381 },
-  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.933, midfieldMult: 1.034, defenseMult: 1.096 },
-  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.818, midfieldMult: 1.083, defenseMult: 1.226 },
+  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.003, midfieldMult: 1.003, defenseMult: 1.003 },
+  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.291, midfieldMult: 0.771, defenseMult: 0.867 },
+  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.047, midfieldMult: 1.106, defenseMult: 0.829 },
+  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.870, midfieldMult: 0.911, defenseMult: 1.377 },
+  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.928, midfieldMult: 1.029, defenseMult: 1.091 },
+  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.818, midfieldMult: 1.083, defenseMult: 1.227 },
+  /**
+   * 5-4-1 (chat 42, Ola). Added because managers field it and the engine had
+   * no idea what it was: shapeFor matched it to the nearest known shape and
+   * landed on 4-2-3-1, defence x1.10, overriding even a manager who had chosen
+   * 5-3-2. Five at the back and one up front was being read as a side with
+   * four at the back.
+   *
+   * The dial the tuner turns moves a shape's STRENGTH, never its character, so
+   * these three relative to each other are a judgement and not a measurement:
+   * the lowest attack of any shape (one forward, and no attacking midfield
+   * behind him), a midfield between 5-3-2's and 4-5-1's, and the deepest
+   * defence in the game.
+   */
+  "5-4-1":   { shape: { def: 5, mid: 4, fwd: 1 }, attackMult: 0.761, midfieldMult: 1.001, defenseMult: 1.431 },
 };
 
 export const DEFAULT_FORMATION = "4-4-2";

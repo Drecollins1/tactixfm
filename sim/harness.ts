@@ -157,6 +157,7 @@ export const FORMATION_XI: Record<string, Position[]> = {
   '5-3-2':   ['GK','CB','CB','CB','LB','RB','CDM','CM','CM','ST','ST'],
   '4-2-3-1': ['GK','CB','CB','LB','RB','CDM','CDM','CAM','LM','RM','ST'],
   '4-5-1':   ['GK','CB','CB','LB','RB','CDM','CM','CM','LM','RM','ST'],
+  '5-4-1':   ['GK','CB','CB','CB','LB','RB','CDM','CM','LM','RM','ST'],
 }
 
 export interface SideSpec {

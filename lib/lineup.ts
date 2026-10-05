@@ -91,6 +91,9 @@ const SHAPES: [string, number, number, number][] = [
   ['3-5-2', 3, 5, 2],
   ['5-3-2', 5, 3, 2],
   ['4-2-3-1', 4, 5, 1],
+  // 5-4-1 (chat 42): without it, a side with five at the back and one up front
+  // was matched to 4-2-3-1 and read as a four-at-the-back shape.
+  ['5-4-1', 5, 4, 1],
   ['4-5-1', 4, 5, 1],
 ]
 
