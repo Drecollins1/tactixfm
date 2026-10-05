@@ -71,10 +71,20 @@ export const TUNE = {
   pushDeepness: 0.02,
 
   // MORALE (chat 42). How much a fully settled side gains, and a fully flat
-  // one loses, against a side on 50. The whole swing from 0 to 100 is twice
-  // this. Fitted by sim/morale.ts -- see the note on moraleFactor below for
-  // what it is worth in points.
-  moraleSwing: 0.030,
+  // one loses, against a side on 50; the whole swing from 0 to 100 is twice
+  // this. Fitted by sim/morale.ts over 6,000 matches a point.
+  //
+  // At 0.030, where this started, a talked-to side on 65 took 50.6% of the
+  // points against a dormant one on 50 -- inside the margin of error, which
+  // is to say worth nothing. A control that does nothing is worse than no
+  // control.
+  //
+  // 0.080 makes that 15-point lead worth 52.6%: about two extra wins across a
+  // 38-match season, enough to decide a promotion place without deciding any
+  // single match. The practical range is meant to be roughly 45-75, not
+  // 0-100; at the extremes this dial is deliberately strong, so whatever moves
+  // morale must keep it off them.
+  moraleSwing: 0.080,
   // ...and what it is worth against each kind of opponent, per man leaning
   counterVsPush: 0.020,     // a counter-attacking side into the space behind men pushed up
   pushVsDefensive: 0.016,   // men pushed up against a deep block: more bodies to break it
