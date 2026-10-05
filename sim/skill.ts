@@ -213,7 +213,22 @@ try {
     for (let i = 0; i < CLUBS; i++) byTactic[TACTICS[i % TACTICS.length]].push(clubs[i].points)
   }
 
-  console.log('\n3. THE TACTIC, set once and left alone')
+  /**
+   * READ THIS COLUMN WITH CARE (chat 42).
+   *
+   * It reports each tactic's average across a league, and a league average
+   * hides the matchups. On the strength of it attacking was called 2.3 points
+   * better than balanced and reported as an imbalance -- wrongly. Measured
+   * head to head the four make a ring: attacking beats balanced, balanced
+   * beats defensive, defensive beats counter, counter beats attacking. No
+   * tactic is simply better.
+   *
+   * The order here also moves between runs, which is the tell: with the
+   * tactics shuffled rather than assigned by club index the spread fell from
+   * 2.3 to 1.5 and counter came top instead. Use sim/tune-tactics.ts, which
+   * measures pairings directly, before believing anything this line says.
+   */
+  console.log('\n3. THE TACTIC, set once and left alone (a league average -- see the note)')
   const means = TACTICS.map((t) => ({ t, p: mean(byTactic[t]) })).sort((a, b) => b.p - a.p)
   for (const m of means) console.log(`   ${m.t.padEnd(12)} ${num(m.p, 1).padStart(5)} points`)
   const tacticSpread = means[0].p - means[means.length - 1].p

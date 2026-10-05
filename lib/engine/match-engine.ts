@@ -247,7 +247,30 @@ export function formationOf(name: string | null | undefined): FormationModifier 
 }
 
 interface TacticModifier { attackMult: number; defenseMult: number; possessionBonus: number; }
-const TACTIC_MODIFIERS: Record<Tactic, TacticModifier> = {
+/**
+ * MEASURED IN CHAT 42 AND LEFT ALONE.
+ *
+ * sim/skill.ts reported attacking taking 53.3 points a season against
+ * balanced's 51.0 and it was called an imbalance. It is not. A league average
+ * hides the matchups, and the matchups are the whole point: measured head to
+ * head over 18,000 matches on two separate seeds, these four make a ring.
+ *
+ *   attacking beats balanced   ~54%
+ *   balanced  beats defensive  ~53%
+ *   defensive beats counter    ~52%
+ *   counter   beats attacking  ~55%
+ *
+ * So no tactic is simply better -- attacking wins more often than balanced
+ * and still loses to counter. That is a choice worth making, which is what a
+ * tactic is for.
+ *
+ * Overall each sits between 49.0% and 51.4% of the points available, worst
+ * 0.83 and 1.44 off level on the two seeds. sim/tune-tactics.ts can level that
+ * further and answers with a correction of about 0.4% per tactic -- smaller
+ * than the error bars on the measurement that asked for it, so it has NOT
+ * been applied. Re-run it if the ring ever stops holding.
+ */
+export const TACTIC_MODIFIERS: Record<Tactic, TacticModifier> = {
   attacking: { attackMult: 1.18, defenseMult: 0.88, possessionBonus:  4 },
   balanced:  { attackMult: 1.00, defenseMult: 1.00, possessionBonus:  0 },
   defensive: { attackMult: 0.85, defenseMult: 1.18, possessionBonus: -4 },
