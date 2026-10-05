@@ -35,7 +35,27 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return out
 }
 
-type State = 'checking' | 'unsupported' | 'needs-install' | 'off' | 'on' | 'blocked'
+/**
+ * `dismissed` exists because of a real dead end (chat 42).
+ *
+ * Notification.requestPermission() answers one of three things, and only one
+ * of them is "no": 'denied'. The third, 'default', means the manager never
+ * answered -- he dismissed the prompt, or his browser has stopped showing it
+ * at all, which Chrome does after a dismissal or two and then returns
+ * 'default' instantly without putting anything on screen.
+ *
+ * The first version lumped 'default' in with 'off' and simply put the button
+ * back, so Ola tapped it, nothing happened, and nothing explained why. That is
+ * the second time silence has been the bug here.
+ */
+type State =
+  | 'checking'
+  | 'unsupported'
+  | 'needs-install'
+  | 'off'
+  | 'on'
+  | 'blocked'
+  | 'dismissed'
 
 export default function EnableAlerts() {
   const [state, setState] = useState<State>('checking')
@@ -105,8 +125,13 @@ export default function EnableAlerts() {
     setError(null)
     try {
       const permission = await Notification.requestPermission()
+      if (permission === 'denied') {
+        setState('blocked')
+        return
+      }
       if (permission !== 'granted') {
-        setState(permission === 'denied' ? 'blocked' : 'off')
+        // 'default': dismissed, or the browser has stopped asking at all
+        setState('dismissed')
         return
       }
 
@@ -194,6 +219,19 @@ export default function EnableAlerts() {
           To be reminded before kick-off, add Tactix to your home screen: tap Share, then
           <b> Add to Home Screen</b>, and open it from there.
         </p>
+      )}
+
+      {state === 'dismissed' && (
+        <>
+          <button className="ce-alertbtn" onClick={turnOn} disabled={busy}>
+            {busy ? 'Just a moment' : 'Try again'}
+          </button>
+          <p className="ce-alertnote">
+            You were not asked, or the question was closed. If tapping again shows nothing, your
+            browser has stopped asking: open its settings for this site, turn Notifications on, and
+            come back.
+          </p>
+        </>
       )}
 
       {state === 'blocked' && (
