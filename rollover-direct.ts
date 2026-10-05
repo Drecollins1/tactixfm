@@ -64,7 +64,7 @@ async function main() {
     return
   }
 
-  const plan = build.plan as Record<string, unknown>
+  const plan = build.plan as unknown as Record<string, unknown>
   const count = (name: string) => (Array.isArray(plan[name]) ? (plan[name] as unknown[]).length : 0)
 
   console.log('\nThe plan says:')
