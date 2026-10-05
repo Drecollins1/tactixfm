@@ -143,10 +143,33 @@ export const TUNE = {
  * so the side a manager fields matches the shape chosen. The app uses the
  * same numbers. Adding a formation later is just another entry here.
  *
- * Balanced by measurement, 3,000 matches per pairing: every formation averages
- * between 48.9% and 51.1% of the points available, and each has shapes it
- * beats and shapes that beat it (3-5-2 beats 4-4-2 52.9; 5-3-2 beats 4-4-2
- * 52.3 but loses to 3-5-2; 4-3-3 beats 4-2-3-1 52.1 but loses to 3-5-2).
+ * BALANCED BY MEASUREMENT -- RE-BALANCED IN CHAT 42.
+ *
+ * Chat 39 recorded every shape inside 1.1 points of level. When the measuring
+ * harness was rebuilt in chat 42 (it had never been committed -- see sim/) that
+ * turned out not to hold: the shapes were about 8 points apart and 4-4-2, the
+ * shape every club starts on, was the WORST in the game, losing to four of the
+ * other five beyond any margin of error. It measured that way with attributes,
+ * without them, and with each shape given its own natural XI, so it was these
+ * numbers rather than anything added since.
+ *
+ * They were re-fitted by sim/tune-formations.ts: one strength dial per shape,
+ * multiplying its attack, midfield and defence together so a shape's STRENGTH
+ * moves while what it is FOR does not -- 4-3-3 still attacks at 1.32 against
+ * 0.89 at the back. The dials average to 1, so the league as a whole is no
+ * stronger and goals per match stay where chat 39 put them.
+ *
+ * Now, over 900 pairings per matchup on a seed never used while fitting: every
+ * shape takes between 49.3% and 51.0% of the points available, each with
+ * shapes it beats and shapes that beat it.
+ *
+ * One thing this does NOT fix, and cannot: an AI squad holds 9 midfielders and
+ * only 5 forwards, so picking the best XI out of a real squad still leaves
+ * 5-3-2 worth about 52% and 4-3-3 about 47%. That belongs to the SQUAD, not to
+ * the shape, and compensating for it here would bake one squad's shape into the
+ * engine and come apart the moment a manager buys a third striker.
+ *
+ * Re-run sim/formations.ts after touching anything below.
  */
 export interface FormationModifier {
   shape: { def: number; mid: number; fwd: number };
@@ -156,12 +179,12 @@ export interface FormationModifier {
 }
 
 export const FORMATIONS: Record<string, FormationModifier> = {
-  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.0, midfieldMult: 1.0, defenseMult: 1.0 },
-  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.34, midfieldMult: 0.8, defenseMult: 0.9 },
-  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.06, midfieldMult: 1.12, defenseMult: 0.84 },
-  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.86, midfieldMult: 0.9, defenseMult: 1.36 },
-  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.92, midfieldMult: 1.02, defenseMult: 1.08 },
-  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.8, midfieldMult: 1.06, defenseMult: 1.2 },
+  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.052, midfieldMult: 1.052, defenseMult: 1.052 },
+  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.321, midfieldMult: 0.789, defenseMult: 0.887 },
+  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.055, midfieldMult: 1.115, defenseMult: 0.836 },
+  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.875, midfieldMult: 0.915, defenseMult: 1.383 },
+  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.907, midfieldMult: 1.005, defenseMult: 1.065 },
+  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.772, midfieldMult: 1.023, defenseMult: 1.158 },
 };
 
 export const DEFAULT_FORMATION = "4-4-2";

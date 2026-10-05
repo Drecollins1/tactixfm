@@ -45,11 +45,17 @@ says whether attributes caused it.
   defensive knobs (`qKeeper` 1.844, `qCover` 1.526) are far heavier than the
   attacking ones (`qConversion` 0.287, `qAerial` 0.3), so both sides defending
   better is not cancelled out by both sides attacking better.
-- **The formations are not balanced.** Chat 39 recorded every shape inside 1.1
-  points of level; the spread is about 8. 4-4-2 — the default every club starts
-  on — is the worst shape in the game and loses to four of the other five
-  beyond any margin of error. True with attributes on, with them off, and with
-  each shape given its own natural XI, so it is the shape modifiers themselves.
+- **The formations were not balanced — now fixed.** Chat 39 recorded every
+  shape inside 1.1 points of level; the spread was about 8, and 4-4-2, the
+  shape every club starts on, was the worst in the game, losing to four of the
+  other five beyond any margin of error. It measured that way with attributes,
+  without them, and with each shape given its own natural XI, so it was the
+  modifiers themselves. `sim/tune-formations.ts` re-fitted them and every shape
+  is now within 0.8 of level, 4-4-2 included.
+- **A squad still suits some shapes.** With the modifiers level, picking the
+  best XI out of a real 25-man squad still leaves 5-3-2 near 52% and 4-3-3 near
+  47.5%, because an AI squad holds 9 midfielders and only 5 forwards. That is
+  the squad's doing, not the shape's, and it is not fixable in `FORMATIONS`.
 - **Goals do not rise with tier.** Chat 39 recorded Bronze 2.6, Gold 2.85,
   Elite 3.05. Every tier measures flat, around 2.4 with attributes and 2.6
   without. That recorded gradient does not reproduce either way.
