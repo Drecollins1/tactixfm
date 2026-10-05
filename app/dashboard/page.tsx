@@ -161,19 +161,23 @@ function raceNote(
         ? 'The top three go up.'
         : 'Nothing above this division.'
 
+  // "3 points behind 1st" rather than "3 behind 1st" (chat 42, Ola): without
+  // the word it reads like places, which is the one thing it is not.
+  const pts = (n: number) => `${n} point${n === 1 ? '' : 's'}`
+
   const bits: string[] = []
   if (inDown) {
-    if (race.safePoints !== null) bits.push(`${race.safePoints - points} from safety`)
+    if (race.safePoints !== null) bits.push(`${pts(race.safePoints - points)} from safety`)
   } else {
     if (inUp) {
-      if (position > 1) bits.push(`${race.leaderPoints - points} behind 1st`)
-      if (race.fourthPoints !== null) bits.push(`${points - race.fourthPoints} clear of 4th`)
+      if (position > 1) bits.push(`${pts(race.leaderPoints - points)} behind 1st`)
+      if (race.fourthPoints !== null) bits.push(`${pts(points - race.fourthPoints)} clear of 4th`)
     } else {
       if (canGoUp && race.thirdPoints !== null) {
-        bits.push(`${race.thirdPoints - points} off the top three`)
+        bits.push(`${pts(race.thirdPoints - points)} off the top three`)
       }
       if (canGoDown && race.dropPoints !== null) {
-        bits.push(`${points - race.dropPoints} clear of the drop`)
+        bits.push(`${pts(points - race.dropPoints)} clear of the drop`)
       }
     }
   }
@@ -416,20 +420,14 @@ export default function DashboardPage() {
                 </span>
               </div>
 
-              <div className="ce-purse">
-                <div className="ce-money">
-                  <span className="ce-moneylabel">Coins</span>
-                  <strong>{fmt(data?.manager.coins ?? 0)}</strong>
-                </div>
-                <div className="ce-money soon">
-                  <span className="ce-moneylabel">Cash &middot; soon</span>
-                  <strong>&#8358;0</strong>
-                </div>
-              </div>
-
-              {/* The bottom of this card used to be empty. The form guide
-                  belongs here: it is the first thing a manager looks for, and
-                  it fills the hole (chat 40). */}
+              {/* FORM, DIRECTLY UNDER THE CLUB (chat 42, Ola).
+                  It used to sit at the bottom of the card behind a rule, with
+                  the league position squeezed against it on the right. The
+                  position now leads the race card below, so it has gone from
+                  here, and the form has moved up into the space and spreads
+                  across the full width. That lifts everything under it, which
+                  is the point: Next match is meant to be on screen without
+                  scrolling. */}
               <div className="ce-formrow">
                 <span className="ce-formlabel">Form</span>
                 <span className="ce-form">
@@ -443,10 +441,17 @@ export default function DashboardPage() {
                     <em className="ce-nothing">no matches yet</em>
                   )}
                 </span>
-                <span className="ce-standing">
-                  {anyPlayed && data?.position ? ordinal(data.position) : '–'}
-                  <small>of 20</small>
-                </span>
+              </div>
+
+              <div className="ce-purse">
+                <div className="ce-money">
+                  <span className="ce-moneylabel">Coins</span>
+                  <strong>{fmt(data?.manager.coins ?? 0)}</strong>
+                </div>
+                <div className="ce-money soon">
+                  <span className="ce-moneylabel">Cash &middot; soon</span>
+                  <strong>&#8358;0</strong>
+                </div>
               </div>
             </header>
 
@@ -1048,14 +1053,16 @@ const css = `
 }
 
 /* the form guide, filling what used to be an empty corner (chat 40) */
+/* Moved above the purse and stripped of its rule (chat 42). As the last row
+   of the card it carried a border and nearly 1.7rem of space above it; up
+   here it needs neither, and everything below the card rises by that much --
+   which is what puts Next match on screen without scrolling. */
 .ce-formrow {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  margin-top: 0.9rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--rule);
+  margin: 0.7rem 0 0.75rem;
 }
 
 .ce-formlabel {
@@ -1067,7 +1074,9 @@ const css = `
   color: var(--muted);
 }
 
-.ce-form { display: flex; gap: 0.3rem; flex: 1; }
+/* spread across whatever width is left, rather than huddled against the
+   label with the rest of the row empty (chat 42, Ola) */
+.ce-form { display: flex; gap: 0.3rem; flex: 1; justify-content: space-between; }
 
 .ce-dot {
   width: 1.4rem;
@@ -1088,16 +1097,6 @@ const css = `
 
 .ce-nothing { color: var(--muted); font-size: 0.82rem; font-style: normal; }
 
-.ce-standing {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.15rem;
-  color: var(--lamp);
-  display: flex;
-  align-items: baseline;
-  gap: 0.25rem;
-}
-.ce-standing small { font-size: 0.7rem; font-weight: 500; color: var(--muted); }
 
 /* the club's crest on a fixture card */
 .ce-crest {
