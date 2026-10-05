@@ -101,6 +101,31 @@ async function run() {
 
   const human = new Map(clubs.map((c) => [String(c.id), c]))
 
+  /**
+   * WHO CAN ACTUALLY BE TOLD (chat 42).
+   *
+   * The claim used to be made before anyone asked whether there was a device
+   * to send to, so a manager who had never turned reminders on had his
+   * reminder claimed and thrown away -- and the claim is permanent, so he
+   * could never be told about that match again. Five went that way on the
+   * first afternoon, before a single device had subscribed.
+   *
+   * This is a plain read and not a guard: the INSERT below is still what makes
+   * the reminder exclusive. All this does is stop claims being spent on
+   * managers who cannot receive them.
+   */
+  const managerIds = [...new Set(clubs.map((c) => String(c.claimed_by)))]
+  const { data: devices } = await supabaseAdmin
+    .from('push_subscriptions')
+    .select('manager_id')
+    .in('manager_id', managerIds)
+    .is('failed_at', null)
+
+  const reachable = new Set((devices ?? []).map((d) => String(d.manager_id)))
+  if (reachable.size === 0) {
+    return NextResponse.json({ ok: true, sent: 0, reason: 'Nobody has reminders switched on.' })
+  }
+
   // talks already given, so nobody is nagged to do what he has done
   const { data: talks } = await supabaseAdmin
     .from('team_talks')
@@ -119,6 +144,11 @@ async function run() {
       const club = human.get(String(clubId))
       if (!club) continue
       if (spoken.has(`${match.id}:${clubId}`)) {
+        skipped++
+        continue
+      }
+      // no device, no claim: see `reachable` above
+      if (!reachable.has(String(club.claimed_by))) {
         skipped++
         continue
       }
@@ -149,6 +179,24 @@ async function run() {
         tag: `talk-${match.id}`,
       })
       sent += result.sent
+
+      /**
+       * Nothing went: give the claim back.
+       *
+       * Every device this manager had was gone (pushToManagers deletes a
+       * subscription that answers 410) or the push service refused the lot. He
+       * has not been told anything, so the reminder should not be spent -- if
+       * he subscribes again before kick-off, the next run can still reach him.
+       */
+      if (result.sent === 0) {
+        await supabaseAdmin
+          .from('push_sent')
+          .delete()
+          .eq('match_id', match.id)
+          .eq('club_id', clubId)
+          .eq('kind', 'talk')
+        skipped++
+      }
     }
   }
 
