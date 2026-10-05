@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
+import TeamTalk from '../../components/TeamTalk'
 
 interface Stadium {
   level: number
@@ -503,6 +504,13 @@ export default function DashboardPage() {
                 <span className="ce-round">
                   Round {next.round} &middot; {next.atHome ? 'Home' : 'Away'}
                 </span>
+
+                {/*
+                  THE TEAM TALK (chat 42). It appears an hour before kick-off
+                  and renders nothing the rest of the time, so the card is
+                  unchanged until there is something to do.
+                */}
+                <TeamTalk onGiven={load} />
 
                 {/*
                   The side they are likely to put out (chat 41, from Dare). It

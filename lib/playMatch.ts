@@ -35,6 +35,7 @@ import { supabaseAdmin } from './supabaseAdmin'
 import { attributesFrom } from './engine/attributes'
 import { simulateMatch } from './engine/match-engine'
 import { shapeFor } from './lineup'
+import { moraleForClubs } from './clubMorale'
 import type { Team, Tactic, Position } from './engine/types'
 
 /** Real seconds per match minute while a match is live. */
@@ -80,7 +81,7 @@ export interface PlayedMatch {
 
 export class MatchError extends Error {}
 
-function toEngineTeam(club: DbClub, players: DbPlayer[]): Team {
+function toEngineTeam(club: DbClub, players: DbPlayer[], morale?: number): Team {
   const tactic = TACTICS.includes(club.selected_tactic as Tactic)
     ? (club.selected_tactic as Tactic)
     : 'balanced'
@@ -93,6 +94,9 @@ function toEngineTeam(club: DbClub, players: DbPlayer[]): Team {
       players as unknown as { position: string; plays?: string | null }[],
       club.selected_formation,
     ),
+    // how settled the side is (chat 42): recent results, plus a team talk if
+    // the manager gave one. Undefined means 50, which changes nothing.
+    morale,
     // the home crowd (chat 40); only ever read for the side playing at home
     stadium: club.stadium_level ?? 1,
     tactic,
@@ -219,11 +223,16 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
       if (problem) throw new MatchError(problem)
     }
 
+    // ---- how settled each side is (chat 42) --------------------------------
+    // Recent form plus a team talk, if the manager gave one before this match.
+    // A pure read, so a replay later cannot apply it a second time.
+    const morale = await moraleForClubs(match.id as string, [home.id, away.id])
+
     // ---- play it (the engine runs right here, in the app) ------------------
     // kickoff only (chat 42): minute 1 onwards is played as the clock runs
     const result = simulateMatch(
-      toEngineTeam(home, homePlayers as DbPlayer[]),
-      toEngineTeam(away, awayPlayers as DbPlayer[]),
+      toEngineTeam(home, homePlayers as DbPlayer[], morale[home.id]),
+      toEngineTeam(away, awayPlayers as DbPlayer[], morale[away.id]),
       { stopAfter: 0 },
     )
     const homeScore = Number(result.homeScore)

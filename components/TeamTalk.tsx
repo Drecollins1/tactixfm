@@ -1,0 +1,222 @@
+'use client'
+
+/**
+ * Tactix FM — the pre-match team talk (chat 42)
+ *
+ * Sits inside the Next match card on the dashboard. It fetches for itself so
+ * that /api/dashboard and its 1,700-line page did not have to be opened up for
+ * it, and it renders NOTHING at all until the talk is open -- an hour before
+ * kick-off -- so the card looks exactly as it did the rest of the time.
+ *
+ * WHY THE MANAGER CARES (Ola, chat 42)
+ *
+ * Managers who never logged in were being promoted while managers who turned
+ * up every day finished 8th and 15th. Every other lever is persistent: a shape
+ * or tactic set once in week 1 is still working in week 8. This is the first
+ * thing that has to be earned again before every match, and it dies at the
+ * whistle.
+ *
+ * It is a READ, not a button. Both Starting XI ratings are shown and there is
+ * one right talk for the gap between them -- settle an underdog, rally an even
+ * side, demand more of a favourite. Nothing here hints at which; knowing that
+ * is the manager's part, and the guide explains it. Reading it right is worth
+ * far more than reading it wrong, but a misread is never punished.
+ */
+
+import { useCallback, useEffect, useState } from 'react'
+import { supabase } from '../lib/supabase'
+
+type Choice = 'calm' | 'rally' | 'demand'
+
+const TALKS: { choice: Choice; label: string; blurb: string }[] = [
+  { choice: 'calm', label: 'Settle them', blurb: 'Keep their heads. Nothing to lose.' },
+  { choice: 'rally', label: 'Rally them', blurb: 'This is there for the taking.' },
+  { choice: 'demand', label: 'Demand more', blurb: 'No excuses out there today.' },
+]
+
+interface TalkState {
+  ok: boolean
+  match: { id: string; kickoff: string; opponent: string; minutesToKickoff: number } | null
+  open?: boolean
+  windowMinutes?: number
+  yourRating?: number
+  theirRating?: number
+  alreadyGiven?: { choice: Choice; bonus: number } | null
+}
+
+export default function TeamTalk({ onGiven }: { onGiven?: () => void }) {
+  const [state, setState] = useState<TalkState | null>(null)
+  const [sending, setSending] = useState<Choice | null>(null)
+  const [said, setSaid] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) return
+      const res = await fetch('/api/talk', { headers: { Authorization: `Bearer ${token}` } })
+      setState(await res.json())
+    } catch {
+      // a talk that cannot be read must never break the dashboard
+    }
+  }, [])
+
+  useEffect(() => {
+    // Deferred by a timer rather than called straight out of the effect body:
+    // react-hooks/set-state-in-effect objects to the direct call, and the
+    // dashboard already carries two of those (chat 42) -- no need for a third.
+    const first = setTimeout(load, 0)
+    // the window opens on its own while the manager is looking at the page
+    const poll = setInterval(load, 60000)
+    return () => {
+      clearTimeout(first)
+      clearInterval(poll)
+    }
+  }, [load])
+
+  async function speak(choice: Choice) {
+    if (sending || !state?.match) return
+    setSending(choice)
+    setError(null)
+    try {
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) {
+        setError('Your session has expired. Sign in again.')
+        return
+      }
+      const res = await fetch('/api/talk', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ matchId: state.match.id, choice }),
+      })
+      const body = await res.json()
+      if (!body.ok) {
+        setError(body.error ?? 'Could not speak to them just now.')
+        return
+      }
+      setSaid(body.said as string)
+      await load()
+      onGiven?.()
+    } catch {
+      setError('Could not speak to them just now.')
+    } finally {
+      setSending(null)
+    }
+  }
+
+  // Nothing to say, no match, or the talk has not opened yet: show nothing.
+  if (!state?.ok || !state.match || !state.open) return null
+
+  const given = state.alreadyGiven ?? null
+
+  return (
+    <div className="ce-talk">
+      <div className="ce-talkhead">
+        <strong>Team talk</strong>
+        <span>{state.match.minutesToKickoff} min to kick-off</span>
+      </div>
+
+      {given ? (
+        <p className="ce-talkdone">
+          {said ?? 'You have spoken to them before this match.'}
+        </p>
+      ) : (
+        <>
+          <p className="ce-talkread">
+            Your eleven <b>{state.yourRating}</b> &middot; theirs <b>{state.theirRating}</b>
+          </p>
+          <div className="ce-talkrow">
+            {TALKS.map((t) => (
+              <button
+                key={t.choice}
+                className="ce-talkbtn"
+                onClick={() => speak(t.choice)}
+                disabled={sending !== null}
+              >
+                <b>{sending === t.choice ? 'Speaking' : t.label}</b>
+                <em>{t.blurb}</em>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      {error && <p className="ce-talkerr">{error}</p>}
+
+      <style>{css}</style>
+    </div>
+  )
+}
+
+/* Plain <style> with prefixed class names, the way Nav and the dashboard do
+   it. styled-jsx is not a dependency of this project. */
+const css = `
+        .ce-talk {
+          margin-top: 0.9rem;
+          padding-top: 0.8rem;
+          border-top: 1px solid rgba(255, 255, 255, 0.12);
+        }
+        .ce-talkhead {
+          display: flex;
+          justify-content: space-between;
+          align-items: baseline;
+          gap: 0.5rem;
+          font-size: 0.82rem;
+          margin-bottom: 0.45rem;
+        }
+        .ce-talkhead span {
+          opacity: 0.7;
+        }
+        .ce-talkread {
+          margin: 0 0 0.55rem;
+          font-size: 0.82rem;
+          opacity: 0.85;
+        }
+        .ce-talkrow {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 0.4rem;
+        }
+        .ce-talkbtn {
+          display: flex;
+          flex-direction: column;
+          gap: 0.15rem;
+          padding: 0.5rem 0.4rem;
+          border: 1px solid rgba(255, 255, 255, 0.18);
+          border-radius: 0.5rem;
+          background: rgba(255, 255, 255, 0.05);
+          color: inherit;
+          text-align: left;
+          cursor: pointer;
+          min-height: 44px;
+        }
+        .ce-talkbtn:disabled {
+          opacity: 0.55;
+        }
+        .ce-talkbtn b {
+          font-size: 0.8rem;
+        }
+        .ce-talkbtn em {
+          font-size: 0.68rem;
+          font-style: normal;
+          opacity: 0.7;
+          line-height: 1.25;
+        }
+        .ce-talkdone {
+          margin: 0;
+          font-size: 0.84rem;
+        }
+        .ce-talkerr {
+          margin: 0.45rem 0 0;
+          font-size: 0.78rem;
+          color: #ffb4a8;
+        }
+        /* three buttons do not fit a narrow phone; stack them (chat 42) */
+        @media (max-width: 380px) {
+          .ce-talkrow {
+            grid-template-columns: 1fr;
+          }
+        }
+`

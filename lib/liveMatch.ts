@@ -51,6 +51,7 @@ import { simulateMatch, type MatchState } from './engine/match-engine'
 import { attributesFrom } from './engine/attributes'
 import type { MatchEvent, Team, Tactic, Position } from './engine/types'
 import { shapeFor } from './lineup'
+import { moraleForClubs } from './clubMorale'
 import { SECONDS_PER_MINUTE } from './playMatch'
 
 export const PAUSE_SECONDS = 30
@@ -168,6 +169,7 @@ async function teamFor(
   formationOverride?: string | null,
   tacticOverride?: string | null,
   orders?: Orders | null,
+  morale?: number,
 ): Promise<Team> {
   const { data: club, error: clubErr } = await supabaseAdmin
     .from('clubs')
@@ -206,6 +208,10 @@ async function teamFor(
     ),
     // a match that resumes after a pause must be played in the same ground
     stadium: club.stadium_level ?? 1,
+    // ...and with the same morale it kicked off on (chat 42). It is read
+    // fresh rather than stored, and reading it cannot change it, so a replay
+    // after a tactic change gets the same answer.
+    morale,
     tactic,
     players: (players ?? []).map((p) => {
       // an order given during this match wins over his standing setting
@@ -291,9 +297,10 @@ export async function resumeAfterPause(
     halfTimeDone: kept.some((e) => e.type === 'half_time'),
   }
 
+  const morale = await moraleForClubs(m.id, [m.home_club_id, m.away_club_id])
   const [home, away] = await Promise.all([
-    teamFor(m.home_club_id, m.home_formation, m.home_tactic, m.home_orders),
-    teamFor(m.away_club_id, m.away_formation, m.away_tactic, m.away_orders),
+    teamFor(m.home_club_id, m.home_formation, m.home_tactic, m.home_orders, morale[m.home_club_id]),
+    teamFor(m.away_club_id, m.away_formation, m.away_tactic, m.away_orders, morale[m.away_club_id]),
   ])
 
   const result = simulateMatch(home, away, { resumeFrom: resumeState, announce })
@@ -446,9 +453,10 @@ export async function advanceLive(m: MatchRow): Promise<boolean> {
   const target = minuteNow(m)
   if (state.fromMinute > target) return false
 
+  const morale = await moraleForClubs(m.id, [m.home_club_id, m.away_club_id])
   const [home, away] = await Promise.all([
-    teamFor(m.home_club_id, m.home_formation, m.home_tactic, m.home_orders),
-    teamFor(m.away_club_id, m.away_formation, m.away_tactic, m.away_orders),
+    teamFor(m.home_club_id, m.home_formation, m.home_tactic, m.home_orders, morale[m.home_club_id]),
+    teamFor(m.away_club_id, m.away_formation, m.away_tactic, m.away_orders, morale[m.away_club_id]),
   ])
 
   const { result, pauseAt } = playOn(home, away, state, target, pauseWanted(m))
