@@ -37,6 +37,23 @@ const SECTIONS: { title: string; lines: string[] }[] = [
     ],
   },
   {
+    /*
+      THE TEAM TALK (chat 42). Written out plainly on purpose: the three
+      buttons on the dashboard give no hint which is right, and a control
+      nobody understands is no better than one that does nothing.
+    */
+    title: 'The team talk',
+    lines: [
+      'An hour before kick-off, a team talk appears on your Next match card. It lasts for that match only, and you can give it once.',
+      'The card shows your Starting XI rating and theirs. Which talk they need depends on that gap:',
+      'Behind them by 3 or more — settle them.',
+      'Within 3 either way — rally them.',
+      'Ahead of them by 3 or more — demand more.',
+      'Read it right and they play well above themselves. Read it wrong and they still listen, but it is worth little. Skipping it never costs you anything.',
+      'Your recent results move them too, whether or not you are watching: a win lifts the side, a heavy defeat flattens it, and a draw barely registers. That fades as the weeks pass, so a side that has stopped winning settles back to normal.',
+    ],
+  },
+  {
     title: 'During a match',
     lines: [
       'You have three pauses a match, each 30 seconds, taken at the next stoppage. The half-time talk is free.',
