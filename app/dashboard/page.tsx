@@ -420,14 +420,21 @@ export default function DashboardPage() {
                 </span>
               </div>
 
-              {/* FORM, DIRECTLY UNDER THE CLUB (chat 42, Ola).
-                  It used to sit at the bottom of the card behind a rule, with
-                  the league position squeezed against it on the right. The
-                  position now leads the race card below, so it has gone from
-                  here, and the form has moved up into the space and spreads
-                  across the full width. That lifts everything under it, which
-                  is the point: Next match is meant to be on screen without
-                  scrolling. */}
+              <div className="ce-purse">
+                <div className="ce-money">
+                  <span className="ce-moneylabel">Coins</span>
+                  <strong>{fmt(data?.manager.coins ?? 0)}</strong>
+                </div>
+                <div className="ce-money soon">
+                  <span className="ce-moneylabel">Cash &middot; soon</span>
+                  <strong>&#8358;0</strong>
+                </div>
+              </div>
+
+              {/* FORM, UNDER THE PURSE (chat 42, Ola). It was tried above the
+                  coins and spread across the width; both were wrong. The
+                  league position that used to sit on the right of this row has
+                  gone, because the race card below now opens with it. */}
               <div className="ce-formrow">
                 <span className="ce-formlabel">Form</span>
                 <span className="ce-form">
@@ -441,17 +448,6 @@ export default function DashboardPage() {
                     <em className="ce-nothing">no matches yet</em>
                   )}
                 </span>
-              </div>
-
-              <div className="ce-purse">
-                <div className="ce-money">
-                  <span className="ce-moneylabel">Coins</span>
-                  <strong>{fmt(data?.manager.coins ?? 0)}</strong>
-                </div>
-                <div className="ce-money soon">
-                  <span className="ce-moneylabel">Cash &middot; soon</span>
-                  <strong>&#8358;0</strong>
-                </div>
               </div>
             </header>
 
@@ -1053,16 +1049,17 @@ const css = `
 }
 
 /* the form guide, filling what used to be an empty corner (chat 40) */
-/* Moved above the purse and stripped of its rule (chat 42). As the last row
-   of the card it carried a border and nearly 1.7rem of space above it; up
-   here it needs neither, and everything below the card rises by that much --
-   which is what puts Next match on screen without scrolling. */
+/* Back under the purse where it belongs (chat 42), but tighter than it was:
+   it used to carry 0.9rem above the rule and 0.75rem below, which is most of
+   a row of nothing. */
 .ce-formrow {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  margin: 0.7rem 0 0.75rem;
+  margin-top: 0.6rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--rule);
 }
 
 .ce-formlabel {
@@ -1074,9 +1071,7 @@ const css = `
   color: var(--muted);
 }
 
-/* spread across whatever width is left, rather than huddled against the
-   label with the rest of the row empty (chat 42, Ola) */
-.ce-form { display: flex; gap: 0.3rem; flex: 1; justify-content: space-between; }
+.ce-form { display: flex; gap: 0.3rem; flex: 1; }
 
 .ce-dot {
   width: 1.4rem;
@@ -1219,7 +1214,7 @@ const css = `
   padding: 0.55rem 0;
   border-top: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule);
-  margin-bottom: 0.9rem;
+  margin-bottom: 0.6rem;
   text-align: center;
 }
 
@@ -1716,14 +1711,14 @@ const css = `
   match is on screen without scrolling.
 */
 .ce-top { padding: 0.8rem 0.85rem; }
-.ce-who { margin-bottom: 0.7rem; }
+.ce-who { margin-bottom: 0.55rem; }
 .ce-clubname { line-height: 1; margin: 0; }
 .ce-sub { margin: 0.15rem 0 0; }
 .ce-money { padding: 0.55rem 0.7rem; }
-.ce-race { padding: 0.7rem 0.8rem; margin-bottom: 0.45rem; }
+.ce-race { padding: 0.6rem 0.8rem; margin-bottom: 0.4rem; }
 .ce-record { padding: 0.5rem 0.2rem; }
-.ce-setup { margin-bottom: 1rem; }
-.ce-h2 { margin-top: 1.1rem; }
+.ce-setup { margin-bottom: 0.7rem; }
+.ce-h2 { margin-top: 0.75rem; }
 
 .ce-tier {
   display: inline-block;
@@ -1770,8 +1765,8 @@ const css = `
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.6rem 0.7rem;
-  margin: 0 0 0.9rem;
+  padding: 0.5rem 0.7rem;
+  margin: 0 0 0.6rem;
   background: linear-gradient(180deg, #16241C, var(--raised));
   border: 1px solid var(--rule);
   border-left: 2px solid var(--lamp);
@@ -1806,7 +1801,7 @@ const css = `
    soft corners, the record in colour, a bolder crest. Last in the sheet so it
    overrides what is above without disturbing it. Colour only, no new layout.
 =========================================================================== */
-.ce-top { border-radius: 16px; padding: 1.05rem 1rem; }
+.ce-top { border-radius: 16px; padding: 0.85rem 1rem; }
 
 .ce-badge {
   width: 3rem;
@@ -1834,7 +1829,7 @@ const css = `
 .ce-record {
   border: 1px solid var(--rule);
   border-radius: 14px;
-  padding: 0.7rem 0.3rem;
+  padding: 0.55rem 0.3rem;
 }
 
 .ce-dot { width: 1.55rem; height: 1.55rem; font-size: 0.82rem; }
