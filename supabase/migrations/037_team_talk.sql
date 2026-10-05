@@ -30,13 +30,19 @@
 -- with the attentive and dormant clubs sharing one squad in one league so that
 -- nothing but behaviour separates them:
 --
---   attentive  54.4 points, 8.9th, promoted 22% of seasons
---   dormant    52.1 points, 10.3th, promoted 15% of seasons
+--   attentive  56.1 points, 8.1th, promoted 27% of seasons
+--   dormant    52.7 points, 10.4th, promoted 17% of seasons
 --
--- +2.25 points a season (+/-1.65) and 1.4 league places. Top 3 of 20 clubs is
--- 15% by pure chance, so a dormant manager now gets exactly chance and an
--- attentive one beats it. Before morale both sat at chance, which was the
+-- +3.42 points a season (+/-1.72) and 2.3 league places. Top 3 of 20 clubs is
+-- 15% by pure chance, so a dormant manager gets about chance and an attentive
+-- one clearly beats it. Before morale both sat at chance, which was the
 -- complaint this is answering.
+--
+-- (These are the numbers AFTER QUALITY_BASELINE fixed attributes quietly
+-- costing 0.25 goals a match. The talk first measured +2.25 points and 22%
+-- against 15%; more goals means a point of strength buys more, so it got
+-- stronger without the dial being touched. Ola's decision: leave it. Nothing
+-- in the SQL below changed -- only this record of what it is worth.)
 --
 -- IT IS A READ, NOT A BUTTON
 --

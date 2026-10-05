@@ -84,6 +84,13 @@ export const TUNE = {
   // single match. The practical range is meant to be roughly 45-75, not
   // 0-100; at the extremes this dial is deliberately strong, so whatever moves
   // morale must keep it off them.
+  //
+  // RE-MEASURED after QUALITY_BASELINE fixed attributes costing 0.25 goals a
+  // match. More goals means a point of strength buys more, so this dial got
+  // stronger on its own without being touched: over 200 seasons a manager who
+  // gives the talk is now +3.42 points and promoted 27% of seasons against a
+  // dormant one's 17%, where it was +2.25 and 22% against 15%. Ola's decision,
+  // chat 42: leave it there rather than trim the dial back.
   moraleSwing: 0.080,
   // ...and what it is worth against each kind of opponent, per man leaning
   counterVsPush: 0.020,     // a counter-attacking side into the space behind men pushed up
