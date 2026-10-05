@@ -24,12 +24,13 @@
 
 import {
   generateAtPositions,
+  rescaleAttributes,
   generateSquad,
   type GeneratedPlayer,
   type Tier,
 } from '../lib/playerGenerator'
 import { simulateMatch, FORMATIONS, DEFAULT_FORMATION } from '../lib/engine/match-engine'
-import { ATTRIBUTE_NAMES, groupOf } from '../lib/engine/attributes'
+import { ATTRIBUTE_NAMES, archetypeOf, groupOf } from '../lib/engine/attributes'
 import type { Player, Position, Tactic, Team } from '../lib/engine/types'
 
 export const TIERS: Tier[] = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Elite']
@@ -70,7 +71,9 @@ export function seedRandom(seed: number): () => void {
  * before attributes existed -- which is the only way to tell a change in the
  * engine apart from a change in the measuring.
  */
-function toEnginePlayer(g: GeneratedPlayer, plain = false): Player {
+export type Attrs = 'real' | 'uniform' | 'none'
+
+function toEnginePlayer(g: GeneratedPlayer, attrs: Attrs = 'real'): Player {
   const player: Player = {
     name: g.name,
     position: g.position as Position,
@@ -78,7 +81,23 @@ function toEnginePlayer(g: GeneratedPlayer, plain = false): Player {
     profile: g.profile,
     freshness: 100,
   }
-  if (!plain) {
+  if (attrs === 'uniform') {
+    /**
+     * Attributes PRESENT but carrying no edge: every man is the archetype for
+     * his position, rescaled so his group strength lands on his own rating.
+     *
+     * This is the bisect between the two ways attributes could be costing
+     * goals. If a uniform side scores what a side with no attributes at all
+     * scores, then the loss comes from players DIFFERING from each other. If
+     * it still scores less, the attribute path itself reads a player lower
+     * than his rating and the fault is in the calibration.
+     */
+    player.attributes = rescaleAttributes(
+      g.position as never,
+      archetypeOf(g.position as Position),
+      g.overall_rating,
+    )
+  } else if (attrs === 'real') {
     const attributes: Record<string, number> = {}
     for (const name of ATTRIBUTE_NAMES) attributes[name] = g[name]
     player.attributes = attributes
@@ -95,7 +114,7 @@ function toEnginePlayer(g: GeneratedPlayer, plain = false): Player {
  * carries 3 GK / 8 DEF / 9 MID / 5 ATK, which covers every shape in
  * FORMATIONS, so no line can come up short.
  */
-export function bestXI(squad: GeneratedPlayer[], formation: string, plain = false): Player[] {
+export function bestXI(squad: GeneratedPlayer[], formation: string, attrs: Attrs = "real"): Player[] {
   const shape = (FORMATIONS[formation] ?? FORMATIONS[DEFAULT_FORMATION]).shape
   const byGroup = { GK: [], DEF: [], MID: [], ATK: [] } as Record<string, GeneratedPlayer[]>
   for (const p of squad) byGroup[groupOf(p.position as Position)].push(p)
@@ -116,7 +135,7 @@ export function bestXI(squad: GeneratedPlayer[], formation: string, plain = fals
         `${formation} wants ${count} ${group} but the squad has ${byGroup[group].length}`,
       )
     }
-    for (const p of line) xi.push(toEnginePlayer(p, plain))
+    for (const p of line) xi.push(toEnginePlayer(p, attrs))
   }
   return xi
 }
@@ -149,6 +168,12 @@ export interface SideSpec {
   squad?: GeneratedPlayer[]
   /** field the side without attributes, i.e. how the engine played in chat 39 */
   plain?: boolean
+  /**
+   * 'real' (default) their own attributes; 'none' none at all, the chat-39
+   * engine; 'uniform' attributes present but every man the archetype for his
+   * position, so nobody differs from anybody. `plain: true` means 'none'.
+   */
+  attrs?: Attrs
   /** build the XI at the shape's own positions instead of picking from a squad */
   tailored?: boolean
   /** how settled the side is, 0-100; absent means 50 and changes nothing */
@@ -157,12 +182,12 @@ export interface SideSpec {
 
 export function buildTeam(name: string, spec: SideSpec): Team {
   const formation = spec.formation ?? DEFAULT_FORMATION
-  const plain = spec.plain ?? false
+  const attrs: Attrs = spec.attrs ?? (spec.plain ? 'none' : 'real')
   const players = spec.tailored
     ? generateAtPositions(spec.tier, FORMATION_XI[formation] as never).map((p) =>
-        toEnginePlayer(p, plain),
+        toEnginePlayer(p, attrs),
       )
-    : bestXI(spec.squad ?? generateSquad(spec.tier), formation, plain)
+    : bestXI(spec.squad ?? generateSquad(spec.tier), formation, attrs)
   return {
     name,
     formation,

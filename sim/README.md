@@ -13,7 +13,9 @@ npx --yes tsx sim/selftest.ts      # run this FIRST -- known answers only
 npx --yes tsx sim/baseline.ts      # what a match looks like, per tier
 npx --yes tsx sim/formations.ts    # is any shape simply best?
 npx --yes tsx sim/morale.ts        # what is turning up worth?
-npx --yes tsx sim/tune-formations.ts  # re-fit the shape modifiers
+npx --yes tsx sim/tune-formations.ts   # re-fit the shape modifiers
+npx --yes tsx sim/quality-baseline.ts  # re-measure QUALITY_BASELINE
+npx --yes tsx sim/season.ts            # attentive vs dormant, whole seasons
 ```
 
 Flags:
@@ -42,12 +44,21 @@ says whether attributes caused it.
 - `--plain` reproduces chat 39's recorded Bronze match almost exactly (2.67
   goals, 7.0% goalless, 25.6% draws, 42.3% home wins). The harness agrees with
   the old one, so its numbers can be trusted.
-- **Attributes cost about 0.25 goals a match** and add roughly 2 points of
-  draws and 2 of goalless games. `attributes.ts` says the chat-39 tuning
-  "survives untouched"; it does for team strength, but not for goals. The
-  defensive knobs (`qKeeper` 1.844, `qCover` 1.526) are far heavier than the
-  attacking ones (`qConversion` 0.287, `qAerial` 0.3), so both sides defending
-  better is not cancelled out by both sides attacking better.
+- **Attributes cost about 0.25 goals a match — found and fixed.** Zero-sum is
+  enforced against the quality SHARES and holds exactly: a side's
+  share-weighted edge measures 0.00. But the engine weights edges by the TUNE
+  knobs, which are fitted to a different rule, and weighted that way an
+  ordinary squad's edges came to −1.99 in attack, +1.20 in defence and +1.15
+  in goal. Every normal side was quietly having two points taken off its
+  attack and handed to its defence and keeper. `QUALITY_BASELINE` in
+  `attributes.ts` now takes those means off, so an ordinary mix of profiles is
+  worth nothing either way and only an unusual squad moves. Re-measure it with
+  `sim/quality-baseline.ts`.
+
+  My first attempt subtracted the baseline from every side, including sides
+  loaded with no attributes at all — which handed those a phantom edge of the
+  opposite sign and pushed goals to 2.97. It is only taken off a side that
+  actually has attributes.
 - **The formations were not balanced — now fixed.** Chat 39 recorded every
   shape inside 1.1 points of level; the real spread was about 7, with 4-3-3 on
   54.4% and 5-3-2 on 47.3%. The front-foot shapes were the strong ones. 4-4-2,
@@ -81,5 +92,5 @@ identical sides are level, naming order decides nothing, a Gold side beats a
 Bronze one, reversing a comparison mirrors it. None of the headline numbers in
 this file would have survived it.
 - **Goals do not rise with tier.** Chat 39 recorded Bronze 2.6, Gold 2.85,
-  Elite 3.05. Every tier measures flat, around 2.4 with attributes and 2.6
+  Elite 3.05. Every tier measures flat, around 2.66 at every tier now that the attribute bias is fixed, and 2.6
   without. That recorded gradient does not reproduce either way.

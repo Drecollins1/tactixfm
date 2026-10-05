@@ -82,6 +82,61 @@ export interface Quality {
   weights: Weights
 }
 
+/**
+ * WHAT A NORMAL SIDE'S EDGE ACTUALLY IS (chat 42).
+ *
+ * Zero-sum is enforced against the SHARES below: a player's share-weighted
+ * qualities land exactly on his rating, and measured over thousands of XIs the
+ * share-weighted edge of a whole side is 0.00 to three decimals. That part
+ * works.
+ *
+ * The ENGINE, though, does not weight edges by share. It weights them by the
+ * TUNE knobs (qCreation, qKeeper and the rest), which are fitted to a
+ * different rule -- that a point of any quality is worth the same once divided
+ * by that quality's share. Weighted THAT way the same edges do not cancel at
+ * all:
+ *
+ *            share-weighted      knob-weighted
+ *   ATK          -0.003              -1.99
+ *   MID          +0.002              +0.11
+ *   DEF          +0.003              +1.20
+ *   GK            0.000              +1.15
+ *
+ * So an ordinary squad was quietly having about two points taken off its
+ * attack and one and a bit handed to its defence and its keeper -- which cost
+ * 0.25 goals a match, 2 points of draws and 2 of goalless games against the
+ * same game played with no attributes at all. attributes.ts claimed the
+ * chat-39 tuning "survives untouched"; it did for team strength, which is
+ * built from ratings, but not for anything built from edges.
+ *
+ * The cause is that the profile set is not balanced quality by quality: more
+ * of its profiles move strength INTO conversion and bite and cover than into
+ * creation and control and duel. Each profile is still zero-sum for the player
+ * holding it; the POPULATION is lopsided.
+ *
+ * These are the measured means, so an edge is now read against what a normal
+ * side has rather than against a flat rating. A side with an ordinary mix of
+ * profiles therefore has no edge at all and plays exactly as it did before
+ * attributes existed, which is what was always intended. Only a genuinely
+ * unusual squad moves.
+ *
+ * Measured over 2,500 XIs per tier and the same at Bronze, Gold and Elite to
+ * within 0.2, so they belong to the profile set rather than to any tier.
+ * Re-measure with sim/quality-baseline.ts after changing PROFILES, ARCHETYPES
+ * or the generator.
+ */
+export const QUALITY_BASELINE: Record<Group, Record<string, number>> = {
+  ATK: { creation: -2.387, conversion: 2.117, aerial: 0.527 },
+  MID: { control: -1.84, bite: 2.25 },
+  DEF: { duel: -0.807, cover: 1.21 },
+  GK: { stopping: 1.077, distribution: -3.22 },
+}
+
+/** What an ordinary side is already worth in this quality, to be taken off its edge. */
+export function qualityBaseline(group: Group, quality: string): number {
+  return QUALITY_BASELINE[group]?.[quality] ?? 0
+}
+
 export const QUALITIES: Record<Group, Quality[]> = {
   GK: [
     { name: 'stopping', share: 0.75, weights: { reflexes: 0.45, handling: 0.3, agility: 0.15, positioning: 0.1 } },

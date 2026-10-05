@@ -8,7 +8,7 @@
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
-import { teamQuality, QUALITIES, playerQuality, onTheDay } from "./attributes";
+import { teamQuality, QUALITIES, playerQuality, onTheDay, qualityBaseline } from "./attributes";
 
 /** What a side down to ten men keeps of its strength (chat 41: was 0.80). */
 export const TEN_MEN = 0.70;
@@ -207,12 +207,12 @@ export interface FormationModifier {
 }
 
 export const FORMATIONS: Record<string, FormationModifier> = {
-  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.001, midfieldMult: 1.001, defenseMult: 1.001 },
-  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.280, midfieldMult: 0.764, defenseMult: 0.860 },
-  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.038, midfieldMult: 1.097, defenseMult: 0.823 },
-  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.877, midfieldMult: 0.918, defenseMult: 1.387 },
-  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.939, midfieldMult: 1.041, defenseMult: 1.103 },
-  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.819, midfieldMult: 1.085, defenseMult: 1.228 },
+  "4-4-2":   { shape: { def: 4, mid: 4, fwd: 2 }, attackMult: 1.005, midfieldMult: 1.005, defenseMult: 1.005 },
+  "4-3-3":   { shape: { def: 4, mid: 3, fwd: 3 }, attackMult: 1.281, midfieldMult: 0.765, defenseMult: 0.861 },
+  "3-5-2":   { shape: { def: 3, mid: 5, fwd: 2 }, attackMult: 1.045, midfieldMult: 1.104, defenseMult: 0.828 },
+  "5-3-2":   { shape: { def: 5, mid: 3, fwd: 2 }, attackMult: 0.873, midfieldMult: 0.914, defenseMult: 1.381 },
+  "4-2-3-1": { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.933, midfieldMult: 1.034, defenseMult: 1.096 },
+  "4-5-1":   { shape: { def: 4, mid: 5, fwd: 1 }, attackMult: 0.818, midfieldMult: 1.083, defenseMult: 1.226 },
 };
 
 export const DEFAULT_FORMATION = "4-4-2";
@@ -307,8 +307,31 @@ function calcStrength(team: Team): TeamStrength {
   const goalkeeping = gkBase * mor;
   const overall     = attack*0.35 + midfield*0.25 + defense*0.28 + goalkeeping*0.12;
 
+  /**
+   * A side's edge in one quality: what it has, less what its rating alone
+   * would give, less WHAT AN ORDINARY SIDE ALREADY HAS (chat 42).
+   *
+   * That last term is the fix for attributes costing 0.25 goals a match.
+   * Zero-sum is enforced against the quality shares, but the engine weights
+   * edges by the TUNE knobs instead, and weighted that way an ordinary squad's
+   * edges summed to -1.99 in attack and +1.20 and +1.15 in defence and goal.
+   * Taking the baseline off means an ordinary mix of profiles is worth nothing
+   * either way -- which is what zero-sum was always meant to deliver -- and
+   * only a genuinely unusual squad moves the game. See QUALITY_BASELINE.
+   */
+  /**
+   * A side loaded WITHOUT attributes has an edge of exactly zero by
+   * construction, and types.ts promises it "plays exactly as it did before".
+   * The baseline describes what a normal ATTRIBUTED side carries, so it must
+   * only be taken off a side that has attributes -- otherwise a club loaded
+   * the old way is handed a phantom edge of the opposite sign, which is
+   * exactly what the first attempt at this did (goals went to 2.97).
+   */
+  const attributed = team.players.some((p) => p.attributes);
+
   const q = (positions: Position[], group: "ATK"|"MID"|"DEF"|"GK", name: string, base: number) =>
-    teamQuality(team.players, positions, group, name) - base;
+    teamQuality(team.players, positions, group, name) - base
+      - (attributed ? qualityBaseline(group, name) : 0);
 
   return {
     attack, midfield, defense, goalkeeping, overall,
