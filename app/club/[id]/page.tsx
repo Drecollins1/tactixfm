@@ -47,6 +47,10 @@ export default function OtherClubPage() {
   const [loading, setLoading] = useState(true)
   const [club, setClub] = useState<{ name: string; tier: string | null; human: boolean } | null>(null)
   const [players, setPlayers] = useState<Man[]>([])
+  /** my own squad, so a man can go the other way in the deal (chat 42) */
+  const [ownSquad, setOwnSquad] = useState<Man[]>([])
+  const [swap, setSwap] = useState<Man | null>(null)
+  const [pickingSwap, setPickingSwap] = useState(false)
   const [mineClub, setMineClub] = useState(false)
   const [picked, setPicked] = useState<Man | null>(null)
   const [fee, setFee] = useState('')
@@ -69,6 +73,7 @@ export default function OtherClubPage() {
       setClub({ name: body.club.name, tier: body.club.tier, human: body.club.human })
       setMineClub(Boolean(body.mine))
       setPlayers((body.players ?? []) as Man[])
+      setOwnSquad((body.ownSquad ?? []) as Man[])
     } catch {
       setNotice('Could not reach the server.')
     } finally {
@@ -83,8 +88,10 @@ export default function OtherClubPage() {
   async function offer() {
     if (!picked) return
     const amount = Math.round(Number(fee))
-    if (!Number.isFinite(amount) || amount < 1) {
-      setNotice('Offer a real amount.')
+    // With a man in the deal the balance may be nothing, or less than nothing
+    // when he is worth more than the player wanted (chat 42).
+    if (!Number.isFinite(amount) || (!swap && amount < 1)) {
+      setNotice(swap ? 'Name a balance, even if it is 0.' : 'Offer a real amount.')
       return
     }
     setBusy(true)
@@ -96,7 +103,7 @@ export default function OtherClubPage() {
       const res = await fetch('/api/offers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ playerId: picked.id, fee: amount }),
+        body: JSON.stringify({ playerId: picked.id, fee: amount, swapPlayerId: swap?.id ?? null }),
       })
       const body = await res.json()
       if (!body.ok) {
@@ -115,6 +122,8 @@ export default function OtherClubPage() {
       )
       setPicked(null)
       setFee('')
+      setSwap(null)
+      setPickingSwap(false)
       await load()
     } catch {
       setNotice('Could not reach the server.')
@@ -202,12 +211,18 @@ export default function OtherClubPage() {
 
                     {open && (
                       <div className="ce-form">
-                        <label htmlFor="fee">Your offer</label>
+                        <label htmlFor="fee">{swap ? 'Balance in coins' : 'Your offer'}</label>
                         <input
                           id="fee"
                           inputMode="numeric"
                           value={fee}
-                          onChange={(e) => setFee(e.target.value.replace(/[^0-9]/g, ''))}
+                          onChange={(e) =>
+                            setFee(
+                              swap
+                                ? e.target.value.replace(/[^0-9-]/g, '')
+                                : e.target.value.replace(/[^0-9]/g, ''),
+                            )
+                          }
                         />
                         <button className="ce-go" onClick={() => void offer()} disabled={busy}>
                           {busy ? 'Sending' : 'Send'}
@@ -215,6 +230,78 @@ export default function OtherClubPage() {
                         <small>
                           You have {fmt(manager?.coins ?? 0)} coins.
                         </small>
+
+                        {/*
+                          A MAN THE OTHER WAY (chat 42, Ola). The balance is
+                          what is left over once the two are set against each
+                          other, and it may be negative -- if yours is worth
+                          more, they pay you the difference.
+                        */}
+                        <div className="ce-swap">
+                          {swap ? (
+                            <p className="ce-swapline">
+                              Plus <b>{swap.name}</b> ({swap.position} {swap.overall_rating}
+                              {swap.worth ? `, worth ${fmt(swap.worth)}` : ''}).{' '}
+                              <button
+                                className="ce-plainbtn"
+                                onClick={() => {
+                                  setSwap(null)
+                                  setFee(p.worth ? String(Math.round(p.worth * 1.1)) : '')
+                                }}
+                              >
+                                Take him out
+                              </button>
+                            </p>
+                          ) : (
+                            <button
+                              className="ce-plainbtn"
+                              onClick={() => setPickingSwap(!pickingSwap)}
+                            >
+                              {pickingSwap ? 'Never mind' : 'Add one of your players'}
+                            </button>
+                          )}
+
+                          {pickingSwap && !swap && (
+                            <ul className="ce-swaplist">
+                              {ownSquad.map((m) => (
+                                <li key={m.id}>
+                                  <button
+                                    className="ce-swappick"
+                                    onClick={() => {
+                                      setSwap(m)
+                                      setPickingSwap(false)
+                                      // what is left once the two are set
+                                      // against each other, their man at the
+                                      // 110% a computer club asks
+                                      const want = p.worth ? Math.round(p.worth * 1.1) : 0
+                                      setFee(String(want - (m.worth ?? 0)))
+                                    }}
+                                  >
+                                    <span className="ce-pos">{m.position}</span>
+                                    <span className="ce-name">
+                                      {m.name}
+                                      <small>{m.squad_role ?? 'Reserve'}</small>
+                                    </span>
+                                    <span className="ce-rate">{m.overall_rating}</span>
+                                    <span className="ce-swapworth">
+                                      {m.worth ? fmt(m.worth) : ''}
+                                    </span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {swap && (
+                            <small className="ce-balance">
+                              {Number(fee) > 0
+                                ? `You pay ${fmt(Math.abs(Number(fee) || 0))} on top of him.`
+                                : Number(fee) < 0
+                                  ? `They pay you ${fmt(Math.abs(Number(fee) || 0))} on top of him.`
+                                  : 'A straight swap, nothing either way.'}
+                            </small>
+                          )}
+                        </div>
                       </div>
                     )}
                   </li>
@@ -229,6 +316,17 @@ export default function OtherClubPage() {
 }
 
 const css = `
+/* a man the other way in the deal (chat 42) */
+.ce-swap { grid-column: 1 / -1; margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--rule); }
+.ce-plainbtn { background: none; border: 0; padding: 0; color: var(--lamp); text-decoration: underline; font: inherit; cursor: pointer; }
+.ce-swapline { margin: 0; font-size: 0.82rem; line-height: 1.4; }
+.ce-swaplist { list-style: none; margin: 0.5rem 0 0; padding: 0; max-height: 13rem; overflow-y: auto; border: 1px solid var(--rule); border-radius: 8px; }
+.ce-swaplist li + li { border-top: 1px solid var(--rule); }
+.ce-swappick { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.45rem 0.6rem; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 44px; }
+.ce-swappick:hover { background: rgba(255,255,255,0.04); }
+.ce-swapworth { margin-left: auto; font-size: 0.75rem; color: var(--muted); }
+.ce-balance { display: block; margin-top: 0.45rem; color: var(--muted); }
+
 @import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
 
 .ce-page {

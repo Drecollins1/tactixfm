@@ -109,6 +109,27 @@ export async function GET(request: Request) {
       const bid = new Map<string, unknown>()
       for (const o of running ?? []) bid.set(String(o.player_id), o)
 
+      /**
+       * The manager's OWN squad, so he can put a man in the deal (chat 42).
+       * Sent with the club he is looking at rather than fetched separately,
+       * because the page needs both at once to work out a balance.
+       */
+      let ownSquad: unknown[] = []
+      if (mine && club.id !== mine.id) {
+        const { data: ours } = await supabaseAdmin
+          .from('players')
+          .select('id, name, age, position, overall_rating, squad_role')
+          .eq('club_id', mine.id)
+          .order('overall_rating', { ascending: false })
+
+        const { data: ourPrices } = await supabaseAdmin.rpc('squad_worth', { p_club: mine.id })
+        const ourValue = new Map<string, number>()
+        for (const row of (ourPrices ?? []) as { id: string; price: number }[]) {
+          ourValue.set(String(row.id), Number(row.price))
+        }
+        ownSquad = (ours ?? []).map((p) => ({ ...p, worth: ourValue.get(String(p.id)) ?? null }))
+      }
+
       return NextResponse.json({
         ok: true,
         club: { id: club.id, name: club.name, tier: club.league_tier, badge: club.badge_color, human: Boolean(club.claimed_by) },
@@ -118,6 +139,7 @@ export async function GET(request: Request) {
           worth: value.get(String(p.id)) ?? null,
           offer: bid.get(String(p.id)) ?? null,
         })),
+        ownSquad,
       })
     }
 
