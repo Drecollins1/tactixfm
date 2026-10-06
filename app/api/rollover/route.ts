@@ -21,6 +21,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { alertOwner } from '../../../lib/alert'
 import { buildRolloverPlan } from '../../../lib/rollover'
 import { buildAgeingPlan, seasonToAge } from '../../../lib/ageing'
 
@@ -149,8 +150,19 @@ async function apply() {
   return NextResponse.json({ ok: true, rolled: true, result: data, summary: build.summary, aged })
 }
 
-function fail(err: unknown) {
+async function fail(err: unknown) {
   const message = err instanceof Error ? err.message : 'Rollover failed.'
+  /**
+   * TELL SOMEBODY (chat 42). This is the exact spot where season 7 answered
+   * 400 every five minutes for most of a day with nobody any the wiser. At
+   * most one alert every couple of hours, and never allowed to throw -- a
+   * failing notification must not change what the route answers.
+   */
+  await alertOwner(
+    'rollover',
+    'Rollover failed',
+    message.slice(0, 180),
+  )
   return NextResponse.json({ ok: false, error: message }, { status: 400 })
 }
 
@@ -162,7 +174,7 @@ export async function GET(request: Request) {
   try {
     return await apply()
   } catch (err) {
-    return fail(err)
+    return await fail(err)
   }
 }
 
@@ -186,6 +198,6 @@ export async function POST(request: Request) {
       summary: build.summary,
     })
   } catch (err) {
-    return fail(err)
+    return await fail(err)
   }
 }

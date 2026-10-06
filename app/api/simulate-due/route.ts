@@ -21,6 +21,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { alertOwner } from '../../../lib/alert'
 import { playMatch, finishDueMatches } from '../../../lib/playMatch'
 import { keepMoving, readLive, LIVE_FIELDS, type MatchRow } from '../../../lib/liveMatch'
 import { supabaseAdmin as db } from '../../../lib/supabaseAdmin'
@@ -279,6 +280,22 @@ async function run(limit: number, leagueId: string | null) {
     const attempted = played.length + failed.length
     const remaining = Math.max((count ?? 0) - attempted, 0)
 
+    /**
+     * A match that fails on its own does not throw -- the route answers ok
+     * with the failures listed, which means nobody ever sees them. That is the
+     * quietest way for the game to break: everyone else's matches play, one
+     * club's never kicks off, and the only trace is a field in a cron's reply
+     * that no one reads (chat 42).
+     */
+    const broken = [...failed, ...live.failed]
+    if (broken.length > 0) {
+      await alertOwner(
+        'match-failed',
+        `${broken.length} match${broken.length === 1 ? '' : 'es'} would not play`,
+        String(broken[0]?.error ?? '').slice(0, 160),
+      )
+    }
+
     return NextResponse.json({
       ok: true,
       rested,
@@ -297,6 +314,10 @@ async function run(limit: number, leagueId: string | null) {
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not run the matches.'
+    // The scheduler runs every minute, so this is the one that most needs the
+    // quiet window in claim_alert: a fault lasting a day would otherwise be
+    // 1,440 notifications (chat 42).
+    await alertOwner('simulate-due', 'Matches are not running', message.slice(0, 180))
     return NextResponse.json({ ok: false, error: message }, { status: 400 })
   }
 }
