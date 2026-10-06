@@ -692,7 +692,7 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
     // ---- signings --------------------------------------------------------
     const { data: moves } = await supabaseAdmin
       .from('transfers')
-      .select('id, player_id, to_club_id, price, transfer_type, created_at')
+      .select('id, player_id, to_club_id, price, transfer_type, created_at, swap_with')
       .in('to_club_id', ids)
       // A SIGNING IS NEWS FOR 48 HOURS (chat 41, Ola's decision). After that
       // it is simply a fact about somebody's squad. The window is Monday and
@@ -707,7 +707,10 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       .order('created_at', { ascending: false })
       .limit(8)
 
-    const playerIds = (moves ?? []).map((m) => m.player_id).filter(Boolean)
+    // the man going the other way counts too, so a swap can be named in full
+    const playerIds = (moves ?? [])
+      .flatMap((m) => [m.player_id, m.swap_with])
+      .filter(Boolean) as string[]
     const players = new Map<string, { name: string; rating: number; profile: string | null }>()
     if (playerIds.length > 0) {
       const { data: rows } = await supabaseAdmin
@@ -728,22 +731,33 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       const buyer = nameOf.get(m.to_club_id as string)
       if (!who || !buyer) continue
       const star = m.transfer_type === 'star'
+      const paid = Number(m.price ?? 0)
+
+      /**
+       * A SWAP READS LIKE A SWAP (chat 42, Ola: "it says i bought a player for
+       * 20k coins, whereas i swapped him with one of my big players and topped
+       * it with 20k"). The deal is one sentence naming both men, and the
+       * balance is only mentioned by the club that actually paid it -- it
+       * changes hands once, so saying it twice was wrong as well as confusing.
+       */
+      const swapped = m.swap_with ? players.get(m.swap_with as string) : null
+      const text = swapped
+        ? `${buyer} have signed ${who.name}, ${who.profile ?? 'rated ' + who.rating}, in exchange for ${swapped.name}${
+            paid > 0 ? ` and ${paid.toLocaleString('en-GB')} coins.` : '.'
+          }`
+        : `${buyer} have signed ${who.name}, ${who.profile ?? 'rated ' + who.rating}${
+            star ? ', for a club record' : ''
+          } — ${
+            paid > 0 ? `${paid.toLocaleString('en-GB')} coins.` : 'on a free transfer.'
+          }`
+
       items.push({
         id: `t-${m.id}`,
         kind: 'signing',
         at: (m.created_at as string) ?? null,
         clubId: m.to_club_id as string,
         mine: m.to_club_id === myClubId,
-        // A free veteran costs nothing, and "0 coins" read like a bug
-        // (chat 42, from Ola's screenshot: "Arsenal have signed I. Keita,
-        // Full-Back (Attacking) — 0 coins").
-        text: `${buyer} have signed ${who.name}, ${who.profile ?? 'rated ' + who.rating}${
-          star ? ', for a club record' : ''
-        } — ${
-          Number(m.price ?? 0) > 0
-            ? `${Number(m.price).toLocaleString('en-GB')} coins.`
-            : 'on a free transfer.'
-        }`,
+        text,
       })
     }
 
