@@ -38,7 +38,11 @@ const MESSAGES: Record<string, string> = {
   NOT_ENOUGH_COINS: 'You do not have that many coins.',
   MATCH_IN_PLAY: 'One of the clubs is playing. Try again at full time.',
   SQUAD_TOO_SMALL: 'They are down to 18 players and cannot sell.',
-  KEEPERS_NEEDED: 'They would be left with one goalkeeper.',
+  KEEPERS_NEEDED: 'That would leave a club with one goalkeeper.',
+  NO_SWAP_PLAYER: 'That player does not exist.',
+  SWAP_NOT_YOURS: 'You can only offer your own players.',
+  SAME_PLAYER: 'That is the same player.',
+  THEY_CANNOT_AFFORD_IT: 'They cannot pay that balance.',
   ALREADY_OFFERED: 'You already have an offer in for him.',
   NO_OFFER: 'That offer is gone.',
   OFFER_EXPIRED: 'That offer has expired.',
@@ -182,6 +186,8 @@ export async function POST(request: Request) {
         p_manager: managerId,
         p_player: String(body.playerId),
         p_fee: Math.round(Number(body.fee)),
+        // a man offered in exchange, from the buyer's own squad (chat 42)
+        p_swap_player: body.swapPlayerId ? String(body.swapPlayerId) : null,
       })
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true, result: data })
