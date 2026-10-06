@@ -57,6 +57,7 @@ const TICK_MS = 5000
 const SPEEDS = [1, 2, 4]
 
 const TACTICS = ['attacking', 'balanced', 'defensive', 'counter'] as const
+/** * The three talks, as the half-time break offers them (chat 42). The pre-match * card labels each one with the situation it suits; here the situation is said * once above them, because at half time there is only one thing to read -- the * score -- and it is the same for all three. */const HALF_TALKS = [  { choice: 'calm', label: 'Settle them' },  { choice: 'rally', label: 'Rally them' },  { choice: 'demand', label: 'Demand more' },] as const
 
 /** How long the shape warning stays before it gets out of the way (chat 40). */
 const WARN_SECONDS = 9
@@ -440,6 +441,44 @@ export default function MatchPage() {
   }
 
   /**
+   * THE HALF-TIME TALK (chat 42). Given once, and the side's answer kept so
+   * the manager is told whether it landed -- the same feedback the pre-match
+   * talk gives, which is what stops the next one being a guess.
+   */
+  const [halfTalkGiven, setHalfTalkGiven] = useState(false)
+  const [halfTalkSaid, setHalfTalkSaid] = useState<string | null>(null)
+
+  async function talkAtHalfTime(choice: string) {
+    if (working || halfTalkGiven) return
+    setWorking(true)
+    setNotice(null)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) {
+        setNotice('Your session has expired. Sign in again.')
+        return
+      }
+      const res = await fetch('/api/talk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ matchId, choice, phase: 'half' }),
+      })
+      const body = await res.json()
+      if (!body.ok) {
+        setNotice(body.error ?? 'Could not speak to them just now.')
+        return
+      }
+      setHalfTalkGiven(true)
+      setHalfTalkSaid(body.said as string)
+    } catch {
+      setNotice('Could not reach the server. Check your connection.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  /**
    * The same call as act(), but silent: nothing spins, and a failure never puts
    * a red message on a manager's screen for something he did not ask for.
    * Used by the half-time booking below.
@@ -756,6 +795,10 @@ export default function MatchPage() {
   const secondHalf = breakAt >= 0 ? shown.slice(breakAt + 1) : []
 
   const mine = club?.id && homeId ? (club.id === homeId ? 'home' : 'away') : null
+  // the score as it stands, counted from the moments revealed so far, so the
+  // half-time talk reads what the manager can actually see (chat 42)
+  const myGoals = mine === 'away' ? showAway : showHome
+  const theirGoals = mine === 'away' ? showHome : showAway
 
   // stats counted from the events, so they always match the commentary
   function tally(side: 'home' | 'away'): SideStats {
@@ -1129,6 +1172,43 @@ export default function MatchPage() {
 
                         {control.pausedSides[control.mine] ? (
                           <>
+                            {/*
+                              THE HALF-TIME TALK (chat 42). The screen has said
+                              one was booked since chat 41 and then handed over
+                              a pause for substitutions; Ola watched a match and
+                              said so. It now asks the question a manager
+                              actually has at the whistle -- how is it going --
+                              rather than the pre-match one about the opponent.
+                              Offered only in the break, and only once.
+                            */}
+                            {halfTimeGone && !halfTalkGiven && (
+                              <div className="ce-htalk">
+                                <p className="ce-htalkread">
+                                  <b>
+                                    {myGoals > theirGoals
+                                      ? 'You are ahead.'
+                                      : myGoals < theirGoals
+                                        ? 'You are behind.'
+                                        : 'It is level.'}
+                                  </b>
+                                  <span>Say something before they go back out.</span>
+                                </p>
+                                <div className="ce-tactics4">
+                                  {HALF_TALKS.map((t) => (
+                                    <button
+                                      key={t.choice}
+                                      className="ce-pill"
+                                      disabled={working}
+                                      onClick={() => talkAtHalfTime(t.choice)}
+                                    >
+                                      {t.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            {halfTalkSaid && <p className="ce-note">{halfTalkSaid}</p>}
+
                             <div className="ce-tactics4">
                               {TACTICS.map((t) => (
                                 <button
@@ -2489,6 +2569,23 @@ const css = `
   font-weight: 500;
 }
 .ce-bench { margin: 0 0 1.5rem; }
+
+/* the half-time talk, inside the stoppage panel (chat 42) */
+.ce-htalk {
+  margin: 0 0 0.7rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ce-htalkread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0 0 0.45rem;
+}
+
+.ce-htalkread b { font-size: 0.9rem; }
+.ce-htalkread span { font-size: 0.74rem; opacity: 0.65; }
 
 .ce-pausebar {
   display: flex;

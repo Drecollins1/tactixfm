@@ -30,7 +30,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { MORALE, rightTalk, type TalkChoice } from '../../../lib/morale'
+import { MORALE, rightHalfTimeTalk, rightTalk, type TalkChoice } from '../../../lib/morale'
 
 /**
  * The match in plain words (chat 42).
@@ -169,19 +169,25 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => ({}))) as {
       matchId?: unknown
       choice?: unknown
+      phase?: unknown
     }
     const matchId = typeof body.matchId === 'string' ? body.matchId : ''
     const choice = typeof body.choice === 'string' ? body.choice : ''
+    /**
+     * 'half' is the talk at the whistle (chat 42). Same three answers, but it
+     * reads the SCORE rather than the opponent, and it is a separate row so a
+     * manager can give both in one match.
+     */
+    const half = body.phase === 'half'
 
     if (!matchId || !choice) {
       return NextResponse.json({ ok: false, error: 'Pick a talk first.' }, { status: 400 })
     }
 
-    const { data, error } = await supabaseAdmin.rpc('give_team_talk', {
-      p_manager: who.managerId,
-      p_match: matchId,
-      p_choice: choice,
-    })
+    const { data, error } = await supabaseAdmin.rpc(
+      half ? 'give_half_time_talk' : 'give_team_talk',
+      { p_manager: who.managerId, p_match: matchId, p_choice: choice },
+    )
 
     if (error) {
       return NextResponse.json(
@@ -197,6 +203,8 @@ export async function POST(request: Request) {
       landed?: boolean
       bonus?: number
       gap?: number
+      mine?: number
+      theirs?: number
     }
     if (!result.ok) {
       return NextResponse.json(
@@ -209,7 +217,9 @@ export async function POST(request: Request) {
     // a manager nothing he could use, so the same guess came round again next
     // match -- Ola's first three were one of each, all wrong. Naming it turns
     // one wasted talk into the last one he gets wrong.
-    const wanted = rightTalk(Number(result.gap ?? 0))
+    const wanted = half
+      ? rightHalfTimeTalk(Number(result.mine ?? 0) - Number(result.theirs ?? 0))
+      : rightTalk(Number(result.gap ?? 0))
 
     return NextResponse.json({
       ok: true,

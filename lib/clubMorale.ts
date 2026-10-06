@@ -48,8 +48,18 @@ export async function moraleForClubs(
   const talks = talksRes.error ? [] : (talksRes.data ?? [])
   const past = pastRes.error ? [] : (pastRes.data ?? [])
 
+  /**
+   * ADDED UP, not overwritten (chat 42). A match can now hold two talks per
+   * club -- one before kick-off and one at half time -- and a manager who
+   * reads both should feel both. The ceiling in moraleForMatch is what stops
+   * that running away: two right answers is +30 on a base near 50, and 72 is
+   * as high as morale goes.
+   */
   const bonusOf: Record<string, number> = {}
-  for (const t of talks) bonusOf[String(t.club_id)] = Number(t.bonus) || 0
+  for (const t of talks) {
+    const id = String(t.club_id)
+    bonusOf[id] = (bonusOf[id] ?? 0) + (Number(t.bonus) || 0)
+  }
 
   const formOf: Record<string, PastResult[]> = {}
   for (const id of ids) formOf[id] = []

@@ -119,6 +119,21 @@ export function rightTalk(gap: number): TalkChoice {
 }
 
 /**
+ * Which talk HALF TIME wants (chat 42).
+ *
+ * The pre-match talk asks who you are playing; this one asks how it is going,
+ * which is the question a manager actually has at the whistle. Same three
+ * answers, different question -- so the screen must say which it is asking.
+ *
+ * `lead` is your goals less theirs.
+ */
+export function rightHalfTimeTalk(lead: number): TalkChoice {
+  if (lead < 0) return 'demand' // behind: you need more
+  if (lead > 0) return 'calm' // ahead: keep your heads and see it out
+  return 'rally' // level: there for the taking
+}
+
+/**
  * What a talk adds for ONE match. A misread still adds a little, so turning up
  * is never punished -- it just earns far less than reading it right.
  */
