@@ -1725,8 +1725,8 @@ function Pitch({
   // The team stretches and squeezes rather than sliding as one block: the
   // keeper barely moves, defenders hold a line behind the ball, forwards push
   // beyond it, and each player drifts a little on his own.
-  const pull = restart || frozen ? 0 : ball[0] - MID_X
-  const drift = restart || frozen ? 0 : ball[1] - MID_Y
+  // (what used to be one shared `pull` and `drift` for everybody is now worked
+  // out per player, from where HE is -- see placements)
 
   /**
    * How much each shirt follows the ball, by line: GK, DEF, MID, FWD.
@@ -1793,13 +1793,68 @@ function Pitch({
        */
       const AHEAD = [-150, -25, 45, 260]
       const forward = home ? 1 : -1
-      const limit = ball[0] + forward * AHEAD[line]
+      /**
+       * ...and each man holds his own line, not a shared one (chat 42).
+       *
+       * With a single limit per line, every defender whose own position would
+       * have put him past it was pinned to EXACTLY the same x. Measured with
+       * the ball deep in the home half, all four sat on one pixel column: a
+       * dead flat bar, which is what Ola was describing. The clamp was
+       * flattening the line even after the pull stopped doing it.
+       */
+      const limit = ball[0] + forward * (AHEAD[line] + (own() - 0.5) * 56)
 
-      let px = bx + pull * FOLLOW_X[line] * ownX * lag + offX
+      /**
+       * EACH MAN ANSWERS THE BALL FROM WHERE HE IS (chat 42, Ola: "all dots as
+       * defenders move in the same line, same midfielders, same attack").
+       *
+       * Every player used to be shifted by the same vector -- the ball's
+       * distance from the centre spot -- scaled only by his line. Multiply one
+       * vector by one number per line and a flat back four stays a flat back
+       * four wherever it goes: the whole line slides as a bar.
+       *
+       * Now the pull is toward the ball from HIS OWN position, and how hard he
+       * is pulled depends on how near he already is. The man the ball is
+       * played at goes to meet it, the man on the far side tucks in a little
+       * and holds his depth. That is both what a side actually does and what
+       * bends the line, because two defenders at opposite ends of it are no
+       * longer being sent the same distance in the same direction.
+       */
+      // At kickoff, half time, full time and through a pause nobody chases
+      // anything: the side stands in its shape.
+      const held = restart || frozen
+      const toBallX = held ? 0 : ball[0] - bx
+      const toBallY = held ? 0 : ball[1] - y
+      const away = Math.hypot(toBallX, toBallY)
+      /** 1 when the ball is on top of him, 0 when it is the length of the pitch away */
+      const near = clampN(1 - away / 460, 0, 1)
+      /**
+       * How square the ball is to him. This is what BENDS a line rather than
+       * sliding it: the defender the ball is in front of steps out to it,
+       * while the one at the far post tucks in and holds his depth. Measured
+       * off the sideways distance alone, because four defenders share a depth
+       * and differ only in where they stand across the pitch -- so anything
+       * measured on straight-line distance moves all four by nearly the same
+       * amount and the bar stays a bar.
+       */
+      const square = clampN(1 - Math.abs(toBallY) / 240, 0, 1)
+      const grabX = FOLLOW_X[line] * (0.25 + 1.05 * square) * ownX * lag
+      const grabY = FOLLOW_Y[line] * (0.8 + 1.8 * near) * ownY * lag
+
+      /**
+       * Each man stops a little short of the touchline in his own place.
+       * A shared edge of 16px was the last thing flattening a line: with the
+       * ball in the far corner every defender ran past the limit, every one
+       * was clamped to the same pixel, and the back four came out dead
+       * straight again (chat 42).
+       */
+      const edge = 16 + Math.abs(offX)
+
+      let px = bx + toBallX * grabX + offX
       px = home ? Math.min(px, limit) : Math.max(px, limit)
-      px = clampN(px, 16, W - 16)
+      px = clampN(px, edge, W - edge)
 
-      const py = clampN(y + drift * FOLLOW_Y[line] * ownY * lag + offY, 16, H - 16)
+      const py = clampN(y + toBallY * grabY + offY, edge, H - edge)
       return { x: px, y: py, lag }
     })
   }
@@ -1895,16 +1950,8 @@ function Pitch({
         </g>
       )}
 
-      {/*
-        WHICH WAY EACH SIDE IS ATTACKING (chat 42). Twenty-two coloured dots
-        with no direction on them is most of why a manager could not read the
-        pitch. Inside the mirrored group, so the arrows turn round at half
-        time with everything else.
-      */}
-      <g strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" opacity="0.55">
-        <path d={`M ${MID_X + 34} 22 L ${MID_X + 74} 22 M ${MID_X + 64} 14 L ${MID_X + 74} 22 L ${MID_X + 64} 30`} stroke={homeColor} />
-        <path d={`M ${MID_X - 34} 22 L ${MID_X - 74} 22 M ${MID_X - 64} 14 L ${MID_X - 74} 22 L ${MID_X - 64} 30`} stroke={awayColor} />
-      </g>
+      {/* Arrows showing which way each side attacks were tried here and taken
+          out again (chat 42, Ola). The shape of the play says it. */}
 
       {team(true)}
       {team(false)}
