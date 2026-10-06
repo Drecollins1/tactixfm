@@ -1,0 +1,28 @@
+-- 044_offers_rls.sql
+--
+-- THE OFFERS TABLE WAS OPEN TO ANYONE (chat 42).
+--
+-- Supabase's security advisor flagged a public table with row-level security
+-- switched off. Probing with the browser key confirmed which: `offers`. All
+-- 133 rows were readable, and a deliberately invalid insert came back
+-- complaining about a missing column rather than about RLS -- which is to say
+-- nothing was stopping writes either. Anyone with the project URL could read,
+-- rewrite or delete the whole transfer market.
+--
+-- WHY IT WAS THE ONE TABLE
+--
+-- Every table created by a migration had `enable row level security` written
+-- next to it. `offers` was created by hand, pasted into the SQL editor when
+-- the club-offers feature shipped, and that line was never run. Migration 042
+-- finally wrote the table down -- and recreated the definition without the
+-- RLS line, so it recorded the fault rather than fixing it. Mine to own.
+--
+-- NO POLICIES, ON PURPOSE
+--
+-- Nothing in the browser reads offers directly: /api/offers and
+-- /api/dashboard do, both with the service key, which bypasses RLS entirely.
+-- So with it enabled and no policy written, the browser key sees nothing and
+-- the game carries on exactly as before. That is the same shape as
+-- team_talks, push_subscriptions, push_sent and alerts.
+
+alter table public.offers enable row level security;

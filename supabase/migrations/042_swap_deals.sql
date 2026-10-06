@@ -59,6 +59,10 @@ create table if not exists public.offers (
   rounds       integer not null default 0
 );
 
+-- The table above was created by hand when offers shipped and never had RLS
+-- switched on; this recorded it without noticing. Migration 044 fixes that.
+alter table public.offers enable row level security;
+
 -- the man offered in exchange, from the buying club. Null for a cash deal.
 alter table public.offers
   add column if not exists swap_player_id uuid references public.players(id) on delete cascade;
