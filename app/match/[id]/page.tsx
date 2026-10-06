@@ -1802,32 +1802,18 @@ function Pitch({
   // when nothing at all was happening (chat 42).
   if (restart) ball = [MID_X, MID_Y]
 
-  // The team stretches and squeezes rather than sliding as one block: the
-  // keeper barely moves, defenders hold a line behind the ball, forwards push
-  // beyond it, and each player drifts a little on his own.
-  // (what used to be one shared `pull` and `drift` for everybody is now worked
-  // out per player, from where HE is -- see placements)
-
   /**
-   * How much each shirt follows the ball, by line: GK, DEF, MID, FWD.
+   * Where each shirt stands.
    *
-   * Dare, chat 41: "only the forwards get across the center, others stay
-   * behind, although they move." He was right, and the numbers said why --
-   * a defender followed at 0.22 of the ball's travel, which from his own
-   * starting spot could not reach the halfway line however far the ball went.
-   * Only the forwards, at 0.72, ever crossed.
+   * A side holds its SHAPE and the shape moves. It does not dissolve into a
+   * crowd round the ball, which is what the last version did: every man was
+   * pulled toward the ball, so all twenty-two ended in one clump.
    *
-   * A real side moves up as a block and stretches, it does not leave its back
-   * line rooted. The lines now travel far enough that defenders reach halfway
-   * when their team is camped in the other half, and midfielders get well into
-   * it -- while the keeper still stays home.
-   */
-  const FOLLOW_X = [0.12, 0.72, 0.88, 0.98]
-  const FOLLOW_Y = [0.12, 0.26, 0.38, 0.44]
-
-  /**
-   * Where each shirt stands. Positions are worked out first and drawn second,
-   * so the man nearest the ball can be found and ringed (chat 42).
+   * Two separate things, in order. First the whole formation is TRANSLATED by
+   * a fraction of where the ball is, so the side pushes up, drops off and
+   * shifts across together and the shape stays recognisable. Only then do the
+   * two men nearest the ball leave the block to contest it. Everybody else
+   * keeps his place.
    */
   function placements(home: boolean): { x: number; y: number; lag: number }[] {
     const shape = home ? homeShape : awayShape
@@ -1838,105 +1824,66 @@ function Pitch({
       if (i <= shape.def + shape.mid) return 2
       return 3
     }
-    return spots.map(([x, y], i) => {
+
+    // at kickoff, half time, full time and through a pause the side just stands
+    const held = restart || frozen
+
+    /** how far the block travels with the ball, by line: GK, DEF, MID, FWD */
+    const BLOCK_X = [0.1, 0.46, 0.54, 0.6]
+    const BLOCK_Y = [0.1, 0.26, 0.3, 0.3]
+    /** a defender holds a line behind the ball, a forward runs beyond it */
+    const AHEAD = [-150, -25, 45, 260]
+    const forward = home ? 1 : -1
+
+    const base = spots.map(([x, y], i) => {
       const line = lineOfSpot(i)
       const bx = home ? x : W - x
-      // each player has his own small habits, steady for the whole match
+      // each man's own habits, fixed for the whole match so nothing wanders
       const own = seeded(i * 131 + (home ? 7 : 4001))
-      // Each man has his own habits, but a narrower spread than before: at the
-      // old width one defender could travel twice as far as the man beside him
-      // and the back line lost its shape entirely (chat 41).
-      const ownX = 0.85 + own() * 0.3
-      const ownY = 0.8 + own() * 0.4
-      // each player has his own pace, so the team never moves as one block
+      const ownX = 0.88 + own() * 0.24
+      const ownY = 0.85 + own() * 0.3
       const lag = 0.7 + own() * 0.3
+      const offX = (own() - 0.5) * 22
+      const offY = (own() - 0.5) * 18
+      const ownLimit = (own() - 0.5) * 56
 
-      /**
-       * A FIXED offset, not a moving one (chat 42).
-       *
-       * Every man used to carry a sine wave of 26px across and 22 down,
-       * running the whole match whether the ball moved or not. Twenty-two dots
-       * permanently wandering is why managers said the pitch "doesn't
-       * simulate properly": most of the movement on screen had nothing to do
-       * with the match. The offset stays -- it is what keeps a back four from
-       * sitting in a dead straight line -- but it no longer changes, so a dot
-       * now moves only when play moves.
-       */
-      const offX = (own() - 0.5) * 24
-      const offY = (own() - 0.5) * 20
-      /**
-       * Nobody gets ahead of the ball except the forwards. Without this the
-       * back line now travels far enough to end up in front of play, which
-       * looks worse than not moving at all. A defender holds a line behind it,
-       * a midfielder may get just past it, a forward runs beyond it. The
-       * keeper is held in his own third whatever happens.
-       */
-      const AHEAD = [-150, -25, 45, 260]
-      const forward = home ? 1 : -1
-      /**
-       * ...and each man holds his own line, not a shared one (chat 42).
-       *
-       * With a single limit per line, every defender whose own position would
-       * have put him past it was pinned to EXACTLY the same x. Measured with
-       * the ball deep in the home half, all four sat on one pixel column: a
-       * dead flat bar, which is what Ola was describing. The clamp was
-       * flattening the line even after the pull stopped doing it.
-       */
-      const limit = ball[0] + forward * (AHEAD[line] + (own() - 0.5) * 56)
+      const shiftX = held ? 0 : (ball[0] - MID_X) * BLOCK_X[line] * ownX
+      const shiftY = held ? 0 : (ball[1] - MID_Y) * BLOCK_Y[line] * ownY
 
-      /**
-       * EACH MAN ANSWERS THE BALL FROM WHERE HE IS (chat 42, Ola: "all dots as
-       * defenders move in the same line, same midfielders, same attack").
-       *
-       * Every player used to be shifted by the same vector -- the ball's
-       * distance from the centre spot -- scaled only by his line. Multiply one
-       * vector by one number per line and a flat back four stays a flat back
-       * four wherever it goes: the whole line slides as a bar.
-       *
-       * Now the pull is toward the ball from HIS OWN position, and how hard he
-       * is pulled depends on how near he already is. The man the ball is
-       * played at goes to meet it, the man on the far side tucks in a little
-       * and holds his depth. That is both what a side actually does and what
-       * bends the line, because two defenders at opposite ends of it are no
-       * longer being sent the same distance in the same direction.
-       */
-      // At kickoff, half time, full time and through a pause nobody chases
-      // anything: the side stands in its shape.
-      const held = restart || frozen
-      const toBallX = held ? 0 : ball[0] - bx
-      const toBallY = held ? 0 : ball[1] - y
-      const away = Math.hypot(toBallX, toBallY)
-      /** 1 when the ball is on top of him, 0 when it is the length of the pitch away */
-      const near = clampN(1 - away / 460, 0, 1)
-      /**
-       * How square the ball is to him. This is what BENDS a line rather than
-       * sliding it: the defender the ball is in front of steps out to it,
-       * while the one at the far post tucks in and holds his depth. Measured
-       * off the sideways distance alone, because four defenders share a depth
-       * and differ only in where they stand across the pitch -- so anything
-       * measured on straight-line distance moves all four by nearly the same
-       * amount and the bar stays a bar.
-       */
-      const square = clampN(1 - Math.abs(toBallY) / 240, 0, 1)
-      const grabX = FOLLOW_X[line] * (0.25 + 1.05 * square) * ownX * lag
-      const grabY = FOLLOW_Y[line] * (0.8 + 1.8 * near) * ownY * lag
-
-      /**
-       * Each man stops a little short of the touchline in his own place.
-       * A shared edge of 16px was the last thing flattening a line: with the
-       * ball in the far corner every defender ran past the limit, every one
-       * was clamped to the same pixel, and the back four came out dead
-       * straight again (chat 42).
-       */
+      let px = bx + shiftX + offX
+      if (!held) {
+        // his own limit, not one shared by the line, or the whole line pins to
+        // a single pixel column and comes out dead straight
+        const limit = ball[0] + forward * (AHEAD[line] + ownLimit)
+        px = home ? Math.min(px, limit) : Math.max(px, limit)
+      }
+      // ...and his own touchline margin, for the same reason in the corners
       const edge = 16 + Math.abs(offX)
-
-      let px = bx + toBallX * grabX + offX
-      px = home ? Math.min(px, limit) : Math.max(px, limit)
-      px = clampN(px, edge, W - edge)
-
-      const py = clampN(y + toBallY * grabY + offY, edge, H - edge)
-      return { x: px, y: py, lag }
+      return {
+        x: clampN(px, edge, W - edge),
+        y: clampN(y + shiftY + offY, edge, H - edge),
+        lag,
+        line,
+        edge,
+      }
     })
+
+    if (!held) {
+      const order = base
+        .map((p, i) => ({ i, d: Math.hypot(p.x - ball[0], p.y - ball[1]) }))
+        // the keeper leaves his line only if the ball is right on top of him
+        .filter((p) => base[p.i].line > 0 || p.d < 90)
+        .sort((a, b) => a.d - b.d)
+      /** how far the closest two go to meet it; nobody else moves for it at all */
+      const PRESS = [0.76, 0.4]
+      order.slice(0, 2).forEach((p, rank) => {
+        const q = base[p.i]
+        q.x = clampN(q.x + (ball[0] - q.x) * PRESS[rank], q.edge, W - q.edge)
+        q.y = clampN(q.y + (ball[1] - q.y) * PRESS[rank], q.edge, H - q.edge)
+      })
+    }
+
+    return base.map(({ x, y, lag }) => ({ x, y, lag }))
   }
 
   const homeDots = placements(true)
