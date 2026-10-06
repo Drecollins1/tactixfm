@@ -225,6 +225,8 @@ export default function DashboardPage() {
     standing: Standing | null
     position: number | null
     race: Race | null
+    /** the shape the ELEVEN makes, which is what the engine reads (chat 42) */
+    playingShape: string | null
     squadSize: number
     stadium: Stadium | null
     training?: Training | null
@@ -542,14 +544,37 @@ export default function DashboardPage() {
               </a>
             )}
 
+            {/*
+              THE SHAPE THE ELEVEN MAKES, not the one in the picker (chat 42).
+              The engine reads the men on the pitch, so a manager who set
+              4-2-3-1 and fields a flat 4-4-2 was being shown a formation his
+              side was not playing -- and six of fourteen managers were in
+              exactly that position.
+            */}
             <section className="ce-setup">
-              <span>{club.selected_formation ?? '4-4-2'}</span>
+              <span>{data?.playingShape ?? club.selected_formation ?? '4-4-2'}</span>
               <span>{club.selected_tactic ?? 'balanced'}</span>
               {/* squad size moved here from the old strip (chat 42): it says
                   something about the side he fields, not about the league */}
               <span>{data?.squadSize ?? 0} players</span>
               <a href="/squad">Change</a>
             </section>
+
+            {/*
+              ...and say so plainly when the two differ, because being shown
+              the right shape is no use if he still thinks he picked it (chat
+              42). A manager complained his formation was not working; it was
+              not the formation he was playing.
+            */}
+            {data?.playingShape &&
+              club.selected_formation &&
+              data.playingShape !== club.selected_formation && (
+                <p className="ce-shapewarn">
+                  You picked <b>{club.selected_formation}</b> but your eleven makes{' '}
+                  <b>{data.playingShape}</b>, and that is what your side plays.{' '}
+                  <a href="/squad">Fix the eleven</a>
+                </p>
+              )}
 
             {/* ---- the fixture ----------------------------------------- */}
             <h2 className="ce-h2">{live ? 'Playing now' : 'Next match'}</h2>
@@ -1161,6 +1186,21 @@ const css = `
 .ce-money.soon strong { color: var(--muted); }
 
 .ce-moneylabel { font-size: 0.68rem; color: var(--muted); letter-spacing: 0.02em; }
+
+/* said loudly, because a manager can lose a season to it without knowing */
+.ce-shapewarn {
+  margin: 0 0 0.9rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgba(233, 161, 59, 0.45);
+  border-left: 3px solid var(--lamp);
+  border-radius: 10px;
+  background: rgba(233, 161, 59, 0.08);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.ce-shapewarn b { color: var(--lamp); }
+.ce-shapewarn a { color: var(--lamp); }
 
 /* THE RACE (chat 42). One thing leading, instead of eight tiles of the same
    size with nothing to choose between them. The position is the biggest

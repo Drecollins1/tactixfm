@@ -9,6 +9,7 @@
  * which matters on a phone on patchy data.
  */
 
+import { shapeFor } from '../../../lib/lineup'
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 
@@ -85,6 +86,33 @@ export async function GET(request: Request) {
       .from('players')
       .select('id', { count: 'exact', head: true })
       .eq('club_id', club.id)
+
+    /**
+     * THE SHAPE HE IS ACTUALLY PLAYING (chat 42).
+     *
+     * The engine reads the eleven on the pitch, not the picker -- shapeFor
+     * decides, and it has since chat 42. The dashboard was showing the CHOSEN
+     * formation, so a manager could set 4-2-3-1, field a flat 4-4-2 and never
+     * be told the difference. Six of fourteen managers were in exactly that
+     * position when a complaint came in that a formation "wasn't working": it
+     * wasn't the formation being played.
+     *
+     * This is the same function the engine uses, so what the screen says is
+     * what the match will do.
+     */
+    const { data: xi } = await supabaseAdmin
+      .from('players')
+      .select('position, plays')
+      .eq('club_id', club.id)
+      .eq('squad_role', 'Starting XI')
+
+    const playingShape =
+      xi && xi.length > 0
+        ? shapeFor(
+            xi as unknown as { position: string; plays?: string | null }[],
+            club.selected_formation,
+          )
+        : null
 
     // ---- league and standing ---------------------------------------------
     const { data: membership } = await supabaseAdmin
@@ -394,6 +422,7 @@ export async function GET(request: Request) {
         : null,
       position,
       race,
+      playingShape,
       squadSize: squadSize ?? 0,
       nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
       opponent,
