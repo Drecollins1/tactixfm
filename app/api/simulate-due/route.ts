@@ -191,6 +191,98 @@ async function coverInjuriesSoon() {
   return clubs.size
 }
 
+/**
+ * PUT A COMPUTER CLUB'S SIDE RIGHT BEFORE IT PLAYS (chat 42).
+ *
+ * Lusaka Warriors went out with ten men and no goalkeeper, so its match could
+ * not kick off at all and sat past its hour while everyone else played. Three
+ * other computer clubs were in the same state: two with ten men, one with two
+ * keepers in the eleven.
+ *
+ * Rather than chase every path that can leave a hole -- ageing, retirement,
+ * the computer clubs' own transfers, a substitution that was never put back --
+ * the side is simply checked before it plays and repaired if it is wrong. An
+ * AI club's eleven is nobody's choice, so there is nothing to overrule.
+ *
+ * HUMAN CLUBS ARE NEVER TOUCHED. A manager's eleven is his, even when it is a
+ * poor one; cover_injuries is the only thing allowed to change it, and only
+ * for an injury.
+ *
+ * Writes nothing when nothing is wrong, and the same run twice lands on the
+ * same side, so two overlapping ticks cannot fight.
+ */
+async function repairAiLineups(): Promise<number> {
+  const soon = new Date(Date.now() + 2 * 60 * 1000).toISOString()
+
+  const { data: due } = await db
+    .from('matches')
+    .select('home_club_id, away_club_id')
+    .eq('status', 'scheduled')
+    .lte('match_date', soon)
+    .limit(20)
+
+  const ids = [
+    ...new Set((due ?? []).flatMap((m) => [m.home_club_id, m.away_club_id] as string[])),
+  ]
+  if (ids.length === 0) return 0
+
+  const { data: clubs } = await db.from('clubs').select('id, name, claimed_by').in('id', ids)
+  const ai = (clubs ?? []).filter((c) => !c.claimed_by)
+  if (ai.length === 0) return 0
+
+  const { data: players } = await db
+    .from('players')
+    .select('id, club_id, position, squad_role, overall_rating')
+    .in(
+      'club_id',
+      ai.map((c) => c.id),
+    )
+
+  let fixed = 0
+
+  for (const club of ai) {
+    const squad = (players ?? []).filter((p) => String(p.club_id) === String(club.id))
+    const xi = squad.filter((p) => p.squad_role === 'Starting XI')
+    const keepers = xi.filter((p) => p.position === 'GK').length
+    if (xi.length === 11 && keepers === 1) continue
+
+    const gks = squad
+      .filter((p) => p.position === 'GK')
+      .sort((a, b) => b.overall_rating - a.overall_rating)
+
+    if (gks.length === 0) {
+      // nothing can be done here: it needs a keeper bought or generated
+      await alertOwner(
+        'no-keeper',
+        'A computer club has no goalkeeper',
+        `${club.name} has no goalkeeper anywhere in its squad, so its matches cannot play.`,
+      )
+      continue
+    }
+
+    const out = squad
+      .filter((p) => p.position !== 'GK')
+      .sort((a, b) => b.overall_rating - a.overall_rating)
+
+    const want = new Map<string, string>()
+    for (const p of squad) want.set(String(p.id), 'Reserve')
+    want.set(String(gks[0].id), 'Starting XI')
+    for (const p of out.slice(0, 10)) want.set(String(p.id), 'Starting XI')
+    if (gks[1]) want.set(String(gks[1].id), 'Bench')
+    for (const p of out.slice(10, 16)) want.set(String(p.id), 'Bench')
+
+    for (const p of squad) {
+      const role = want.get(String(p.id))
+      if (role && role !== p.squad_role) {
+        await db.from('players').update({ squad_role: role }).eq('id', p.id)
+      }
+    }
+    fixed++
+  }
+
+  return fixed
+}
+
 async function run(limit: number, leagueId: string | null) {
   const started = Date.now()
 
@@ -230,7 +322,10 @@ async function run(limit: number, leagueId: string | null) {
      */
     const { data: aiOffers } = await supabaseAdmin.rpc('ai_offers_round', { p_max: 2 })
 
-    // ---- 1b. cover injuries in sides about to play ------------------------
+    // ---- 1b. put right any computer side that cannot take the field -------
+    const repaired = await repairAiLineups()
+
+    // ---- 1c. cover injuries in sides about to play ------------------------
     const covered = await coverInjuriesSoon()
 
     // ---- 2. kick off matches that are due ---------------------------------
@@ -304,6 +399,7 @@ async function run(limit: number, leagueId: string | null) {
       liveErrors: live.failed,
       finished,
       coveredClubs: covered,
+      repairedLineups: repaired,
       played: played.length,
       failed: failed.length,
       remaining,
