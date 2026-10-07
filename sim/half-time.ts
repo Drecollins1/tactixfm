@@ -27,7 +27,7 @@ import { buildTeam, seedRandom } from './harness'
 
 type Row = Record<string, unknown>
 
-const SIDE = { tier: 'Bronze' as const, formation: '4-4-2', tactic: 'balanced' }
+const SIDE = { tier: 'Bronze', formation: '4-4-2', tactic: 'balanced' } as const
 
 /** what the row looks like for each way of booking */
 const BOOKINGS: [string, Row][] = [
