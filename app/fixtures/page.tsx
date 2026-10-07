@@ -115,32 +115,42 @@ export default function FixturesPage() {
   const [error, setError] = useState<string | null>(null)
 
   /**
-   * TODAY, ACROSS THE LEAGUE (chat 42, a manager's suggestion).
+   * THE LEAGUE'S RESULTS, ROUND BY ROUND (chat 42, then chat 43).
    *
-   * He asked for the day's scores to run past on the club page. Sixty matches
-   * a day would take a ticker five minutes to get through, so the ticker keeps
-   * the headlines and the rest are here. Fetched only when the tab is opened:
-   * a manager looking at his own fixtures should not pay for it.
+   * Began as the day's scores, which read "No matches played yet today" every
+   * morning and buried everything older (a manager at BARCA KINGS FC: "I can't
+   * see the results of matches played yesterday"). He asked for a drop-down of
+   * days; rounds are the better unit and the data already has them -- a round
+   * is the whole league playing once, where a day is wherever the scheduler
+   * happened to fall. Six rounds can land on one day here.
+   *
+   * Fetched only when the tab is opened: a manager looking at his own fixtures
+   * should not pay for it.
    */
   const [leagueName, setLeagueName] = useState<string | null>(null)
   const [today, setToday] = useState<LeagueMatch[] | null>(null)
   const [loadingToday, setLoadingToday] = useState(false)
+  const [rounds, setRounds] = useState<{ round: number; played: string }[]>([])
+  const [round, setRound] = useState<number | null>(null)
 
-  const loadToday = useCallback(async () => {
+  const loadToday = useCallback(async (want?: number) => {
     setLoadingToday(true)
     try {
       const { data } = await supabase.auth.getSession()
       const token = data.session?.access_token
       if (!token) return
-      const res = await fetch('/api/league-today', {
-        headers: { Authorization: `Bearer ${token}` },
-      })
+      const res = await fetch(
+        want === undefined ? '/api/league-results' : `/api/league-results?round=${want}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      )
       const body = await res.json()
       if (!body.ok) {
-        setError(body.error ?? "Could not load today's results.")
+        setError(body.error ?? 'Could not load the results.')
         return
       }
       setLeagueName(body.league ?? null)
+      setRounds((body.rounds ?? []) as { round: number; played: string }[])
+      setRound(body.round ?? null)
       setToday((body.matches ?? []) as LeagueMatch[])
     } catch {
       setError('Could not reach the server. Check your connection.')
@@ -304,7 +314,7 @@ export default function FixturesPage() {
                 ['all', 'All'],
                 ['upcoming', 'Upcoming'],
                 ['results', 'Results'],
-                ['league', 'League today'],
+                ['league', 'League'],
               ] as [Tab, string][]).map(([key, label]) => (
                 <button
                   key={key}
@@ -327,9 +337,9 @@ export default function FixturesPage() {
             {tab === 'league' ? (
               <section className="ce-today">
                 {loadingToday && today === null ? (
-                  <p className="ce-lede">Loading today&apos;s results.</p>
-                ) : (today ?? []).length === 0 ? (
-                  <p className="ce-lede">No matches played yet today.</p>
+                  <p className="ce-lede">Loading the results.</p>
+                ) : rounds.length === 0 ? (
+                  <p className="ce-lede">No matches have been played yet.</p>
                 ) : (
                   <>
                     <h2 className="ce-h2">
@@ -339,6 +349,24 @@ export default function FixturesPage() {
                         {(today ?? []).length === 1 ? 'match' : 'matches'}
                       </span>
                     </h2>
+
+                    {/* every round played this season, newest first */}
+                    <label className="ce-roundpick">
+                      <span>Round</span>
+                      <select
+                        value={round ?? ''}
+                        disabled={loadingToday}
+                        onChange={(e) => void loadToday(Number(e.target.value))}
+                      >
+                        {rounds.map((r) => (
+                          <option key={r.round} value={r.round}>
+                            {`Round ${r.round}${
+                              r.played ? ` · ${DAY_FORMAT.format(new Date(r.played))}` : ''
+                            }`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <ul className="ce-todaylist">
                       {(today ?? []).map((m) => (
                         <li key={m.id} className={m.mine ? 'mine' : undefined}>
@@ -525,7 +553,38 @@ const css = `
 
 .ce-tabs button.on { background: var(--cream); color: #14100A; font-weight: 700; }
 
-/* today, across the league (chat 42) */
+/* which round you are looking at (chat 43) */
+.ce-roundpick {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 0.9rem;
+}
+
+.ce-roundpick span {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ce-roundpick select {
+  flex: 1;
+  min-width: 0;
+  background: var(--raised);
+  color: var(--cream);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.5rem 0.6rem;
+  font-family: 'Barlow', system-ui, sans-serif;
+  font-size: 0.95rem;
+}
+
+.ce-roundpick select:disabled { opacity: 0.55; }
+
+/* the league's results, round by round (chat 42, then 43) */
 .ce-todaylist { list-style: none; margin: 0 0 1.5rem; padding: 0; }
 
 .ce-todaylist li {

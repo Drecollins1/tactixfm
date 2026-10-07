@@ -2,6 +2,11 @@
  * Tactix FM — today's results across the league  (GET /api/league-today)
  *   header: Authorization: Bearer <access token>
  *
+ * SUPERSEDED by /api/league-results (chat 43), which answers the same question
+ * and every other round as well. Kept for one release only: this is a PWA, and
+ * a manager whose cached bundle has not refreshed yet is still asking for this
+ * path. Delete it after that.
+ *
  * Every match played TODAY in this manager's league, newest first.
  *
  * Why it exists (chat 42): a manager asked for the day's scores to run past on
