@@ -1,0 +1,442 @@
+'use client'
+
+/**
+ * Tactix FM — the match, seen from the touchline (chat 43)
+ *
+ * Ola: "see players playing and scoring and jubilating makes the game more
+ * alive". So: people rather than dots, viewed from about where a television
+ * gantry sits, with the advertising boards running behind the far touchline
+ * where they belong.
+ *
+ * WHAT IS REAL AND WHAT IS THEATRE
+ *
+ * Unchanged from the flat pitch, and worth repeating because it is the line
+ * that keeps this honest: the engine knows WHEN each moment happened, WHO it
+ * belongs to and WHAT it was. It does not know where anybody stood. So the
+ * positions come from the same functions as before -- the side holds its shape
+ * and the shape moves with the ball -- and the new work here is only in the
+ * drawing. A running man's legs, an arm raised after a goal and a keeper going
+ * down are theatre over facts the engine really did report. None of it claims
+ * anything the engine did not say.
+ *
+ * Canvas rather than SVG. Twenty-two figures of twenty strokes each is four
+ * hundred and fifty shapes a frame; as SVG nodes that is a lot of DOM to
+ * mutate sixty times a second, and as canvas calls it is nothing.
+ */
+
+import { useEffect, useRef } from 'react'
+import {
+  type Moment, W, H, clampN, ballAt, traitsOf, targetsAt, follow, TOP_SPEED,
+} from '../../../lib/pitchMotion'
+import { STAGE_W, STAGE_H, project, lift } from '../../../lib/pitchView'
+import { type Action, drawPerson, skinFor } from '../../../lib/pitchPeople'
+
+export interface PitchStageProps {
+  prev: Moment | null
+  next: Moment | null
+  prevAt: number
+  nextAt: number
+  now: number
+  restartUntil: number
+  pausedFor: number | null
+  homeShape: { def: number; mid: number; fwd: number }
+  awayShape: { def: number; mid: number; fwd: number }
+  homeColor: string
+  awayColor: string
+  swapped: boolean
+  adverts?: { id: string; sponsor: string; body: string; bg: string; fg: string }[]
+}
+
+const SAYS: Record<string, string> = {
+  goal: 'GOAL', own_goal: 'OWN GOAL', penalty_goal: 'PENALTY SCORED',
+  penalty_missed: 'PENALTY MISSED', shot_saved: 'SAVED', shot_missed: 'OFF TARGET',
+  shot_blocked: 'BLOCKED', corner: 'CORNER', offside: 'OFFSIDE', foul: 'FOUL',
+  yellow_card: 'YELLOW CARD', red_card: 'RED CARD', tackle: 'WINS IT BACK',
+  attack: 'ON THE BALL', substitution: 'SUBSTITUTION',
+}
+
+const GOALS = ['goal', 'own_goal', 'penalty_goal']
+const SHOTS = ['shot_saved', 'shot_missed', 'shot_blocked', 'penalty_missed', ...GOALS]
+const FLOORED = ['foul', 'yellow_card', 'red_card']
+
+/** the turf, its markings and the boards: everything that never moves */
+function drawGround(
+  ctx: CanvasRenderingContext2D,
+  adverts: PitchStageProps['adverts'],
+  now: number,
+) {
+  ctx.fillStyle = '#0B1712'
+  ctx.fillRect(0, 0, STAGE_W, STAGE_H)
+
+  // ---- the boards, behind the far touchline --------------------------
+  if (adverts && adverts.length > 0) {
+    const panels = 4
+    const left = project(0, -2)
+    const right = project(W, -2)
+    const top = left.y - 30
+    const span = (right.x - left.x) / panels
+    for (let p = 0; p < panels; p++) {
+      const ad = adverts[(Math.floor(now / 5500) + p) % adverts.length]
+      const x = left.x + p * span
+      ctx.fillStyle = ad.bg
+      ctx.fillRect(x + 1, top, span - 2, 26)
+      ctx.strokeStyle = 'rgba(0,0,0,0.4)'
+      ctx.lineWidth = 1
+      ctx.strokeRect(x + 1, top, span - 2, 26)
+      ctx.fillStyle = ad.fg
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      let size = 12
+      ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
+      while (ctx.measureText(ad.body).width > span - 12 && size > 6) {
+        size -= 0.5
+        ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
+      }
+      ctx.fillText(ad.body, x + span / 2, top + 13)
+    }
+  }
+
+  // ---- the turf ------------------------------------------------------
+  const fl = project(0, 0)
+  const fr = project(W, 0)
+  const nr = project(W, H)
+  const nl = project(0, H)
+  ctx.fillStyle = '#2E7D3A'
+  ctx.beginPath()
+  ctx.moveTo(fl.x, fl.y)
+  ctx.lineTo(fr.x, fr.y)
+  ctx.lineTo(nr.x, nr.y)
+  ctx.lineTo(nl.x, nl.y)
+  ctx.closePath()
+  ctx.fill()
+
+  // mown stripes run along the pitch, so they converge with it
+  ctx.save()
+  ctx.clip()
+  ctx.fillStyle = '#2A7335'
+  for (let i = 0; i < 8; i += 2) {
+    const a = project((i * W) / 8, 0)
+    const b = project(((i + 1) * W) / 8, 0)
+    const c = project(((i + 1) * W) / 8, H)
+    const d = project((i * W) / 8, H)
+    ctx.beginPath()
+    ctx.moveTo(a.x, a.y)
+    ctx.lineTo(b.x, b.y)
+    ctx.lineTo(c.x, c.y)
+    ctx.lineTo(d.x, d.y)
+    ctx.closePath()
+    ctx.fill()
+  }
+  ctx.restore()
+
+  // ---- markings ------------------------------------------------------
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)'
+  ctx.lineWidth = 2
+  const line = (pts: [number, number][]) => {
+    ctx.beginPath()
+    pts.forEach(([x, y], i) => {
+      const q = project(x, y)
+      if (i === 0) ctx.moveTo(q.x, q.y)
+      else ctx.lineTo(q.x, q.y)
+    })
+    ctx.stroke()
+  }
+  line([[6, 6], [W - 6, 6], [W - 6, H - 6], [6, H - 6], [6, 6]])
+  line([[W / 2, 6], [W / 2, H - 6]])
+  // boxes
+  line([[6, H / 2 - 110], [106, H / 2 - 110], [106, H / 2 + 110], [6, H / 2 + 110]])
+  line([[W - 6, H / 2 - 110], [W - 106, H / 2 - 110], [W - 106, H / 2 + 110], [W - 6, H / 2 + 110]])
+  line([[6, H / 2 - 45], [42, H / 2 - 45], [42, H / 2 + 45], [6, H / 2 + 45]])
+  line([[W - 6, H / 2 - 45], [W - 42, H / 2 - 45], [W - 42, H / 2 + 45], [W - 6, H / 2 + 45]])
+  // the centre circle, as an ellipse in the pitch's own coordinates
+  ctx.beginPath()
+  for (let a = 0; a <= 64; a++) {
+    const th = (a / 64) * Math.PI * 2
+    const q = project(W / 2 + Math.cos(th) * 55, H / 2 + Math.sin(th) * 55)
+    if (a === 0) ctx.moveTo(q.x, q.y)
+    else ctx.lineTo(q.x, q.y)
+  }
+  ctx.stroke()
+
+  // ---- goals ---------------------------------------------------------
+  for (const end of [0, W] as const) {
+    const postTop = project(end, H / 2 - 30)
+    const postBot = project(end, H / 2 + 30)
+    const height = 26
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)'
+    ctx.lineWidth = 2.4
+    ctx.beginPath()
+    ctx.moveTo(postTop.x, postTop.y)
+    ctx.lineTo(postTop.x, lift(postTop, height))
+    ctx.lineTo(postBot.x, lift(postBot, height))
+    ctx.lineTo(postBot.x, postBot.y)
+    ctx.stroke()
+    // the net as a pane of mesh rather than a row of rungs: six uprights
+    // read as a ladder leaning on the goal, which is what it looked like
+    ctx.fillStyle = 'rgba(255,255,255,0.1)'
+    ctx.beginPath()
+    ctx.moveTo(postTop.x, postTop.y)
+    ctx.lineTo(postTop.x, lift(postTop, height))
+    ctx.lineTo(postBot.x, lift(postBot, height))
+    ctx.lineTo(postBot.x, postBot.y)
+    ctx.closePath()
+    ctx.fill()
+  }
+}
+
+export default function PitchStage({
+  prev, next, prevAt, nextAt, now, restartUntil, pausedFor,
+  homeShape, awayShape, homeColor, awayColor, swapped, adverts = [],
+}: PitchStageProps) {
+  const canvas = useRef<HTMLCanvasElement | null>(null)
+
+  const live = useRef({
+    prev, next, prevAt, nextAt, restartUntil, pausedFor,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts,
+    offset: now - Date.now(),
+  })
+  live.current = {
+    prev, next, prevAt, nextAt, restartUntil, pausedFor,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts,
+    offset: now - Date.now(),
+  }
+
+  useEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    const ctx = el.getContext('2d')
+    if (!ctx) return
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    el.width = STAGE_W * dpr
+    el.height = STAGE_H * dpr
+    ctx.scale(dpr, dpr)
+
+    let raf = 0
+    let last = performance.now()
+    const at: { home: { x: number; y: number }[]; away: { x: number; y: number }[] } = {
+      home: [], away: [],
+    }
+    /** how far through his stride each man is, kept between frames */
+    const stride: { home: number[]; away: number[] } = { home: [], away: [] }
+    let traits = {
+      home: traitsOf(live.current.homeShape, true),
+      away: traitsOf(live.current.awayShape, false),
+    }
+    let shapeKey = ''
+
+    const step = (ts: number) => {
+      const dt = clampN((ts - last) / 1000, 0, 0.05)
+      last = ts
+      const L = live.current
+      const key = `${L.homeShape.def}${L.homeShape.mid}${L.awayShape.def}${L.awayShape.mid}`
+      if (key !== shapeKey) {
+        traits = { home: traitsOf(L.homeShape, true), away: traitsOf(L.awayShape, false) }
+        shapeKey = key
+      }
+
+      const frozen =
+        L.pausedFor !== null ||
+        (L.prev !== null && ['kickoff', 'half_time', 'full_time'].includes(L.prev.type))
+      const ball = ballAt(
+        L.prev, L.next, L.prevAt, L.nextAt, Date.now() + L.offset, L.restartUntil, frozen,
+      )
+      const held = ball.restart || frozen
+
+      /**
+       * The sides change ends at half time, as they do in football (chat 41).
+       * Only the playing area turns round: the camera stays on the same
+       * touchline and the boards behind it do not move, so this flips the
+       * logical x on its way to the screen rather than the picture.
+       */
+      const turn = (x: number) => (L.swapped ? W - x : x)
+      const way = L.swapped ? -1 : 1
+
+      drawGround(ctx, L.adverts, Date.now() + L.offset)
+
+      /**
+       * A goal has just gone in: whoever scored it has his arms up, and so
+       * does everyone in his shirt. This is the moment Ola asked for, and the
+       * engine really did say who scored, so nothing is being invented.
+       */
+      const scoring = L.prev && GOALS.includes(L.prev.type) ? L.prev.team : null
+      const floored = L.prev && FLOORED.includes(L.prev.type) ? L.prev.team : null
+
+      type Drawn = {
+        depth: number
+        x: number
+        y: number
+        scale: number
+        kit: string
+        phase: number
+        speed: number
+        action: Action
+        facing: number
+        marked: boolean
+        seed: number
+      }
+      const people: Drawn[] = []
+
+      for (const side of ['home', 'away'] as const) {
+        const isHome = side === 'home'
+        const want = targetsAt(traits[side], ball, held, isHome)
+        if (at[side].length !== want.length) {
+          at[side] = want.map((w) => ({ ...w }))
+          stride[side] = want.map(() => 0)
+          continue
+        }
+        const before = at[side].map((p) => ({ ...p }))
+        follow(at[side], want, traits[side], dt)
+
+        // who is nearest the ball, for the ring and for who strikes it
+        let onBall = -1
+        if (!held && L.prev?.team === side && ball.holding) {
+          let best = Infinity
+          at[side].forEach((p, i) => {
+            const d = (p.x - ball.x) ** 2 + (p.y - ball.y) ** 2
+            if (d < best) {
+              best = d
+              onBall = i
+            }
+          })
+        }
+
+        for (let i = 0; i < at[side].length; i++) {
+          const dx = at[side][i].x - before[i].x
+          const dy = at[side][i].y - before[i].y
+          const moved = Math.hypot(dx, dy)
+          const speed = clampN(moved / (TOP_SPEED * dt || 1), 0, 1)
+          // the stride is driven by ground covered, so a man never moonwalks
+          stride[side][i] += moved * 0.22
+          const q = project(turn(at[side][i].x), at[side][i].y)
+
+          let action: Action = speed > 0.04 ? 'run' : 'idle'
+          if (scoring === side) action = 'cheer'
+          else if (floored === side && i === onBall) action = 'down'
+          else if (i === onBall && SHOTS.includes(L.prev?.type ?? '')) action = 'kick'
+          else if (traits[side][i].line === 0 && SHOTS.includes(L.prev?.type ?? '') && L.prev?.team !== side) {
+            action = 'dive'
+          }
+
+          people.push({
+            depth: q.depth,
+            x: q.x,
+            y: q.y,
+            scale: q.scale,
+            kit: isHome ? L.homeColor : L.awayColor,
+            // a celebrating man bounces on a clock, not on his stride
+            phase: action === 'cheer' ? (Date.now() + L.offset) / 160 + i : stride[side][i],
+            speed,
+            action,
+            /**
+             * A man faces the way he is running, and when he is standing
+             * still he faces the ball. Before this everyone in a shirt faced
+             * the same fixed way all match, so half the side ran backwards.
+             */
+            facing: moved > 0.08
+              ? (dx * way > 0 ? 1 : -1)
+              : (turn(ball.x) > q.x ? 1 : -1),
+            marked: i === onBall && ball.holding,
+            seed: i * 7 + (isHome ? 0 : 3),
+          })
+        }
+      }
+
+      /**
+       * The ball leaves the ground for a shot. Its height is a simple arch
+       * over the travel, which is the one liberty taken with the facts -- and
+       * a shot that never rises reads as a pass.
+       */
+      let height = 0
+      if (!held && L.next && SHOTS.includes(L.next.type) && L.nextAt > L.prevAt) {
+        const t = clampN((Date.now() + L.offset - L.prevAt) / (L.nextAt - L.prevAt), 0, 1)
+        height = Math.sin(Math.PI * clampN((t - 0.45) / 0.55, 0, 1)) * 26
+      }
+      const bq = project(turn(ball.x), ball.y)
+
+      // everything drawn far to near, so the near side stands in front
+      people.sort((a, b) => a.depth - b.depth)
+      let ballDrawn = false
+      const drawBall = () => {
+        ctx.fillStyle = 'rgba(0,0,0,0.3)'
+        ctx.beginPath()
+        ctx.ellipse(bq.x, bq.y, 3.4 * bq.scale, 1.5 * bq.scale, 0, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = '#FFFFFF'
+        ctx.strokeStyle = '#0B1712'
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.arc(bq.x, lift(bq, height + 2.5), 3.4 * bq.scale, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.stroke()
+      }
+
+      for (const p of people) {
+        if (!ballDrawn && p.depth > bq.depth) {
+          drawBall()
+          ballDrawn = true
+        }
+        drawPerson(
+          ctx,
+          {
+            x: p.x, y: p.y, scale: p.scale, kit: p.kit, phase: p.phase,
+            speed: p.speed, action: p.action, facing: p.facing, marked: p.marked,
+          },
+          skinFor(p.seed),
+        )
+      }
+      if (!ballDrawn) drawBall()
+
+      // ---- what just happened, beside the ball -------------------------
+      if (ball.holding && !held && L.prev?.player && SAYS[L.prev.type]) {
+        const text = `${L.prev.player} · ${SAYS[L.prev.type]}`
+        ctx.font = "600 13px 'Barlow Semi Condensed', system-ui, sans-serif"
+        const wide = ctx.measureText(text).width + 20
+        const lx = clampN(bq.x, wide / 2 + 4, STAGE_W - wide / 2 - 4)
+        const ly = clampN(lift(bq, height) - 44, 16, STAGE_H - 20)
+        ctx.fillStyle = 'rgba(11,23,18,0.86)'
+        ctx.beginPath()
+        ctx.roundRect(lx - wide / 2, ly - 13, wide, 24, 12)
+        ctx.fill()
+        ctx.fillStyle = '#EDE7D9'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(text, lx, ly)
+      }
+
+      // ---- the stoppage ------------------------------------------------
+      if (L.pausedFor !== null) {
+        ctx.fillStyle = 'rgba(11,23,18,0.55)'
+        ctx.fillRect(0, 0, STAGE_W, STAGE_H)
+        ctx.fillStyle = 'rgba(11,23,18,0.95)'
+        ctx.strokeStyle = '#E9A13B'
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        ctx.roundRect(STAGE_W / 2 - 165, STAGE_H / 2 - 34, 330, 68, 4)
+        ctx.fill()
+        ctx.stroke()
+        ctx.fillStyle = '#E9A13B'
+        ctx.textAlign = 'center'
+        ctx.font = "700 26px 'Barlow Semi Condensed', system-ui, sans-serif"
+        ctx.fillText('STOPPAGE', STAGE_W / 2, STAGE_H / 2 - 4)
+        ctx.fillStyle = '#EDE7D9'
+        ctx.font = "500 18px 'Barlow Semi Condensed', system-ui, sans-serif"
+        ctx.fillText(`Play resumes in ${L.pausedFor}s`, STAGE_W / 2, STAGE_H / 2 + 22)
+      }
+
+      raf = requestAnimationFrame(step)
+    }
+
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [])
+
+  return (
+    <canvas
+      ref={canvas}
+      className="ce-pitch"
+      style={{ width: '100%', height: 'auto', display: 'block', borderRadius: 6 }}
+      aria-label="The match, drawn from the live commentary"
+    />
+  )
+}

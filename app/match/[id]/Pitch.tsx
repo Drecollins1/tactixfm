@@ -9,7 +9,7 @@
  * draws with.
  */
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   W, H, MID_X, MID_Y, clampN, ballAt, traitsOf, targetsAt, follow,
   type Moment,
@@ -122,6 +122,15 @@ export default function Pitch({
     () => traitsOf(awayShape, false),
     [awayShape.def, awayShape.mid, awayShape.fwd],
   )
+
+  /**
+   * Which advert a board is showing comes from the clock, and the server's
+   * clock is not the browser's -- so the two rendered different text and React
+   * threw a hydration mismatch. Until the page is running in the browser every
+   * board shows the first of its list, which both sides agree on.
+   */
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
 
   const homeDots = useRef<(SVGGElement | null)[]>([])
   const awayDots = useRef<(SVGGElement | null)[]>([])
@@ -289,7 +298,7 @@ export default function Pitch({
            * comes from the sweep across them, which is the fade delay below.
            */
           const seat = p + (side === 1 ? PANELS : 0)
-          const slot = Math.floor(now / TURN_MS) + seat
+          const slot = (mounted ? Math.floor(now / TURN_MS) : 0) + seat
           const ad = adverts[((slot % adverts.length) + adverts.length) % adverts.length]
           /**
            * Long copy shrinks to fit. The estimate assumes the condensed face

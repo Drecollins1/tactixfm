@@ -8,12 +8,15 @@
  * rebuilt without anybody looking at it first. This feeds the real component a
  * made-up run of moments so it can be watched at any time.
  *
- * Nothing here is reachable in production: the page renders a flat refusal
- * unless NODE_ENV is development.
+ * It stays reachable in production, unlisted, so the new look can be judged on
+ * the phone it has to work on before the live match screen is touched. It
+ * reads nothing and writes nothing -- the moments below are made up and the
+ * boards are the house ones.
  */
 
 import { useEffect, useRef, useState } from 'react'
 import Pitch from '../../match/[id]/Pitch'
+import PitchStage from '../../match/[id]/PitchStage'
 import type { Moment } from '../../../lib/pitchMotion'
 
 const GAP = 4000
@@ -66,12 +69,13 @@ export default function DevPitch() {
     return () => clearInterval(t)
   }, [])
 
-  if (process.env.NODE_ENV === 'production') {
-    return <p style={{ fontFamily: 'system-ui', padding: '2rem' }}>Not here.</p>
-  }
-
   const prev = RUN[i]
   const next = RUN[i + 1] ?? null
+
+  const jump = (n: number) => {
+    setI(n)
+    startedAt.current = Date.now()
+  }
 
   return (
     <main style={{ background: '#0B1712', minHeight: '100dvh', padding: '1.5rem' }}>
@@ -82,6 +86,44 @@ export default function DevPitch() {
       <div style={{ maxWidth: '46rem', margin: '0 auto' }}>
         <p style={{ color: '#869A8D', fontFamily: 'system-ui', fontSize: 13, marginBottom: '0.75rem' }}>
           {`${prev.minute}' ${prev.type}${next ? `  →  ${next.minute}' ${next.type}` : ''}`}
+        </p>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+          {RUN.map((m, n) => (
+            <button
+              key={n}
+              onClick={() => jump(n)}
+              style={{
+                background: n === i ? '#E9A13B' : '#132019',
+                color: n === i ? '#0B1712' : '#869A8D',
+                border: '1px solid #26372D',
+                borderRadius: 3,
+                fontSize: 11,
+                padding: '3px 7px',
+                fontFamily: 'system-ui',
+                cursor: 'pointer',
+              }}
+            >
+              {m.type}
+            </button>
+          ))}
+        </div>
+        <PitchStage
+          prev={prev}
+          next={next}
+          prevAt={startedAt.current}
+          nextAt={startedAt.current + GAP}
+          now={now}
+          restartUntil={0}
+          pausedFor={null}
+          homeShape={{ def: 4, mid: 4, fwd: 2 }}
+          awayShape={{ def: 4, mid: 3, fwd: 3 }}
+          homeColor="#E9A13B"
+          awayColor="#5FB3F2"
+          swapped={false}
+          adverts={BOARDS}
+        />
+        <p style={{ color: '#869A8D', fontFamily: 'system-ui', fontSize: 13, margin: '1.25rem 0 0.5rem' }}>
+          the flat pitch, for comparison
         </p>
         <Pitch
           prev={prev}
