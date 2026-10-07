@@ -108,6 +108,31 @@ export default function DevPitch() {
           ))}
         </div>
         <PitchStage
+          scored={
+            ['goal', 'own_goal', 'penalty_goal'].includes(prev.type)
+              ? { team: prev.team, at: startedAt.current }
+              : null
+          }
+          ticker={
+            prev.type === 'yellow_card'
+              ? [
+                  {
+                    ev: {
+                      minute: prev.minute, type: 'substitution', team: 'home',
+                      player: null, commentary: 'K. Musa on for I. Taiwo',
+                    },
+                    at: startedAt.current,
+                  },
+                  {
+                    ev: {
+                      minute: prev.minute, type: 'tactic', team: 'away',
+                      player: null, commentary: 'Now sitting deep',
+                    },
+                    at: startedAt.current + 400,
+                  },
+                ]
+              : []
+          }
           prev={prev}
           next={next}
           prevAt={startedAt.current}

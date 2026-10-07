@@ -26,7 +26,7 @@
 
 import { useEffect, useRef } from 'react'
 import {
-  type Moment, W, H, clampN, ballAt, traitsOf, targetsAt, follow,
+  type Moment, W, H, clampN, lerp, ballAt, traitsOf, targetsAt, follow,
 } from '../../../lib/pitchMotion'
 import { STAGE_W, STAGE_H, project, lift } from '../../../lib/pitchView'
 
@@ -37,6 +37,10 @@ export interface PitchStageProps {
   nextAt: number
   now: number
   restartUntil: number
+  /** the goal just scored, so the net can flash */
+  scored: { team: 'home' | 'away' | null; at: number } | null
+  /** substitutions and tactic changes to slide in */
+  ticker: { ev: Moment; at: number }[]
   pausedFor: number | null
   homeShape: { def: number; mid: number; fwd: number }
   awayShape: { def: number; mid: number; fwd: number }
@@ -183,18 +187,18 @@ function drawGround(
 }
 
 export default function PitchStage({
-  prev, next, prevAt, nextAt, now, restartUntil, pausedFor,
+  prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
   homeShape, awayShape, homeColor, awayColor, swapped, adverts = [],
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
 
   const live = useRef({
-    prev, next, prevAt, nextAt, restartUntil, pausedFor,
+    prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts,
     offset: now - Date.now(),
   })
   live.current = {
-    prev, next, prevAt, nextAt, restartUntil, pausedFor,
+    prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts,
     offset: now - Date.now(),
   }
@@ -253,10 +257,37 @@ export default function PitchStage({
       drawGround(ctx, L.adverts, Date.now() + L.offset)
 
       /**
-       * A goal has just gone in: whoever scored it has his arms up, and so
-       * does everyone in his shirt. This is the moment Ola asked for, and the
-       * engine really did say who scored, so nothing is being invented.
+       * THE NET FLASHES where the goal went in. Drawn before the players, so
+       * whoever is standing in front of the goal is in front of the flash
+       * too -- on a sloped view the alternative is a green glow painted over
+       * a defender's head.
        */
+      const nowMs = Date.now() + L.offset
+      if (L.scored && nowMs < L.scored.at + 3000) {
+        const fade = 1 - (nowMs - L.scored.at) / 3000
+        const end = L.scored.team === 'home' ? W : 0
+        const a = project(turn(end), H / 2 - 30)
+        const b = project(turn(end), H / 2 + 30)
+        ctx.fillStyle = `rgba(124,242,168,${(0.55 * fade).toFixed(3)})`
+        ctx.beginPath()
+        ctx.moveTo(a.x, a.y)
+        ctx.lineTo(a.x, lift(a, 26))
+        ctx.lineTo(b.x, lift(b, 26))
+        ctx.lineTo(b.x, b.y)
+        ctx.closePath()
+        ctx.fill()
+        // a ring going out from the goalmouth
+        const grow = (nowMs - L.scored.at) / 3000
+        ctx.strokeStyle = `rgba(255,255,255,${(0.8 * fade).toFixed(3)})`
+        ctx.lineWidth = 3
+        ctx.beginPath()
+        ctx.ellipse(
+          (a.x + b.x) / 2, (a.y + b.y) / 2,
+          30 + grow * 90, (30 + grow * 90) * 0.4, 0, 0, Math.PI * 2,
+        )
+        ctx.stroke()
+      }
+
       type Drawn = {
         depth: number
         x: number
@@ -403,6 +434,38 @@ export default function PitchStage({
         ctx.fillText(text, lx, ly)
       }
 
+      /**
+       * CHANGES SLIDE IN on the side of the club making them. The flat pitch
+       * did this with a CSS class; here the slide is worked out from how long
+       * the card has been up, which is the same arithmetic the rest of this
+       * loop already does.
+       */
+      L.ticker.forEach((item, i) => {
+        const k = clampN((nowMs - item.at) / 350, 0, 1)
+        const eased = 1 - (1 - k) ** 3
+        const home = item.ev.team === 'home'
+        const cardW = STAGE_W / 2 - 16
+        const cardY = STAGE_H - 44 - i * 40
+        const x = lerp(home ? -cardW : STAGE_W, home ? 10 : STAGE_W / 2 + 6, eased)
+
+        ctx.fillStyle = 'rgba(11,23,18,0.88)'
+        ctx.beginPath()
+        ctx.roundRect(x, cardY, cardW, 32, 3)
+        ctx.fill()
+        ctx.fillStyle = home ? L.homeColor : L.awayColor
+        ctx.fillRect(x, cardY, 5, 32)
+        ctx.fillStyle = '#EDE7D9'
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'middle'
+        ctx.font = "700 16px 'Barlow Semi Condensed', system-ui, sans-serif"
+        const mark = item.ev.type === 'substitution' ? '⇅ ' : '⚙ '
+        let label = mark + item.ev.commentary
+        while (ctx.measureText(label).width > cardW - 26 && label.length > 4) {
+          label = label.slice(0, -2) + '…'
+        }
+        ctx.fillText(label, x + 16, cardY + 17)
+      })
+
       // ---- the stoppage ------------------------------------------------
       if (L.pausedFor !== null) {
         ctx.fillStyle = 'rgba(11,23,18,0.55)'
@@ -434,7 +497,16 @@ export default function PitchStage({
     <canvas
       ref={canvas}
       className="ce-pitch"
-      style={{ width: '100%', height: 'auto', display: 'block', borderRadius: 6 }}
+      /**
+       * object-fit matters here. The match page caps the pitch at 40vh so the
+       * action and the controls fit one screen, and an SVG letterboxed itself
+       * under that cap. A canvas is a bitmap and would have stretched instead,
+       * so the whole picture came out squashed on a short screen.
+       */
+      style={{
+        width: '100%', height: 'auto', display: 'block',
+        borderRadius: 6, objectFit: 'contain',
+      }}
       aria-label="The match, drawn from the live commentary"
     />
   )

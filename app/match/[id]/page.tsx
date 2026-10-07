@@ -51,7 +51,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
-import Pitch from './Pitch'
+import PitchStage from './PitchStage'
 
 const TICK_MS = 5000
 
@@ -1033,7 +1033,7 @@ export default function MatchPage() {
                   </button>
                 </div>
 
-                <Pitch
+                <PitchStage
                   prev={latest}
                   next={nextEvent}
                   prevAt={prevAt}
@@ -1468,7 +1468,7 @@ export default function MatchPage() {
 
                 {replaying && (
                   <>
-                    <Pitch
+                    <PitchStage
                       prev={latest}
                       next={nextEvent}
                       prevAt={prevAt}
