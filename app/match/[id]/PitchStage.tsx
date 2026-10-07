@@ -288,9 +288,15 @@ export default function PitchStage({
         const before = at[side].map((p) => ({ ...p }))
         follow(at[side], want, traits[side], dt)
 
-        // who is nearest the ball, for the ring and for who strikes it
+        /**
+         * Whose moment this is. Tied to ball.holding at first, which meant a
+         * fouled man picked himself up after a second and a half and the kick
+         * was over before you looked -- the pose vanished halfway through the
+         * moment it was describing. The RING still only shows while the
+         * commentary is naming him; the POSE lasts as long as the moment.
+         */
         let onBall = -1
-        if (!held && L.prev?.team === side && ball.holding) {
+        if (!held && L.prev?.team === side) {
           let best = Infinity
           at[side].forEach((p, i) => {
             const d = (p.x - ball.x) ** 2 + (p.y - ball.y) ** 2
@@ -358,17 +364,33 @@ export default function PitchStage({
       people.sort((a, b) => a.depth - b.depth)
       let ballDrawn = false
       const drawBall = () => {
-        ctx.fillStyle = 'rgba(0,0,0,0.3)'
+        /**
+         * Drawn larger than life, and so it should be. At its honest size
+         * against these players the ball came out four pixels across and you
+         * could not find it on the pitch, which is the one thing a football
+         * picture may never do.
+         */
+        const r = 5.4 * bq.scale
+        ctx.fillStyle = 'rgba(0,0,0,0.32)'
         ctx.beginPath()
-        ctx.ellipse(bq.x, bq.y, 3.4 * bq.scale, 1.5 * bq.scale, 0, 0, Math.PI * 2)
+        ctx.ellipse(bq.x, bq.y, r * 0.85, r * 0.38, 0, 0, Math.PI * 2)
         ctx.fill()
+        const by = lift(bq, height + 3)
         ctx.fillStyle = '#FFFFFF'
         ctx.strokeStyle = '#0B1712'
-        ctx.lineWidth = 1
+        ctx.lineWidth = 1.6
         ctx.beginPath()
-        ctx.arc(bq.x, lift(bq, height + 2.5), 3.4 * bq.scale, 0, Math.PI * 2)
+        ctx.arc(bq.x, by, r, 0, Math.PI * 2)
         ctx.fill()
         ctx.stroke()
+        // a couple of panels, so it reads as a ball and not a bead
+        ctx.fillStyle = '#17120E'
+        ctx.beginPath()
+        ctx.arc(bq.x - r * 0.3, by - r * 0.25, r * 0.3, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.beginPath()
+        ctx.arc(bq.x + r * 0.42, by + r * 0.3, r * 0.22, 0, Math.PI * 2)
+        ctx.fill()
       }
 
       for (const p of people) {
