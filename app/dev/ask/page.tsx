@@ -41,6 +41,10 @@ export default function DevAsk() {
           with no fixture to name
         </p>
         <EnableAlerts pretend="off" nextMatch={null} />
+        <p style={{ color: '#869A8D', fontSize: 13, margin: '2rem 0 0.75rem' }}>
+          on the match page, just after a half-time talk
+        </p>
+        <EnableAlerts pretend="off" why="after-talk" />
       </div>
     </main>
   )

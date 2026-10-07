@@ -106,10 +106,22 @@ function snooze() {
 
 export default function EnableAlerts({
   nextMatch = null,
+  why = 'kickoff',
   pretend,
 }: {
   /** the fixture to point at while asking; a standing setting either way */
   nextMatch?: { opponent: string; atHome: boolean; kickoff: string | null } | null
+  /**
+   * What is being argued, which depends on where this is standing.
+   *
+   * 'kickoff' is the dashboard: there is a match coming and a talk to be
+   * given. 'after-talk' is the match page at half time, when the manager has
+   * just given one -- the argument there is not what a team talk is worth,
+   * because he has this minute seen it, but that he had to be sitting here to
+   * catch it. That is the moment the answer is most likely to be yes, and it
+   * is why the ask is in two places rather than one.
+   */
+  why?: 'kickoff' | 'after-talk'
   /**
    * Skip the detection and show one state, for /dev/ask.
    *
@@ -287,22 +299,31 @@ export default function EnableAlerts({
     : null
 
   /** the reason to say yes, in the manager's own terms */
-  const pitch = nextMatch ? (
-    <>
-      <b>
-        {nextMatch.opponent}
-        {nextMatch.atHome ? ' at home' : ' away'}
-        {when ? `, ${when}` : ''}
-      </b>
-      . The team talk opens shortly before kick-off and is worth up to fifteen
-      morale &mdash; points, in practice. Miss it and you play without it.
-    </>
-  ) : (
-    <>
-      The team talk opens shortly before kick-off and is worth up to fifteen
-      morale &mdash; points, in practice. Miss it and you play without it.
-    </>
-  )
+  const heading = why === 'after-talk' ? 'Catch the next one' : 'Be there for kick-off'
+
+  const pitch =
+    why === 'after-talk' ? (
+      <>
+        You were here to give that one. The talk only opens for a few minutes
+        either side of the whistle, so the matches you are not watching are
+        played without it. A reminder means you do not have to be watching.
+      </>
+    ) : nextMatch ? (
+      <>
+        <b>
+          {nextMatch.opponent}
+          {nextMatch.atHome ? ' at home' : ' away'}
+          {when ? `, ${when}` : ''}
+        </b>
+        . The team talk opens shortly before kick-off and is worth up to fifteen
+        morale &mdash; points, in practice. Miss it and you play without it.
+      </>
+    ) : (
+      <>
+        The team talk opens shortly before kick-off and is worth up to fifteen
+        morale &mdash; points, in practice. Miss it and you play without it.
+      </>
+    )
 
   const putItAway = () => {
     snooze()
@@ -313,7 +334,7 @@ export default function EnableAlerts({
     <div className="ce-alerts">
       {state === 'off' && (
         <div className="ce-askcard">
-          <h3>Be there for kick-off</h3>
+          <h3>{heading}</h3>
           <p>{pitch}</p>
           <div className="ce-askrow">
             <button className="ce-askyes" onClick={turnOn} disabled={busy}>
@@ -337,7 +358,7 @@ export default function EnableAlerts({
 
       {state === 'needs-install' && (
         <div className="ce-askcard">
-          <h3>Be there for kick-off</h3>
+          <h3>{heading}</h3>
           <p>{pitch}</p>
           <p className="ce-alertnote">
             On iPhone, reminders only work once Tactix is on your home screen: tap Share, then
@@ -353,7 +374,7 @@ export default function EnableAlerts({
 
       {state === 'dismissed' && (
         <div className="ce-askcard">
-          <h3>Be there for kick-off</h3>
+          <h3>{heading}</h3>
           <p className="ce-alertnote">
             You were not asked, or the question was closed. If tapping again shows nothing, your
             browser has stopped asking: open its settings for this site, turn Notifications on, and

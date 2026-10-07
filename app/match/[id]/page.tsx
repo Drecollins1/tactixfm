@@ -52,6 +52,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
+import EnableAlerts from '../../../components/EnableAlerts'
 
 const TICK_MS = 5000
 
@@ -1231,6 +1232,21 @@ export default function MatchPage() {
                               </div>
                             )}
                             {halfTalkSaid && <p className="ce-note">{halfTalkSaid}</p>}
+
+                            {/*
+                              THE ASK, AT THE ONE MOMENT IT ARGUES ITSELF
+                              (chat 43). He has just given a half-time talk
+                              and watched it land, so there is nothing left to
+                              explain about what a talk is worth -- only that
+                              he had to be sitting here to catch it.
+
+                              After the talk, never before: offering this while
+                              he still has a decision to make would be taking
+                              his attention at the moment the game wants it.
+                              It respects the same three-day "not now" as the
+                              dashboard, and disappears once reminders are on.
+                            */}
+                            {halfTalkGiven && <EnableAlerts why="after-talk" />}
 
                             <div className="ce-tactics4">
                               {TACTICS.map((t) => (
