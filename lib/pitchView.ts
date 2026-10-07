@@ -30,8 +30,8 @@ const FAR = 0.79
 const NEAR = 1.3
 
 /** the top and bottom of the playing surface on screen */
-const TOP = 44
-const FIELD_H = 412
+const TOP = 56
+const FIELD_H = 398
 
 /**
  * Rows of the pitch bunch up towards the far side. Raising the depth to a

@@ -70,32 +70,45 @@ function drawGround(
   ctx.fillStyle = '#0B1712'
   ctx.fillRect(0, 0, STAGE_W, STAGE_H)
 
-  // ---- the boards, behind the far touchline --------------------------
+  /**
+   * THE BOARDS, behind the far touchline.
+   *
+   * One board, not four (chat 43, Ola: "the fonts are small and you have to
+   * zoom in the screen to see"). The arithmetic is unforgiving: the far
+   * touchline is about 480 units wide, the stage is 820, and a phone draws
+   * that 820 at around 375 real pixels -- so everything here is shrunk to
+   * less than half. Split four ways, a panel had 120 units for thirty
+   * characters, which came out near five pixels on a phone.
+   *
+   * Undivided, the same copy gets the whole width and can be set four times
+   * larger. A stadium's LED strip is one continuous board showing one advert
+   * at a time anyway, so this is also the more honest picture. They simply
+   * come round faster to make up for showing one at once.
+   */
   if (adverts && adverts.length > 0) {
-    const panels = 4
     const left = project(0, -2)
     const right = project(W, -2)
-    const top = left.y - 30
-    const span = (right.x - left.x) / panels
-    for (let p = 0; p < panels; p++) {
-      const ad = adverts[(Math.floor(now / 5500) + p) % adverts.length]
-      const x = left.x + p * span
-      ctx.fillStyle = ad.bg
-      ctx.fillRect(x + 1, top, span - 2, 26)
-      ctx.strokeStyle = 'rgba(0,0,0,0.4)'
-      ctx.lineWidth = 1
-      ctx.strokeRect(x + 1, top, span - 2, 26)
-      ctx.fillStyle = ad.fg
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      let size = 12
+    const height = 40
+    const top = left.y - height - 7
+    const span = right.x - left.x
+    const ad = adverts[Math.floor(now / 4200) % adverts.length]
+
+    ctx.fillStyle = ad.bg
+    ctx.fillRect(left.x, top, span, height)
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)'
+    ctx.lineWidth = 1.5
+    ctx.strokeRect(left.x, top, span, height)
+
+    ctx.fillStyle = ad.fg
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    let size = 30
+    ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
+    while (ctx.measureText(ad.body).width > span - 24 && size > 10) {
+      size -= 0.5
       ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
-      while (ctx.measureText(ad.body).width > span - 12 && size > 6) {
-        size -= 0.5
-        ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
-      }
-      ctx.fillText(ad.body, x + span / 2, top + 13)
     }
+    ctx.fillText(ad.body, left.x + span / 2, top + height / 2 + 1)
   }
 
   // ---- the turf ------------------------------------------------------
