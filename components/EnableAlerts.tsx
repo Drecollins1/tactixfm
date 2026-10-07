@@ -1,11 +1,33 @@
 'use client'
 
 /**
- * Tactix FM — turning on kick-off reminders (chat 42)
+ * Tactix FM — turning on kick-off reminders (chat 42, rebuilt chat 43)
  *
- * Sits on the dashboard. It asks once, quietly, and then gets out of the way:
- * once a manager has allowed or refused, it shows a single line he can use to
- * change his mind and nothing more.
+ * WHY IT WAS REBUILT
+ *
+ * Two managers out of fourteen had reminders on, and one of those was probably
+ * a test phone. The machinery was never the problem -- it handles iPhone, a
+ * blocked permission, and Chrome quietly refusing to ask again. The ASK was
+ * the problem: a grey button low on the dashboard reading "Remind me before
+ * kick-off", giving no reason to tap it and no sense that anything was at
+ * stake.
+ *
+ * So the ask now does three things it did not.
+ *
+ * It names the match. "Port Harcourt away, 12:00" is a reason; a standing
+ * setting is not. Reminders are still a standing setting -- it is the asking
+ * that is tied to a moment when it obviously matters.
+ *
+ * It says what is lost. The team talk is worth up to fifteen morale, and the
+ * harness put a rating point at three league points a season, so missing it is
+ * not a missed notification but dropped points.
+ *
+ * It takes no for an answer. "Not now" puts it away for three days rather than
+ * leaving it there to be ignored forever, which is what a permanent quiet
+ * button amounts to.
+ *
+ * Once reminders are on it collapses to one line, which is all it ever needed
+ * to be after the question is settled.
  *
  * It renders NOTHING when there is nothing useful to say -- no VAPID keys set
  * on the server, or a browser with no push at all -- rather than offering a
@@ -57,13 +79,63 @@ type State =
   | 'blocked'
   | 'dismissed'
 
-export default function EnableAlerts() {
+/** three days, after a manager has said not now */
+const SNOOZE_MS = 3 * 24 * 60 * 60 * 1000
+const SNOOZE_KEY = 'tactix.remind.snoozed'
+
+/**
+ * Browser storage throws in a private window and comes back empty when site
+ * data is cleared, so both ways through here are wrapped and the component
+ * works the same if it never succeeds -- it simply asks again.
+ */
+function snoozedUntil(): number {
+  try {
+    return Number(window.localStorage.getItem(SNOOZE_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function snooze() {
+  try {
+    window.localStorage.setItem(SNOOZE_KEY, String(Date.now() + SNOOZE_MS))
+  } catch {
+    /* a manager who cannot be snoozed is asked again: not worth handling */
+  }
+}
+
+export default function EnableAlerts({
+  nextMatch = null,
+  pretend,
+}: {
+  /** the fixture to point at while asking; a standing setting either way */
+  nextMatch?: { opponent: string; atHome: boolean; kickoff: string | null } | null
+  /**
+   * Skip the detection and show one state, for /dev/ask.
+   *
+   * Which state this component shows is decided by the browser -- whether
+   * notifications are allowed, whether it is an uninstalled iPhone -- and a
+   * browser that has already blocked the site will only ever show the one
+   * message. That made the card whose entire job is to persuade somebody the
+   * one piece of the game nobody could look at. Never passed in the app.
+   */
+  pretend?: State
+}) {
   const [state, setState] = useState<State>('checking')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [putAway, setPutAway] = useState(false)
 
   const look = useCallback(async () => {
     try {
+      // the snooze is read first: `pretend` stands in for what the BROWSER
+      // says, and has no business overriding what the manager said
+      setPutAway(Date.now() < snoozedUntil())
+      if (pretend) {
+        setState(pretend)
+        return
+      }
+
       const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
       if (!key) {
         setState('unsupported')
@@ -110,7 +182,7 @@ export default function EnableAlerts() {
     } catch {
       setState('unsupported')
     }
-  }, [])
+  }, [pretend])
 
   useEffect(() => {
     // deferred rather than called straight out of the effect body, the same
@@ -197,12 +269,61 @@ export default function EnableAlerts() {
 
   if (state === 'checking' || state === 'unsupported') return null
 
+  /**
+   * Put away for three days, and nothing shown at all -- not even a quiet
+   * line. A manager who said not now has answered; leaving a trace of the
+   * question behind is just the old version again.
+   */
+  if (putAway && (state === 'off' || state === 'dismissed' || state === 'needs-install')) {
+    return null
+  }
+
+  const when = nextMatch?.kickoff
+    ? new Date(nextMatch.kickoff).toLocaleTimeString('en-GB', {
+        timeZone: 'Africa/Lagos',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null
+
+  /** the reason to say yes, in the manager's own terms */
+  const pitch = nextMatch ? (
+    <>
+      <b>
+        {nextMatch.opponent}
+        {nextMatch.atHome ? ' at home' : ' away'}
+        {when ? `, ${when}` : ''}
+      </b>
+      . The team talk opens shortly before kick-off and is worth up to fifteen
+      morale &mdash; points, in practice. Miss it and you play without it.
+    </>
+  ) : (
+    <>
+      The team talk opens shortly before kick-off and is worth up to fifteen
+      morale &mdash; points, in practice. Miss it and you play without it.
+    </>
+  )
+
+  const putItAway = () => {
+    snooze()
+    setPutAway(true)
+  }
+
   return (
     <div className="ce-alerts">
       {state === 'off' && (
-        <button className="ce-alertbtn" onClick={turnOn} disabled={busy}>
-          {busy ? 'Just a moment' : 'Remind me before kick-off'}
-        </button>
+        <div className="ce-askcard">
+          <h3>Be there for kick-off</h3>
+          <p>{pitch}</p>
+          <div className="ce-askrow">
+            <button className="ce-askyes" onClick={turnOn} disabled={busy}>
+              {busy ? 'Just a moment' : 'Remind me'}
+            </button>
+            <button className="ce-askno" onClick={putItAway} disabled={busy}>
+              Not now
+            </button>
+          </div>
+        </div>
       )}
 
       {state === 'on' && (
@@ -215,23 +336,38 @@ export default function EnableAlerts() {
       )}
 
       {state === 'needs-install' && (
-        <p className="ce-alertnote">
-          To be reminded before kick-off, add Tactix to your home screen: tap Share, then
-          <b> Add to Home Screen</b>, and open it from there.
-        </p>
+        <div className="ce-askcard">
+          <h3>Be there for kick-off</h3>
+          <p>{pitch}</p>
+          <p className="ce-alertnote">
+            On iPhone, reminders only work once Tactix is on your home screen: tap Share, then
+            <b> Add to Home Screen</b>, and open it from there.
+          </p>
+          <div className="ce-askrow">
+            <button className="ce-askno" onClick={putItAway}>
+              Not now
+            </button>
+          </div>
+        </div>
       )}
 
       {state === 'dismissed' && (
-        <>
-          <button className="ce-alertbtn" onClick={turnOn} disabled={busy}>
-            {busy ? 'Just a moment' : 'Try again'}
-          </button>
+        <div className="ce-askcard">
+          <h3>Be there for kick-off</h3>
           <p className="ce-alertnote">
             You were not asked, or the question was closed. If tapping again shows nothing, your
             browser has stopped asking: open its settings for this site, turn Notifications on, and
             come back.
           </p>
-        </>
+          <div className="ce-askrow">
+            <button className="ce-askyes" onClick={turnOn} disabled={busy}>
+              {busy ? 'Just a moment' : 'Try again'}
+            </button>
+            <button className="ce-askno" onClick={putItAway} disabled={busy}>
+              Not now
+            </button>
+          </div>
+        </div>
       )}
 
       {state === 'blocked' && (
@@ -250,18 +386,51 @@ export default function EnableAlerts() {
 
 const css = `
 .ce-alerts { margin-top: 0.75rem; }
-.ce-alertbtn {
-  width: 100%;
-  min-height: 44px;
-  padding: 0.6rem 0.8rem;
-  border: 1px solid rgba(255, 255, 255, 0.22);
+
+/* the ask, while it is still a question (chat 43) */
+.ce-askcard {
+  border: 1px solid rgba(233, 161, 59, 0.45);
+  border-left: 3px solid #E9A13B;
   border-radius: 0.6rem;
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  font-size: 0.86rem;
+  background: rgba(233, 161, 59, 0.09);
+  padding: 0.85rem 0.9rem;
+  margin: 0 0 1rem;
+}
+.ce-askcard h3 {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+  margin: 0 0 0.3rem;
+  color: #E9A13B;
+}
+.ce-askcard p { margin: 0 0 0.7rem; font-size: 0.83rem; line-height: 1.45; opacity: 0.92; }
+.ce-askcard p:last-of-type { margin-bottom: 0.7rem; }
+.ce-askrow { display: flex; gap: 0.5rem; }
+.ce-askyes {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  border-radius: 0.5rem;
+  background: #E9A13B;
+  color: #14100A;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
   cursor: pointer;
 }
-.ce-alertbtn:disabled { opacity: 0.55; }
+.ce-askno {
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.5rem;
+  background: none;
+  color: inherit;
+  font-size: 0.83rem;
+  opacity: 0.75;
+  cursor: pointer;
+}
+.ce-askyes:disabled, .ce-askno:disabled { opacity: 0.55; }
 .ce-alertnote { margin: 0; font-size: 0.78rem; opacity: 0.8; line-height: 1.4; }
 .ce-alertlink {
   background: none;

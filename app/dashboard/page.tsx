@@ -688,16 +688,26 @@ export default function DashboardPage() {
             )}
 
             {/*
-              REMINDERS (chat 42). OUTSIDE the fixture block on purpose. It
-              first went inside the Next match card, where it never appeared
-              for a manager whose match was already live or who had no fixture
-              to come -- and being reminded before kick-off is a standing
-              setting, not something about one match. Out here it shows in all
-              three states. It still renders nothing when there is nothing
-              useful to offer: no keys on the server, or a browser with no
-              push at all.
+              REMINDERS (chat 42, moved up chat 43). Still OUTSIDE the fixture
+              block: it first went inside the Next match card, where it never
+              appeared for a manager whose match was already live or who had
+              no fixture to come, and being reminded is a standing setting
+              rather than something about one match.
+
+              But it sat below the fold reading "Remind me before kick-off",
+              and two managers in fourteen ever turned it on. So it now comes
+              straight after the fixture it is talking about, and is handed
+              that fixture so it can name it. It still renders nothing when
+              there is nothing useful to offer, and nothing at all once a
+              manager has said not now.
             */}
-            <EnableAlerts />
+            <EnableAlerts
+              nextMatch={
+                next
+                  ? { opponent: next.opponent, atHome: next.atHome, kickoff: next.kickoff }
+                  : null
+              }
+            />
 
             {/* ---- recent ---------------------------------------------- */}
             <h2 className="ce-h2">Recent results</h2>
