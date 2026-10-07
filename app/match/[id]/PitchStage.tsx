@@ -26,10 +26,9 @@
 
 import { useEffect, useRef } from 'react'
 import {
-  type Moment, W, H, clampN, ballAt, traitsOf, targetsAt, follow, TOP_SPEED,
+  type Moment, W, H, clampN, ballAt, traitsOf, targetsAt, follow,
 } from '../../../lib/pitchMotion'
 import { STAGE_W, STAGE_H, project, lift } from '../../../lib/pitchView'
-import { type Action, drawPerson, skinFor } from '../../../lib/pitchPeople'
 
 export interface PitchStageProps {
   prev: Moment | null
@@ -57,7 +56,6 @@ const SAYS: Record<string, string> = {
 
 const GOALS = ['goal', 'own_goal', 'penalty_goal']
 const SHOTS = ['shot_saved', 'shot_missed', 'shot_blocked', 'penalty_missed', ...GOALS]
-const FLOORED = ['foul', 'yellow_card', 'red_card']
 
 /** the turf, its markings and the boards: everything that never moves */
 function drawGround(
@@ -250,7 +248,7 @@ export default function PitchStage({
        * logical x on its way to the screen rather than the picture.
        */
       const turn = (x: number) => (L.swapped ? W - x : x)
-      const way = L.swapped ? -1 : 1
+
 
       drawGround(ctx, L.adverts, Date.now() + L.offset)
 
@@ -259,21 +257,13 @@ export default function PitchStage({
        * does everyone in his shirt. This is the moment Ola asked for, and the
        * engine really did say who scored, so nothing is being invented.
        */
-      const scoring = L.prev && GOALS.includes(L.prev.type) ? L.prev.team : null
-      const floored = L.prev && FLOORED.includes(L.prev.type) ? L.prev.team : null
-
       type Drawn = {
         depth: number
         x: number
         y: number
         scale: number
         kit: string
-        phase: number
-        speed: number
-        action: Action
-        facing: number
         marked: boolean
-        seed: number
       }
       const people: Drawn[] = []
 
@@ -282,19 +272,11 @@ export default function PitchStage({
         const want = targetsAt(traits[side], ball, held, isHome)
         if (at[side].length !== want.length) {
           at[side] = want.map((w) => ({ ...w }))
-          stride[side] = want.map(() => 0)
           continue
         }
-        const before = at[side].map((p) => ({ ...p }))
         follow(at[side], want, traits[side], dt)
 
-        /**
-         * Whose moment this is. Tied to ball.holding at first, which meant a
-         * fouled man picked himself up after a second and a half and the kick
-         * was over before you looked -- the pose vanished halfway through the
-         * moment it was describing. The RING still only shows while the
-         * commentary is naming him; the POSE lasts as long as the moment.
-         */
+        // whoever the moment belongs to, for the ring
         let onBall = -1
         if (!held && L.prev?.team === side) {
           let best = Infinity
@@ -308,42 +290,14 @@ export default function PitchStage({
         }
 
         for (let i = 0; i < at[side].length; i++) {
-          const dx = at[side][i].x - before[i].x
-          const dy = at[side][i].y - before[i].y
-          const moved = Math.hypot(dx, dy)
-          const speed = clampN(moved / (TOP_SPEED * dt || 1), 0, 1)
-          // the stride is driven by ground covered, so a man never moonwalks
-          stride[side][i] += moved * 0.22
           const q = project(turn(at[side][i].x), at[side][i].y)
-
-          let action: Action = speed > 0.04 ? 'run' : 'idle'
-          if (scoring === side) action = 'cheer'
-          else if (floored === side && i === onBall) action = 'down'
-          else if (i === onBall && SHOTS.includes(L.prev?.type ?? '')) action = 'kick'
-          else if (traits[side][i].line === 0 && SHOTS.includes(L.prev?.type ?? '') && L.prev?.team !== side) {
-            action = 'dive'
-          }
-
           people.push({
             depth: q.depth,
             x: q.x,
             y: q.y,
             scale: q.scale,
             kit: isHome ? L.homeColor : L.awayColor,
-            // a celebrating man bounces on a clock, not on his stride
-            phase: action === 'cheer' ? (Date.now() + L.offset) / 160 + i : stride[side][i],
-            speed,
-            action,
-            /**
-             * A man faces the way he is running, and when he is standing
-             * still he faces the ball. Before this everyone in a shirt faced
-             * the same fixed way all match, so half the side ran backwards.
-             */
-            facing: moved > 0.08
-              ? (dx * way > 0 ? 1 : -1)
-              : (turn(ball.x) > q.x ? 1 : -1),
             marked: i === onBall && ball.holding,
-            seed: i * 7 + (isHome ? 0 : 3),
           })
         }
       }
@@ -398,14 +352,37 @@ export default function PitchStage({
           drawBall()
           ballDrawn = true
         }
-        drawPerson(
-          ctx,
-          {
-            x: p.x, y: p.y, scale: p.scale, kit: p.kit, phase: p.phase,
-            speed: p.speed, action: p.action, facing: p.facing, marked: p.marked,
-          },
-          skinFor(p.seed),
-        )
+        /**
+         * A dot, sized by how near the camera it is (chat 43, Ola: "just put
+         * the dots on the 3D pitch, those your characters are funny"). The
+         * little men are gone; the view they stood in is the part that was
+         * worth keeping.
+         *
+         * It still sits on a shadow. That is not decoration -- on a sloped
+         * view a flat circle floats, and the shadow is what pins it to the
+         * grass at the right depth.
+         */
+        const rr = 9.5 * p.scale
+        ctx.fillStyle = 'rgba(0,0,0,0.3)'
+        ctx.beginPath()
+        ctx.ellipse(p.x, p.y + rr * 0.42, rr * 0.95, rr * 0.4, 0, 0, Math.PI * 2)
+        ctx.fill()
+
+        if (p.marked) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.9)'
+          ctx.lineWidth = 2.2
+          ctx.beginPath()
+          ctx.arc(p.x, p.y, rr + 5, 0, Math.PI * 2)
+          ctx.stroke()
+        }
+
+        ctx.fillStyle = p.kit
+        ctx.strokeStyle = '#0B1712'
+        ctx.lineWidth = 2.2
+        ctx.beginPath()
+        ctx.arc(p.x, p.y, rr, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.stroke()
       }
       if (!ballDrawn) drawBall()
 
