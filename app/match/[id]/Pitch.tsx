@@ -43,7 +43,7 @@ export interface PitchProps {
    * The boards round the pitch (chat 43). Served once per viewing by
    * /api/adverts; an empty list simply leaves the perimeter bare.
    */
-  adverts?: { id: string; sponsor: string; text: string; bg: string; fg: string }[]
+  adverts?: { id: string; sponsor: string; body: string; bg: string; fg: string }[]
 }
 
 /**
@@ -297,7 +297,7 @@ export default function Pitch({
            * panel is clipped as well. Belt and braces, because a board running
            * over its neighbour is the sort of thing a paying sponsor notices.
            */
-          const size = Math.min(13, (span - 18) / (ad.text.length * 0.56))
+          const size = Math.min(13, (span - 18) / (ad.body.length * 0.56))
           const clip = `ce-board-${side === 1 ? 'b' : 't'}${p}`
           return (
             <g key={`${side}${p}`}>
@@ -328,7 +328,7 @@ export default function Pitch({
                 letterSpacing="0.06em"
                 textAnchor="middle"
               >
-                {ad.text}
+                {ad.body}
               </text>
             </g>
           )

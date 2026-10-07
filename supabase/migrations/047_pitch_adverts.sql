@@ -30,7 +30,7 @@
 create table if not exists public.adverts (
   id          uuid primary key default gen_random_uuid(),
   sponsor     text not null,
-  text        text not null,
+  body        text not null,
   bg          text not null default '#0B1712',
   fg          text not null default '#EDE7D9',
   weight      integer not null default 1 check (weight between 1 and 100),
@@ -53,7 +53,7 @@ create index if not exists adverts_live_idx on public.adverts (active, starts_at
  * a weighted sample without replacement.
  */
 create or replace function public.take_adverts(p_count integer default 6)
-returns table (id uuid, sponsor text, text text, bg text, fg text)
+returns table (id uuid, sponsor text, body text, bg text, fg text)
 language plpgsql
 set search_path to 'public'
 as $function$
@@ -78,7 +78,7 @@ begin
   update adverts set impressions = impressions + 1 where adverts.id = any(v_ids);
 
   return query
-    select a.id, a.sponsor, a.text, a.bg, a.fg
+    select a.id, a.sponsor, a.body, a.bg, a.fg
       from adverts a
      where a.id = any(v_ids);
 end;
@@ -88,7 +88,7 @@ revoke all on function public.take_adverts(integer) from public, anon, authentic
 grant execute on function public.take_adverts(integer) to service_role;
 
 -- house boards, so the pitch is never bare
-insert into public.adverts (sponsor, text, bg, fg, weight)
+insert into public.adverts (sponsor, body, bg, fg, weight)
 select * from (values
   ('Tactix FM', 'TACTIX FM · MANAGE YOUR CLUB', '#0B1712', '#E9A13B', 1),
   ('Tactix FM', 'BRING A FRIEND · TACTIX FM', '#0B1712', '#EDE7D9', 1),
@@ -96,5 +96,5 @@ select * from (values
   ('Tactix FM', 'TEAM TALKS WIN POINTS', '#132019', '#EDE7D9', 1),
   ('Tactix FM', 'ADVERTISE HERE', '#E9A13B', '#0B1712', 1),
   ('Tactix FM', 'TRAIN HARD · PLAY SUNDAY', '#0B1712', '#5FB3F2', 1)
-) as v(sponsor, text, bg, fg, weight)
+) as v(sponsor, body, bg, fg, weight)
 where not exists (select 1 from public.adverts);

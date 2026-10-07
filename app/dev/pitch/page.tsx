@@ -40,12 +40,12 @@ const RUN: Moment[] = [
 
 /** the house boards 047 seeds, so the dev pitch shows what a real one will */
 const BOARDS = [
-  { id: '1', sponsor: 'Tactix FM', text: 'TACTIX FM · MANAGE YOUR CLUB', bg: '#0B1712', fg: '#E9A13B' },
-  { id: '2', sponsor: 'Tactix FM', text: 'BRING A FRIEND · TACTIX FM', bg: '#0B1712', fg: '#EDE7D9' },
-  { id: '3', sponsor: 'Tactix FM', text: 'THE WINDOW IS OPEN · MAKE AN OFFER', bg: '#132019', fg: '#7CF2A8' },
-  { id: '4', sponsor: 'Tactix FM', text: 'TEAM TALKS WIN POINTS', bg: '#132019', fg: '#EDE7D9' },
-  { id: '5', sponsor: 'Tactix FM', text: 'ADVERTISE HERE', bg: '#E9A13B', fg: '#0B1712' },
-  { id: '6', sponsor: 'Tactix FM', text: 'TRAIN HARD · PLAY SUNDAY', bg: '#0B1712', fg: '#5FB3F2' },
+  { id: '1', sponsor: 'Tactix FM', body: 'TACTIX FM · MANAGE YOUR CLUB', bg: '#0B1712', fg: '#E9A13B' },
+  { id: '2', sponsor: 'Tactix FM', body: 'BRING A FRIEND · TACTIX FM', bg: '#0B1712', fg: '#EDE7D9' },
+  { id: '3', sponsor: 'Tactix FM', body: 'THE WINDOW IS OPEN · MAKE AN OFFER', bg: '#132019', fg: '#7CF2A8' },
+  { id: '4', sponsor: 'Tactix FM', body: 'TEAM TALKS WIN POINTS', bg: '#132019', fg: '#EDE7D9' },
+  { id: '5', sponsor: 'Tactix FM', body: 'ADVERTISE HERE', bg: '#E9A13B', fg: '#0B1712' },
+  { id: '6', sponsor: 'Tactix FM', body: 'TRAIN HARD · PLAY SUNDAY', bg: '#0B1712', fg: '#5FB3F2' },
 ]
 
 export default function DevPitch() {

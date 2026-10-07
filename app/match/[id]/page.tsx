@@ -282,7 +282,7 @@ export default function MatchPage() {
    * half would count a sponsor forty-five impressions.
    */
   const [adverts, setAdverts] = useState<
-    { id: string; sponsor: string; text: string; bg: string; fg: string }[]
+    { id: string; sponsor: string; body: string; bg: string; fg: string }[]
   >([])
   useEffect(() => {
     let gone = false
