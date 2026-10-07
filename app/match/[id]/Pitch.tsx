@@ -39,6 +39,11 @@ export interface PitchProps {
    * (chat 41). Ola and Dare both noticed the teams never swapped.
    */
   swapped: boolean
+  /**
+   * The boards round the pitch (chat 43). Served once per viewing by
+   * /api/adverts; an empty list simply leaves the perimeter bare.
+   */
+  adverts?: { id: string; sponsor: string; text: string; bg: string; fg: string }[]
 }
 
 /**
@@ -66,6 +71,24 @@ const SAYS: Record<string, string> = {
 }
 
 /**
+ * THE BOARDS (chat 43).
+ *
+ * Room left above and below the playing area, outside the touchlines, so not
+ * one coordinate of the motion changes -- the pitch is still 680 by 440 and
+ * everything that moves still works in it. The viewBox simply grows.
+ *
+ * Three panels a side. They do not all turn over together: each runs on the
+ * same interval started at a different moment, which is both how real LED
+ * boards behave and the difference between a pitch that looks lived-in and
+ * six signs blinking in unison.
+ */
+const BOARD_ROOM = 34
+const BOARD_H = 23
+const BOARD_GAP = 6
+const PANELS = 3
+const TURN_MS = 5500
+
+/**
  * HOW THE PITCH MOVES (chat 43).
  *
  * The geometry was never the problem. The animation was. Every shirt's
@@ -83,7 +106,7 @@ const SAYS: Record<string, string> = {
  */
 export default function Pitch({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
-  homeShape, awayShape, homeColor, awayColor, swapped,
+  homeShape, awayShape, homeColor, awayColor, swapped, adverts = [],
 }: PitchProps) {
   // nothing is happening at kickoff, half time or full time, and while play is
   // paused nothing moves at all, so the pitch itself shows the stoppage
@@ -244,8 +267,86 @@ export default function Pitch({
     ))
   }
 
+  /**
+   * Drawn outside the mirrored group on purpose: when the sides change ends at
+   * half time the pitch flips, and a flipped advertising board is worse than
+   * no advertising board.
+   */
+  const boards = adverts.length === 0 ? null : (
+    <g>
+      {([-1, 1] as const).map((side) =>
+        Array.from({ length: PANELS }, (_, p) => {
+          const span = (W - BOARD_GAP * (PANELS + 1)) / PANELS
+          const x = BOARD_GAP + p * (span + BOARD_GAP)
+          const y = side === -1 ? -BOARD_ROOM + 5 : H + BOARD_ROOM - BOARD_H - 5
+          /**
+           * All six panels turn over together, each one seat further along the
+           * list, so no two ever show the same board. Running them on separate
+           * phases instead -- which is what this did first -- let neighbouring
+           * panels land on the same advert whenever their phases crossed.
+           *
+           * A real stadium's boards change in unison too; the staggered look
+           * comes from the sweep across them, which is the fade delay below.
+           */
+          const seat = p + (side === 1 ? PANELS : 0)
+          const slot = Math.floor(now / TURN_MS) + seat
+          const ad = adverts[((slot % adverts.length) + adverts.length) % adverts.length]
+          /**
+           * Long copy shrinks to fit. The estimate assumes the condensed face
+           * has loaded, and if it has not the fallback is far wider -- so the
+           * panel is clipped as well. Belt and braces, because a board running
+           * over its neighbour is the sort of thing a paying sponsor notices.
+           */
+          const size = Math.min(13, (span - 18) / (ad.text.length * 0.56))
+          const clip = `ce-board-${side === 1 ? 'b' : 't'}${p}`
+          return (
+            <g key={`${side}${p}`}>
+              <clipPath id={clip}>
+                <rect x={x} y={y} width={span} height={BOARD_H} rx={2} />
+              </clipPath>
+              <rect x={x} y={y} width={span} height={BOARD_H} rx={2} fill={ad.bg} />
+              <rect
+                x={x}
+                y={y}
+                width={span}
+                height={BOARD_H}
+                rx={2}
+                fill="none"
+                stroke="rgba(0,0,0,0.35)"
+              />
+              <text
+                key={ad.id}
+                clipPath={`url(#${clip})`}
+                className="ce-ad"
+                style={{ animationDelay: `${seat * 70}ms` }}
+                x={x + span / 2}
+                y={y + BOARD_H / 2 + size * 0.36}
+                fill={ad.fg}
+                fontSize={size}
+                fontFamily="'Barlow Semi Condensed', system-ui, sans-serif"
+                fontWeight="700"
+                letterSpacing="0.06em"
+                textAnchor="middle"
+              >
+                {ad.text}
+              </text>
+            </g>
+          )
+        }),
+      )}
+    </g>
+  )
+
   return (
-    <svg className="ce-pitch" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="The match, drawn from the live commentary">
+    <svg
+      className="ce-pitch"
+      viewBox={`0 ${-BOARD_ROOM} ${W} ${H + BOARD_ROOM * 2}`}
+      role="img"
+      aria-label="The match, drawn from the live commentary"
+    >
+      <style>{`@keyframes ce-ad-in { from { opacity: 0 } to { opacity: 1 } }
+        .ce-ad { animation: ce-ad-in 420ms ease-out backwards }`}</style>
+      {boards}
       <rect x="0" y="0" width={W} height={H} fill="#2E7D3A" />
       {Array.from({ length: 8 }, (_, i) => (
         <rect key={i} x={i * (W / 8)} y="0" width={W / 16} height={H} fill="#2A7335" />

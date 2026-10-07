@@ -38,6 +38,16 @@ const RUN: Moment[] = [
   { minute: 45, type: 'half_time', team: null, player: null, commentary: 'Half time.' },
 ]
 
+/** the house boards 047 seeds, so the dev pitch shows what a real one will */
+const BOARDS = [
+  { id: '1', sponsor: 'Tactix FM', text: 'TACTIX FM · MANAGE YOUR CLUB', bg: '#0B1712', fg: '#E9A13B' },
+  { id: '2', sponsor: 'Tactix FM', text: 'BRING A FRIEND · TACTIX FM', bg: '#0B1712', fg: '#EDE7D9' },
+  { id: '3', sponsor: 'Tactix FM', text: 'THE WINDOW IS OPEN · MAKE AN OFFER', bg: '#132019', fg: '#7CF2A8' },
+  { id: '4', sponsor: 'Tactix FM', text: 'TEAM TALKS WIN POINTS', bg: '#132019', fg: '#EDE7D9' },
+  { id: '5', sponsor: 'Tactix FM', text: 'ADVERTISE HERE', bg: '#E9A13B', fg: '#0B1712' },
+  { id: '6', sponsor: 'Tactix FM', text: 'TRAIN HARD · PLAY SUNDAY', bg: '#0B1712', fg: '#5FB3F2' },
+]
+
 export default function DevPitch() {
   const [i, setI] = useState(0)
   const [now, setNow] = useState(Date.now())
@@ -65,7 +75,10 @@ export default function DevPitch() {
 
   return (
     <main style={{ background: '#0B1712', minHeight: '100dvh', padding: '1.5rem' }}>
-      <style>{`.ce-pitch { width: 100%; display: block; border-radius: 6px; }`}</style>
+      {/* the same face the match page loads, or the boards are measured against
+          a fallback that is far wider and this proves nothing */}
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
+        .ce-pitch { width: 100%; display: block; border-radius: 6px; }`}</style>
       <div style={{ maxWidth: '46rem', margin: '0 auto' }}>
         <p style={{ color: '#869A8D', fontFamily: 'system-ui', fontSize: 13, marginBottom: '0.75rem' }}>
           {`${prev.minute}' ${prev.type}${next ? `  →  ${next.minute}' ${next.type}` : ''}`}
@@ -85,6 +98,7 @@ export default function DevPitch() {
           homeColor="#E9A13B"
           awayColor="#5FB3F2"
           swapped={false}
+          adverts={BOARDS}
         />
       </div>
     </main>

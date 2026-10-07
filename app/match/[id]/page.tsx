@@ -275,6 +275,27 @@ export default function MatchPage() {
   const [kickoff, setKickoff] = useState<string | null>(null)
   const [fullTimeAt, setFullTimeAt] = useState<string | null>(null)
   const [events, setEvents] = useState<MatchEvent[]>([])
+
+  /**
+   * The boards round the pitch (chat 43). Asked for ONCE, when the page opens,
+   * not with the two-second match poll -- otherwise one person watching one
+   * half would count a sponsor forty-five impressions.
+   */
+  const [adverts, setAdverts] = useState<
+    { id: string; sponsor: string; text: string; bg: string; fg: string }[]
+  >([])
+  useEffect(() => {
+    let gone = false
+    fetch('/api/adverts?count=6')
+      .then((r) => r.json())
+      .then((b) => {
+        if (!gone && b?.ok) setAdverts(b.adverts ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      gone = true
+    }
+  }, [])
   const [stats, setStats] = useState<{ home: SideStats; away: SideStats } | null>(null)
 
   const [now, setNow] = useState<number>(Date.now())
@@ -1027,6 +1048,7 @@ export default function MatchPage() {
                   homeColor={homeKit}
                   awayColor={awayKit}
                   swapped={halfTimeGone}
+                  adverts={adverts}
                 />
 
                 {recent.length > 0 && <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>}
@@ -1461,6 +1483,7 @@ export default function MatchPage() {
                       homeColor={homeKit}
                       awayColor={awayKit}
                       swapped={halfTimeGone}
+                      adverts={adverts}
                     />
                     {recent.length > 0 && (
                       <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
