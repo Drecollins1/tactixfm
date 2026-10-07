@@ -798,20 +798,28 @@ export default function MatchPage() {
    * held up -- which matters on a Sunday, when the rollover waits for the last
    * match of the week to finish.
    *
-   * Booked at the 44th minute rather than at kickoff, because booking it puts
-   * the panel into "waiting" and would otherwise take the substitutions button
-   * away for the whole first half.
+   * Booked the moment the page opens (chat 43). It used to wait for the 44th
+   * minute, because booking put the panel into "waiting" and took the
+   * substitutions button away for the whole first half -- but that left a
+   * window of eight to sixteen real seconds, and the engine does not run
+   * smoothly through it: a match nobody is watching is advanced fifteen match
+   * minutes at a time, so the clock jumps from the thirties into the fifties
+   * and the whistle goes by unbooked. Twenty-two pre-match talks had been
+   * given against one at half time.
+   *
+   * 049 gives the booking a place of its own that does not touch `waiting`,
+   * so it can be made early and the subs button stays where it is -- which
+   * was the only reason it was ever late.
    */
   useEffect(() => {
     if (!control || !control.mine) return
     if (halfTimeGone || control.halfTimeBooked || control.paused) return
     if (control.waiting[control.mine]) return
-    if (liveMinute < 44) return
     if (bookedTalk.current) return
     bookedTalk.current = true
     void quietly({ action: 'halftime' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [control, halfTimeGone, liveMinute])
+  }, [control, halfTimeGone])
 
   const breakAt = shown.findIndex((e) => e.type === 'half_time')
   const firstHalf = breakAt >= 0 ? shown.slice(0, breakAt + 1) : shown

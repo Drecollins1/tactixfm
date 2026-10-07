@@ -402,6 +402,26 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: false, error: MESSAGES.HALF_TIME_GONE }, { status: 400 })
       }
 
+      /**
+       * A match played minute by minute books the whistle itself (049), in a
+       * place that does not touch `waiting` -- so this can be called the
+       * moment the page opens, which is the only way the engine learns about
+       * it before it plays the stretch the whistle falls in.
+       *
+       * The older whole-match path still asks for an ordinary free pause and
+       * pins it to the whistle's minute, which it knows in advance.
+       */
+      if (live) {
+        const { data, error } = await supabaseAdmin.rpc('book_half_time', {
+          p_manager: who.managerId,
+          p_match: id,
+        })
+        if (error) {
+          return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+        }
+        return NextResponse.json({ ok: true, result: data })
+      }
+
       const { data, error } = await supabaseAdmin.rpc('request_pause', {
         p_manager: who.managerId,
         p_match: id,
@@ -414,7 +434,7 @@ export async function POST(request: Request) {
       // book it for the whistle. Read the row back first: request_pause has
       // just rewritten pause_requests.
       const after = await readMatch(id)
-      if (after && !live && whistle) {
+      if (after && whistle) {
         const requests = (after.pause_requests ?? {}) as Record<string, unknown>
         await supabaseAdmin
           .from('matches')

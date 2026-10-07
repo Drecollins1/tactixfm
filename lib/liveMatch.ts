@@ -398,7 +398,17 @@ export type PauseWanted = 'any' | 'half_time' | null
 export function pauseWanted(m: MatchRow): PauseWanted {
   const req = (m.pause_requests ?? {}) as Record<string, unknown>
   const waiting = Object.keys((req.waiting ?? {}) as Record<string, boolean>)
-  if (waiting.length === 0) return null
+  /**
+   * The whistle break, booked at kickoff and kept apart from `waiting` so the
+   * panel does not sit in "waiting" for the whole first half (049).
+   *
+   * It has to be known before the stretch containing the whistle is played:
+   * playOn only stops at half time when it already knows a break is wanted,
+   * and the scheduler plays fifteen match minutes at a time. Booked at the
+   * 44th minute, as it was, there was usually nothing left to stop for.
+   */
+  const atHalfTime = Object.keys((req.atHalfTime ?? {}) as Record<string, boolean>)
+  if (waiting.length === 0) return atHalfTime.length > 0 ? 'half_time' : null
   const free = (req.freeSides ?? {}) as Record<string, boolean>
   return waiting.some((side) => !free[side]) ? 'any' : 'half_time'
 }
