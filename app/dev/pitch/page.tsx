@@ -1,0 +1,92 @@
+'use client'
+
+/**
+ * Tactix FM — the pitch, on its own (development only)
+ *
+ * The live pitch can only be reached by signing in and waiting for a match to
+ * kick off, which makes it the one part of the game that was repeatedly
+ * rebuilt without anybody looking at it first. This feeds the real component a
+ * made-up run of moments so it can be watched at any time.
+ *
+ * Nothing here is reachable in production: the page renders a flat refusal
+ * unless NODE_ENV is development.
+ */
+
+import { useEffect, useRef, useState } from 'react'
+import Pitch from '../../match/[id]/Pitch'
+import type { Moment } from '../../../lib/pitchMotion'
+
+const GAP = 4000
+
+const RUN: Moment[] = [
+  { minute: 0, type: 'kickoff', team: null, player: null, commentary: 'Under way.' },
+  { minute: 1, type: 'attack', team: 'home', player: 'K. Okonkwo', commentary: '' },
+  { minute: 2, type: 'tackle', team: 'away', player: 'S. Dlamini', commentary: '' },
+  { minute: 3, type: 'attack', team: 'away', player: 'R. Toure', commentary: '' },
+  { minute: 4, type: 'shot_saved', team: 'away', player: 'R. Toure', commentary: '' },
+  { minute: 5, type: 'corner', team: 'away', player: 'M. Eze', commentary: '' },
+  { minute: 6, type: 'shot_missed', team: 'away', player: 'O. Asante', commentary: '' },
+  { minute: 7, type: 'attack', team: 'home', player: 'I. Taiwo', commentary: '' },
+  { minute: 8, type: 'foul', team: 'away', player: 'B. Ibrahim', commentary: '' },
+  { minute: 9, type: 'yellow_card', team: 'away', player: 'B. Ibrahim', commentary: '' },
+  { minute: 10, type: 'attack', team: 'home', player: 'K. Musa', commentary: '' },
+  { minute: 11, type: 'goal', team: 'home', player: 'K. Musa', commentary: '' },
+  { minute: 12, type: 'attack', team: 'away', player: 'C. Mokoena', commentary: '' },
+  { minute: 13, type: 'offside', team: 'away', player: 'N. Afolabi', commentary: '' },
+  { minute: 14, type: 'attack', team: 'home', player: 'U. Adeyemi', commentary: '' },
+  { minute: 15, type: 'shot_blocked', team: 'home', player: 'U. Adeyemi', commentary: '' },
+  { minute: 45, type: 'half_time', team: null, player: null, commentary: 'Half time.' },
+]
+
+export default function DevPitch() {
+  const [i, setI] = useState(0)
+  const [now, setNow] = useState(Date.now())
+  const startedAt = useRef(Date.now())
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000 / 30)
+    return () => clearInterval(t)
+  }, [])
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      setI((n) => (n + 1) % (RUN.length - 1))
+      startedAt.current = Date.now()
+    }, GAP)
+    return () => clearInterval(t)
+  }, [])
+
+  if (process.env.NODE_ENV === 'production') {
+    return <p style={{ fontFamily: 'system-ui', padding: '2rem' }}>Not here.</p>
+  }
+
+  const prev = RUN[i]
+  const next = RUN[i + 1] ?? null
+
+  return (
+    <main style={{ background: '#0B1712', minHeight: '100dvh', padding: '1.5rem' }}>
+      <style>{`.ce-pitch { width: 100%; display: block; border-radius: 6px; }`}</style>
+      <div style={{ maxWidth: '46rem', margin: '0 auto' }}>
+        <p style={{ color: '#869A8D', fontFamily: 'system-ui', fontSize: 13, marginBottom: '0.75rem' }}>
+          {`${prev.minute}' ${prev.type}${next ? `  →  ${next.minute}' ${next.type}` : ''}`}
+        </p>
+        <Pitch
+          prev={prev}
+          next={next}
+          prevAt={startedAt.current}
+          nextAt={startedAt.current + GAP}
+          now={now}
+          restartUntil={0}
+          scored={null}
+          ticker={[]}
+          pausedFor={null}
+          homeShape={{ def: 4, mid: 4, fwd: 2 }}
+          awayShape={{ def: 4, mid: 3, fwd: 3 }}
+          homeColor="#E9A13B"
+          awayColor="#5FB3F2"
+          swapped={false}
+        />
+      </div>
+    </main>
+  )
+}
