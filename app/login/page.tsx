@@ -15,6 +15,22 @@ import SignedInRedirect from '../../components/SignedInRedirect'
 
 export default function LoginPage() {
   const router = useRouter()
+  /**
+   * Where to go once signed in. /setup unless ?next= asks otherwise, and only
+   * ever a path on this site -- an open redirect is how a sign-in page gets
+   * used to send somebody somewhere that merely looks like it (chat 43).
+   *
+   * Read off the address at the moment of signing in rather than through
+   * useSearchParams, which would put this page behind a Suspense boundary to
+   * be prerendered at all. The value is wanted once, in an event handler.
+   */
+  function where(): string {
+    if (typeof window === 'undefined') return '/setup'
+    const asked = new URLSearchParams(window.location.search).get('next') ?? ''
+    const safe =
+      asked.startsWith('/') && !asked.startsWith('//') && /^[A-Za-z0-9/_-]*$/.test(asked)
+    return safe ? asked : '/setup'
+  }
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -37,7 +53,7 @@ export default function LoginPage() {
         return
       }
 
-      router.push('/setup')
+      router.push(where())
     } catch {
       setError('Could not reach the server. Check your connection and try again.')
     } finally {

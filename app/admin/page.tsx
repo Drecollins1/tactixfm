@@ -95,7 +95,8 @@ export default function Admin() {
       const { data } = await supabase.auth.getSession()
       const token = data.session?.access_token
       if (!token) {
-        setError('Sign in first.')
+        // a dead end is no good: say where to go (chat 43, Ola hit this)
+        setError('signin')
         return
       }
       const res = await fetch('/api/admin', { headers: { Authorization: `Bearer ${token}` } })
@@ -130,10 +131,21 @@ export default function Admin() {
       <div className="ce-wrap">
         <h1>Tactix FM</h1>
         <p className="ce-sub">
-          {n ? `Live · read ${WHEN.format(new Date(n.at))} · refreshes every 30s` : 'Loading.'}
+          {n
+            ? `Live · read ${WHEN.format(new Date(n.at))} · refreshes every 30s`
+            : error
+              ? ''
+              : 'Loading.'}
         </p>
 
-        {error && <p className="ce-err">{error}</p>}
+        {error === 'signin' ? (
+          <p className="ce-err">
+            You are not signed in on this browser.{' '}
+            <a href="/login?next=/admin">Sign in</a>, then come back here.
+          </p>
+        ) : (
+          error && <p className="ce-err">{error}</p>
+        )}
 
         {n && (
           <>
