@@ -25,6 +25,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { matchInPlay, IN_PLAY_MESSAGE } from '../../../lib/inPlay'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
 import { lineupProblem } from '../../../lib/lineup'
 
@@ -225,6 +226,7 @@ export async function POST(request: Request) {
 
     const playerAction = body?.action === 'player'
 
+
     /**
      * TRAINING FOCUS (chat 41): body { action: 'focus', playerId, on }.
      * Decided inside set_training_focus(), which locks the club, so two quick
@@ -282,6 +284,32 @@ export async function POST(request: Request) {
         { ok: false, error: 'You have not claimed a club yet.' },
         { status: 400 },
       )
+    }
+
+    /**
+     * NOT WHILE THE MATCH IS ON (chat 43, Ola: "I was able to make
+     * substitutions from the squad page during a match and it worked").
+     *
+     * It did, because the engine reads the eleven out of the players table
+     * every time it advances. Saving a side here during a live match put men
+     * straight onto the pitch -- no stoppage, no three-sub limit, nothing
+     * written into subs_used -- while the opponent played by the rules. The
+     * formation goes the same way: teamFor falls back to the club's standing
+     * shape when the match has no override, so changing it here reshaped the
+     * side mid-game.
+     *
+     * The tactic is deliberately NOT blocked. The match screen lets a manager
+     * change it whenever he likes and counts nothing for it, so going through
+     * the squad page wins him nothing he could not already have.
+     *
+     * Training focus and a single player's instructions are not blocked
+     * either: focus is about the week, and instructions are what the match
+     * screen itself offers at any minute.
+     */
+    if (startingXI || formation) {
+      if (await matchInPlay(club.id)) {
+        return NextResponse.json({ ok: false, error: IN_PLAY_MESSAGE }, { status: 400 })
+      }
     }
 
     /**
