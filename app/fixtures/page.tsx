@@ -132,15 +132,27 @@ export default function FixturesPage() {
   const [loadingToday, setLoadingToday] = useState(false)
   const [rounds, setRounds] = useState<{ round: number; played: string }[]>([])
   const [round, setRound] = useState<number | null>(null)
+  const [seasons, setSeasons] = useState<
+    { id: string; number: number | null; league: string | null; current: boolean }[]
+  >([])
+  const [season, setSeason] = useState<string | null>(null)
 
-  const loadToday = useCallback(async (want?: number) => {
+  /**
+   * Asking for a season without a round means "that season's latest", which is
+   * what you want when you change season; asking for a round keeps the season
+   * you are already looking at.
+   */
+  const loadToday = useCallback(async (want?: { season?: string; round?: number }) => {
     setLoadingToday(true)
     try {
       const { data } = await supabase.auth.getSession()
       const token = data.session?.access_token
       if (!token) return
+      const query = new URLSearchParams()
+      if (want?.season) query.set('season', want.season)
+      if (want?.round !== undefined) query.set('round', String(want.round))
       const res = await fetch(
-        want === undefined ? '/api/league-results' : `/api/league-results?round=${want}`,
+        `/api/league-results${query.size > 0 ? `?${query}` : ''}`,
         { headers: { Authorization: `Bearer ${token}` } },
       )
       const body = await res.json()
@@ -149,6 +161,12 @@ export default function FixturesPage() {
         return
       }
       setLeagueName(body.league ?? null)
+      setSeasons(
+        (body.seasons ?? []) as {
+          id: string; number: number | null; league: string | null; current: boolean
+        }[],
+      )
+      setSeason(body.season ?? null)
       setRounds((body.rounds ?? []) as { round: number; played: string }[])
       setRound(body.round ?? null)
       setToday((body.matches ?? []) as LeagueMatch[])
@@ -350,13 +368,41 @@ export default function FixturesPage() {
                       </span>
                     </h2>
 
-                    {/* every round played this season, newest first */}
+                    {/*
+                      The season only appears once there is more than one to
+                      choose between. A picker with a single entry is furniture.
+                    */}
+                    {seasons.length > 1 && (
+                      <label className="ce-roundpick">
+                        <span>Season</span>
+                        <select
+                          value={season ?? ''}
+                          disabled={loadingToday}
+                          onChange={(e) => void loadToday({ season: e.target.value })}
+                        >
+                          {seasons.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {`Season ${s.number ?? '?'}${s.league ? ` · ${s.league}` : ''}${
+                                s.current ? ' · now' : ''
+                              }`}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    {/* every round played that season, newest first */}
                     <label className="ce-roundpick">
                       <span>Round</span>
                       <select
                         value={round ?? ''}
                         disabled={loadingToday}
-                        onChange={(e) => void loadToday(Number(e.target.value))}
+                        onChange={(e) =>
+                          void loadToday({
+                            season: season ?? undefined,
+                            round: Number(e.target.value),
+                          })
+                        }
                       >
                         {rounds.map((r) => (
                           <option key={r.round} value={r.round}>
