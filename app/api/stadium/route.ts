@@ -20,6 +20,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { matchInPlay } from '../../../lib/inPlay'
 
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
@@ -48,6 +49,31 @@ export async function POST(request: Request) {
     const who = await managerFrom(request)
     if ('error' in who) {
       return NextResponse.json({ ok: false, error: who.error }, { status: who.status })
+    }
+
+    /**
+     * NOT DURING THE MATCH (chat 43). teamFor reads stadium_level every time
+     * the engine advances, so a manager losing at home could buy a bigger
+     * ground at the hour mark and play the last half hour in it. The engine
+     * already means not to allow this -- "a match that resumes after a pause
+     * must be played in the same ground" is written next to the line that
+     * reads it -- but nothing enforced it.
+     *
+     * The ground is only worth anything at home, so this costs the away side
+     * nothing; it is still a manager buying an advantage out of a result he
+     * can already see.
+     */
+    const { data: club } = await supabaseAdmin
+      .from('clubs')
+      .select('id')
+      .eq('claimed_by', who.managerId)
+      .maybeSingle()
+
+    if (club && (await matchInPlay(club.id))) {
+      return NextResponse.json(
+        { ok: false, error: 'Your match is being played. Build when the whistle has gone.' },
+        { status: 400 },
+      )
     }
 
     const { data, error } = await supabaseAdmin.rpc('upgrade_stadium', {
