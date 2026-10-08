@@ -12,6 +12,7 @@
 import { shapeFor } from '../../../lib/lineup'
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { formSplit, worthSaying, type Tally } from '../../../lib/formSplit'
 
 export async function GET(request: Request) {
   try {
@@ -265,6 +266,15 @@ export async function GET(request: Request) {
      * there it ran into the manager's own list and the two could not be told
      * apart (chat 41, Ola's phone test).
      */
+    /** how each side does where this match is being played (chat 43) */
+    let form: {
+      atHome: boolean
+      mine: Tally | null
+      theirs: Tally | null
+      mineNote: string | null
+      theirsNote: string | null
+    } | null = null
+
     let opponent: {
       name: string
       formation: string
@@ -292,6 +302,33 @@ export async function GET(request: Request) {
           formation: them.selected_formation ?? '4-4-2',
           players: theirXi ?? [],
         }
+      }
+
+      /**
+       * HOW EACH SIDE DOES WHERE THIS MATCH IS BEING PLAYED (chat 43, Ola:
+       * "i dont even know that i have not won any away match this season").
+       *
+       * The league table gives one row per club, so a side unbeaten at home
+       * and hopeless on the road reads like a mid-table side -- and the two
+       * want managing completely differently. His own club was 8-1-0 at home
+       * and 1-4-6 away when he said it.
+       *
+       * Only the relevant halves are sent: his record where he is playing,
+       * theirs where they are. The other two halves are true and not the
+       * question in front of him.
+       */
+      const atHomeNext = nextUp.home_club_id === club.id
+      const splits = await formSplit([club.id, theirId])
+      form = {
+        atHome: atHomeNext,
+        mine: splits[club.id]?.[atHomeNext ? 'home' : 'away'] ?? null,
+        theirs: splits[theirId]?.[atHomeNext ? 'away' : 'home'] ?? null,
+        mineNote: splits[club.id]
+          ? worthSaying(splits[club.id][atHomeNext ? 'home' : 'away'], atHomeNext ? 'home' : 'away')
+          : null,
+        theirsNote: splits[theirId]
+          ? worthSaying(splits[theirId][atHomeNext ? 'away' : 'home'], atHomeNext ? 'away' : 'home')
+          : null,
       }
     }
 
@@ -426,6 +463,7 @@ export async function GET(request: Request) {
       squadSize: squadSize ?? 0,
       nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
       opponent,
+      form,
       liveMatch: live && live.length > 0 ? describe(live[0]) : null,
       recent: (played ?? []).map(describe),
     })

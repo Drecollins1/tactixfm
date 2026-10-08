@@ -17,6 +17,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import TeamTalk from '../../components/TeamTalk'
+import type { Tally } from '../../lib/formSplit'
 import EnableAlerts from '../../components/EnableAlerts'
 
 interface Stadium {
@@ -233,6 +234,13 @@ export default function DashboardPage() {
     news: NewsItem[]
     offersWaiting?: number
     nextMatch: Fixture | null
+    form: {
+      atHome: boolean
+      mine: Tally | null
+      theirs: Tally | null
+      mineNote: string | null
+      theirsNote: string | null
+    } | null
     opponent: Opponent | null
     liveMatch: Fixture | null
     recent: Fixture[]
@@ -679,6 +687,60 @@ export default function DashboardPage() {
                           )
                         })}
                       </>
+                    )}
+                  </div>
+                )}
+
+                {/*
+                  HOW EACH SIDE DOES WHERE THIS IS BEING PLAYED (chat 43,
+                  Ola: "i dont even know that i have not won any away match
+                  this season"). Only the half that applies to this fixture:
+                  his record where he is playing, theirs where they are. The
+                  other two halves are true and not the question.
+                */}
+                {data?.form?.mine && data.form.theirs && (
+                  <div className="ce-split">
+                    <p className="ce-line">
+                      {data.form.atHome ? 'At home this season' : 'Away this season'}
+                    </p>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th />
+                          <th>P</th>
+                          <th>W</th>
+                          <th>D</th>
+                          <th>L</th>
+                          <th>GF</th>
+                          <th>GA</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          { who: club?.name ?? 'You', r: data.form.mine, mine: true },
+                          { who: next?.opponent ?? 'Them', r: data.form.theirs, mine: false },
+                        ].map(({ who, r, mine: isMine }) => (
+                          <tr key={who} className={isMine ? 'me' : undefined}>
+                            <td className="ce-splitwho">{who}</td>
+                            <td>{r.played}</td>
+                            <td>{r.won}</td>
+                            <td>{r.drawn}</td>
+                            <td>{r.lost}</td>
+                            <td>{r.scored}</td>
+                            <td>{r.conceded}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {(data.form.mineNote || data.form.theirsNote) && (
+                      <p className="ce-splitnote">
+                        {data.form.mineNote && <span>You: {data.form.mineNote}.</span>}
+                        {data.form.theirsNote && (
+                          <span>
+                            {next?.opponent ?? 'They'}: {data.form.theirsNote}.
+                          </span>
+                        )}
+                      </p>
                     )}
                   </div>
                 )}
@@ -1339,6 +1401,38 @@ const css = `
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+/* home and away form for this fixture (chat 43) */
+.ce-split { margin: 0.9rem 0 0; }
+.ce-split table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.ce-split th {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-align: right;
+  padding: 0 0 0.25rem;
+}
+.ce-split th:first-child { text-align: left; }
+.ce-split td { text-align: right; padding: 0.3rem 0; border-top: 1px solid var(--rule); }
+.ce-split td:first-child { text-align: left; }
+.ce-splitwho {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ce-split tr.me td { color: var(--lamp); font-weight: 600; }
+.ce-splitnote {
+  margin: 0.5rem 0 0;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
 .ce-themlist { list-style: none; margin: 0; padding: 0; }
