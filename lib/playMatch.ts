@@ -183,7 +183,7 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
     // ---- both clubs and both Starting XIs --------------------------------
     const { data: clubs, error: clubsErr } = await supabaseAdmin
       .from('clubs')
-      .select('id, name, selected_formation, selected_tactic, stadium_level')
+      .select('id, name, selected_formation, selected_tactic, stadium_level, claimed_by')
       .in('id', [match.home_club_id, match.away_club_id])
 
     if (clubsErr) throw new MatchError(`Could not read the clubs: ${clubsErr.message}`)
@@ -271,7 +271,32 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
           home: { xi: homeXi, bench: homeBench },
           away: { xi: awayXi, bench: awayBench },
         },
-        pause_requests: {},
+        /**
+         * THE HALF-TIME BREAK IS BOOKED HERE (chat 43, Ola: "why do i have to
+         * open it before kickoff?").
+         *
+         * He did not have to, and worse: this line used to read
+         * `pause_requests: {}`, which WIPED a booking made before kickoff.
+         * The break he booked in advance was erased the moment his match
+         * started, which is why it never once happened.
+         *
+         * So it is booked here instead, for any side with a manager, and
+         * nobody has to be at the screen early to claim something the game
+         * already owes them.
+         *
+         * A club with no manager books nothing, so a match between two
+         * computer sides is never held up -- which is what matters on a
+         * Sunday, when the rollover waits for the last match of the week.
+         * A human match pauses up to thirty seconds at the whistle even if
+         * he does not turn up; it resumes by itself, and the pauses across
+         * matches run at the same time rather than adding up.
+         */
+        pause_requests: (() => {
+          const booked: Record<string, boolean> = {}
+          if (home.claimed_by) booked.home = true
+          if (away.claimed_by) booked.away = true
+          return Object.keys(booked).length > 0 ? { atHalfTime: booked } : {}
+        })(),
         subs_used: {},
         ready: {},
         paused_until: null,
