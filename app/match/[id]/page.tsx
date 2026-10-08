@@ -811,15 +811,49 @@ export default function MatchPage() {
    * so it can be made early and the subs button stays where it is -- which
    * was the only reason it was ever late.
    */
+  /**
+   * Moved out of the `control` effect (051). `control` only exists once the
+   * match is LIVE, and a half is about three minutes of real time, so waiting
+   * for it meant a manager who opened the page a few minutes after kickoff
+   * had already missed the whistle. Nothing was ever booked, on any match.
+   *
+   * This fires on the fixture itself, so it books while the manager is
+   * sitting there waiting for kickoff -- the one moment that reliably comes
+   * before the whistle.
+   *
+   * The flag is set only when the server says it worked. Latching it before
+   * knowing was the other half of the fault: one refusal and the page never
+   * asked again for the rest of the match.
+   */
   useEffect(() => {
-    if (!control || !control.mine) return
-    if (halfTimeGone || control.halfTimeBooked || control.paused) return
-    if (control.waiting[control.mine]) return
     if (bookedTalk.current) return
-    bookedTalk.current = true
-    void quietly({ action: 'halftime' })
+    const myClub = club?.id ?? null
+    if (!myClub || !homeId || !awayId) return
+    if (myClub !== homeId && myClub !== awayId) return
+    if (halfTimeGone || isOver || status === 'completed') return
+
+    let gone = false
+    void (async () => {
+      try {
+        const { data } = await supabase.auth.getSession()
+        const token = data.session?.access_token
+        if (!token) return
+        const res = await fetch('/api/match', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ id: matchId, action: 'halftime' }),
+        })
+        const body = await res.json().catch(() => null)
+        if (!gone && body?.ok) bookedTalk.current = true
+      } catch {
+        // left unlatched on purpose: the next poll tries again
+      }
+    })()
+    return () => {
+      gone = true
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [control, halfTimeGone])
+  }, [club?.id, homeId, awayId, status, halfTimeGone, isOver])
 
   const breakAt = shown.findIndex((e) => e.type === 'half_time')
   const firstHalf = breakAt >= 0 ? shown.slice(0, breakAt + 1) : shown

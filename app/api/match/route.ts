@@ -389,12 +389,37 @@ export async function POST(request: Request) {
     if (action === 'halftime') {
       const m = await readMatch(id)
       if (!m) return NextResponse.json({ ok: false, error: MESSAGES.NO_MATCH }, { status: 404 })
-      if (m.status !== 'live') {
+      /**
+       * Before kickoff counts (051). A half lasts about three minutes of real
+       * time, so a manager who opens the page after the match has started has
+       * very often missed the whistle already. Waiting for kickoff is the one
+       * moment that reliably comes first.
+       */
+      if (!['live', 'scheduled', 'in_progress'].includes(m.status as string)) {
         return NextResponse.json({ ok: false, error: MESSAGES.NOT_LIVE }, { status: 400 })
       }
 
       const events = (Array.isArray(m.commentary) ? m.commentary : []) as MatchEvent[]
       const whistle = events.find((e) => e.type === 'half_time')
+
+      /**
+       * NOT KICKED OFF YET (051). Nothing has been played, so there is no
+       * engine to ask and no whistle to be late for -- book it and be done.
+       * Handled before isLiveEngine is consulted, which answers false for a
+       * match with no engine_state and would otherwise send this down the
+       * path meant for the old whole-match simulation and be refused.
+       */
+      if (m.status !== 'live') {
+        const { data, error } = await supabaseAdmin.rpc('book_half_time', {
+          p_manager: who.managerId,
+          p_match: id,
+        })
+        if (error) {
+          return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+        }
+        return NextResponse.json({ ok: true, result: data })
+      }
+
       const live = isLiveEngine(m)
       // minute by minute (chat 42) the whistle is not known in advance: the
       // talk can be booked until it has blown
