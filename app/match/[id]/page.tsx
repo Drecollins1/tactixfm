@@ -211,6 +211,9 @@ export default function MatchPage() {
   const [homeKit, setHomeKit] = useState('#1F7A4D')
   const [awayKit, setAwayKit] = useState('#EDE7D9')
   const [homeShape, setHomeShape] = useState({ def: 4, mid: 4, fwd: 2 })
+  /** what each side was told to do, so the pitch can show the tactic (chat 43) */
+  const [homeTactic, setHomeTactic] = useState<string | null>(null)
+  const [awayTactic, setAwayTactic] = useState<string | null>(null)
   const [awayShape, setAwayShape] = useState({ def: 4, mid: 4, fwd: 2 })
   const [showAll, setShowAll] = useState(false)
   const [places, setPlaces] = useState<{ id: string; name: string; pos: number; pts: number }[]>([])
@@ -352,6 +355,8 @@ export default function MatchPage() {
       setAwayName(m.awayName)
       setHomeKit(m.homeKit)
       setAwayKit(m.awayKit)
+      setHomeTactic(m.homeTactic ?? null)
+      setAwayTactic(m.awayTactic ?? null)
       if (m.homeShape) setHomeShape(m.homeShape)
       if (m.awayShape) setAwayShape(m.awayShape)
       setStatus(m.status)
@@ -1092,6 +1097,9 @@ export default function MatchPage() {
                   awayColor={awayKit}
                   swapped={halfTimeGone}
                   adverts={adverts}
+                  mode="sim"
+                  homeTactic={homeTactic}
+                  awayTactic={awayTactic}
                 />
 
                 {recent.length > 0 && <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>}
@@ -1542,6 +1550,9 @@ export default function MatchPage() {
                       awayColor={awayKit}
                       swapped={halfTimeGone}
                       adverts={adverts}
+                      mode="sim"
+                      homeTactic={homeTactic}
+                      awayTactic={awayTactic}
                     />
                     {recent.length > 0 && (
                       <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
