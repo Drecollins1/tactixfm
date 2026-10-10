@@ -259,6 +259,13 @@ export function targetsAt(
   ball: { x: number; y: number },
   held: boolean,
   home: boolean,
+  /**
+   * How hard the side converges on the ball. The default holds the shape and
+   * lets the nearest man contest it. Football Manager gathers far harder --
+   * counted off a recording, about fourteen of the twenty outfield players
+   * sit inside a third of the pitch -- so the highlight view asks for more.
+   */
+  gather = 1.45,
 ): { x: number; y: number }[] {
   const forward = home ? 1 : -1
 
@@ -293,7 +300,7 @@ export function targetsAt(
    * version managers called clumsy.
    */
   const TEMP = 60
-  const CONTEST = 1.45
+  const CONTEST = gather
   const weight = spots.map((p, i) => {
     const d = Math.hypot(p.x - ball.x, p.y - ball.y)
     // the keeper leaves his line only when the ball is nearly on him, and the
@@ -349,5 +356,99 @@ export function follow(have: Pt[], want: Pt[], traits: Trait[], dt: number) {
     }
     have[i].x += dx
     have[i].y += dy
+  }
+}
+
+/**
+ * THE HIGHLIGHT BALL (chat 43)
+ *
+ * Measured off a Football Manager recording: during the action its clock runs
+ * at TWICE real time -- eight match-seconds every four real seconds, dead
+ * steady -- and between the action it skips fourteen match-minutes in ten.
+ * It never animates a whole minute. It shows a few seconds around something
+ * worth seeing and cuts to the next.
+ *
+ * Ours compresses everything uniformly at fifteen times and skips nothing, so
+ * it has to draw sixty seconds of football in four from two known points. That
+ * is why the ball slides thirty-five metres in a straight line: measured over
+ * twelve real matches, the median journey, and 29% of them travel faster than
+ * a struck ball.
+ *
+ * So this spends the same four seconds showing the LAST few seconds before the
+ * moment instead of the whole minute leading to it: two or three short passes
+ * ending exactly where the moment happens, each one a pass's distance at a
+ * pass's pace. What came before is not drawn at all. A cut is honest -- it is
+ * what every football broadcast does -- and an invented slide is not.
+ *
+ * The chain is seeded off the moment, so it is the same every time the page
+ * polls and the same for everybody watching.
+ */
+
+/** how much of the window is the beat after the previous moment, before play restarts */
+const AFTER = 0.18
+/** of each pass, the share spent travelling; the rest the ball is at a player's feet */
+const TRAVEL = 0.62
+
+export type ChainBall = BallNow & { cut: boolean }
+
+export function chainAt(
+  prev: Moment | null,
+  next: Moment | null,
+  prevAt: number,
+  nextAt: number,
+  at: number,
+  restartUntil: number,
+  frozen: boolean,
+): ChainBall {
+  const still = ballAt(prev, next, prevAt, nextAt, at, restartUntil, frozen)
+  if (frozen || !next || nextAt <= prevAt) return { ...still, cut: false }
+
+  const t = clampN((at - prevAt) / (nextAt - prevAt), 0, 1)
+  const end = spot(next)
+
+  // the beat after the previous moment: the ball is still where that happened
+  if (t < AFTER) {
+    const a = spot(prev)
+    return { x: a[0], y: a[1], holding: true, restart: still.restart, cut: t < 0.05 }
+  }
+
+  /**
+   * Walk backwards from where the moment lands to build the passes before it.
+   * Away from the goal being attacked, because that is where a move comes
+   * from, and never so far that a pass becomes a punt.
+   */
+  const rnd = seeded(keyOf(next) ^ 0x9e3779b9)
+  const passes = 2 + (rnd() < 0.5 ? 0 : 1)
+  const back = next.team === 'home' ? -1 : 1
+  const path: [number, number][] = [end]
+  for (let i = 0; i < passes; i++) {
+    const from = path[0]
+    const d = 70 + rnd() * 70            // 11 to 21 metres
+    const across = (rnd() - 0.5) * 150
+    path.unshift([
+      clampN(from[0] + back * d, 24, W - 24),
+      clampN(from[1] + across, 24, H - 24),
+    ])
+  }
+
+  // equal time per pass across what is left of the window
+  const span = (1 - AFTER) / passes
+  const k = (t - AFTER) / span
+  const leg = Math.min(passes - 1, Math.floor(k))
+  const within = clampN(k - leg, 0, 1)
+
+  // at a player's feet, then a quick pass to the next man
+  const moving = clampN((within - (1 - TRAVEL)) / TRAVEL, 0, 1)
+  const ease = moving * moving * (3 - 2 * moving)
+  const a = path[leg]
+  const b = path[leg + 1]
+
+  return {
+    x: lerp(a[0], b[0], ease),
+    y: lerp(a[1], b[1], ease),
+    // the label belongs to the moment just gone, which is over by now
+    holding: false,
+    restart: still.restart,
+    cut: false,
   }
 }

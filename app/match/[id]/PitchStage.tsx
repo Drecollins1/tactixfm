@@ -26,7 +26,7 @@
 
 import { useEffect, useRef } from 'react'
 import {
-  type Moment, W, H, clampN, lerp, ballAt, traitsOf, targetsAt, follow,
+  type Moment, W, H, clampN, lerp, ballAt, chainAt, traitsOf, targetsAt, follow,
 } from '../../../lib/pitchMotion'
 import { STAGE_W, STAGE_H, project, lift } from '../../../lib/pitchView'
 
@@ -48,6 +48,13 @@ export interface PitchStageProps {
   awayColor: string
   swapped: boolean
   adverts?: { id: string; sponsor: string; body: string; bg: string; fg: string }[]
+  /**
+   * 'slide' interpolates across the whole minute between two moments, which
+   * is what shipped. 'highlight' shows the last few seconds before the moment
+   * -- two or three passes at a pass's pace -- and cuts, which is what
+   * Football Manager does (chat 43).
+   */
+  mode?: 'slide' | 'highlight'
 }
 
 const SAYS: Record<string, string> = {
@@ -201,18 +208,18 @@ function drawGround(
 
 export default function PitchStage({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
-  homeShape, awayShape, homeColor, awayColor, swapped, adverts = [],
+  homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], mode = 'slide',
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
 
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
-    homeShape, awayShape, homeColor, awayColor, swapped, adverts,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode,
     offset: now - Date.now(),
   })
   live.current = {
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
-    homeShape, awayShape, homeColor, awayColor, swapped, adverts,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode,
     offset: now - Date.now(),
   }
 
@@ -313,7 +320,7 @@ export default function PitchStage({
 
       for (const side of ['home', 'away'] as const) {
         const isHome = side === 'home'
-        const want = targetsAt(traits[side], ball, held, isHome)
+        const want = targetsAt(traits[side], ball, held, isHome, L.mode === 'highlight' ? 2.6 : 1.45)
         if (at[side].length !== want.length) {
           at[side] = want.map((w) => ({ ...w }))
           continue
