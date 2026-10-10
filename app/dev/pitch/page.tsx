@@ -108,10 +108,12 @@ export default function DevPitch() {
           ))}
         </div>
         <p style={{ color: '#869A8D', fontSize: 13, margin: '0 0 0.5rem' }}>
-          SIM — a real passage of football, steered to the engine’s outcome
+          SIM — orange attacking, blue defensive. Same engine outcome either way.
         </p>
         <PitchStage
           mode="sim"
+          homeTactic="attacking"
+          awayTactic="defensive"
           scored={null}
           ticker={[]}
           prev={prev}

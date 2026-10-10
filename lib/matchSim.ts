@@ -60,6 +60,39 @@ export const PASSAGE = 10
 
 export type Side = 'home' | 'away'
 
+export type TacticName = 'attacking' | 'balanced' | 'defensive' | 'counter'
+
+/**
+ * HOW A TACTIC LOOKS, rather than what it is worth.
+ *
+ * The engine already decides what each tactic is WORTH -- attacking multiplies
+ * attack by 1.18 and defence by 0.88, and the four sit in a ring that was
+ * balanced and measured. None of that changes here and none of it is read
+ * here. This is only how the same choice should LOOK on the pitch, so that a
+ * manager who switches at half time can see the difference rather than take
+ * it on trust.
+ *
+ *   line    how far up the pitch the side sets itself
+ *   press   how far from its own goal it will go to close you down
+ *   direct  how much a pass is judged on progress rather than safety
+ *   runs    how readily a forward gambles on getting in behind
+ *   width   how far apart the side stands across the pitch
+ *
+ * Counter is the interesting one: it sits deep like a defensive side and
+ * plays forward harder than an attacking one, which is the whole idea.
+ */
+export const PLAY: Record<TacticName, {
+  line: number; press: number; direct: number; runs: number; width: number
+}> = {
+  attacking: { line: 0.11, press: 0.85, direct: 1.35, runs: 1.4, width: 1.14 },
+  balanced: { line: 0, press: 0.55, direct: 1, runs: 1, width: 1 },
+  defensive: { line: -0.11, press: 0.28, direct: 0.68, runs: 0.55, width: 0.86 },
+  counter: { line: -0.07, press: 0.38, direct: 1.65, runs: 1.3, width: 0.94 },
+}
+
+const tacticOf = (t: string | undefined | null): TacticName =>
+  t === 'attacking' || t === 'defensive' || t === 'counter' ? t : 'balanced'
+
 export type Man = {
   side: Side
   /** 0 keeper, 1 defence, 2 midfield, 3 attack */
@@ -75,6 +108,10 @@ export type Man = {
   top: number
   /** how willing he is to leave his post: a full-back overlaps, a keeper does not */
   roam: number
+  /** how much he gambles on a run in behind, fixed for the match */
+  runs: number
+  /** how long he has had the ball, so he does not pass it first touch every time */
+  held: number
 }
 
 export type Ball = {
@@ -110,6 +147,8 @@ export type Sim = {
   endY: number
   /** the event the passage is heading for, so the last act can be a shot */
   endType: string
+  /** what each side has been told to do */
+  tactics: Record<Side, TacticName>
   seconds: number
   rnd: () => number
   /** set once the passage has delivered its ending */
@@ -153,8 +192,13 @@ function eleven(shape: Shape, side: Side, rnd: () => number): Man[] {
         y,
         vx: 0,
         vy: 0,
-        top: (62 + rnd() * 16) * PX * 0.1,
+        // 8.2 to 9.4 m/s flat out, which is a footballer. It was a third of
+        // that, so "urgency 1" was a jog and nobody ever sprinted (measured:
+        // 0% of the time at a sprint).
+        top: (8.2 + rnd() * 1.2) * PX,
         roam: line === 0 ? 0.06 : line === 1 ? (wide ? 0.85 : 0.5) : line === 2 ? 0.95 : 1,
+        runs: line === 3 ? rnd() : line === 2 ? rnd() * 0.5 : 0,
+        held: 0,
       })
     }
   }
@@ -163,7 +207,7 @@ function eleven(shape: Shape, side: Side, rnd: () => number): Man[] {
     side, line: 0,
     baseX: rightward ? 0.045 * W : 0.955 * W, baseY: H / 2,
     x: rightward ? 0.045 * W : 0.955 * W, y: H / 2,
-    vx: 0, vy: 0, top: 55 * PX * 0.1, roam: 0.06,
+    vx: 0, vy: 0, top: 7 * PX, roam: 0.06, runs: 0, held: 0,
   })
   place(0.2, shape.def, 'def', 1)
   place(0.38, shape.mid, 'mid', 2)
@@ -191,6 +235,8 @@ export function startPassage(opts: {
   endType: string
   seed: number
   seconds?: number
+  homeTactic?: string | null
+  awayTactic?: string | null
 }): Sim {
   const rnd = seeded(opts.seed)
   const men = [...eleven(opts.homeShape, 'home', rnd), ...eleven(opts.awayShape, 'away', rnd)]
@@ -210,6 +256,7 @@ export function startPassage(opts: {
     endX: opts.endX,
     endY: opts.endY,
     endType: opts.endType,
+    tactics: { home: tacticOf(opts.homeTactic), away: tacticOf(opts.awayTactic) },
     seconds: opts.seconds ?? PASSAGE,
     rnd,
     done: false,
@@ -267,13 +314,37 @@ function post(sim: Sim, m: Man): { x: number; y: number } {
    * further, because a team on the ball stretches the pitch; without it the
    * side holds a line nearer its own goal.
    */
-  const shift = mine ? (up - 0.45) * 0.55 : (up - 0.55) * 0.45
+  const tac = PLAY[sim.tactics[m.side]]
+  const shift = (mine ? (up - 0.45) * 0.55 : (up - 0.55) * 0.45) + tac.line
   const lineBoost = mine ? [0, 0.1, 0.16, 0.26][m.line] : [0, 0.04, 0.08, 0.1][m.line]
 
   let x = m.baseX + dir * (shift + lineBoost * (mine ? up : -0.2)) * W * m.roam
   // ...and squeezes towards the ball's channel, defenders more than attackers
   const pullY = mine ? 0.18 : 0.42
-  let y = m.baseY + (b.y - H / 2) * pullY * m.roam
+  let y = H / 2 + (m.baseY - H / 2) * tac.width + (b.y - H / 2) * pullY * m.roam
+
+  /**
+   * THE RUN IN BEHIND.
+   *
+   * Measured: a forward got beyond the last defender 0% of the time, because
+   * the whole side was being slid up the pitch together and the last man slid
+   * with it. Nobody was running into space because nothing told anybody to.
+   *
+   * So a forward whose side has the ball in the opposition half looks for the
+   * space past the last defender. Not all of them, and not all the time --
+   * `runs` is fixed per man, so one striker peels off while the other comes
+   * short, which is what makes a passing option rather than a queue.
+   */
+  if (mine && m.line === 3 && up > 0.45 && m.runs * tac.runs > 0.45) {
+    const theirs = sim.men.filter((o) => o.side !== m.side && o.line > 0)
+    if (theirs.length) {
+      const last = dir > 0 ? Math.max(...theirs.map((o) => o.x)) : Math.min(...theirs.map((o) => o.x))
+      const beyond = last + dir * (4 + m.runs * 10) * PX
+      x = dir > 0 ? Math.max(x, beyond) : Math.min(x, beyond)
+      // and he goes to a channel rather than standing on the centre-back
+      y = m.baseY + (b.y - H / 2) * 0.1
+    }
+  }
 
   // a keeper stays home, nudged along his line towards the ball
   if (m.line === 0) {
@@ -321,24 +392,53 @@ function steer(m: Man, tx: number, ty: number, dt: number, urgency: number) {
   m.vy += ay
 }
 
-/** nobody stands on anybody: a short-range shove, so the dots stay readable */
-function separate(men: Man[], dt: number) {
+/**
+ * Nobody stands on anybody.
+ *
+ * A shove alone was not enough -- measured, two men got within 0.2 metres,
+ * which on screen is one dot on top of another. So the shove is harder AND
+ * the overlap is taken out of their positions directly afterwards. A shove
+ * can be overwhelmed by two men both steering at the same ball; moving them
+ * apart cannot.
+ */
+const ROOM = 17
+/** he notices somebody in his way before he walks into him */
+const AWARE = 25
+
+function separate(men: Man[], dt: number, px: number) {
   for (let i = 0; i < men.length; i++) {
     for (let j = i + 1; j < men.length; j++) {
       const a = men[i]
       const b = men[j]
-      const dx = b.x - a.x
-      const dy = b.y - a.y
-      const d2 = dx * dx + dy * dy
-      if (d2 > 26 * 26 || d2 < 0.01) continue
+      let dx = b.x - a.x
+      let dy = b.y - a.y
+      let d2 = dx * dx + dy * dy
+      if (d2 > AWARE * AWARE) continue
+      if (d2 < 0.01) {
+        // exactly on top of each other: shift one, or the maths divides by nothing
+        dx = 0.1
+        dy = 0
+        d2 = 0.01
+      }
       const d = Math.sqrt(d2)
-      const push = ((26 - d) / 26) * 140 * dt
       const ux = dx / d
       const uy = dy / d
+      const push = ((AWARE - d) / AWARE) * 620 * dt
       a.vx -= ux * push
       a.vy -= uy * push
       b.vx += ux * push
       b.vy += uy * push
+      /**
+       * And if they are genuinely overlapping, ease them apart -- never
+       * faster than a slow walk, because correcting it in one step registered
+       * as a man moving at 74 m/s and on screen is a twitch.
+       */
+      if (d >= ROOM) continue
+      const fix = Math.min((ROOM - d) * 0.5, 2.5 * px * dt)
+      a.x -= ux * fix
+      a.y -= uy * fix
+      b.x += ux * fix
+      b.y += uy * fix
     }
   }
 }
@@ -385,8 +485,15 @@ function onTheBall(sim: Sim, dt: number) {
   // carry it
   steer(me, cx, cy, dt, pressure < 26 ? 0.72 : 0.9)
 
-  // being closed down, or just time to look up
-  const wantsOut = pressure < 30 || sim.rnd() < dt * 0.85
+  /**
+   * He keeps it for a moment before looking up. Measured, the ball was
+   * leaving one man's feet every 0.4 seconds, which is pinball rather than
+   * football -- the look-up was far too eager and a defender five metres away
+   * counted as pressure.
+   */
+  me.held += dt
+  if (me.held < 0.45) return
+  const wantsOut = pressure < 22 || sim.rnd() < dt * 0.4
   if (!wantsOut) return
 
   // the best man to pass to: ahead, free, and nearer the ending than I am
@@ -400,7 +507,8 @@ function onTheBall(sim: Sim, dt: number) {
     const free = marker >= 0 ? Math.hypot(sim.men[marker].x - t.x, sim.men[marker].y - t.y) : 999
     const progress = (Math.hypot(cx - me.x, cy - me.y) -
       Math.hypot(cx - t.x, cy - t.y)) / PX
-    const score = progress * 1.6 + Math.min(free, 60) * 0.5 - dist * 0.05
+    const score = progress * 1.6 * PLAY[sim.tactics[me.side]].direct +
+      Math.min(free, 60) * 0.5 - dist * 0.05
     if (score > bestScore) {
       bestScore = score
       bestI = i
@@ -499,6 +607,7 @@ export function step(sim: Sim, dt: number) {
       })
       if (take >= 0) {
         b.owner = take
+        sim.men[take].held = 0
         b.meantFor = null
         b.vx = 0
         b.vy = 0
@@ -566,20 +675,39 @@ export function step(sim: Sim, dt: number) {
       const dir = forward(defending)
       steer(m, b.x - dir * 8, b.y, dt, 1)
     } else if (i === cover) {
-      // the second man sits off, between the ball and goal
+      // the second man sits off, between the ball and goal -- further off the
+      // less this side presses
       const dir = forward(defending)
-      steer(m, b.x - dir * 46, b.y * 0.7 + H / 2 * 0.3, dt, 0.82)
+      const off = 46 + (1 - PLAY[sim.tactics[defending]].press) * 55
+      steer(m, b.x - dir * off, b.y * 0.7 + H / 2 * 0.3, dt, 0.82)
     } else if (i === chaseLoose) {
       steer(m, b.x, b.y, dt, 1)
     } else {
       const want = post(sim, m)
-      // a forward making a run goes at it; a defender holding shape strolls
-      const urgency = m.side === sim.holding ? (m.line === 3 ? 0.8 : 0.55) : 0.62
+      /**
+       * A man running into space goes at it -- that is the whole point of the
+       * run, and without it nobody ever reached a sprint (measured: 0%, then
+       * 4%). A defender holding his shape strolls; one recovering goalside
+       * gets back sharply.
+       */
+      const far = Math.hypot(want.x - m.x, want.y - m.y)
+      const mine = m.side === sim.holding
+      const urgency = mine
+        ? m.line === 3
+          ? far > 40
+            ? 1
+            : 0.8
+          : far > 70
+            ? 0.85
+            : 0.55
+        : far > 55
+          ? 0.9
+          : 0.62
       steer(m, want.x, want.y, dt, urgency)
     }
   })
 
-  separate(sim.men, dt)
+  separate(sim.men, dt, PX)
 
   for (const m of sim.men) {
     m.x = clampN(m.x + m.vx * dt, 10, W - 10)

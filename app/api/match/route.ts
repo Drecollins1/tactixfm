@@ -292,6 +292,11 @@ export async function GET(request: Request) {
         // the pitch draws each side in its own shape
         homeShape: (SHAPES[m.home_formation ?? home?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
         awayShape: (SHAPES[m.away_formation ?? away?.selected_formation ?? ''] ?? SHAPES[DEFAULT_FORMATION]).shape,
+        // what each side was told to do, so the pitch can SHOW the tactic and
+        // not merely apply it (chat 43). The in-match choice wins over the
+        // club's standing one, exactly as the engine reads it.
+        homeTactic: m.home_tactic ?? home?.selected_tactic ?? 'balanced',
+        awayTactic: m.away_tactic ?? away?.selected_tactic ?? 'balanced',
       },
       msPerMinute,
       // the server's own match minute: the page shows this rather than

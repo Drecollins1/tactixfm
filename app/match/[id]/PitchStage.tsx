@@ -47,6 +47,9 @@ export interface PitchStageProps {
   awayShape: { def: number; mid: number; fwd: number }
   homeColor: string
   awayColor: string
+  /** what each side was told to do, so the simulation can show it */
+  homeTactic?: string | null
+  awayTactic?: string | null
   swapped: boolean
   adverts?: { id: string; sponsor: string; body: string; bg: string; fg: string }[]
   /**
@@ -216,6 +219,7 @@ function drawGround(
 export default function PitchStage({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
   homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], mode = 'slide',
+  homeTactic, awayTactic,
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
 
@@ -224,12 +228,12 @@ export default function PitchStage({
 
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
-    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
     offset: now - Date.now(),
   })
   live.current = {
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
-    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
     offset: now - Date.now(),
   }
 
@@ -282,7 +286,7 @@ export default function PitchStage({
        * what a broadcast does and what Football Manager does.
        */
       if (L.mode === 'sim' && L.next && !frozen) {
-        const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}`
+        const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}|${L.homeTactic}|${L.awayTactic}`
         const end = spot(L.next)
         if (!passage.current || passage.current.key !== key) {
           passage.current = {
@@ -297,6 +301,8 @@ export default function PitchStage({
               endType: L.next.type,
               seed: keyOf(L.next),
               seconds: PASSAGE,
+              homeTactic: L.homeTactic,
+              awayTactic: L.awayTactic,
             }),
           }
         }
