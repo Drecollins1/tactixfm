@@ -159,11 +159,17 @@ export type Sim = {
 
 export type Shape = { def: number; mid: number; fwd: number }
 
-/** how wide a line stands, as a share of the pitch (same rule as the flat view) */
+/**
+ * How wide a line stands, as a share of the pitch.
+ *
+ * Widened (chat 43). Measured, the sides were using 52 metres of a 68 metre
+ * pitch and the ball was near a touchline 16% of the time: there was no wing
+ * play because nobody stood wide enough to have any.
+ */
 function lineWidth(group: 'def' | 'mid' | 'fwd', n: number): number {
-  if (group === 'fwd') return n <= 1 ? 0 : n === 2 ? 0.34 : 0.78
-  if (group === 'def') return n <= 2 ? 0.34 : n === 3 ? 0.52 : 0.92
-  return n <= 2 ? 0.4 : n === 3 ? 0.6 : 0.94
+  if (group === 'fwd') return n <= 1 ? 0 : n === 2 ? 0.44 : 0.9
+  if (group === 'def') return n <= 2 ? 0.4 : n === 3 ? 0.62 : 0.98
+  return n <= 2 ? 0.46 : n === 3 ? 0.7 : 0.98
 }
 
 /**
@@ -176,10 +182,20 @@ function eleven(shape: Shape, side: Side, rnd: () => number): Man[] {
   const out: Man[] = []
 
   const place = (depth: number, n: number, group: 'def' | 'mid' | 'fwd', line: number) => {
-    const width = lineWidth(group, n) * (H - 90)
+    const width = lineWidth(group, n) * (H - 58)
     const top = H / 2 - width / 2
+    /**
+     * The away side stands half a slot across from the home side (chat 43).
+     *
+     * Both shapes used the same spacing from the same centre line, so every
+     * home player ended up level with an away player and the pitch filled
+     * with orange-and-blue couples -- which is what Ola saw in his recording
+     * and what no measurement had caught. A defender stands in the gap
+     * between two attackers, not on top of one.
+     */
+    const nudge = rightward || n < 2 ? 0 : width / (n - 1) / 2
     for (let i = 0; i < n; i++) {
-      const y = n === 1 ? H / 2 : top + (width / (n - 1)) * i
+      const y = n === 1 ? H / 2 : top + (width / (n - 1)) * i + nudge
       const x = rightward ? depth * W : (1 - depth) * W
       // a wide player roams more than a centre-back, a keeper hardly at all
       const wide = n > 1 && (i === 0 || i === n - 1)
@@ -209,9 +225,17 @@ function eleven(shape: Shape, side: Side, rnd: () => number): Man[] {
     x: rightward ? 0.045 * W : 0.955 * W, y: H / 2,
     vx: 0, vy: 0, top: 7 * PX, roam: 0.06, runs: 0, held: 0,
   })
-  place(0.2, shape.def, 'def', 1)
-  place(0.38, shape.mid, 'mid', 2)
-  place(0.55, shape.fwd, 'fwd', 3)
+  /**
+   * How far up the pitch each line stands at rest.
+   *
+   * These were 0.2, 0.38 and 0.55, which put the forwards barely past
+   * halfway: the whole shape lived in the first half and both sides therefore
+   * played inside two thirds of the pitch (measured: 66 metres of 105). A
+   * side should span most of it, with the forward line in the opposition half.
+   */
+  place(0.23, shape.def, 'def', 1)
+  place(0.46, shape.mid, 'mid', 2)
+  place(0.69, shape.fwd, 'fwd', 3)
   return out
 }
 
@@ -320,7 +344,13 @@ function post(sim: Sim, m: Man): { x: number; y: number } {
 
   let x = m.baseX + dir * (shift + lineBoost * (mine ? up : -0.2)) * W * m.roam
   // ...and squeezes towards the ball's channel, defenders more than attackers
-  const pullY = mine ? 0.18 : 0.42
+  /**
+   * How far the side slides across towards the ball. It was 0.18 and 0.42,
+   * which put 51% of the outfield men in the ball's third of the pitch -- the
+   * huddle Ola saw in his recording. A defending side does shift across; it
+   * does not all stand in one channel.
+   */
+  const pullY = mine ? 0.12 : 0.26
   let y = H / 2 + (m.baseY - H / 2) * tac.width + (b.y - H / 2) * pullY * m.roam
 
   /**
@@ -434,7 +464,7 @@ function separate(men: Man[], dt: number, px: number) {
        * as a man moving at 74 m/s and on screen is a twitch.
        */
       if (d >= ROOM) continue
-      const fix = Math.min((ROOM - d) * 0.5, 2.5 * px * dt)
+      const fix = Math.min((ROOM - d) * 0.5, 1.1 * px * dt)
       a.x -= ux * fix
       a.y -= uy * fix
       b.x += ux * fix
@@ -507,8 +537,15 @@ function onTheBall(sim: Sim, dt: number) {
     const free = marker >= 0 ? Math.hypot(sim.men[marker].x - t.x, sim.men[marker].y - t.y) : 999
     const progress = (Math.hypot(cx - me.x, cy - me.y) -
       Math.hypot(cx - t.x, cy - t.y)) / PX
-    const score = progress * 1.6 * PLAY[sim.tactics[me.side]].direct +
-      Math.min(free, 60) * 0.5 - dist * 0.05
+    /**
+     * A direct side plays longer as well as more forward. Judging only on
+     * progress made attacking sides pass SHORTER than defensive ones -- they
+     * push so high that the nearest man is always close -- which is backwards
+     * and was visible in the numbers before it was visible on the pitch.
+     */
+    const tac = PLAY[sim.tactics[me.side]]
+    const score = progress * 1.6 * tac.direct +
+      Math.min(free, 60) * 0.5 - dist * (0.05 - (tac.direct - 1) * 0.055)
     if (score > bestScore) {
       bestScore = score
       bestI = i
@@ -663,6 +700,46 @@ export function step(sim: Sim, dt: number) {
   // whoever is nearest a loose ball goes for it, from either side
   const chaseLoose = b.owner === null ? closestTo(sim, sim.holding, b.x, b.y) : -1
 
+  /**
+   * SHOWING FOR IT.
+   *
+   * The two nearest team-mates to the man on the ball stop holding their
+   * post and take an angle off him -- one ahead and inside, one square and
+   * behind. That is a triangle, and it is the difference between a side that
+   * passes and eleven men standing where the formation told them to.
+   *
+   * Only two of them, and only near the ball: everybody else keeps the shape,
+   * which is what stops it becoming a scrum.
+   */
+  const support: Map<number, { x: number; y: number }> = new Map()
+  if (b.owner !== null) {
+    const on = sim.men[b.owner]
+    const dir = forward(on.side)
+    const mates = sim.men
+      .map((m, i) => ({ m, i, d: Math.hypot(m.x - on.x, m.y - on.y) }))
+      .filter((q) => q.i !== b.owner && q.m.side === on.side && q.m.line > 0 && q.d < 190)
+      .sort((p1, p2) => p1.d - p2.d)
+      .slice(0, 2)
+
+    /**
+     * How far ahead the support goes is the tactic. A direct side pushes on
+     * past him and asks for it long; a patient one comes short. Without this
+     * the triangle was a fixed shape, so every pass was the same length and
+     * directness could not show up however it was weighted -- the geometry
+     * was deciding, not the instruction.
+     */
+    const reach = PLAY[sim.tactics[on.side]].direct
+    mates.forEach((q, k) => {
+      // one ahead on the far side of him, one short and wide the other way
+      const ahead = k === 0 ? 1 : -0.55
+      const across = (q.m.y >= on.y ? 1 : -1) * (k === 0 ? 1 : -1)
+      support.set(q.i, {
+        x: clampN(on.x + dir * ahead * 105 * reach, 20, W - 20),
+        y: clampN(on.y + across * 95, 20, H - 20),
+      })
+    })
+  }
+
   sim.men.forEach((m, i) => {
     if (i === b.owner) return
 
@@ -682,6 +759,9 @@ export function step(sim: Sim, dt: number) {
       steer(m, b.x - dir * off, b.y * 0.7 + H / 2 * 0.3, dt, 0.82)
     } else if (i === chaseLoose) {
       steer(m, b.x, b.y, dt, 1)
+    } else if (support.has(i)) {
+      const q = support.get(i)!
+      steer(m, q.x, q.y, dt, 0.85)
     } else {
       const want = post(sim, m)
       /**
@@ -710,6 +790,18 @@ export function step(sim: Sim, dt: number) {
   separate(sim.men, dt, PX)
 
   for (const m of sim.men) {
+    /**
+     * Nobody exceeds his own top speed, whatever the steering and the
+     * shoving between them add up to. Without this the avoidance forces
+     * stacked on top of a sprint and somebody hit 12 m/s, which no
+     * footballer does.
+     */
+    const v = Math.hypot(m.vx, m.vy)
+    const cap = m.top * 1.05
+    if (v > cap) {
+      m.vx = (m.vx / v) * cap
+      m.vy = (m.vy / v) * cap
+    }
     m.x = clampN(m.x + m.vx * dt, 10, W - 10)
     m.y = clampN(m.y + m.vy * dt, 10, H - 10)
     // friction, so nobody drifts for ever once he stops steering

@@ -223,6 +223,9 @@ export default function PitchStage({
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
 
+  /** where the ball has just been, for the tail behind a moving one */
+  const trail = useRef<{ x: number; y: number }[]>([])
+
   /** the passage of football being played, in 'sim' mode */
   const passage = useRef<{ key: string; sim: Sim; owed: number } | null>(null)
 
@@ -453,6 +456,20 @@ export default function PitchStage({
       }
       const bq = project(turn(ball.x), ball.y)
 
+      /**
+       * Remember where the ball has been, but only while it is moving: a
+       * tail behind a stationary ball is a smudge, and the point of it is to
+       * show a pass travelling.
+       */
+      {
+        const t = trail.current
+        const last = t[t.length - 1]
+        const moved = last ? Math.hypot(bq.x - last.x, bq.y - last.y) : 99
+        if (moved > 2.5) t.push({ x: bq.x, y: lift(bq, height + 3) })
+        else if (moved < 0.6 && t.length) t.shift()
+        while (t.length > 9) t.shift()
+      }
+
       // everything drawn far to near, so the near side stands in front
       people.sort((a, b) => a.depth - b.depth)
       let ballDrawn = false
@@ -463,15 +480,45 @@ export default function PitchStage({
          * could not find it on the pitch, which is the one thing a football
          * picture may never do.
          */
-        const r = 5.4 * bq.scale
-        ctx.fillStyle = 'rgba(0,0,0,0.32)'
-        ctx.beginPath()
-        ctx.ellipse(bq.x, bq.y, r * 0.85, r * 0.38, 0, 0, Math.PI * 2)
-        ctx.fill()
+        const r = 7 * bq.scale
         const by = lift(bq, height + 3)
+
+        /**
+         * A TAIL BEHIND A MOVING BALL (chat 43, Ola: "I need to be able to
+         * identify the ball at all times").
+         *
+         * A white dot among twenty-two coloured ones is hard to pick out and
+         * impossible to follow when it is travelling. The tail only appears
+         * while it is actually moving, so a pass reads as a pass and a ball
+         * at somebody's feet stays quiet. It is also the clearest signal of
+         * who just played it and where it is going.
+         */
+        const tail = trail.current
+        for (let i = 0; i < tail.length - 1; i++) {
+          const a = tail[i]
+          const fade = (i / tail.length) * 0.5
+          if (fade < 0.04) continue
+          ctx.fillStyle = `rgba(255,255,255,${fade.toFixed(3)})`
+          ctx.beginPath()
+          ctx.arc(a.x, a.y, r * (0.3 + 0.5 * (i / tail.length)), 0, Math.PI * 2)
+          ctx.fill()
+        }
+
+        // the shadow stays on the grass, which is what gives it height
+        ctx.fillStyle = 'rgba(0,0,0,0.35)'
+        ctx.beginPath()
+        ctx.ellipse(bq.x, bq.y, r * 0.8, r * 0.36, 0, 0, Math.PI * 2)
+        ctx.fill()
+
+        // a dark halo so it never disappears against a white line or a kit
+        ctx.fillStyle = 'rgba(11,23,18,0.5)'
+        ctx.beginPath()
+        ctx.arc(bq.x, by, r * 1.5, 0, Math.PI * 2)
+        ctx.fill()
+
         ctx.fillStyle = '#FFFFFF'
         ctx.strokeStyle = '#0B1712'
-        ctx.lineWidth = 1.6
+        ctx.lineWidth = 2
         ctx.beginPath()
         ctx.arc(bq.x, by, r, 0, Math.PI * 2)
         ctx.fill()
@@ -479,10 +526,10 @@ export default function PitchStage({
         // a couple of panels, so it reads as a ball and not a bead
         ctx.fillStyle = '#17120E'
         ctx.beginPath()
-        ctx.arc(bq.x - r * 0.3, by - r * 0.25, r * 0.3, 0, Math.PI * 2)
+        ctx.arc(bq.x - r * 0.3, by - r * 0.25, r * 0.28, 0, Math.PI * 2)
         ctx.fill()
         ctx.beginPath()
-        ctx.arc(bq.x + r * 0.42, by + r * 0.3, r * 0.22, 0, Math.PI * 2)
+        ctx.arc(bq.x + r * 0.42, by + r * 0.3, r * 0.2, 0, Math.PI * 2)
         ctx.fill()
       }
 
