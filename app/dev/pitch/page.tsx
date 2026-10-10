@@ -108,6 +108,27 @@ export default function DevPitch() {
           ))}
         </div>
         <p style={{ color: '#869A8D', fontSize: 13, margin: '0 0 0.5rem' }}>
+          SIM — a real passage of football, steered to the engine’s outcome
+        </p>
+        <PitchStage
+          mode="sim"
+          scored={null}
+          ticker={[]}
+          prev={prev}
+          next={next}
+          prevAt={startedAt.current}
+          nextAt={startedAt.current + GAP}
+          now={now}
+          restartUntil={0}
+          pausedFor={null}
+          homeShape={{ def: 4, mid: 4, fwd: 2 }}
+          awayShape={{ def: 4, mid: 3, fwd: 3 }}
+          homeColor="#E9A13B"
+          awayColor="#5FB3F2"
+          swapped={false}
+          adverts={BOARDS}
+        />
+        <p style={{ color: '#869A8D', fontSize: 13, margin: '1.5rem 0 0.5rem' }}>
           HIGHLIGHT — the last few seconds before each moment, then a cut
         </p>
         <PitchStage

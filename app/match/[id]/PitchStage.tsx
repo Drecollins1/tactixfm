@@ -26,9 +26,10 @@
 
 import { useEffect, useRef } from 'react'
 import {
-  type Moment, W, H, clampN, lerp, ballAt, chainAt, traitsOf, targetsAt, follow,
+  type Moment, W, H, clampN, lerp, ballAt, chainAt, traitsOf, targetsAt, follow, spot, keyOf,
 } from '../../../lib/pitchMotion'
 import { STAGE_W, STAGE_H, project, lift } from '../../../lib/pitchView'
+import { startPassage, step as stepSim, SPEED_UP, PASSAGE, type Sim } from '../../../lib/matchSim'
 
 export interface PitchStageProps {
   prev: Moment | null
@@ -54,7 +55,13 @@ export interface PitchStageProps {
    * -- two or three passes at a pass's pace -- and cuts, which is what
    * Football Manager does (chat 43).
    */
-  mode?: 'slide' | 'highlight'
+  /**
+   * 'sim' plays a real passage of football -- men with velocity who press,
+   * support and transition, a ball that is carried, passed and intercepted --
+   * steered to end where the engine said (chat 43). 'highlight' and 'slide'
+   * are the two older ways of drawing a ball between two invented points.
+   */
+  mode?: 'slide' | 'highlight' | 'sim'
 }
 
 const SAYS: Record<string, string> = {
@@ -212,6 +219,9 @@ export default function PitchStage({
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
 
+  /** the passage of football being played, in 'sim' mode */
+  const passage = useRef<{ key: string; sim: Sim; owed: number } | null>(null)
+
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode,
@@ -260,9 +270,61 @@ export default function PitchStage({
       const frozen =
         L.pausedFor !== null ||
         (L.prev !== null && ['kickoff', 'half_time', 'full_time'].includes(L.prev.type))
-      const ball = ballAt(
-        L.prev, L.next, L.prevAt, L.nextAt, Date.now() + L.offset, L.restartUntil, frozen,
-      )
+      const nowAt = Date.now() + L.offset
+
+      /**
+       * A PASSAGE OF FOOTBALL (chat 43).
+       *
+       * One is started for each moment the engine reports and played out at
+       * a fixed step, so it runs the same on a fast phone and a slow one and
+       * the same for everybody watching. It ends where the engine said, and
+       * the window between moments is not drawn at all -- a cut, which is
+       * what a broadcast does and what Football Manager does.
+       */
+      if (L.mode === 'sim' && L.next && !frozen) {
+        const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}`
+        const end = spot(L.next)
+        if (!passage.current || passage.current.key !== key) {
+          passage.current = {
+            key,
+            owed: 0,
+            sim: startPassage({
+              homeShape: L.homeShape,
+              awayShape: L.awayShape,
+              attacking: L.next.team === 'away' ? 'away' : 'home',
+              endX: end[0],
+              endY: end[1],
+              endType: L.next.type,
+              seed: keyOf(L.next),
+              seconds: PASSAGE,
+            }),
+          }
+        }
+        /**
+         * Played to where the window has got to, not to the wall clock, so
+         * the football and the commentary stay together through a slow frame
+         * or a backgrounded tab. Fixed steps, for determinism.
+         */
+        const through = clampN((nowAt - L.prevAt) / Math.max(1, L.nextAt - L.prevAt), 0, 1)
+        const want = through * PASSAGE
+        const p = passage.current
+        let guard = 0
+        while (p.sim.t < want && guard++ < 600) stepSim(p.sim, 1 / 120)
+      } else if (L.mode === 'sim') {
+        passage.current = null
+      }
+
+      const ball =
+        L.mode === 'sim' && passage.current
+          ? {
+              x: passage.current.sim.ball.x,
+              y: passage.current.sim.ball.y,
+              holding: passage.current.sim.done,
+              restart: false,
+            }
+          : L.mode === 'highlight'
+            ? chainAt(L.prev, L.next, L.prevAt, L.nextAt, nowAt, L.restartUntil, frozen)
+            : ballAt(L.prev, L.next, L.prevAt, L.nextAt, nowAt, L.restartUntil, frozen)
       const held = ball.restart || frozen
 
       /**
@@ -318,7 +380,27 @@ export default function PitchStage({
       }
       const people: Drawn[] = []
 
-      for (const side of ['home', 'away'] as const) {
+      /**
+       * In 'sim' mode the men come straight out of the simulation -- they
+       * have velocity and have been steering all along -- so none of the
+       * formation-follows-the-ball arithmetic below applies to them.
+       */
+      if (L.mode === 'sim' && passage.current) {
+        const s = passage.current.sim
+        s.men.forEach((m, i) => {
+          const q = project(turn(m.x), m.y)
+          people.push({
+            depth: q.depth,
+            x: q.x,
+            y: q.y,
+            scale: q.scale,
+            kit: m.side === 'home' ? L.homeColor : L.awayColor,
+            marked: s.ball.owner === i,
+          })
+        })
+      }
+
+      for (const side of L.mode === 'sim' && passage.current ? [] : (['home', 'away'] as const)) {
         const isHome = side === 'home'
         const want = targetsAt(traits[side], ball, held, isHome, L.mode === 'highlight' ? 2.6 : 1.45)
         if (at[side].length !== want.length) {
