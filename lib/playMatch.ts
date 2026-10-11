@@ -81,7 +81,15 @@ export interface PlayedMatch {
 
 export class MatchError extends Error {}
 
-function toEngineTeam(club: DbClub, players: DbPlayer[], morale?: number): Team {
+/**
+ * Exported for measurement only (chat 44). Asking "was 0-1 plausible?" of a
+ * real fixture means replaying THAT fixture -- those eleven men, those
+ * ratings, that tactic, that freshness -- thousands of times. A copy of this
+ * in a sim script would answer a question about the copy, and the first time
+ * the two drifted the answer would be quietly wrong. Nothing about the
+ * function changes.
+ */
+export function toEngineTeam(club: DbClub, players: DbPlayer[], morale?: number): Team {
   const tactic = TACTICS.includes(club.selected_tactic as Tactic)
     ? (club.selected_tactic as Tactic)
     : 'balanced'
