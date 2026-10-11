@@ -16,9 +16,10 @@
  * that would still be running when the season turns.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
+import { WAT_CLOCK, kickoffSlots } from '../../lib/kickoffSlots'
 
 type Friendly = {
   id: string
@@ -33,22 +34,7 @@ type Friendly = {
 
 type Club = { id: string; name: string; league_tier: string; badge_color: string | null }
 
-const WHEN = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Africa/Lagos',
-  weekday: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-})
-
-/** the soonest sensible kick-off: a round number of minutes, far enough ahead */
-function defaultKickoff(): string {
-  const d = new Date(Date.now() + 20 * 60 * 1000)
-  d.setSeconds(0, 0)
-  d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5)
-  // datetime-local wants the LOCAL clock, not an instant
-  const off = d.getTimezoneOffset() * 60000
-  return new Date(d.getTime() - off).toISOString().slice(0, 16)
-}
+const WHEN = WAT_CLOCK
 
 export default function FriendliesPage() {
   const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
@@ -56,7 +42,7 @@ export default function FriendliesPage() {
   const [clubs, setClubs] = useState<Club[]>([])
   const [until, setUntil] = useState<string | null>(null)
   const [who, setWho] = useState('')
-  const [when, setWhen] = useState(defaultKickoff)
+  const [when, setWhen] = useState('')
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -90,6 +76,18 @@ export default function FriendliesPage() {
   useEffect(() => {
     if (signedIn) void load()
   }, [signedIn, load])
+
+  /**
+   * The deadline arrives with the page, so the slots are built from it. Once
+   * there is a list, the first one is selected for him -- a dropdown with
+   * nothing chosen is a second thing to remember before he can press
+   * Challenge, and the soonest slot is what he wants nine times in ten.
+   */
+  const slots = useMemo(() => kickoffSlots(until), [until])
+
+  useEffect(() => {
+    if (slots.length > 0 && !slots.some((s) => s.value === when)) setWhen(slots[0].value)
+  }, [slots, when])
 
   async function send(body: Record<string, unknown>, done: string) {
     if (busy) return
@@ -157,9 +155,14 @@ export default function FriendliesPage() {
         <h2 className="ce-h2">Challenge somebody</h2>
         {clubs.length === 0 ? (
           <p className="ce-lede">There is nobody else managing a club yet.</p>
+        ) : slots.length === 0 ? (
+          <p className="ce-lede">
+            There is no time left to play one before the season turns. Come back when the new
+            season has started.
+          </p>
         ) : (
           <div className="ce-form">
-            <select value={who} onChange={(e) => setWho(e.target.value)}>
+            <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Who to play">
               <option value="">Pick a club</option>
               {clubs.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -167,18 +170,19 @@ export default function FriendliesPage() {
                 </option>
               ))}
             </select>
-            <input
-              type="datetime-local"
-              value={when}
-              onChange={(e) => setWhen(e.target.value)}
-              aria-label="Kick-off"
-            />
+            <select value={when} onChange={(e) => setWhen(e.target.value)} aria-label="Kick-off">
+              {slots.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
             <button
               className="ce-go"
-              disabled={busy || !who}
+              disabled={busy || !who || !when}
               onClick={() =>
                 void send(
-                  { clubId: who, kickoff: new Date(when).toISOString() },
+                  { clubId: who, kickoff: when },
                   'Challenge sent. They have to accept before it is a fixture.',
                 )
               }
