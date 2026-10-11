@@ -263,6 +263,34 @@ export async function GET(request: Request) {
       })
     }
 
+    /**
+     * THE ELEVEN ON EACH SIDE, by name and position (chat 44).
+     *
+     * The pitch used to be told only how many men were in each line --
+     * {def: 4, mid: 4, fwd: 2} -- which is all the old renderer needed,
+     * because it invented the football itself. Now it plays the account the
+     * engine wrote, and that account names people: it says Owusu won it off
+     * Diallo and slid it through to Afolabi. To draw that, the renderer has
+     * to know which dot is Afolabi and that he is a left-back.
+     *
+     * Starting XI only, and nothing but a name and a slot: no ratings, no
+     * freshness, nothing a manager could read off an opponent he is not
+     * entitled to see.
+     */
+    const { data: onPitch } = await supabaseAdmin
+      .from('players')
+      .select('club_id, name, position, plays')
+      .in('club_id', [m.home_club_id, m.away_club_id])
+      .eq('squad_role', 'Starting XI')
+
+    const lineupOf = (clubId: unknown) =>
+      (onPitch ?? [])
+        .filter((p) => p.club_id === clubId)
+        .map((p) => ({
+          name: p.name as string,
+          position: ((p.plays as string | null) ?? p.position) as string,
+        }))
+
     return NextResponse.json({
       ok: true,
       serverNow: now,
@@ -297,6 +325,10 @@ export async function GET(request: Request) {
         // club's standing one, exactly as the engine reads it.
         homeTactic: m.home_tactic ?? home?.selected_tactic ?? 'balanced',
         awayTactic: m.away_tactic ?? away?.selected_tactic ?? 'balanced',
+        // who is actually on the pitch, so the renderer can draw the account
+        // the engine wrote rather than eleven anonymous dots (chat 44)
+        homeLineup: lineupOf(m.home_club_id),
+        awayLineup: lineupOf(m.away_club_id),
       },
       msPerMinute,
       // the server's own match minute: the page shows this rather than

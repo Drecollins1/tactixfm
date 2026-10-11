@@ -29,6 +29,14 @@ import {
   type Moment, W, H, clampN, lerp, ballAt, chainAt, traitsOf, targetsAt, follow, spot, keyOf,
 } from '../../../lib/pitchMotion'
 import { STAGE_W, STAGE_H, project, lift, ballColour } from '../../../lib/pitchView'
+/**
+ * The account player (chat 44). It owns the ball and the twenty-two when
+ * the engine has written an account for the minute.
+ */
+import {
+  startPlay, playSequence, step as stepPlay, finished as finishedPlay, type Play,
+} from '../../../lib/pitchPlay'
+import { PITCH_X, PITCH_Y } from '../../../lib/engine/narrative'
 import {
   startPassage, nextMoment, step as stepSim, SPEED_UP, PASSAGE, type Sim,
 } from '../../../lib/matchSim'
@@ -47,6 +55,13 @@ export interface PitchStageProps {
   pausedFor: number | null
   homeShape: { def: number; mid: number; fwd: number }
   awayShape: { def: number; mid: number; fwd: number }
+  /**
+   * The eleven on each side (chat 44). The account names people, so the
+   * pitch has to know which dot is which man. Absent for a match that
+   * started before this shipped, which falls back to the old passage.
+   */
+  homeLineup?: { name: string; position: string }[]
+  awayLineup?: { name: string; position: string }[]
   homeColor: string
   awayColor: string
   /** what each side was told to do, so the simulation can show it */
@@ -221,7 +236,7 @@ function drawGround(
 export default function PitchStage({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
   homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], mode = 'slide',
-  homeTactic, awayTactic,
+  homeTactic, awayTactic, homeLineup, awayLineup,
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
 
@@ -231,14 +246,19 @@ export default function PitchStage({
   /** the passage of football being played, in 'sim' mode */
   const passage = useRef<{ key: string; sim: Sim; owed: number } | null>(null)
 
+  /** the account being played, when the engine has written one (chat 44) */
+  const play = useRef<{ key: string; play: Play } | null>(null)
+
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
+    homeLineup, awayLineup,
     offset: now - Date.now(),
   })
   live.current = {
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
+    homeLineup, awayLineup,
     offset: now - Date.now(),
   }
 
@@ -290,7 +310,54 @@ export default function PitchStage({
        * the window between moments is not drawn at all -- a cut, which is
        * what a broadcast does and what Football Manager does.
        */
-      if (L.mode === 'sim' && L.next && !frozen) {
+      /**
+       * THE ACCOUNT, PLAYED (chat 44, stage 2).
+       *
+       * When the engine has written one -- every match kicked off from here
+       * on -- the pitch plays it: the ball is passed by a named man to
+       * another named man, from where he is standing, and the twenty-two
+       * move because of it. Nothing is aimed at an outcome any more.
+       *
+       * The block below it is the old passage generator, and it now runs
+       * for ONE reason only: a match that kicked off before this shipped
+       * has no account in its events, and those managers still have to see
+       * football. It is dead code the moment the last of them finishes.
+       */
+      const hasAccount =
+        L.mode === 'sim' && !frozen && L.next?.sequence != null &&
+        (L.homeLineup?.length ?? 0) > 0 && (L.awayLineup?.length ?? 0) > 0
+
+      if (hasAccount && L.next) {
+        const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}`
+        if (!play.current) {
+          play.current = {
+            key: '',
+            play: startPlay(
+              L.homeLineup ?? [], L.awayLineup ?? [],
+              L.homeTactic ?? 'balanced', L.awayTactic ?? 'balanced',
+            ),
+          }
+        }
+        if (play.current.key !== key) {
+          // the men and the ball stay exactly where the last account left
+          // them; only the account being played changes
+          playSequence(play.current.play, L.next.sequence!, Math.max(0.5, (L.nextAt - L.prevAt) / 1000))
+          play.current.key = key
+        }
+        const through = clampN((nowAt - L.prevAt) / Math.max(1, L.nextAt - L.prevAt), 0, 1)
+        const total = L.next.sequence!.actions.reduce((s, a) => s + a.seconds, 0)
+        const want = through * total
+        // fixed steps, so a slow frame and a fast one draw the same football
+        let guard = 0
+        const p = play.current.play
+        const soFar = () => {
+          let t = 0
+          for (let i = 0; i < p.at && i < p.actions.length; i++) t += p.actions[i].seconds
+          return t + p.t
+        }
+        while (soFar() < want && !finishedPlay(p) && guard++ < 1200) stepPlay(p, 1 / 120)
+        passage.current = null
+      } else if (L.mode === 'sim' && L.next && !frozen) {
         const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}|${L.homeTactic}|${L.awayTactic}`
         const end = spot(L.next)
         if (passage.current && passage.current.key !== key) {
@@ -340,8 +407,23 @@ export default function PitchStage({
         passage.current = null
       }
 
+      /**
+       * Metres to the drawing grid. The account is written on a real pitch,
+       * 105 by 68; the canvas works in 680 by 440. One conversion, in one
+       * place, so the ball and the men cannot end up on different scales.
+       */
+      const mx = (x: number) => (x / PITCH_X) * W
+      const my = (y: number) => (y / PITCH_Y) * H
+
       const ball =
-        L.mode === 'sim' && passage.current
+        play.current && hasAccount
+          ? {
+              x: mx(play.current.play.ball.x),
+              y: my(play.current.play.ball.y),
+              holding: play.current.play.holder !== null,
+              restart: false,
+            }
+          : L.mode === 'sim' && passage.current
           ? {
               x: passage.current.sim.ball.x,
               y: passage.current.sim.ball.y,
@@ -411,7 +493,21 @@ export default function PitchStage({
        * have velocity and have been steering all along -- so none of the
        * formation-follows-the-ball arithmetic below applies to them.
        */
-      if (L.mode === 'sim' && passage.current) {
+      if (play.current && hasAccount) {
+        // the account's own twenty-two, in the account's own places
+        const holder = play.current.play.holder
+        for (const m of play.current.play.men) {
+          const q = project(turn(mx(m.x)), my(m.y))
+          people.push({
+            depth: q.depth,
+            x: q.x,
+            y: q.y,
+            scale: q.scale,
+            kit: m.side === 'home' ? L.homeColor : L.awayColor,
+            marked: holder !== null && m.name === holder,
+          })
+        }
+      } else if (L.mode === 'sim' && passage.current) {
         const s = passage.current.sim
         s.men.forEach((m, i) => {
           const q = project(turn(m.x), m.y)
@@ -426,7 +522,9 @@ export default function PitchStage({
         })
       }
 
-      for (const side of L.mode === 'sim' && passage.current ? [] : (['home', 'away'] as const)) {
+      for (const side of (play.current && hasAccount) || (L.mode === 'sim' && passage.current)
+        ? []
+        : (['home', 'away'] as const)) {
         const isHome = side === 'home'
         const want = targetsAt(traits[side], ball, held, isHome, L.mode === 'highlight' ? 2.6 : 1.45)
         if (at[side].length !== want.length) {

@@ -23,6 +23,12 @@ export type Moment = {
   team: 'home' | 'away' | null
   player: string | null
   commentary: string
+  /**
+   * The account of this minute (chat 44): the passes, the runs, the shot.
+   * Optional because a match kicked off before chat 44 has none, and the
+   * renderer must still draw those.
+   */
+  sequence?: import('./engine/narrative').Sequence
 }
 
 export type Shape = { def: number; mid: number; fwd: number }

@@ -61,7 +61,7 @@ function audit(seqs: { minute: number; type: string; seq: Sequence }[]) {
    * `to` that must meet the ball. Only a ball-moving action starts at it.
    */
   const BALL_STARTS_AT_FROM = new Set([
-    'restart', 'carry', 'pass', 'through', 'cross', 'dribble', 'shot', 'header',
+    'carry', 'pass', 'through', 'cross', 'dribble', 'shot', 'header', 'clear',
     'offside', 'goal', 'wide',
   ])
   let jumps = 0

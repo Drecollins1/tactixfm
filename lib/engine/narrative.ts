@@ -360,7 +360,7 @@ function runTime(from: Spot, to: Spot, sprint = true) {
 /** how long a ball takes to travel, at a believable speed */
 function travel(from: Spot, to: Spot, fast = false) {
   const d = dist(from, to)
-  return Math.max(0.25, d / (fast ? 22 : 13))
+  return Math.max(0.25, d / (fast ? 26 : 18))
 }
 
 // ------------------------------------------------------------------ the shot
@@ -457,15 +457,20 @@ export function narrate(
 
   if (from.dead) {
     // a dead ball is put back into play by somebody, from where it went dead
+    /**
+     * A DEAD BALL IS COLLECTED, not delivered. This used to walk the BALL
+     * from where it went dead to the taker's own slot -- a sixty metre
+     * carry that cost twelve seconds of a four second window, and the
+     * single biggest reason the accounts would not fit. The nearest man
+     * goes to it; the ball has not moved.
+     */
     const taker =
       nearest(men, side, ball) ?? keeperOf(men, side) ?? sideOf(men, side)[0]
-    const to = jitter(taker.home, 10, rnd)
     push({
       kind: 'restart', side, actor: taker.name, actorPos: taker.position,
-      from: ball, to, seconds: runTime(ball, to, false) + 0.8,
+      from: taker.home, to: ball, seconds: runTime(taker.home, ball, false),
     })
     carrier = taker
-    ball = to
   } else if (from.possession !== side) {
     /**
      * A TURNOVER, SHOWN RATHER THAN ASSUMED. The nearest man of the side
@@ -514,7 +519,19 @@ export function narrate(
   const wantLength = 14 * direct
 
   // a counter is two quick passes; a patient side works it
-  let passes = tactic === 'counter' ? 1 + Math.floor(rnd() * 2) : 2 + Math.floor(rnd() * 3)
+  /**
+   * HOW MANY PASSES THE WINDOW CAN HOLD.
+   *
+   * The live match gives four real seconds a match minute. A five-pass move
+   * with a press after each one runs to eleven seconds, and squeezing that
+   * into four had the pitch playing at two and a half times life -- men at
+   * twenty-seven metres a second, which is a fast-forward, not football.
+   *
+   * So the account is cut to fit rather than the playback being sped up to
+   * cover it: two or three passes, one on the counter. That is a move, not
+   * a highlights package, and it is what four seconds will honestly hold.
+   */
+  let passes = tactic === 'counter' ? 1 : 2 + Math.floor(rnd() * 2)
   /**
    * A named assist needs two passes at least: one to put the ball at the
    * assister's feet and one from him to the scorer. A counter-attack can
@@ -576,7 +593,7 @@ export function narrate(
     })
     // somebody closes him down as he receives it
     const closer = nearest(men, other, to, new Set())
-    if (closer && rnd() < 0.55) {
+    if (closer && rnd() < 0.3) {
       push({
         kind: 'press', side: other, actor: closer.name, actorPos: closer.position,
         from: closer.home, to: jitter(to, 6, rnd), seconds: runTime(closer.home, to),
@@ -711,8 +728,8 @@ export function narrate(
         y: rnd() < 0.5 ? 0.5 : PITCH_Y - 0.5,
       }
       push({
-        kind: 'restart', side, actor: scorer.name, actorPos: scorer.position,
-        from: ball, to: flag, seconds: runTime(ball, flag, false) + 1,
+        kind: 'clear', side: other, actor: scorer.name, actorPos: scorer.position,
+        from: ball, to: flag, seconds: travel(ball, flag, true),
       })
       endBall = flag
       endSide = side

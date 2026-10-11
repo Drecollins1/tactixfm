@@ -212,6 +212,9 @@ export default function MatchPage() {
   const [awayKit, setAwayKit] = useState('#EDE7D9')
   const [homeShape, setHomeShape] = useState({ def: 4, mid: 4, fwd: 2 })
   /** what each side was told to do, so the pitch can show the tactic (chat 43) */
+  /** who is on the pitch, so the renderer can draw the account by name (chat 44) */
+  const [homeLineup, setHomeLineup] = useState<{ name: string; position: string }[]>([])
+  const [awayLineup, setAwayLineup] = useState<{ name: string; position: string }[]>([])
   const [homeTactic, setHomeTactic] = useState<string | null>(null)
   const [awayTactic, setAwayTactic] = useState<string | null>(null)
   const [awayShape, setAwayShape] = useState({ def: 4, mid: 4, fwd: 2 })
@@ -357,6 +360,8 @@ export default function MatchPage() {
       setAwayKit(m.awayKit)
       setHomeTactic(m.homeTactic ?? null)
       setAwayTactic(m.awayTactic ?? null)
+      if (Array.isArray(m.homeLineup)) setHomeLineup(m.homeLineup)
+      if (Array.isArray(m.awayLineup)) setAwayLineup(m.awayLineup)
       if (m.homeShape) setHomeShape(m.homeShape)
       if (m.awayShape) setAwayShape(m.awayShape)
       setStatus(m.status)
@@ -1098,6 +1103,8 @@ export default function MatchPage() {
                   swapped={halfTimeGone}
                   adverts={adverts}
                   mode="sim"
+                  homeLineup={homeLineup}
+                  awayLineup={awayLineup}
                   homeTactic={homeTactic}
                   awayTactic={awayTactic}
                 />
@@ -1551,7 +1558,9 @@ export default function MatchPage() {
                       swapped={halfTimeGone}
                       adverts={adverts}
                       mode="sim"
-                      homeTactic={homeTactic}
+                      homeLineup={homeLineup}
+                  awayLineup={awayLineup}
+                  homeTactic={homeTactic}
                       awayTactic={awayTactic}
                     />
                     {recent.length > 0 && (
@@ -2016,10 +2025,12 @@ const css = `
 .ce-card.yellow { background: #F2C12E; }
 .ce-card.red { background: #D93A2B; }
 
+/* translateX only: the banner is anchored by its bottom edge now, and a
+   -50% on Y would lift it back over the pitch it was moved off (chat 44) */
 @keyframes ce-goal-in {
-  0% { transform: translate(-50%, -50%) scale(0.6); opacity: 0; }
-  15% { transform: translate(-50%, -50%) scale(1.08); opacity: 1; }
-  25% { transform: translate(-50%, -50%) scale(1); }
+  0% { transform: translateX(-50%) scale(0.6); opacity: 0; }
+  15% { transform: translateX(-50%) scale(1.08); opacity: 1; }
+  25% { transform: translateX(-50%) scale(1); }
   85% { opacity: 1; }
   100% { opacity: 0; }
 }
@@ -2029,16 +2040,28 @@ const css = `
   50% { background: #2DBE6C; }
 }
 
+/**
+ * THE CELEBRATION DOES NOT COVER THE GOAL (chat 44).
+ *
+ * This was pinned at the middle of the viewport, which is exactly where the
+ * pitch is: the one moment a manager most wants to watch -- the ball
+ * crossing the line -- was hidden behind the word GOAL. Ola, after the
+ * Arsenal match: "let managers see the actual goal before showing the
+ * celebration."
+ *
+ * It sits along the bottom now, clear of the pitch, where it still cannot
+ * be missed.
+ */
 .ce-goal {
   position: fixed;
   left: 50%;
-  top: 40%;
+  bottom: 5.5rem;
   z-index: 50;
-  transform: translate(-50%, -50%);
-  min-width: 16rem;
+  transform: translateX(-50%);
+  min-width: 14rem;
   max-width: 90vw;
   text-align: center;
-  padding: 1.25rem 1.5rem;
+  padding: 0.7rem 1.25rem;
   border-radius: 4px;
   background: #1E8E4E;
   color: #fff;
