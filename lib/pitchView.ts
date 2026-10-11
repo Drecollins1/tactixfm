@@ -79,3 +79,61 @@ export function corners() {
     nearLeft: project(0, H),
   }
 }
+
+/**
+ * A BALL YOU CAN TELL FROM THE SHIRTS (chat 43).
+ *
+ * Ola, watching a live match: "I need to be able to identify the ball at all
+ * times". He could not, and it was not a question of size. Lusaka FC played
+ * in #FFFFFF that day and the ball was white, so it was one more white dot
+ * among eleven. The kit clash rule already stops two SIDES wearing the same
+ * colour; nothing stopped a side wearing the ball's.
+ *
+ * So the ball picks its own colour, as far from both kits as it can get.
+ * White normally, amber against a pale kit, near-black against a light pitch
+ * of two pale sides. The panels and the outline follow it.
+ */
+const CANDIDATES = [
+  { fill: '#FFFFFF', panel: '#17120E' },
+  { fill: '#FFC400', panel: '#3A2A00' },
+  { fill: '#16130F', panel: '#C9C2B4' },
+]
+
+function rgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '')
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h
+  const n = parseInt(full, 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+/** plain euclidean distance in rgb: good enough to tell a kit from a ball */
+function apart(a: string, b: string): number {
+  const [r1, g1, b1] = rgb(a)
+  const [r2, g2, b2] = rgb(b)
+  return Math.hypot(r1 - r2, g1 - g2, b1 - b2)
+}
+
+/** below this, a kit and the ball read as the same thing at a dot's size */
+const CLASH = 150
+
+export function ballColour(home: string, away: string): { fill: string; panel: string } {
+  // the worst of the two clashes is what matters, not the average
+  const score = (c: { fill: string }) => Math.min(apart(c.fill, home), apart(c.fill, away))
+
+  // a football is white. Only give that up when white genuinely clashes --
+  // picking the mathematically furthest colour every time produced a black
+  // ball against orange and blue, which nothing is wrong with except that it
+  // is not a football.
+  if (score(CANDIDATES[0]) >= CLASH) return CANDIDATES[0]
+
+  let best = CANDIDATES[0]
+  let bestScore = -1
+  for (const c of CANDIDATES) {
+    const sc = score(c)
+    if (sc > bestScore) {
+      bestScore = sc
+      best = c
+    }
+  }
+  return best
+}

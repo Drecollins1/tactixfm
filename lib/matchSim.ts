@@ -313,6 +313,50 @@ export function startPassage(opts: {
 }
 
 /**
+ * CARRY ON INTO THE NEXT MOMENT, without rebuilding anybody.
+ *
+ * Each moment used to start a brand new passage: twenty-two men created at
+ * their formation posts and the ball put behind the move. On screen that is
+ * the whole pitch teleporting every four seconds, which is exactly what it
+ * looked like in Ola's recording of a live match -- and it is why the players
+ * read as markers being rearranged rather than a team playing.
+ *
+ * So the men and the ball stay where they are. Only the thing being played
+ * towards changes. The football is continuous for the whole match, and the
+ * only discontinuity left is the one the engine genuinely has: a new moment
+ * to head for.
+ */
+export function nextMoment(
+  sim: Sim,
+  opts: { attacking: Side; endX: number; endY: number; endType: string; seed: number },
+): void {
+  sim.attacking = opts.attacking
+  sim.endX = opts.endX
+  sim.endY = opts.endY
+  sim.endType = opts.endType
+  sim.t = 0
+  sim.done = false
+  sim.closing = false
+  sim.rnd = seeded(opts.seed)
+
+  /**
+   * After a goal or a stoppage the ball genuinely does go back to the middle
+   * or out of play, and pretending otherwise would contradict the engine. For
+   * everything else it stays exactly where the last moment left it.
+   */
+  if (['goal', 'own_goal', 'penalty_goal'].includes(sim.endType)) return
+  if (sim.ball.owner === null && Math.hypot(sim.ball.vx, sim.ball.vy) < 1) {
+    // a dead ball: give it to the nearest man of the side the moment belongs to
+    const take = closestTo(sim, opts.attacking, sim.ball.x, sim.ball.y)
+    if (take >= 0) {
+      sim.ball.owner = take
+      sim.men[take].held = 0
+      sim.holding = opts.attacking
+    }
+  }
+}
+
+/**
  * WHERE A MAN SHOULD BE, given the ball and what his side is doing.
  *
  * This is the heart of it, and it is what the old renderer had no way to ask:

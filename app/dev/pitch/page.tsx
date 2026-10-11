@@ -108,7 +108,7 @@ export default function DevPitch() {
           ))}
         </div>
         <p style={{ color: '#869A8D', fontSize: 13, margin: '0 0 0.5rem' }}>
-          SIM — orange attacking, blue defensive. Same engine outcome either way.
+          SIM — blue v white, the kits from Ola’s recording. Attacking v defensive.
         </p>
         <PitchStage
           mode="sim"
@@ -125,8 +125,8 @@ export default function DevPitch() {
           pausedFor={null}
           homeShape={{ def: 4, mid: 4, fwd: 2 }}
           awayShape={{ def: 4, mid: 3, fwd: 3 }}
-          homeColor="#E9A13B"
-          awayColor="#5FB3F2"
+          homeColor="#0000ff"
+          awayColor="#FFFFFF"
           swapped={false}
           adverts={BOARDS}
         />

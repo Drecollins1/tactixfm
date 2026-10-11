@@ -28,8 +28,10 @@ import { useEffect, useRef } from 'react'
 import {
   type Moment, W, H, clampN, lerp, ballAt, chainAt, traitsOf, targetsAt, follow, spot, keyOf,
 } from '../../../lib/pitchMotion'
-import { STAGE_W, STAGE_H, project, lift } from '../../../lib/pitchView'
-import { startPassage, step as stepSim, SPEED_UP, PASSAGE, type Sim } from '../../../lib/matchSim'
+import { STAGE_W, STAGE_H, project, lift, ballColour } from '../../../lib/pitchView'
+import {
+  startPassage, nextMoment, step as stepSim, SPEED_UP, PASSAGE, type Sim,
+} from '../../../lib/matchSim'
 
 export interface PitchStageProps {
   prev: Moment | null
@@ -291,7 +293,22 @@ export default function PitchStage({
       if (L.mode === 'sim' && L.next && !frozen) {
         const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}|${L.homeTactic}|${L.awayTactic}`
         const end = spot(L.next)
-        if (!passage.current || passage.current.key !== key) {
+        if (passage.current && passage.current.key !== key) {
+          /**
+           * A new moment, the same match. The men and the ball stay where
+           * they are and only the thing being played towards changes --
+           * rebuilding them put the whole pitch back at its formation posts
+           * every four seconds, which is the teleport Ola saw.
+           */
+          nextMoment(passage.current.sim, {
+            attacking: L.next.team === 'away' ? 'away' : 'home',
+            endX: end[0],
+            endY: end[1],
+            endType: L.next.type,
+            seed: keyOf(L.next),
+          })
+          passage.current.key = key
+        } else if (!passage.current) {
           passage.current = {
             key,
             owed: 0,
@@ -516,7 +533,8 @@ export default function PitchStage({
         ctx.arc(bq.x, by, r * 1.5, 0, Math.PI * 2)
         ctx.fill()
 
-        ctx.fillStyle = '#FFFFFF'
+        const paint = ballColour(L.homeColor, L.awayColor)
+        ctx.fillStyle = paint.fill
         ctx.strokeStyle = '#0B1712'
         ctx.lineWidth = 2
         ctx.beginPath()
@@ -524,7 +542,7 @@ export default function PitchStage({
         ctx.fill()
         ctx.stroke()
         // a couple of panels, so it reads as a ball and not a bead
-        ctx.fillStyle = '#17120E'
+        ctx.fillStyle = paint.panel
         ctx.beginPath()
         ctx.arc(bq.x - r * 0.3, by - r * 0.25, r * 0.28, 0, Math.PI * 2)
         ctx.fill()
