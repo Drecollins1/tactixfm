@@ -7,6 +7,8 @@
  */
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
+import { narrate, layOutBoth, KICK_OFF, type Carry } from './narrative';
+import { describe } from './describe';
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
 import { teamQuality, QUALITIES, playerQuality, onTheDay, qualityBaseline } from "./attributes";
 
@@ -708,6 +710,14 @@ export interface MatchState {
   htInjury: number;        // first-half stoppage time, once it is known (0 = not yet)
   ftInjury?: number;       // second-half stoppage time, once it is known (0 = not yet) -- chat 42
   halfTimeDone: boolean;
+  /**
+   * Where the last minute left the ball and who had it (chat 44). Carried
+   * so a resumed match joins on to the football it was already playing,
+   * instead of restarting the account from the centre circle every time a
+   * manager pauses. Optional: a match saved before chat 44 resumes from
+   * kick-off, which is wrong for one minute and right thereafter.
+   */
+  carry?: Carry;
 }
 
 export interface SimulateOptions {
@@ -740,6 +750,36 @@ export function simulateMatch(
     ? { ...resume.stats.away, possession: 100 - homePossessionBase }
     : { shots:0, shotsOnTarget:0, possession:100-homePossessionBase, fouls:0, yellowCards:0, redCards:0, corners:0 };
 
+  /**
+   * THE ACCOUNT OF THE MATCH (chat 44).
+   *
+   * Laid out once: the line-ups do not move between minutes, and when a
+   * substitution changes one the live code calls simulateMatch again with
+   * the new Team, which rebuilds this.
+   *
+   * `carry` is what joins one minute to the next -- where the ball was left
+   * and who had it. It rides in MatchState so that a resumed match picks up
+   * exactly where it stopped rather than inventing a fresh kick-off every
+   * time a manager pauses.
+   */
+  const men = layOutBoth(homeTeam, awayTeam);
+  let carry: Carry = resume?.carry ?? KICK_OFF;
+
+  /**
+   * Narrate one event and advance the carry. Called AFTER the outcome is
+   * decided and never before, so no draw in here can reach the dice that
+   * decided it -- narrate() uses its own seeded generator and never touches
+   * Math.random. The commentary is then rewritten from the account, so the
+   * line and the pitch describe the same football.
+   */
+  const account = (ev: MatchEvent) => {
+    if (ev.team === null) return;   // atmosphere and whistles have no football in them
+    const seq = narrate(ev, homeTeam, awayTeam, men, carry);
+    ev.sequence = seq;
+    ev.commentary = describe(ev, seq, ev.team === 'home' ? homeTeam.name : awayTeam.name);
+    carry = { ball: seq.ball, possession: seq.possession, dead: seq.dead };
+  };
+
   const allEvents: MatchEvent[] = resume ? [...resume.events] : [];
   let homeScore = resume ? resume.homeScore : 0;
   let awayScore = resume ? resume.awayScore : 0;
@@ -754,6 +794,7 @@ export function simulateMatch(
       if (awayStats.redCards > 0) awayRedded = true;
       const { events } = simulateMinute(m, homeTeam, awayTeam, homeStr, awayStr, homePossessionBase, homeStats, awayStats, homeRedded, awayRedded);
       for (const ev of events) {
+        account(ev);
         allEvents.push(ev);
         if (ev.type === "goal" || ev.type === "own_goal" || ev.type === "penalty_goal") {
           if (ev.team === "home") homeScore++; else awayScore++;
@@ -790,7 +831,7 @@ export function simulateMatch(
       winner: homeScore > awayScore ? "home" : awayScore > homeScore ? "away" : "draw",
       events: allEvents, stats: { home: homeStats, away: awayStats },
       state: { fromMinute: 999, events: allEvents, homeScore, awayScore,
-               stats: { home: homeStats, away: awayStats }, htInjury, ftInjury, halfTimeDone },
+               stats: { home: homeStats, away: awayStats }, htInjury, ftInjury, halfTimeDone, carry },
     };
   }
 
@@ -840,7 +881,7 @@ export function simulateMatch(
       fromMinute: finished ? 999 : lastPlayed + 1,
       events: allEvents, homeScore, awayScore,
       stats: { home: homeStats, away: awayStats },
-      htInjury, ftInjury, halfTimeDone,
+      htInjury, ftInjury, halfTimeDone, carry,
     },
   };
 }

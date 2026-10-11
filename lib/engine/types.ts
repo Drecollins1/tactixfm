@@ -81,6 +81,13 @@ export interface MatchEvent {
   minute: number; type: EventType; team: "home"|"away"|null; player: string|null; commentary: string;
   /** who set up a goal, if anyone (chat 41) */
   assist?: string | null;
+  /**
+   * HOW THIS MINUTE CAME ABOUT (chat 44). Written by narrative.ts after the
+   * outcome is decided, never before it: the pitch and the commentary both
+   * read this, so they can no longer tell two different stories about the
+   * same minute. Optional, so an event from before chat 44 still loads.
+   */
+  sequence?: import('./narrative').Sequence;
 }
 export interface TeamStats { shots: number; shotsOnTarget: number; possession: number; fouls: number; yellowCards: number; redCards: number; corners: number; }
 export interface MatchResult { homeTeam: string; awayTeam: string; homeScore: number; awayScore: number; winner: "home"|"away"|"draw"; events: MatchEvent[]; stats: { home: TeamStats; away: TeamStats; }; }
