@@ -42,3 +42,6 @@ next-env.d.ts
 
 # local script containing a secret
 catch-up.js
+
+.vercel
+.env*
