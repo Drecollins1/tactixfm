@@ -297,6 +297,25 @@ async function run(limit: number, leagueId: string | null) {
     let finished = await finishDueMatches()
 
     /**
+     * A FRIENDLY THAT HAS ENDED SHOULD SAY SO WITHOUT BEING ASKED (057).
+     *
+     * settle_friendlies moves an accepted friendly to 'played' once its
+     * match is complete, and the notification trigger hangs off that
+     * change. Until now it was called from /api/friendlies alone -- so the
+     * result only reached the two managers when one of them happened to
+     * open the friendlies screen, which is precisely the kind of "somebody
+     * will remember to do it" that lost the acceptance notification.
+     *
+     * Never allowed to fail the run: settling a friendly is tidying up, and
+     * it must not stop a league fixture being played.
+     */
+    try {
+      await db.rpc('settle_friendlies')
+    } catch {
+      // the next tick will get it
+    }
+
+    /**
      * A NIGHT'S REST (chat 42, from Dare: "whenever I wake up I still see them
      * tired and they didn't do anything throughout the night").
      *

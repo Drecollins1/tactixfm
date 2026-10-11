@@ -461,10 +461,54 @@ export async function GET(request: Request) {
       friendliesWaiting = count ?? 0
     }
 
+    /**
+     * WHAT HAS HAPPENED TO HIM, as opposed to what is waiting on him (057).
+     *
+     * friendliesWaiting above counts a thing that still exists -- an
+     * unanswered challenge. An acceptance leaves nothing to count: the
+     * challenge simply changes state and the manager who sent it is told
+     * nothing at all. That is how Ola found out Arsenal had accepted by
+     * asking me to read the database. These rows are written by triggers
+     * when the event happens, and stay until he has seen them.
+     */
+    let notifications: {
+      id: string
+      title: string
+      body: string
+      href: string | null
+      unread: boolean
+      at: string
+    }[] = []
+    let unreadNotifications = 0
+    if (club?.id) {
+      const { data: ns } = await supabaseAdmin
+        .from('notifications')
+        .select('id, title, body, href, read_at, created_at')
+        .eq('club_id', club.id)
+        .order('created_at', { ascending: false })
+        .limit(8)
+      notifications = (ns ?? []).map((n) => ({
+        id: n.id as string,
+        title: n.title as string,
+        body: n.body as string,
+        href: (n.href as string | null) ?? null,
+        unread: n.read_at === null,
+        at: n.created_at as string,
+      }))
+      const { count: unread } = await supabaseAdmin
+        .from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('club_id', club.id)
+        .is('read_at', null)
+      unreadNotifications = unread ?? 0
+    }
+
     return NextResponse.json({
       ok: true,
       offersWaiting,
       friendliesWaiting,
+      notifications,
+      unreadNotifications,
       stadium,
       training,
       news,

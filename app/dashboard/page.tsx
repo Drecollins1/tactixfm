@@ -50,6 +50,20 @@ interface NewsItem {
   mine: boolean
 }
 
+/**
+ * Something that HAPPENED to this club and is kept until he has seen it
+ * (057). Not to be confused with NewsItem above, which is the league's
+ * goings-on, recomputed on every load and belonging to nobody.
+ */
+interface Note {
+  id: string
+  title: string
+  body: string
+  href: string | null
+  unread: boolean
+  at: string
+}
+
 /** The side your next opponent is likely to put out (chat 41, from Dare). */
 interface Opponent {
   name: string
@@ -234,6 +248,9 @@ export default function DashboardPage() {
     news: NewsItem[]
     offersWaiting?: number
     friendliesWaiting?: number
+    /** things that have HAPPENED to him, kept until he has seen them (057) */
+    notifications?: Note[]
+    unreadNotifications?: number
     nextMatch: Fixture | null
     form: {
       atHome: boolean
@@ -279,6 +296,38 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!authLoading && signedIn) load()
   }, [authLoading, signedIn, load])
+
+  /**
+   * Mark notifications read (057). Optimistic, because the alternative is a
+   * list that sits there still looking unread while a round trip finishes --
+   * and it is only a dot. The reload afterwards is what makes it true.
+   */
+  const markRead = useCallback(
+    async (id?: string) => {
+      setData((d) =>
+        d
+          ? {
+              ...d,
+              notifications: (d.notifications ?? []).map((n) =>
+                !id || n.id === id ? { ...n, unread: false } : n,
+              ),
+              unreadNotifications: id
+                ? Math.max(0, (d.unreadNotifications ?? 0) - 1)
+                : 0,
+            }
+          : d,
+      )
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) return
+      await fetch('/api/notifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(id ? { id } : {}),
+      }).catch(() => {})
+    },
+    [],
+  )
 
   // the countdown ticks, and a live match appears without a refresh
   useEffect(() => {
@@ -408,6 +457,44 @@ export default function DashboardPage() {
                 {data?.friendliesWaiting ? ` (${data.friendliesWaiting})` : ''} &rarr;
               </a>
             </p>
+
+            {/* ---- what has happened to him (057) ---------------------- */}
+            {(data?.notifications?.length ?? 0) > 0 && (
+              <section className="ce-notes">
+                <p className="ce-notes-top">
+                  <span className="ce-notes-h">
+                    Your club
+                    {data?.unreadNotifications ? ` (${data.unreadNotifications} new)` : ''}
+                  </span>
+                  {data?.unreadNotifications ? (
+                    <button className="ce-notes-all" onClick={() => void markRead()}>
+                      Mark all read
+                    </button>
+                  ) : null}
+                </p>
+                <ul>
+                  {(data?.notifications ?? []).map((n) => {
+                    const inner = (
+                      <>
+                        <b>{n.title}</b>
+                        <span>{n.body}</span>
+                      </>
+                    )
+                    return (
+                      <li key={n.id} className={n.unread ? 'unread' : undefined}>
+                        {n.href ? (
+                          <a href={n.href} onClick={() => void markRead(n.id)}>
+                            {inner}
+                          </a>
+                        ) : (
+                          <button onClick={() => void markRead(n.id)}>{inner}</button>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )}
 
             {/* ---- header ---------------------------------------------- */}
             <header
@@ -1807,6 +1894,39 @@ const css = `
 }
 .ce-guide a { color: var(--lamp); text-decoration: none; font-weight: 500; }
 .ce-guide a:hover, .ce-guide a:focus-visible { text-decoration: underline; }
+
+/* what has happened to this club, kept until he has seen it (057) */
+.ce-notes { margin: 0 0 1rem; }
+.ce-notes-top {
+  display: flex; align-items: baseline; justify-content: space-between;
+  margin: 0 0 0.4rem; gap: 0.75rem;
+}
+.ce-notes-h {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700; font-size: 0.95rem; letter-spacing: 0.02em;
+  text-transform: uppercase; color: var(--lamp);
+}
+.ce-notes-all {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  font-family: inherit; font-size: 0.82rem; color: var(--cream); opacity: 0.6;
+  text-decoration: underline;
+}
+.ce-notes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.ce-notes li a, .ce-notes li button {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--rule); border-left: 3px solid transparent;
+  border-radius: 0.5rem; padding: 0.55rem 0.7rem;
+  color: var(--cream); text-decoration: none; font-family: inherit; font-size: 0.9rem;
+}
+/* the unread mark is the stripe, not a colour on the text: a notification
+   must still be legible once it has been read */
+.ce-notes li.unread a, .ce-notes li.unread button {
+  border-left-color: var(--lamp);
+  background: rgba(255, 196, 0, 0.07);
+}
+.ce-notes li b { display: block; font-weight: 700; font-size: 0.86rem; }
+.ce-notes li span { display: block; opacity: 0.8; line-height: 1.35; }
 
 .ce-signout {
   display: block;
