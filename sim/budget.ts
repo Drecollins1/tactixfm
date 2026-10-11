@@ -89,11 +89,11 @@ function main() {
     `   quiet ${(mean((m) => m.quietSeconds) / mean((m) => m.quiet)).toFixed(1)}s`)
   console.log(`\n  total playback needed`)
   for (const [label, p] of [['shortest', 0], ['median', 0.5], ['p75', 0.75],
-    ['p90', 0.9], ['p99', 0.99], ['longest', 1]] as [string, number][]) {
+    ['p90', 0.9], ['p95', 0.95], ['p99', 0.99], ['longest', 1]] as [string, number][]) {
     const m = at(p)
     const over = m.seconds - BUDGET
     console.log(`    ${label.padEnd(9)} ${m.seconds.toFixed(0).padStart(4)}s` +
-      `   ${over > 0 ? `${over.toFixed(0)}s OVER` : `${(-over).toFixed(0)}s spare`}` +
+      `   = ${(m.seconds / 60).toFixed(1)} min` +
       `   (${m.goals} goals, ${m.shots} shots, ${m.big} big + ${m.quiet} quiet)`)
   }
 

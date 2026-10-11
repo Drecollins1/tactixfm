@@ -7,175 +7,192 @@
  * contained -- there was nothing to have an idea ABOUT until narrative.ts.
  *
  * This writes the line from the sequence instead: the man who won it back,
- * the ball that opened them up, who finished and what the keeper did. If
- * the pitch shows Owusu taking it off Diallo and squaring it for Afolabi,
- * that is what the line says, because both are reading the same account.
+ * the ball that opened them up, who finished and what the keeper did.
+ *
+ * ONE SENTENCE, NOT THREE (chat 44). The first version emitted a clause
+ * per action and read like a list:
+ *
+ *   "M. Chukwu restarts it. M. Chukwu threads it to S. Diallo. S. Diallo
+ *    strikes it over the bar."
+ *
+ * Ola was right that it does not sound like football. A commentator does
+ * not repeat the subject he just named -- he says "and", or "who". The
+ * clauses are joined here, the subject is dropped when it has not changed,
+ * and a restart that carries no information is simply left out.
  *
  * NO MINUTE IN THE TEXT. The old lines ended with the raw engine minute,
  * while the chip beside them ran through clockOf(), which takes the first
  * half's stoppage back off. A goal in raw minute 73 of a match with one
- * added minute therefore read "72'" in the chip and "73'" in the sentence --
- * the mismatch Ola caught in his recording. The clock belongs to the chip,
- * which is the only place that knows how much stoppage there has been, so
- * the sentence no longer offers a second opinion.
+ * added minute therefore read "72'" in the chip and "73'" in the sentence
+ * -- the mismatch Ola caught in his recording. The clock belongs to the
+ * chip, which is the only place that knows how much stoppage there has
+ * been, so the sentence no longer offers a second opinion.
  */
 
 import type { MatchEvent } from './types'
-import type { Action, Sequence } from './narrative'
+import type { Sequence } from './narrative'
 
 function last<T>(xs: T[], test: (x: T) => boolean): T | undefined {
   for (let i = xs.length - 1; i >= 0; i--) if (test(xs[i])) return xs[i]
   return undefined
 }
 
-function first<T>(xs: T[], test: (x: T) => boolean): T | undefined {
-  return xs.find(test)
+/** a clause, and who is doing it, so repeated subjects can be joined */
+interface Clause {
+  who: string | null
+  says: string
 }
 
-/** "won it back from Diallo", "from the restart", "" */
-function opening(seq: Sequence, pick: (n: number) => number): string {
-  /**
-   * The first action is often the OTHER side closing down -- a press belongs
-   * to whoever is losing the ball. Describing it produced lines like
-   * "Nor-ST9 carries it forward for Rivertown", naming a Northside man and
-   * crediting Rivertown in the same breath. Skip to the first thing the side
-   * the sentence is about actually does.
-   */
+function opening(seq: Sequence, pick: (n: number) => number): Clause | null {
+  // a press belongs to the side LOSING the ball; skip to what this side did
   const a = seq.actions.find((x) => x.kind !== 'press')
-  if (!a) return ''
+  if (!a) return null
+
   if (a.kind === 'recover') {
     const off = a.target ? ` off ${a.target}` : ''
-    return [
-      `${a.actor} wins it${off}`,
-      `${a.actor} nicks it${off}`,
-      `${a.actor} steps in${off ? ` and takes it${off}` : ''}`,
-    ][pick(3)]
+    return {
+      who: a.actor,
+      says: [`wins it${off}`, `nicks it${off}`, `steps in and takes it${off}`][pick(3)],
+    }
   }
-  if (a.kind === 'restart') return `${a.actor} restarts it`
-  return `${a.actor} carries it forward`
+  if (a.kind === 'carry') {
+    return { who: a.actor, says: ['carries it forward', 'drives forward with it'][pick(2)] }
+  }
+  /**
+   * A RESTART IS NOT NEWS on its own. "He restarts it" told a manager
+   * nothing and was the first half of almost every line in the match. It
+   * is only worth a mention when nothing else happened in the minute.
+   */
+  return null
 }
 
-/** the ball that mattered: the cross or the through-ball, if there was one */
-function key(seq: Sequence, pick: (n: number) => number): string {
+function keyBall(seq: Sequence, pick: (n: number) => number): Clause | null {
   const ball = last(seq.actions, (a) => a.kind === 'through' || a.kind === 'cross')
-  if (!ball || !ball.target) return ''
+  if (!ball || !ball.target) return null
   if (ball.kind === 'cross') {
-    return [
-      `${ball.actor} swings it in for ${ball.target}`,
-      `${ball.actor} crosses towards ${ball.target}`,
-    ][pick(2)]
+    return {
+      who: ball.actor,
+      says: [`swings it in for ${ball.target}`, `crosses towards ${ball.target}`][pick(2)],
+    }
   }
-  return [
-    `${ball.actor} slides it through to ${ball.target}`,
-    `${ball.actor} threads it to ${ball.target}`,
-  ][pick(2)]
+  return {
+    who: ball.actor,
+    says: [
+      `slides it through to ${ball.target}`,
+      `threads it to ${ball.target}`,
+      `picks out ${ball.target}`,
+    ][pick(3)],
+  }
 }
 
-/** how many passes the move took, when it is worth saying */
-function patience(seq: Sequence): string {
-  const passes = seq.actions.filter(
-    (a) => a.kind === 'pass' || a.kind === 'through' || a.kind === 'cross',
-  ).length
-  if (passes >= 4) return 'Patient build-up. '
-  return ''
-}
-
-function finish(seq: Sequence, event: MatchEvent, pick: (n: number) => number): string {
+function finish(seq: Sequence, event: MatchEvent, pick: (n: number) => number): Clause | null {
   const shot = last(seq.actions, (a) => a.kind === 'shot' || a.kind === 'header')
-  const save = first(seq.actions, (a) => a.kind === 'save')
-  const block = first(seq.actions, (a) => a.kind === 'block')
-  const how = shot?.kind === 'header' ? 'heads it' : 'strikes it'
+  const save = seq.actions.find((a) => a.kind === 'save')
+  const block = seq.actions.find((a) => a.kind === 'block')
+  const header = shot?.kind === 'header'
+  const who = shot?.actor ?? event.player ?? null
 
   switch (event.type) {
     case 'goal':
     case 'penalty_goal': {
-      const who = shot?.actor ?? event.player ?? 'he'
+      const verb = header ? 'heads it home!' : ['buries it!', 'finishes it!', 'puts it away!'][pick(3)]
       const set = event.assist ? ` Set up by ${event.assist}.` : ''
-      const verb = shot?.kind === 'header' ? 'heads it home' : 'buries it'
-      return `${who} ${verb}!${set}`
+      return { who, says: `${verb}${set}` }
     }
     case 'own_goal':
-      return `${event.player} turns it into his own net!`
+      return { who: event.player, says: 'turns it into his own net!' }
     case 'shot_saved': {
-      const who = shot?.actor ?? event.player ?? 'he'
-      const gk = save?.actor ? `${save.actor}` : 'the keeper'
-      return [
-        `${who} ${how} and ${gk} saves.`,
-        `${gk} denies ${who}.`,
-        `${who} tests ${gk}, who holds on.`,
-      ][pick(3)]
+      const gk = save?.actor ?? 'the keeper'
+      return {
+        who,
+        says: [
+          `${header ? 'heads it' : 'shoots'} and ${gk} saves`,
+          `is denied by ${gk}`,
+          `forces ${gk} into a save`,
+        ][pick(3)],
+      }
     }
-    case 'shot_blocked': {
-      const who = shot?.actor ?? event.player ?? 'he'
-      const b = block?.actor ?? 'a defender'
-      return `${who} shoots and ${b} throws himself in the way.`
-    }
-    case 'shot_missed': {
-      const who = shot?.actor ?? event.player ?? 'he'
-      return [
-        `${who} ${how} wide.`,
-        `${who} drags it past the post.`,
-        `${who} ${how} over the bar.`,
-      ][pick(3)]
-    }
+    case 'shot_blocked':
+      return { who, says: `shoots and ${block?.actor ?? 'a defender'} throws himself in the way` }
+    case 'shot_missed':
+      return {
+        who,
+        says: header
+          ? ['heads it wide', 'glances it past the post'][pick(2)]
+          : ['drags it wide', 'puts it over the bar', 'curls it past the post'][pick(3)],
+      }
     case 'penalty_missed':
-      return `${event.player} misses from the spot!`
+      return { who: event.player, says: 'misses from the spot!' }
     case 'offside':
-      return `${event.player} is caught offside.`
+      return { who: event.player, says: 'is caught offside' }
     case 'corner':
-      return `${event.player} goes over to take the corner.`
+      return { who: event.player, says: 'goes over to take the corner' }
     case 'foul':
-      return `${event.player} gives away a free kick.`
+      return { who: event.player, says: 'gives away a free kick' }
     case 'yellow_card':
-      return `${event.player} goes into the book.`
+      return { who: event.player, says: 'goes into the book' }
     case 'red_card':
-      return `${event.player} is sent off!`
+      return { who: event.player, says: 'is sent off!' }
     case 'tackle':
-      return `${event.player} wins it back.`
-    case 'attack':
-      return ''
+      return { who: event.player, says: 'wins it back' }
     default:
-      return ''
+      return null
   }
 }
 
 /**
- * One line for one minute, from that minute's own sequence.
- *
- * `pick` is drawn from the sequence's own seed, so the same minute reads the
- * same way every time it is replayed -- the live simulation resumes over a
- * minute whenever a manager pauses, and a line that re-rolled would change
- * under him mid-match.
+ * Join the clauses as a commentator would: name the man once, then "and"
+ * while he is still the subject, and "who" when the ball has found
+ * somebody new.
  */
-export function describe(
-  event: MatchEvent,
-  seq: Sequence,
-  teamName: string,
-): string {
-  // a small deterministic chooser off the sequence itself
+function sentence(clauses: Clause[], team: string): string {
+  const live = clauses.filter((c) => c.says)
+  if (live.length === 0) return `${team} on the ball.`
+
+  let out = ''
+  let subject: string | null = null
+
+  live.forEach((c, i) => {
+    const same = c.who !== null && c.who === subject
+    if (i === 0) {
+      out = c.who ? `${c.who} ${c.says}` : c.says
+    } else if (same) {
+      out += ` and ${c.says}`
+    } else if (c.who && out.endsWith(c.who)) {
+      // the last clause ended by naming this man: "...to S. Diallo, who shoots"
+      out += `, who ${c.says}`
+    } else {
+      out += `. ${c.who ? `${c.who} ${c.says}` : c.says}`
+    }
+    if (c.who) subject = c.who
+  })
+
+  return out.endsWith('!') || out.endsWith('.') ? out : `${out}.`
+}
+
+export function describe(event: MatchEvent, seq: Sequence, teamName: string): string {
+  /**
+   * The chooser is drawn from the sequence itself, so the same minute
+   * reads the same way every time it is replayed -- the live simulation
+   * resumes over a minute whenever a manager pauses, and a line that
+   * re-rolled would change under him mid-match.
+   */
   let s = seq.actions.length * 2654435761 + event.minute * 40503 + (event.player?.length ?? 0)
   const pick = (n: number) => {
-    s = (Math.imul(s ^ (s >>> 13), 1274126177) >>> 0)
+    s = Math.imul(s ^ (s >>> 13), 1274126177) >>> 0
     return s % n
   }
 
-  const bits: string[] = []
   const open = opening(seq, pick)
-  const ball = key(seq, pick)
+  const ball = keyBall(seq, pick)
   const end = finish(seq, event, pick)
 
   if (event.type === 'attack') {
-    // a passage with no shot in it: say what the side actually did
-    const lead = patience(seq)
-    if (open && ball) return `${lead}${open}, ${ball} for ${teamName}.`
-    if (open) return `${lead}${open} for ${teamName}.`
-    return `${teamName} work it forward.`
+    const bits = [open, ball].filter(Boolean) as Clause[]
+    if (bits.length === 0) return `${teamName} work it forward.`
+    return sentence(bits, teamName)
   }
 
-  if (open) bits.push(open)
-  if (ball) bits.push(ball)
-  const run = bits.join(', ')
-  if (run && end) return `${patience(seq)}${run}. ${end}`
-  if (end) return `${patience(seq)}${end}`
-  return `${run || teamName} on the ball.`
+  const bits = [open, ball, end].filter(Boolean) as Clause[]
+  return sentence(bits, teamName)
 }

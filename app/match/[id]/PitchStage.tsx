@@ -79,6 +79,16 @@ export interface PitchStageProps {
    * pitch has to know which dot is which man. Absent for a match that
    * started before this shipped, which falls back to the old passage.
    */
+  /**
+   * STAGE 2, ON FOR THIS ONE CALLER ONLY (chat 44).
+   *
+   * Not an environment variable: a variable can be set on the wrong
+   * deployment, and Ola asked me to make sure the preview setting cannot
+   * accidentally enable it for production. A prop cannot. The live match
+   * page does not pass it and therefore cannot turn it on, whatever any
+   * configuration anywhere says; /replay passes it and nothing else does.
+   */
+  playAccount?: boolean
   homeLineup?: { name: string; position: string }[]
   awayLineup?: { name: string; position: string }[]
   homeColor: string
@@ -255,7 +265,7 @@ function drawGround(
 export default function PitchStage({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
   homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], mode = 'slide',
-  homeTactic, awayTactic, homeLineup, awayLineup,
+  homeTactic, awayTactic, homeLineup, awayLineup, playAccount = false,
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
 
@@ -271,13 +281,13 @@ export default function PitchStage({
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
-    homeLineup, awayLineup,
+    homeLineup, awayLineup, playAccount,
     offset: now - Date.now(),
   })
   live.current = {
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
-    homeLineup, awayLineup,
+    homeLineup, awayLineup, playAccount,
     offset: now - Date.now(),
   }
 
@@ -343,7 +353,7 @@ export default function PitchStage({
        * football. It is dead code the moment the last of them finishes.
        */
       const hasAccount =
-        PLAY_THE_ACCOUNT &&
+        (playAccount || PLAY_THE_ACCOUNT) &&
         L.mode === 'sim' && !frozen && L.next?.sequence != null &&
         (L.homeLineup?.length ?? 0) > 0 && (L.awayLineup?.length ?? 0) > 0
 

@@ -274,21 +274,29 @@ function keeperOf(men: Man[], side: Side): Man | null {
   return men.find((m) => m.side === side && m.position === 'GK') ?? null
 }
 
-/** the nearest man of a side to a spot, optionally skipping some */
-function nearest(men: Man[], side: Side, to: Spot, skip: Set<string> = new Set()): Man | null {
-  let best: Man | null = null
-  let bestD = Infinity
-  for (const m of men) {
-    if (m.side !== side || skip.has(m.name) || m.position === 'GK') continue
-    const d = dist(m.home, to)
-    if (d < bestD) {
-      bestD = d
-      best = m
-    }
-  }
-  return best
+/**
+ * The nearest man of a side to a spot.
+ *
+ * NOT ALWAYS THE VERY NEAREST (chat 44). Slots are static, so whoever
+ * stands closest to a patch of grass is closest EVERY time the ball goes
+ * there -- and one midfielder ended up in four of six commentary lines in
+ * a row. A real side has two or three men who could go for it. Given a
+ * dice, this picks among the closest few, which is both truer and reads
+ * like eleven players rather than one.
+ */
+function nearest(
+  men: Man[], side: Side, to: Spot, skip: Set<string> = new Set(), rnd?: () => number,
+): Man | null {
+  const near = men
+    .filter((m) => m.side === side && !skip.has(m.name) && m.position !== 'GK')
+    .map((m) => ({ m, d: dist(m.home, to) }))
+    .sort((a, b) => a.d - b.d)
+  if (near.length === 0) return null
+  if (!rnd) return near[0].m
+  // among those within ten metres of the closest, up to three of them
+  const pool = near.filter((x) => x.d <= near[0].d + 10).slice(0, 3)
+  return pool[Math.floor(rnd() * pool.length)].m
 }
-
 /**
  * Who to give it to: a man further up than the carrier, nearest first, with
  * the pass length the tactic wants. A direct side looks for the longer one.
@@ -530,7 +538,7 @@ export function narrate(
      * goes to it; the ball has not moved.
      */
     const taker =
-      nearest(men, side, ball) ?? keeperOf(men, side) ?? sideOf(men, side)[0]
+      nearest(men, side, ball, new Set(), rnd) ?? keeperOf(men, side) ?? sideOf(men, side)[0]
     push({
       kind: 'restart', side, actor: taker.name, actorPos: taker.position,
       from: reachFrom(taker.home, ball), to: ball,
@@ -543,7 +551,7 @@ export function narrate(
      * about to attack goes and wins it where the ball actually is, and the
      * man who lost it is seen to be beaten.
      */
-    const winner = nearest(men, side, ball) ?? sideOf(men, side)[0]
+    const winner = nearest(men, side, ball, new Set(), rnd) ?? sideOf(men, side)[0]
     const loser = nearest(men, other, ball)
     if (loser) {
       push({
@@ -559,7 +567,7 @@ export function narrate(
     })
     carrier = winner
   } else {
-    const holder = nearest(men, side, ball) ?? sideOf(men, side)[0]
+    const holder = nearest(men, side, ball, new Set(), rnd) ?? sideOf(men, side)[0]
     /**
      * A MAN CARRIES THE BALL FROM WHERE IT IS, a few metres towards the
      * goal he is attacking. It used to move to wherever the carrier's SLOT
