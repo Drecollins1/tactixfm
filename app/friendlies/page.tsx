@@ -41,6 +41,10 @@ export default function FriendliesPage() {
   const [list, setList] = useState<Friendly[]>([])
   const [clubs, setClubs] = useState<Club[]>([])
   const [until, setUntil] = useState<string | null>(null)
+  /** whether friendlies are open at all, and when they come back (chat 44) */
+  const [open, setOpen] = useState(true)
+  const [opensAt, setOpensAt] = useState<number | null>(null)
+  const [why, setWhy] = useState<string | null>(null)
   const [who, setWho] = useState('')
   const [when, setWhen] = useState('')
   const [busy, setBusy] = useState(false)
@@ -64,6 +68,9 @@ export default function FriendliesPage() {
       if (mine.ok) {
         setList(mine.friendlies ?? [])
         setUntil(mine.until ?? null)
+        setOpen(mine.open !== false)
+        setOpensAt(typeof mine.opensAt === 'number' ? mine.opensAt : null)
+        setWhy(mine.why ?? null)
       } else setError(mine.error ?? 'Could not load your friendlies.')
       if (others.ok) setClubs(others.clubs ?? [])
     } catch {
@@ -83,7 +90,8 @@ export default function FriendliesPage() {
    * nothing chosen is a second thing to remember before he can press
    * Challenge, and the soonest slot is what he wants nine times in ten.
    */
-  const slots = useMemo(() => kickoffSlots(until), [until])
+  // shut means no slots at all, not a shorter list (chat 44)
+  const slots = useMemo(() => (open ? kickoffSlots(until) : []), [until, open])
 
   useEffect(() => {
     if (slots.length > 0 && !slots.some((s) => s.value === when)) setWhen(slots[0].value)
@@ -141,24 +149,41 @@ export default function FriendliesPage() {
           no goals on anybody&rsquo;s record, and nobody tires. Just a game.
         </p>
 
-        {until && (
+        {/*
+          SHUT, AND WHY, AND WHEN IT COMES BACK (chat 44). A screen that
+          simply offers nothing reads as broken. Ola saw the opposite
+          problem -- it offered Monday morning slots an hour after the
+          season had turned -- and the honest fix tells him both halves.
+        */}
+        {!open ? (
+          <p className="ce-note">
+            <b>Friendlies are closed.</b> {why}
+            {opensAt ? (
+              <>
+                {' '}
+                They open again at <b>{WHEN.format(new Date(opensAt))}</b>.
+              </>
+            ) : null}
+          </p>
+        ) : until ? (
           <p className="ce-note">
             Last kick-off before the season turns: <b>{WHEN.format(new Date(until))}</b>. A
             match takes about ten minutes, and it has to be finished before the new season is
             built.
           </p>
-        )}
+        ) : null}
 
         {said && <p className="ce-said">{said}</p>}
         {error && <p className="ce-err">{error}</p>}
 
-        <h2 className="ce-h2">Challenge somebody</h2>
-        {clubs.length === 0 ? (
+        {/* the whole form goes when the window is shut: the notice above has
+            already said why, and an empty dropdown explains nothing */}
+        {open && <h2 className="ce-h2">Challenge somebody</h2>}
+        {!open ? null : clubs.length === 0 ? (
           <p className="ce-lede">There is nobody else managing a club yet.</p>
         ) : slots.length === 0 ? (
           <p className="ce-lede">
-            There is no time left to play one before the season turns. Come back when the new
-            season has started.
+            There is no time left to play one before the season turns.
           </p>
         ) : (
           <div className="ce-form">

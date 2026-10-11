@@ -48,12 +48,18 @@ export type Slot = { value: string; label: string }
  *
  * `now` is a parameter so this can be measured at a fixed instant.
  */
-export function kickoffSlots(until: string | null, now: number = Date.now()): Slot[] {
+export function kickoffSlots(
+  until: string | null,
+  now: number = Date.now(),
+  /** nothing before this, for the closed period after a rollover (chat 44) */
+  notBefore: number | null = null,
+): Slot[] {
   if (!until) return []
   const last = new Date(until).getTime()
   if (!Number.isFinite(last)) return []
   const out: Slot[] = []
-  let t = Math.ceil((now + LEAD_MS) / SLOT_MS) * SLOT_MS
+  const earliest = Math.max(now + LEAD_MS, notBefore ?? 0)
+  let t = Math.ceil(earliest / SLOT_MS) * SLOT_MS
   while (t <= last && out.length < MOST_SLOTS) {
     out.push({ value: new Date(t).toISOString(), label: WAT_CLOCK.format(new Date(t)) })
     t += SLOT_MS

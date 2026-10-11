@@ -21,7 +21,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { latestFriendlyKickoff } from '../../../lib/seasonGate'
+import { friendlyWindow } from '../../../lib/seasonGate'
 
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
@@ -32,21 +32,52 @@ async function managerFrom(request: Request) {
 }
 
 /**
- * The last moment a friendly may kick off -- the rollover gate less the time
- * a match needs to finish. Passed to the database AS the gate, so the rule
- * there stays the single comparison it always was, and the page can show this
- * one number as the deadline it actually is.
+ * WHEN FRIENDLIES ARE OPEN, and the last moment one may kick off.
+ *
+ * This used to be the rollover gate alone, read off the ACTIVE season --
+ * which the moment a rollover fires becomes the NEW season, ending a week
+ * later. So at one minute past eleven on the Sunday the page was offering
+ * 23:15, then midnight, then Monday morning, because by its arithmetic
+ * there were six days left. It had no idea the season had not started.
+ *
+ * friendlyWindow() in lib/seasonGate.ts owns the rule now, and the first
+ * competitive kick-off comes out of the fixture list rather than being
+ * assumed -- Ola asked for that specifically, and a season that one day
+ * opens on a Saturday would make a hardcoded Monday silently wrong.
  */
-async function gate(): Promise<string> {
-  const { data } = await supabaseAdmin
+async function windowNow() {
+  const { data: season } = await supabaseAdmin
     .from('seasons')
-    .select('end_date')
+    .select('id, end_date')
     .eq('is_active', true)
     .maybeSingle()
-  // with no active season nothing can be scheduled at all, which a far-past
-  // gate expresses without a special case
-  if (!data?.end_date) return new Date(0).toISOString()
-  return new Date(latestFriendlyKickoff(data.end_date as string)).toISOString()
+
+  if (!season?.end_date) {
+    return {
+      open: false,
+      closesAt: 0,
+      opensAt: null as number | null,
+      why: 'There is no season running.',
+    }
+  }
+
+  // league_id is checked so a friendly can never be mistaken for the
+  // season's first competitive fixture
+  const { data: first } = await supabaseAdmin
+    .from('matches')
+    .select('match_date')
+    .eq('season_id', season.id)
+    .not('league_id', 'is', null)
+    .order('match_date', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+
+  return friendlyWindow({
+    endDate: season.end_date as string,
+    firstKickoff: first?.match_date ? new Date(first.match_date as string).getTime() : null,
+    // the SERVER's clock, never whatever the phone thinks the time is
+    now: Date.now(),
+  })
 }
 
 export async function GET(request: Request) {
@@ -66,7 +97,8 @@ export async function GET(request: Request) {
       return NextResponse.json({ ok: false, error: 'You have not claimed a club yet.' }, { status: 400 })
     }
 
-    const until = await gate()
+    const w = await windowNow()
+    const until = new Date(w.closesAt).toISOString()
     await supabaseAdmin.rpc('expire_friendlies', { p_gate: until })
     // anything whose match has finished moves out of "arranged" (055)
     await supabaseAdmin.rpc('settle_friendlies')
@@ -79,7 +111,7 @@ export async function GET(request: Request) {
         .not('claimed_by', 'is', null)
         .neq('id', mine.id)
         .order('name')
-      return NextResponse.json({ ok: true, until, clubs: clubs ?? [] })
+      return NextResponse.json({ ok: true, until, open: w.open, opensAt: w.opensAt, why: w.why, clubs: clubs ?? [] })
     }
 
     const { data: rows } = await supabaseAdmin
@@ -119,6 +151,9 @@ export async function GET(request: Request) {
       ok: true,
       clubId: mine.id,
       until,
+      open: w.open,
+      opensAt: w.opensAt,
+      why: w.why,
       friendlies: (rows ?? []).map((r) => ({
         id: r.id,
         mine: r.from_club_id === mine.id,
@@ -144,7 +179,28 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => null)
-    const until = await gate()
+    const w = await windowNow()
+    const until = new Date(w.closesAt).toISOString()
+
+    /**
+     * SHUT MEANS SHUT, for the API as well as the screen (chat 44).
+     *
+     * Hiding the slots stops an honest manager; it does nothing about a
+     * request sent straight at this route with any kick-off somebody
+     * fancies. Both ARRANGING and ACCEPTING are refused while the window
+     * is closed -- the second one matters because a challenge sent on the
+     * Sunday afternoon is still sitting there on the Monday morning, and
+     * accepting it then would create a fixture in the closed period.
+     */
+    const arranging = Boolean(body?.clubId) || String(body?.action ?? '') === 'accept'
+    if (!w.open && arranging) {
+      return NextResponse.json(
+        { ok: false, error: w.why ?? 'Friendlies are closed at the moment.' },
+        { status: 400 },
+      )
+    }
+    // withdrawing and turning one down stay allowed: a manager must be able
+    // to tidy up a challenge he can no longer play
 
     if (body?.clubId) {
       const kickoff = new Date(String(body.kickoff ?? ''))
