@@ -396,6 +396,12 @@ export default function DashboardPage() {
               >
                 Offers{data?.offersWaiting ? ` (${data.offersWaiting})` : ''} &rarr;
               </a>
+              {/* a game against another manager, for the hours with no
+                  fixture -- between rounds, and after the last one on a
+                  Sunday while the rollover waits (chat 43) */}
+              <a className="ce-offers" href="/friendlies">
+                Friendlies &rarr;
+              </a>
             </p>
 
             {/* ---- header ---------------------------------------------- */}
