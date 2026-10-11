@@ -83,8 +83,15 @@ async function main() {
     .in('club_id', [home.id, away.id])
     .in('squad_role', ['Starting XI', 'Bench'])
 
+  /**
+   * Supabase reads the select string at COMPILE time to work out the row
+   * type, and COLS is a variable -- so it gives up and types every row as
+   * GenericStringError. playMatch.ts writes its columns out in full for
+   * exactly this reason. Here the shape is known and the cast is honest.
+   */
+  const rows = (all ?? []) as unknown as Record<string, unknown>[]
   const xi = (clubId: string) =>
-    (all ?? []).filter((p) => p.club_id === clubId && p.squad_role === 'Starting XI')
+    rows.filter((p) => p.club_id === clubId && p.squad_role === 'Starting XI')
 
   const morale = await moraleForClubs(m.id as string, [home.id, away.id])
 
