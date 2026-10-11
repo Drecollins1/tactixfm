@@ -347,6 +347,20 @@ function jitter(s: Spot, by: number, rnd: () => number): Spot {
  * times the fastest human being. A sprint is 8 m/s and a recovery run
  * rather less.
  */
+/**
+ * Getting TO a loose ball is capped (chat 44).
+ *
+ * The nearest man is found by his slot, and slots are static, so he can
+ * read as thirty metres away when in truth somebody is standing over it.
+ * Uncapped, that made a quiet passage -- one pass, nothing else -- run
+ * seven and a half seconds, which is where most of the viewing budget was
+ * going. Three seconds is a man jogging across to it.
+ */
+const REACH_CAP = 3
+function reachTime(from: Spot, to: Spot) {
+  return Math.min(REACH_CAP, runTime(from, to, false))
+}
+
 function runTime(from: Spot, to: Spot, sprint = true) {
   /**
    * The 0.35 is reaction and getting up to speed. Without it a six metre
@@ -416,6 +430,39 @@ export const KICK_OFF: Carry = {
   dead: true,
 }
 
+/**
+ * THE MINUTES WORTH WATCHING (chat 44).
+ *
+ * These get a full move. Everything else gets a touch or two, which is
+ * what buys these the room -- and there are three or four times as many
+ * of the others.
+ */
+const BIG_MOMENT = new Set([
+  'goal', 'penalty_goal', 'own_goal',
+  'shot_saved', 'shot_blocked', 'shot_missed', 'penalty_missed',
+])
+
+/**
+ * HOW MUCH FOOTBALL EACH MINUTE IS WORTH.
+ *
+ * The first attempt had two tiers, big and quiet, and it did not fit --
+ * not occasionally, but in 300 matches out of 300. The engine produces
+ * about 35 shots a match between the two sides, and a full move for every
+ * one of them is eight minutes of football before a single quiet passage.
+ *
+ * A blocked shot is not the same piece of football as a goal. It is over
+ * in a second: he hits it, somebody is in the way. Giving it the same
+ * four-pass build-up as a goal was not generosity, it was what left no
+ * room for the goal.
+ */
+const MOVE_LENGTH: Record<string, number> = {
+  // the whole move: worked forward, the ball that opens them up, the finish
+  goal: 4, penalty_goal: 3, own_goal: 3,
+  // a save is the other half of a goal and deserves the same approach
+  shot_saved: 3,
+  // these are moments, not moves
+  shot_missed: 1, shot_blocked: 0, penalty_missed: 0,
+}
 /** event types that end with the ball dead */
 const DEAD_AFTER = new Set([
   'goal', 'own_goal', 'penalty_goal', 'penalty_missed', 'shot_missed',
@@ -468,7 +515,7 @@ export function narrate(
       nearest(men, side, ball) ?? keeperOf(men, side) ?? sideOf(men, side)[0]
     push({
       kind: 'restart', side, actor: taker.name, actorPos: taker.position,
-      from: taker.home, to: ball, seconds: runTime(taker.home, ball, false),
+      from: taker.home, to: ball, seconds: reachTime(taker.home, ball),
     })
     carrier = taker
   } else if (from.possession !== side) {
@@ -488,7 +535,7 @@ export function narrate(
     push({
       kind: 'recover', side, actor: winner.name, actorPos: winner.position,
       target: loser?.name, targetPos: loser?.position,
-      from: winner.home, to: ball, seconds: runTime(winner.home, ball),
+      from: winner.home, to: ball, seconds: reachTime(winner.home, ball),
     })
     carrier = winner
   } else {
@@ -527,11 +574,27 @@ export function narrate(
    * into four had the pitch playing at two and a half times life -- men at
    * twenty-seven metres a second, which is a fast-forward, not football.
    *
-   * So the account is cut to fit rather than the playback being sped up to
-   * cover it: two or three passes, one on the counter. That is a move, not
-   * a highlights package, and it is what four seconds will honestly hold.
+   * SO THE LENGTH FOLLOWS THE FOOTBALL, not the clock (chat 44, Ola's
+   * condition: "I want the football to dictate the animation, not the
+   * animation deadline to dictate unrealistic football").
+   *
+   * A goal, a shot, a save gets a move: the ball worked forward, the pass
+   * that opens them up, the run, the finish. Three or four touches.
+   *
+   * A minute in which somebody simply carried it out of midfield gets one
+   * pass and is done in a couple of seconds. There are far more of those
+   * than there are shots, and they are what pays for the shots -- the
+   * budget is spent where the football is.
+   *
+   * Nothing is ever compressed to fit. If a match has so much in it that
+   * the accounts outrun the window, the renderer drops whole QUIET
+   * passages rather than hurrying anything, and failing that the match
+   * simply runs a little long.
    */
-  let passes = tactic === 'counter' ? 1 : 2 + Math.floor(rnd() * 2)
+  const big = BIG_MOMENT.has(event.type)
+  const want = MOVE_LENGTH[event.type] ?? 1
+  // a counter is direct by nature: one touch fewer, never more
+  let passes = Math.max(0, want - (tactic === 'counter' && want > 1 ? 1 : 0))
   /**
    * A named assist needs two passes at least: one to put the ball at the
    * assister's feet and one from him to the scorer. A counter-attack can
@@ -608,10 +671,16 @@ export function narrate(
   const keeper = keeperOf(men, other)
   const goal = goalOf(side)
 
+  /**
+   * A GOAL AND A SAVE GET THE RUN AT IT. A block or a wild effort does
+   * not: he hits it from where he got it. Carrying every shooter twenty
+   * metres first was two seconds on each of thirty-five shots a match.
+   */
+  const worthARun = ['goal', 'penalty_goal', 'own_goal', 'shot_saved'].includes(event.type)
   const shootFrom = (who: Man) => {
     const spot = shotSpot(who, ball, rnd)
     // he has to get there, and the ball with him
-    if (dist(ball, spot) > 3) {
+    if (worthARun && dist(ball, spot) > 3) {
       // a man running with the ball does about 7 m/s, not 13
       push({
         kind: 'dribble', side, actor: who.name, actorPos: who.position,
