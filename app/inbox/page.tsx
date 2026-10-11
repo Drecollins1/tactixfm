@@ -53,10 +53,34 @@ function ago(at: string): string {
   return WHEN.format(new Date(at))
 }
 
+/**
+ * THE FOUR SHELVES (chat 44, from Ola's sketch).
+ *
+ * Derived from the notification's kind rather than stored on it, so adding
+ * a new kind later cannot leave a message with no home: anything that is
+ * not a friendly or an offer is club and league business, which is where a
+ * manager would look for it anyway.
+ */
+type Tab = 'all' | 'friendlies' | 'offers' | 'league'
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'friendlies', label: 'Friendlies' },
+  { id: 'offers', label: 'Offers' },
+  { id: 'league', label: 'League' },
+]
+
+function shelfOf(kind: string): Exclude<Tab, 'all'> {
+  if (kind.startsWith('friendly_')) return 'friendlies'
+  if (kind.startsWith('offer_')) return 'offers'
+  return 'league'
+}
+
 export default function InboxPage() {
   const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
   const [notes, setNotes] = useState<Note[]>([])
   const [unread, setUnread] = useState(0)
+  const [tab, setTab] = useState<Tab>('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -107,6 +131,8 @@ export default function InboxPage() {
 
   if (authLoading || !signedIn) return null
 
+  const shown = tab === 'all' ? notes : notes.filter((n) => shelfOf(n.kind) === tab)
+
   return (
     <main className="ce-page">
       <style>{css}</style>
@@ -124,17 +150,39 @@ export default function InboxPage() {
           )}
         </div>
 
+        <nav className="ce-tabs" role="tablist">
+          {TABS.map((t) => {
+            const n = t.id === 'all'
+              ? notes.filter((x) => x.unread).length
+              : notes.filter((x) => x.unread && shelfOf(x.kind) === t.id).length
+            return (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={tab === t.id}
+                className={tab === t.id ? 'on' : undefined}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+                {n > 0 && <em>{n}</em>}
+              </button>
+            )
+          })}
+        </nav>
+
         {error && <p className="ce-err">{error}</p>}
 
         {loading ? (
           <p className="ce-lede">Loading&hellip;</p>
-        ) : notes.length === 0 ? (
+        ) : shown.length === 0 ? (
           <p className="ce-lede">
-            Nothing yet. Challenges, transfer offers and your results will arrive here.
+            {tab === 'all'
+              ? 'Nothing yet. Challenges, transfer offers and your results will arrive here.'
+              : 'Nothing here yet.'}
           </p>
         ) : (
           <ul className="ce-list">
-            {notes.map((n) => {
+            {shown.map((n) => {
               const inner = (
                 <>
                   <span className="ce-row">
@@ -203,6 +251,27 @@ const css = `
   font-family: inherit; font-size: 0.85rem; color: var(--lamp);
   text-decoration: underline; white-space: nowrap;
 }
+.ce-tabs {
+  display: flex; gap: 0.4rem; margin: 0 0 1rem; overflow-x: auto;
+  -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+.ce-tabs::-webkit-scrollbar { display: none; }
+.ce-tabs button {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  background: transparent; color: var(--muted);
+  border: 1px solid var(--rule); border-radius: 999px;
+  padding: 0.35rem 0.85rem; cursor: pointer; white-space: nowrap;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600; font-size: 0.9rem;
+}
+.ce-tabs button.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
+.ce-tabs button em {
+  font-style: normal; font-size: 0.72rem; font-weight: 700;
+  background: #7A1F14; color: #fff; border-radius: 999px;
+  min-width: 1.05rem; height: 1.05rem; line-height: 1.05rem; text-align: center;
+  padding: 0 0.2rem;
+}
+.ce-tabs button.on em { background: #14100A; color: var(--lamp); }
 .ce-lede { color: var(--muted); line-height: 1.5; margin: 0 0 1rem; }
 .ce-err { color: #E2725B; margin: 0 0 1rem; }
 
