@@ -390,15 +390,23 @@ export default function DashboardPage() {
                 a stray line, and a manager looking for it has not scrolled
                 yet. */}
             {/*
-              THE INBOX ICON (chat 44).
-              The notifications used to be a stack of cards here, and every
-              new one pushed the club card, the league position and the next
-              fixture further down the phone. Ola: "I want the club card,
-              league position and other important dashboard information
-              visible much higher up the screen." So the messages live
-              behind this, and the dashboard gets its top back.
+              ONE ROW AT THE TOP (chat 44): the rules on the left, the inbox
+              on the right, and nothing else.
+
+              The notifications were a stack of cards here, which pushed the
+              club card down the phone. Moving them behind the icon fixed
+              that, but the icon was then pinned to the page corner and
+              floated over the green banner. It sits IN this row now, so it
+              cannot overlap anything and cannot drift to the screen edge.
+
+              Offers and Friendlies have gone from this row -- Ola: "they now
+              feel redundant and clutter the layout." Both are reached from
+              the inbox, which is the only route to them now, so the two
+              links at the foot of /inbox are load-bearing.
             */}
-            <a className="ce-inbox" href="/inbox" aria-label={
+            <p className="ce-guide">
+              <a href="/guide">How Tactix FM works &rarr;</a>
+              <a className="ce-inbox" href="/inbox" aria-label={
               data?.unreadNotifications
                 ? `Inbox, ${data.unreadNotifications} unread`
                 : 'Inbox'
@@ -413,30 +421,9 @@ export default function DashboardPage() {
                   fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
                 />
               </svg>
-              {data?.unreadNotifications ? (
-                <span className="ce-inbox-n">{data.unreadNotifications}</span>
-              ) : null}
-            </a>
-
-            <p className="ce-guide">
-              <a href="/guide">How Tactix FM works &rarr;</a>
-              {/* offers made and received (chat 42) */}
-              {/* a count, so a manager knows before he taps (chat 42) */}
-              <a
-                className={data?.offersWaiting ? 'ce-offers waiting' : 'ce-offers'}
-                href="/offers"
-              >
-                Offers{data?.offersWaiting ? ` (${data.offersWaiting})` : ''} &rarr;
-              </a>
-              {/* a game against another manager, for the hours with no
-                  fixture -- between rounds, and after the last one on a
-                  Sunday while the rollover waits (chat 43) */}
-              <a
-                className={data?.friendliesWaiting ? 'ce-offers waiting' : 'ce-offers'}
-                href="/friendlies"
-              >
-                Friendlies
-                {data?.friendliesWaiting ? ` (${data.friendliesWaiting})` : ''} &rarr;
+                {data?.unreadNotifications ? (
+                  <span className="ce-inbox-n">{data.unreadNotifications}</span>
+                ) : null}
               </a>
             </p>
 
@@ -1153,8 +1140,6 @@ const css = `
 @import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
 
 .ce-page {
-  /* the inbox icon anchors to this (chat 44) */
-  position: relative;
   --pitch:  #0B1712;
   --raised: #132019;
   --rule:   #26372D;
@@ -1829,8 +1814,16 @@ const css = `
   .ce-wtext { animation: none; padding-left: 0.7rem; }
 }
 
-.ce-guide { margin: 0 0 0.85rem; font-size: 0.9rem; }
-.ce-guide { display: flex; gap: 1rem; }
+.ce-guide {
+  margin: 0 0 0.85rem;
+  font-size: 0.9rem;
+  display: flex;
+  gap: 1rem;
+  /* the rules on the left, the inbox hard right, vertically centred on it */
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.5rem;
+}
 .ce-guide a.waiting {
   background: #7A1F14;
   color: #FFFFFF;
@@ -1847,10 +1840,8 @@ const css = `
  * and it grows by one character.
  */
 .ce-inbox {
-  position: absolute;
-  top: 0.9rem;
-  right: 0.9rem;
-  z-index: 5;
+  position: relative;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
