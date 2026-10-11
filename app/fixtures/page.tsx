@@ -327,6 +327,18 @@ export default function FixturesPage() {
               {clubName} &middot; {fixtures.length} matches. All times WAT.
             </p>
 
+            {/*
+              FRIENDLIES LIVE HERE TOO (chat 44).
+              Clearing the dashboard's top row left the inbox as the only way
+              to reach them, and an inbox is for things that have happened --
+              a manager with nothing in it could answer a challenge but never
+              send one. This is where he comes looking for matches, so this
+              is where arranging one belongs.
+            */}
+            <a className="ce-elsewhere" href="/friendlies">
+              Friendlies &mdash; arrange a match against another manager &rarr;
+            </a>
+
             <div className="ce-tabs" role="tablist">
               {([
                 ['all', 'All'],
@@ -550,6 +562,21 @@ const css = `
   line-height: 1;
   margin: 0 0 0.4rem;
 }
+
+/* a standing way through to a related screen (chat 44) */
+.ce-elsewhere {
+  display: block;
+  margin: 0 0 1.25rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--lamp);
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--cream);
+  text-decoration: none;
+  font-size: 0.92rem;
+}
+.ce-elsewhere:active { background: rgba(233, 161, 59, 0.1); }
 
 .ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 2rem; }
 

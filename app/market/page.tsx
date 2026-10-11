@@ -309,6 +309,17 @@ export default function MarketPage() {
               <strong>{fmt(coins)}</strong>
             </div>
 
+            {/*
+              OFFERS LIVE HERE TOO (chat 44). Same reason as Friendlies on
+              the fixtures screen: the inbox announces a bid that has
+              arrived, it is not where a manager goes to review his own or
+              chase one he has made. This is the transfer screen; the offers
+              belong next to it.
+            */}
+            <a className="ce-elsewhere" href="/offers">
+              Offers &mdash; bids you have made and received &rarr;
+            </a>
+
             <p className="ce-note">
               {windowOpen
                 ? `Open from Sunday morning until Tuesday night. Squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. Selling returns 70% of a player's price.`
@@ -527,6 +538,21 @@ const css = `
   line-height: 1;
   margin: 0 0 0.4rem;
 }
+
+/* a standing way through to a related screen (chat 44) */
+.ce-elsewhere {
+  display: block;
+  margin: 0 0 1.25rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--lamp);
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--cream);
+  text-decoration: none;
+  font-size: 0.92rem;
+}
+.ce-elsewhere:active { background: rgba(233, 161, 59, 0.1); }
 
 .ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 2rem; }
 
