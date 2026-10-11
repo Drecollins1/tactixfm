@@ -78,6 +78,8 @@ export interface Play {
   done: number
   /** set when a goal action has been reached: the ball is over the line */
   scored: boolean
+  /** where the ball was when the running action started, so a deflection can travel */
+  ballAt0: Spot
 }
 
 const LINE_OF: Record<string, number> = {
@@ -168,6 +170,7 @@ export function startPlay(
     rate: 1,
     done: 0,
     scored: false,
+    ballAt0: { x: PITCH_X / 2, y: PITCH_Y / 2 },
   }
 }
 
@@ -187,6 +190,7 @@ export function playSequence(play: Play, seq: Sequence, seconds: number) {
   play.t = 0
   play.done = 0
   play.scored = false
+  play.ballAt0 = { ...play.ball }
   const total = seq.actions.reduce((s, a) => s + a.seconds, 0)
   /**
    * HOW FAST TO PLAY IT.
@@ -282,24 +286,43 @@ function station(play: Play, m: PlayMan): { x: number; y: number } {
  */
 function unstack(men: PlayMan[], dt: number) {
   const ROOM = 2.4
-  const MOST = 2.5 * dt   // 2.5 m/s of shoving, no more
+  /**
+   * The budget is PER MAN, not per pair. Capping each pair separately let
+   * a man standing among three others be shoved three times in one frame
+   * -- which is how a 8.2 m/s runner was measured at 14.2. The shoves are
+   * summed first and then clamped once.
+   */
+  const MOST = 2.5 * dt
+  const push = men.map(() => ({ x: 0, y: 0 }))
+
   for (let i = 0; i < men.length; i++) {
     for (let j = i + 1; j < men.length; j++) {
       const a = men[i], b = men[j]
       const dx = b.x - a.x, dy = b.y - a.y
       const d = Math.hypot(dx, dy)
       if (d >= ROOM || d === 0) continue
-      // half the overlap each, and gently: a hard correction is a teleport
-      const push = Math.min((ROOM - d) * 0.25, MOST)
+      const by = (ROOM - d) * 0.25
       const ux = dx / d, uy = dy / d
-      a.x = clamp(a.x - ux * push, 0.5, PITCH_X - 0.5)
-      a.y = clamp(a.y - uy * push, 0.5, PITCH_Y - 0.5)
-      b.x = clamp(b.x + ux * push, 0.5, PITCH_X - 0.5)
-      b.y = clamp(b.y + uy * push, 0.5, PITCH_Y - 0.5)
+      push[i].x -= ux * by; push[i].y -= uy * by
+      push[j].x += ux * by; push[j].y += uy * by
     }
   }
-}
 
+  for (let i = 0; i < men.length; i++) {
+    const p = push[i]
+    const len = Math.hypot(p.x, p.y)
+    if (len === 0) continue
+    const t = Math.min(1, MOST / len)
+    /**
+     * The bounds are the PITCH, not an inset. Clamping to 0.5 snapped a
+     * keeper standing on his goal line -- legitimately at x = 0 because a
+     * shot ends there -- half a metre sideways in a single frame, which
+     * the audit read, correctly, as 14 m/s.
+     */
+    men[i].x = clamp(men[i].x + p.x * t, 0, PITCH_X)
+    men[i].y = clamp(men[i].y + p.y * t, 0, PITCH_Y)
+  }
+}
 /** the fastest a man moves, metres a second */
 const TOP_SPEED = 8.2
 
@@ -314,7 +337,12 @@ export function step(play: Play, dt: number) {
     const span = Math.max(0.05, a.seconds)
     const k = clamp(play.t / span, 0, 1)
     // ease a travelling ball slightly: it leaves the foot fast and slows
-    const e = movesBall(a.kind) ? 1 - (1 - k) * (1 - k) : k
+    /**
+     * A struck ball does slow down, but the old curve, 1-(1-k)^2, left
+     * the foot at exactly twice its average speed -- a 40 m pass peaking
+     * near 55 m/s, which is not a pass, it is a jump. This peaks at 1.3x.
+     */
+    const e = movesBall(a.kind) ? k * (1 + 0.3 * (1 - k)) : k
 
     if (movesBall(a.kind)) {
       play.ball = {
@@ -326,7 +354,19 @@ export function step(play: Play, dt: number) {
     } else {
       // a man going TO the ball: the ball waits, he arrives
       play.holding = a.kind === 'press' ? play.holding : a.side
-      if (k >= 1 && (a.kind === 'recover' || a.kind === 'save' || a.kind === 'block' || a.kind === 'restart')) {
+      if (a.kind === 'save' || a.kind === 'block') {
+        /**
+         * A PARRY IS THE BALL TRAVELLING. It used to appear at the
+         * parry spot the instant the action finished -- up to twenty
+         * metres in one frame. The keeper gets a hand to it and it goes
+         * somewhere; both take the same moment.
+         */
+        play.ball = {
+          x: play.ballAt0.x + (a.to.x - play.ballAt0.x) * k,
+          y: play.ballAt0.y + (a.to.y - play.ballAt0.y) * k,
+        }
+        if (k >= 1) { play.holder = a.actor; play.holding = a.side }
+      } else if (k >= 1 && (a.kind === 'recover' || a.kind === 'restart')) {
         play.ball = { ...a.to }
         play.holder = a.actor
         play.holding = a.side
@@ -338,6 +378,7 @@ export function step(play: Play, dt: number) {
     if (play.t >= span) {
       play.t -= span
       play.at++
+      play.ballAt0 = { ...play.ball }
       play.done++
       if (play.at >= play.actions.length) {
         // hold the final picture rather than snapping anywhere

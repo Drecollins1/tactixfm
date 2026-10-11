@@ -183,6 +183,41 @@ export default function ReplayPage() {
   const clock = (s: number) =>
     `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
+  /**
+   * RECORD IT (chat 44). Ola asked for a watchable recording and I cannot
+   * sign in to make one, so the page makes its own: MediaRecorder on the
+   * pitch canvas, saved straight to his downloads. Preview page only.
+   */
+  const [taping, setTaping] = useState(false)
+  const tape = useRef<MediaRecorder | null>(null)
+
+  const record = useCallback(() => {
+    if (tape.current) {
+      tape.current.stop()
+      tape.current = null
+      setTaping(false)
+      return
+    }
+    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null
+    if (!canvas) return
+    const chunks: BlobPart[] = []
+    const rec = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm' })
+    rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
+    rec.onstop = () => {
+      const url = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'tactix-stage2-match.webm'
+      a.click()
+      URL.revokeObjectURL(url)
+    }
+    rec.start()
+    tape.current = rec
+    setTaping(true)
+    setElapsed(0)
+    setRunning(true)
+  }, [])
+
   const restart = useCallback(() => {
     setElapsed(0)
     setRunning(true)
@@ -261,6 +296,9 @@ export default function ReplayPage() {
             </button>
           ))}
           <button onClick={() => setSeed((s) => s + 1)}>Another match</button>
+          <button className={taping ? 'on' : undefined} onClick={record}>
+            {taping ? 'Stop and save' : 'Record'}
+          </button>
         </div>
 
         <ul className="ce-feed">

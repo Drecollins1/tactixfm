@@ -83,14 +83,30 @@ function main() {
 
   const narrated = result.events.filter((e) => e.sequence)
   let previous = play.men.map((m) => ({ x: m.x, y: m.y }))
+  let lastWasDead = true   // kick-off
 
   for (const ev of narrated) {
     const seq = ev.sequence!
-    const window = SECONDS_PER_MINUTE
+    /**
+     * OPTION A: the window IS the account. Nothing is compressed, so the
+     * rate is 1 and every man moves at the speed the account says. This
+     * test used to pass a flat four seconds, which forced the renderer to
+     * 1.35x and then reported the resulting 14 m/s men as a renderer
+     * fault -- it was the test asking for a fast-forward.
+     */
+    const window = seq.actions.reduce((t, a) => t + a.seconds, 0)
     playSequence(play, seq, window)
 
-    const opens = seq.actions[0]
-    const deadBallStart = !opens || !['pass','through','cross','shot','header','dribble','carry'].includes(opens.kind)
+    /**
+     * A DEAD BALL LEGITIMATELY MOVES. After a goal it goes to the centre
+     * circle; after a miss, to the six-yard box; after a corner, to the
+     * flag. Those are the laws of the game, not teleports, so the first
+     * relocation of a sequence following a dead ball is allowed -- and
+     * only that one.
+     */
+    const afterDeadBall = lastWasDead
+    lastWasDead = seq.dead
+    let allowedOne = afterDeadBall
     const steps = Math.round(window * FPS)
     for (let f = 0; f < steps; f++) {
       const beforeBall = { ...play.ball }
@@ -100,7 +116,8 @@ function main() {
       // --- the ball ----------------------------------------------------
       const bj = Math.hypot(play.ball.x - beforeBall.x, play.ball.y - beforeBall.y)
       // 35 m/s is the hardest strike; at 30 fps that is 1.17 m a frame
-      if (bj > 1.5 && !(f === 0 && deadBallStart)) {
+      if (bj > 1.5 && allowedOne) { allowedOne = false }
+      else if (bj > 1.5) {
         ballJumps++
         worstBallJump = Math.max(worstBallJump, bj)
       }
