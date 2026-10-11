@@ -145,8 +145,9 @@ export default function FriendliesPage() {
 
         {until && (
           <p className="ce-note">
-            The season turns at <b>{WHEN.format(new Date(until))}</b>. A friendly cannot run
-            across it, so kick-offs must be before then.
+            Last kick-off before the season turns: <b>{WHEN.format(new Date(until))}</b>. A
+            match takes about ten minutes, and it has to be finished before the new season is
+            built.
           </p>
         )}
 

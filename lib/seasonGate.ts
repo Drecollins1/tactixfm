@@ -38,3 +38,25 @@ export function rolloverGate(endDate: string): number {
     wat.getUTCDay() * 24 * 60 * 60 * 1000
   return sunday22 - WAT_OFFSET_MS
 }
+
+/**
+ * HOW LONG A MATCH NEEDS, so a friendly finishes before the season turns.
+ *
+ * Ola asked whether "kick off before the gate" was enough. It is not, and the
+ * arithmetic says so plainly: ninety minutes at four seconds each is six
+ * minutes forty, stoppage adds most of another minute, each side may take
+ * three thirty-second pauses, and half time is another thirty. Worst case is
+ * a touch over ten minutes of real time, so a kick-off at one minute to the
+ * gate would still be playing well past it.
+ *
+ * Fifteen minutes, which covers the worst case with room to spare.
+ */
+export const MATCH_ROOM_MS = 15 * 60 * 1000
+
+/**
+ * The last moment a friendly may kick off: late enough to be useful on a
+ * Sunday afternoon, early enough to be over before anything is rebuilt.
+ */
+export function latestFriendlyKickoff(endDate: string): number {
+  return rolloverGate(endDate) - MATCH_ROOM_MS
+}

@@ -21,7 +21,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { rolloverGate } from '../../../lib/seasonGate'
+import { latestFriendlyKickoff } from '../../../lib/seasonGate'
 
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
@@ -31,7 +31,12 @@ async function managerFrom(request: Request) {
   return data?.user?.id ?? null
 }
 
-/** the instant the season may turn; everything from then on belongs to a season that does not exist */
+/**
+ * The last moment a friendly may kick off -- the rollover gate less the time
+ * a match needs to finish. Passed to the database AS the gate, so the rule
+ * there stays the single comparison it always was, and the page can show this
+ * one number as the deadline it actually is.
+ */
 async function gate(): Promise<string> {
   const { data } = await supabaseAdmin
     .from('seasons')
@@ -41,7 +46,7 @@ async function gate(): Promise<string> {
   // with no active season nothing can be scheduled at all, which a far-past
   // gate expresses without a special case
   if (!data?.end_date) return new Date(0).toISOString()
-  return new Date(rolloverGate(data.end_date as string)).toISOString()
+  return new Date(latestFriendlyKickoff(data.end_date as string)).toISOString()
 }
 
 export async function GET(request: Request) {
@@ -63,6 +68,8 @@ export async function GET(request: Request) {
 
     const until = await gate()
     await supabaseAdmin.rpc('expire_friendlies', { p_gate: until })
+    // anything whose match has finished moves out of "arranged" (055)
+    await supabaseAdmin.rpc('settle_friendlies')
 
     // who there is to play: every other club with a real manager
     if (new URL(request.url).searchParams.get('clubs')) {

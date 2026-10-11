@@ -439,9 +439,32 @@ export async function GET(request: Request) {
       offersWaiting = count ?? 0
     }
 
+    /**
+     * Challenges waiting on THIS manager (055). Only ones sent TO him and
+     * still unanswered: his own outgoing challenges are not news to him, and
+     * counting them would put a badge on his own dashboard for something he
+     * did himself.
+     *
+     * Read from the table every time rather than cached anywhere, so it is
+     * the real state after a refresh, a sign-out, or the other manager
+     * withdrawing while this page was open. And scoped to his own club, so
+     * one manager can never see another's challenges.
+     */
+    let friendliesWaiting = 0
+    if (club?.id) {
+      const { count } = await supabaseAdmin
+        .from('friendlies')
+        .select('id', { count: 'exact', head: true })
+        .eq('to_club_id', club.id)
+        .eq('status', 'pending')
+        .gt('kickoff_at', new Date().toISOString())
+      friendliesWaiting = count ?? 0
+    }
+
     return NextResponse.json({
       ok: true,
       offersWaiting,
+      friendliesWaiting,
       stadium,
       training,
       news,
