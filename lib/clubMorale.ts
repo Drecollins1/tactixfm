@@ -37,6 +37,13 @@ export async function moraleForClubs(
       .from('matches')
       .select('home_club_id, away_club_id, home_score, away_score, match_date')
       .eq('status', 'completed')
+      /**
+       * Competitive results only (054). Morale is read fresh by the engine
+       * before every match, so a friendly thrashing of an obliging friend
+       * would carry real points into a league game -- which is precisely the
+       * farming the no-stats rule exists to prevent.
+       */
+      .eq('is_friendly', false)
       .or(`home_club_id.in.(${list}),away_club_id.in.(${list})`)
       .order('match_date', { ascending: false })
       // enough for MORALE_WINDOW each, with room for matches involving both

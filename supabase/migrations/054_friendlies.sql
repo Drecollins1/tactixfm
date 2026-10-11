@@ -211,10 +211,32 @@ begin
 
   select id into v_season from seasons where is_active limit 1;
 
+  /**
+   * HOW "NO STATS" IS ENFORCED, rather than merely intended.
+   *
+   * Two things write a result, and a friendly is shut out of both by DATA,
+   * not by any caller remembering to check a flag:
+   *
+   *   finish_matches  adds points to league_clubs and pays coins, and both
+   *                   joins go through league_id. A friendly's league_id is
+   *                   null, and a join on null matches nothing, so neither
+   *                   can touch it. Nothing in that function changes.
+   *
+   *   apply_match_fatigue  drains freshness and adds apps, goals, assists and
+   *                   clean sheets. Its first act is to claim the match by
+   *                   setting fatigue_applied, and it does nothing at all if
+   *                   that is already true. So a friendly is born with it
+   *                   already true and the function declines it, whoever
+   *                   calls it and however many times.
+   *
+   * That is the whole guarantee, and it holds without editing either
+   * function -- both of which predate this and one of which has been edited
+   * by hand since it was written down.
+   */
   insert into matches (season_id, league_id, round, home_club_id, away_club_id,
-                       match_date, status, is_friendly, stats_applied)
+                       match_date, status, is_friendly, stats_applied, fatigue_applied)
   values (v_season, null, null, v_f.from_club_id, v_f.to_club_id,
-          v_f.kickoff_at, 'scheduled', true, false)
+          v_f.kickoff_at, 'scheduled', true, false, true)
   returning id into v_match;
 
   update friendlies

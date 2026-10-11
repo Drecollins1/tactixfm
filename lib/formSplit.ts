@@ -50,10 +50,16 @@ export async function formSplit(clubIds: string[]): Promise<Record<string, Split
     .limit(1)
     .maybeSingle()
 
+  /**
+   * Competitive matches only. This reads the matches table directly rather
+   * than the league table, and a friendly is a row in there too -- so without
+   * this a manager's away record would quietly include exhibition games (054).
+   */
   const q = supabaseAdmin
     .from('matches')
     .select('home_club_id, away_club_id, home_score, away_score')
     .eq('status', 'completed')
+    .eq('is_friendly', false)
     .or(
       clubIds.map((id) => `home_club_id.eq.${id}`).join(',') +
         ',' +

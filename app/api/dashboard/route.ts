@@ -225,6 +225,9 @@ export async function GET(request: Request) {
       )
       .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
       .eq('status', 'completed')
+      // the form dots are a competitive record: a friendly in among them
+      // would read as a win or a defeat that counted for something (054)
+      .eq('is_friendly', false)
       .order('match_date', { ascending: false })
       .limit(5)
 
