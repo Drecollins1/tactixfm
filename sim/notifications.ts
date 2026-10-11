@@ -28,7 +28,10 @@ async function main() {
 
   const { data: ns } = await db
     .from('notifications')
-    .select('id, club_id, kind, title, body, href, read_at, created_at')
+    // subject_id matters: every check below pairs a notification with the
+    // friendly it is about, and leaving it out of the select made all four
+    // of them fail against rows that were in fact correct
+    .select('id, club_id, kind, title, body, href, subject_id, read_at, created_at')
     .order('created_at', { ascending: true })
 
   const { data: cs } = await db.from('clubs').select('id, name, claimed_by')

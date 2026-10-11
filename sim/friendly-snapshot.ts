@@ -18,7 +18,9 @@ const PLAYER_COLS = 'id, name, club_id, freshness, injured_for, stamina, apps, g
 async function take() {
   const { data: m } = await db.from('matches')
     .select('id, home_club_id, away_club_id, status, home_score, away_score')
-    .eq('is_friendly', true).maybeSingle()
+    // the first friendly ever played; a second was arranged while this one
+    // was in progress, so 'the friendly match' is no longer singular
+    .eq('id', '921f06d0-c3ce-4ccc-a981-77acbcd59aa6').maybeSingle()
   if (!m) throw new Error('no friendly match')
   const clubIds = [m.home_club_id as string, m.away_club_id as string]
 
