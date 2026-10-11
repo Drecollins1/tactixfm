@@ -37,6 +37,25 @@ import {
   startPlay, playSequence, step as stepPlay, finished as finishedPlay, type Play,
 } from '../../../lib/pitchPlay'
 import { PITCH_X, PITCH_Y } from '../../../lib/engine/narrative'
+
+/**
+ * STAGE 2 IS NOT FINISHED, SO IT IS OFF (chat 44).
+ *
+ * The renderer below can play the engine's account, and does it well
+ * enough that the men and the shape audit clean -- but a believable
+ * passage of play runs about ten seconds and the live clock gives four a
+ * match minute, so it currently starts every move and reaches the end of
+ * none. A manager would see the build-up to every shot and never the shot,
+ * which is worse than what he has.
+ *
+ * It stays off until that is settled and sim/playback.ts is clean. The
+ * engine still WRITES the account either way -- that costs nothing, it is
+ * outcome-neutral, and it means matches played between now and then are
+ * ready for the day this flips.
+ *
+ * Everything else in this file is unchanged and still in charge.
+ */
+const PLAY_THE_ACCOUNT = false
 import {
   startPassage, nextMoment, step as stepSim, SPEED_UP, PASSAGE, type Sim,
 } from '../../../lib/matchSim'
@@ -324,6 +343,7 @@ export default function PitchStage({
        * football. It is dead code the moment the last of them finishes.
        */
       const hasAccount =
+        PLAY_THE_ACCOUNT &&
         L.mode === 'sim' && !frozen && L.next?.sequence != null &&
         (L.homeLineup?.length ?? 0) > 0 && (L.awayLineup?.length ?? 0) > 0
 

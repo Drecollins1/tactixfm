@@ -471,30 +471,18 @@ export async function GET(request: Request) {
      * asking me to read the database. These rows are written by triggers
      * when the event happens, and stay until he has seen them.
      */
-    let notifications: {
-      id: string
-      title: string
-      body: string
-      href: string | null
-      unread: boolean
-      at: string
-    }[] = []
+    /**
+     * JUST THE COUNT (chat 44).
+     *
+     * The dashboard used to carry the messages themselves and draw them as
+     * a stack of cards above the club card, which is exactly what Ola
+     * objected to: every new one pushed his league position and his next
+     * fixture further down the phone. They live at /inbox now, so this
+     * screen needs one number for the icon -- a single cheap count instead
+     * of eight rows on every poll.
+     */
     let unreadNotifications = 0
     if (club?.id) {
-      const { data: ns } = await supabaseAdmin
-        .from('notifications')
-        .select('id, title, body, href, read_at, created_at')
-        .eq('club_id', club.id)
-        .order('created_at', { ascending: false })
-        .limit(8)
-      notifications = (ns ?? []).map((n) => ({
-        id: n.id as string,
-        title: n.title as string,
-        body: n.body as string,
-        href: (n.href as string | null) ?? null,
-        unread: n.read_at === null,
-        at: n.created_at as string,
-      }))
       const { count: unread } = await supabaseAdmin
         .from('notifications')
         .select('id', { count: 'exact', head: true })
@@ -507,7 +495,6 @@ export async function GET(request: Request) {
       ok: true,
       offersWaiting,
       friendliesWaiting,
-      notifications,
       unreadNotifications,
       stadium,
       training,
