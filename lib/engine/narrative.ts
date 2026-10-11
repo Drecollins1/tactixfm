@@ -357,10 +357,28 @@ function jitter(s: Spot, by: number, rnd: () => number): Spot {
  * going. Three seconds is a man jogging across to it.
  */
 const REACH_CAP = 3
-function reachTime(from: Spot, to: Spot) {
-  return Math.min(REACH_CAP, runTime(from, to, false))
+const JOG = 5.5
+
+/**
+ * He STARTS closer, rather than running faster.
+ *
+ * Capping the time alone made a man cover thirty-five metres in three
+ * seconds -- 11.8 m/s, past the speed rule and straight back into the
+ * fast-forward this whole exercise is meant to avoid. What is wrong is
+ * the starting point, not the clock: somebody was standing near that
+ * ball, and the slot table simply does not know who.
+ */
+function reachFrom(home: Spot, ball: Spot): Spot {
+  const far = dist(home, ball)
+  const most = REACH_CAP * JOG
+  if (far <= most) return home
+  const t = most / far
+  return { x: ball.x + (home.x - ball.x) * t, y: ball.y + (home.y - ball.y) * t }
 }
 
+function reachTime(from: Spot, to: Spot) {
+  return runTime(from, to, false)
+}
 function runTime(from: Spot, to: Spot, sprint = true) {
   /**
    * The 0.35 is reaction and getting up to speed. Without it a six metre
@@ -515,7 +533,8 @@ export function narrate(
       nearest(men, side, ball) ?? keeperOf(men, side) ?? sideOf(men, side)[0]
     push({
       kind: 'restart', side, actor: taker.name, actorPos: taker.position,
-      from: taker.home, to: ball, seconds: reachTime(taker.home, ball),
+      from: reachFrom(taker.home, ball), to: ball,
+      seconds: reachTime(reachFrom(taker.home, ball), ball),
     })
     carrier = taker
   } else if (from.possession !== side) {
@@ -535,7 +554,8 @@ export function narrate(
     push({
       kind: 'recover', side, actor: winner.name, actorPos: winner.position,
       target: loser?.name, targetPos: loser?.position,
-      from: winner.home, to: ball, seconds: reachTime(winner.home, ball),
+      from: reachFrom(winner.home, ball), to: ball,
+      seconds: reachTime(reachFrom(winner.home, ball), ball),
     })
     carrier = winner
   } else {
