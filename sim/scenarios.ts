@@ -18,7 +18,7 @@ import './env'
 import { simulateMatch } from '../lib/engine/match-engine'
 import { seedRandom, FORMATION_XI } from './harness'
 import { PITCH_X, PITCH_Y } from '../lib/engine/narrative'
-import { startPlay, playSequence, step as stepPlay, type Play, type PlayMan, type Slot } from '../lib/pitchPlay'
+import { startPlay, playSequence, step as stepPlay, offsideLine, type Play, type PlayMan, type Slot } from '../lib/pitchPlay'
 import type { MatchEvent, Player, Position, Tactic, Team } from '../lib/engine/types'
 
 const FPS = 30
@@ -183,7 +183,15 @@ function main() {
   // ---------------------------------------------------------------- 3
   console.log('\n3. THE THROUGH-BALL')
   {
-    const ev = pick((e) => e.sequence!.actions.some((a) => a.kind === 'through'))
+    /**
+     * A through-ball IN AN ATTACKING MOVE. Any old through will not do:
+     * once crosses were classified properly the first one in the match
+     * became a ball played inside a side-s own half during a passage
+     * that ended with them hooking it out for a corner. Judging a
+     * striker-s run against that is judging the wrong thing.
+     */
+    const ev = pick((e) => ['goal', 'shot_saved', 'shot_missed'].includes(e.type) &&
+      e.sequence!.actions.some((a) => a.kind === 'through'))
     if (!ev) say('a through-ball was found', false)
     else {
       const seq = ev.sequence!
@@ -202,10 +210,8 @@ function main() {
        * The old check asked only where he stood at one frame, and could
        * not tell a striker timing a run from one loitering offside.
        */
-      const offsideLine = (p: Play, h: string) => {
-        const theirs = p.men.filter((m) => m.side !== h && m.role !== 'gk')
-        return Math.max(...theirs.map((m) => upFor(h, m.x)))
-      }
+      // the second-last opponent, from lib/pitchPlay, so the test and the
+      // renderer cannot disagree about what offside means
 
       playUpTo(fresh(), evs, ev, atPass)
       const hold = play.holding
@@ -213,7 +219,7 @@ function main() {
       say('it was played to a real man', Boolean(runnerA), ball.target ?? '-')
       snapshot(play, hold)
       if (runnerA) {
-        const gap = offsideLine(play, hold) - upFor(hold, runnerA.x)
+        const gap = offsideLine(play, hold as 'home' | 'away') - upFor(hold, runnerA.x)
         const wasAt = upFor(hold, runnerA.x)
         say(
           'when the pass is played he is on the shoulder, and onside',

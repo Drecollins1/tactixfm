@@ -698,8 +698,22 @@ export function narrate(
      * scores has arrived in the box; he has not been passed to at home.
      */
     const target = last ? runInto(next, side, rnd) : next.home
-    const wideOut = Math.abs(target.y - PITCH_Y / 2) > PITCH_Y * 0.3
-    const kind: ActionKind = !last ? 'pass' : wideOut ? 'cross' : 'through'
+    /**
+     * A CROSS IS DEFINED BY WHERE IT COMES FROM, not where it goes.
+     *
+     * This asked whether the TARGET was wide, and the target is the man
+     * being played in -- who is usually the scorer, and the scorer is
+     * usually central. So the answer was almost always no: forty-one
+     * through-balls in a match and not one cross, which is a game with no
+     * wide attacking play in it at all.
+     *
+     * A ball struck from near the touchline towards the penalty area is a
+     * cross whoever is on the end of it, and a ball slid between the
+     * lines from the middle is not.
+     */
+    const fromWide = Math.abs(ball.y - PITCH_Y / 2) > PITCH_Y * 0.26
+    const intoTheMiddle = Math.abs(target.y - PITCH_Y / 2) < PITCH_Y * 0.28
+    const kind: ActionKind = !last ? 'pass' : fromWide && intoTheMiddle ? 'cross' : 'through'
     const to = jitter(target, 7, rnd)
     push({
       kind, side, actor: carrier.name, actorPos: carrier.position,

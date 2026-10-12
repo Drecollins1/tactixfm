@@ -382,10 +382,7 @@ function spacesFor(play: Play, side: Side): Space[] {
 
   if (mine) {
     // the last defender of the other side, so a runner can sit on him
-    const theirs = play.men.filter((m) => m.side !== side && m.role !== 'gk')
-    const offside = theirs.length
-      ? Math.max(...theirs.map((m) => (dir > 0 ? m.x : PITCH_X - m.x)))
-      : ballUp + 16
+    const offside = offsideLine(play, side)
 
     /**
      * NEAR THE GOAL, THE SPACES ARE THE BOX -- near post, penalty spot,
@@ -504,6 +501,35 @@ function claimSpaces(play: Play, side: Side): Map<string, { x: number; y: number
  * reason to move: standing in the right place is football.
  */
 
+/**
+ * THE OFFSIDE LINE IS THE SECOND-LAST OPPONENT, not the deepest one.
+ *
+ * I had it as the deepest OUTFIELD opponent, which gives the right
+ * answer only while the goalkeeper is the deepest man -- true most of
+ * the time, and wrong exactly when it matters: a keeper off his line
+ * makes the second-last opponent the second-deepest DEFENDER, and a
+ * forward playing off the old figure would be stood offside.
+ *
+ * It is also a different thing from the TACTICAL line, which is where a
+ * side chooses to hold its defence. The tactical line is an average the
+ * defenders are pulled towards; the offside line is wherever the
+ * second-last of them has actually ended up. A defender stepping out of
+ * the shape moves one and not the other, which is the whole reason they
+ * must not share a name.
+ */
+export function offsideLine(play: Play, attacking: Side): number {
+  const defending = attacking === 'home' ? 'away' : 'home'
+  const depths = play.men
+    .filter((m) => m.side === defending)
+    .map((m) => (attacking === 'home' ? m.x : PITCH_X - m.x))
+    .sort((a, b) => b - a)   // deepest first, from the attacker-s view
+  if (depths.length === 0) return PITCH_X
+  // the second of them: the keeper is usually first, so this is the last
+  // defender -- but when the keeper comes out it correctly becomes the
+  // second-deepest defender instead
+  return depths[1] ?? depths[0]
+}
+
 /** how far up the pitch a spot is, for this side */
 function upFor(side: Side, x: number) {
   return side === 'home' ? x : PITCH_X - x
@@ -587,7 +613,7 @@ function applyRelations(play: Play, side: Side, claims: Map<string, Spot>) {
      * A back line is a unit. Each man is pulled part of the way to the
      * line's own average depth, so when one steps up to his man the
      * others come with him instead of leaving a hole. The CHOSEN line is
-     * this average; the OFFSIDE line is wherever the deepest of them
+     * this average; the OFFSIDE line is where the second-last of them
      * actually is, and the two are not the same thing -- which is why a
      * defender stepping out of the shape can play somebody onside.
      */
@@ -728,11 +754,19 @@ function station(play: Play, m: PlayMan): { x: number; y: number } {
    * something you begin when the ball has already gone.
    */
   if (mine && m.name === play.runner && m.role !== 'cb') {
-    const theirs = play.men.filter((o) => o.side !== m.side && o.role !== 'gk')
-    const offside = theirs.length
-      ? Math.max(...theirs.map((o) => (m.side === 'home' ? o.x : PITCH_X - o.x)))
-      : ballUp + 16
-    return place(m, clamp(Math.max(offside - 2, ballUp + 3), 30, PITCH_X - 3), widthOf(m.y) * (m.side === 'home' ? 1 : -1) * 0.8)
+    const offside = offsideLine(play, m.side)
+    /**
+     * AND HE STAYS ONSIDE WHILE HE WAITS. The max() meant that whenever
+     * the ball was already past the defensive line -- on a counter, say
+     * -- it won, and the man the move was built to find stood six metres
+     * beyond the last defender waiting for a pass that would have been
+     * flagged. A forward times his run from an onside position; being
+     * there early is not an advantage, it is a free-kick against you.
+     */
+    // three metres, not one: he is moving, and the line moves too, so a
+    // one metre margin was being eaten by both
+    const wait = Math.min(offside - 3, Math.max(ballUp + 3, 30))
+    return place(m, clamp(wait, 24, PITCH_X - 3), widthOf(m.y) * (m.side === 'home' ? 1 : -1) * 0.8)
   }
 
   /**
@@ -805,12 +839,10 @@ function station(play: Play, m: PlayMan): { x: number; y: number } {
          * enough to be played in, the right side of him to be onside,
          * and he goes when the ball goes.
          */
-        const theirs = play.men.filter((o) => o.side !== m.side && o.role !== 'gk')
-        const offside = theirs.length
-          ? Math.max(...theirs.map((o) => (m.side === 'home' ? o.x : PITCH_X - o.x)))
-          : ballUp + 16
+        const offside = offsideLine(play, m.side)
+        // on his shoulder, and never past it: see the runner rule above
         const depth = beyond
-          ? clamp(Math.max(offside - 1.5, ballUp + 4), 34, PITCH_X - 3)
+          ? clamp(Math.min(offside - 3, Math.max(ballUp + 4, 30)), 28, PITCH_X - 3)
           : clamp(ballUp - 2, 30, PITCH_X - 16)
         const across = beyond ? ballWide * 0.3 + (m.roleIndex ? 0.2 : -0.2) : ballWide * 0.55
         return place(m, depth, across)
