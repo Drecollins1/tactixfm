@@ -249,27 +249,107 @@ function station(play: Play, m: PlayMan): { x: number; y: number } {
   const b = play.ball
   const mine = m.side === play.holding
   const dir = m.side === 'home' ? 1 : -1
-  // how far up the pitch the ball is for his side: 0 his own goal, 1 theirs
-  const up = dir > 0 ? b.x / PITCH_X : 1 - b.x / PITCH_X
+
+  // a keeper stays on his line, drifting across with the ball
+  if (m.line === 0) {
+    const own = goalOf(m.side === 'home' ? 'away' : 'home')
+    return {
+      x: own.x + (m.side === 'home' ? 3.5 : -3.5),
+      y: clamp(PITCH_Y / 2 + (b.y - PITCH_Y / 2) * 0.3, 20, PITCH_Y - 20),
+    }
+  }
 
   /**
-   * The whole side slides with the ball, further when it has it. The
-   * numbers are deliberately modest: a side shifts, it does not all stand
-   * in one channel.
+   * A BLOCK, NOT ELEVEN TETHERS.
+   *
+   * This used to be `baseX + a small shift`: every man hung off his
+   * formation slot and the whole side could move about twelve metres. Ola,
+   * watching: "much of the visible movement is concentrated around the
+   * ball; many other players remain close to their formation positions
+   * while the action moves elsewhere." He was describing the tether.
+   *
+   * It is the other half of a mistake I made twice. The first renderer
+   * pulled everybody towards the ball and made a huddle; I pulled the
+   * coefficients right down and made a diagram. A real side is neither:
+   * it is a BLOCK of three lines that travels up and down the pitch
+   * together, keeps its shape, and is positioned by where the ball is
+   * rather than by where the men started.
+   *
+   * So the back line is placed first, from the ball and the phase, and
+   * everyone else is placed relative to IT. A man's slot now contributes
+   * only his role -- left, centre or right, and which line he is in.
    */
-  const shift = mine ? (up - 0.45) * 0.26 : (up - 0.55) * 0.20
-  const reach = mine ? [0, 0.04, 0.08, 0.13][m.line] : [0, 0.02, 0.04, 0.05][m.line]
-  let x = m.baseX + dir * (shift + reach) * PITCH_X
+  const ballUp = dir > 0 ? b.x : PITCH_X - b.x
 
-  // and squeezes a little towards the ball's channel, defenders more
-  const pull = mine ? 0.10 : 0.22
-  let y = m.baseY + (b.y - m.baseY) * pull
+  /**
+   * Where the back line sits, measured up from his own goal. In
+   * possession it pushes up and squeezes the pitch; out of possession it
+   * drops goal-side of the ball and stays compact.
+   */
+  /**
+   * A FRACTION of the ball rather than a fixed offset from it. Pinning
+   * the line a set distance behind the ball dragged BOTH blocks onto it:
+   * 87% of the twenty-two ended up in the ball-s half and the far side of
+   * the pitch was deserted. A side does follow the ball up the pitch, but
+   * it keeps a relationship with its own goal too.
+   */
+  const backLine = mine
+    ? clamp(ballUp * 0.62 - 4, 14, PITCH_X - 46)
+    : clamp(ballUp * 0.58, 6, PITCH_X - 34)
 
-  // a keeper stays near his line, drifting across with the ball
-  if (m.line === 0) {
-    const goal = goalOf(m.side === 'home' ? 'away' : 'home')
-    x = goal.x + (m.side === 'home' ? 3.5 : -3.5)
-    y = PITCH_Y / 2 + (b.y - PITCH_Y / 2) * 0.3
+  // how far each line stands in front of the back line
+  const ahead = mine ? [0, 0, 21, 38] : [0, 0, 15, 27]
+  let along = backLine + ahead[m.line]
+
+  /**
+   * A FORWARD RUNS BEYOND THE BALL. Without this the front line sat level
+   * with the man on it and no pass could ever be played forward into
+   * anybody -- which is why the attacking movement read as sideways.
+   */
+  if (mine && m.line === 3) along = Math.max(along, ballUp + 5)
+  if (mine && m.line === 2) along = Math.max(along, ballUp - 8)
+
+  const x = dir > 0 ? along : PITCH_X - along
+
+  /**
+   * Width: his own role across the pitch, kept when his side has the ball
+   * and narrowed when it does not, with the whole block shifted towards
+   * the ball's channel. A side shifts across; it does not stand in one
+   * column, which is what the first version did.
+   */
+  const role = (m.baseY - PITCH_Y / 2) / (PITCH_Y / 2)
+  const spread = mine ? 1 : 0.74
+  const across = mine ? 0.16 : 0.34
+  let y = PITCH_Y / 2 + role * (PITCH_Y / 2 - 4) * spread + (b.y - PITCH_Y / 2) * across
+
+  /**
+   * AND DEFENDERS TRACK MEN, not the ball. Ola asked for players
+   * "tracking runners instead of merely approaching the ball". A defender
+   * out of possession looks for the nearest attacker in front of him and
+   * takes up a position goal-side of him -- between his man and his own
+   * goal, which is the whole job.
+   */
+  if (!mine && m.line === 1) {
+    let mark: PlayMan | null = null
+    let best = Infinity
+    for (const o of play.men) {
+      if (o.side === m.side || o.line < 2) continue
+      const d = Math.hypot(o.x - x, o.y - y)
+      if (d < best) {
+        best = d
+        mark = o
+      }
+    }
+    if (mark && best < 30) {
+      const own = goalOf(m.side === 'home' ? 'away' : 'home')
+      const gx = mark.x + (own.x - mark.x) * 0.12
+      const gy = mark.y + (own.y - mark.y) * 0.12
+      // half his block position, half his man: he holds the line and marks
+      return {
+        x: clamp((x + gx) / 2, 1.5, PITCH_X - 1.5),
+        y: clamp((y + gy) / 2, 1.5, PITCH_Y - 1.5),
+      }
+    }
   }
 
   return {

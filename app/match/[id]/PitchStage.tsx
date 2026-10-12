@@ -718,8 +718,64 @@ export default function PitchStage({
       }
       if (!ballDrawn) drawBall()
 
-      // ---- what just happened, beside the ball -------------------------
-      if (ball.holding && !held && L.prev?.player && SAYS[L.prev.type]) {
+      /**
+       * ---- what is happening, beside the ball -------------------------
+       *
+       * THE LABEL BELONGS TO THE ACTION, NOT TO THE LAST EVENT (chat 44).
+       *
+       * It used to read L.prev -- the event BEFORE the one being played --
+       * and showed it for as long as `ball.holding` was true, which is most
+       * of the following passage. So a GOAL label rode along into midfield
+       * behind the restart, and a CORNER label followed a player around
+       * afterwards. Ola caught both in the recording, at 2:56 and 7:45.
+       * It had no lifetime at all.
+       *
+       * Now it comes from the action actually on screen and ends when that
+       * action does, with a short tail so it can be read.
+       */
+      const TAG: Record<string, string> = {
+        goal: 'GOAL', save: 'SAVE', block: 'BLOCKED', offside: 'OFFSIDE',
+        foul: 'FOUL', wide: 'WIDE', shot: 'SHOT', header: 'HEADER',
+        recover: 'WON IT', clear: 'CLEARED',
+      }
+      let accountTag: { text: string; fade: number } | null = null
+      if (play.current && hasAccount) {
+        const p = play.current.play
+        const a = p.actions[Math.min(p.at, p.actions.length - 1)]
+        // a corner is a restart that ends on the flag
+        const kind =
+          a && a.kind === 'restart' &&
+          (a.to.x < 2 || a.to.x > PITCH_X - 2) &&
+          (a.to.y < 2 || a.to.y > PITCH_Y - 2)
+            ? 'corner'
+            : a?.kind
+        const word = kind === 'corner' ? 'CORNER' : TAG[kind ?? '']
+        if (a && word) {
+          // full strength while it runs, then a second to read it
+          const left = Math.max(0, a.seconds - p.t)
+          const fade = left > 0 ? 1 : Math.max(0, 1 - (p.t - a.seconds))
+          if (fade > 0) accountTag = { text: `${a.actor} · ${word}`, fade }
+        }
+      }
+
+      if (accountTag) {
+        const text = accountTag.text
+        ctx.globalAlpha = accountTag.fade
+        ctx.font = "600 13px 'Barlow Semi Condensed', system-ui, sans-serif"
+        const wide = ctx.measureText(text).width + 20
+        const lx = clampN(bq.x, wide / 2 + 4, STAGE_W - wide / 2 - 4)
+        // above the ball, clear of the ground it is travelling over
+        const ly = clampN(lift(bq, height) - 52, 16, STAGE_H - 20)
+        ctx.fillStyle = 'rgba(11,23,18,0.86)'
+        ctx.beginPath()
+        ctx.roundRect(lx - wide / 2, ly - 13, wide, 24, 12)
+        ctx.fill()
+        ctx.fillStyle = '#EDE7D9'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(text, lx, ly)
+        ctx.globalAlpha = 1
+      } else if (!hasAccount && ball.holding && !held && L.prev?.player && SAYS[L.prev.type]) {
         const text = `${L.prev.player} · ${SAYS[L.prev.type]}`
         ctx.font = "600 13px 'Barlow Semi Condensed', system-ui, sans-serif"
         const wide = ctx.measureText(text).width + 20
