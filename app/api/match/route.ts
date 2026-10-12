@@ -36,6 +36,7 @@ import {
 import type { MatchEvent } from '../../../lib/engine/types'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
 import { awayKitAgainst } from '../../../lib/kits'
+import { stage2Pilot, askedForStage2 } from '../../../lib/stage2Pilot'
 
 export const maxDuration = 30
 
@@ -208,6 +209,31 @@ export async function GET(request: Request) {
       score = { home: m.home_score ?? 0, away: m.away_score ?? 0 }
     }
 
+    /**
+     * THE STAGE 2 PILOT, and it runs LAST on purpose.
+     *
+     * `events` has already been cut down to the minutes this viewer is
+     * allowed to see -- for a live match that is the filter above, which
+     * is the whole reason migration 008 exists. Attaching accounts here,
+     * after that, means a future event is not in the array to decorate
+     * and no coordinate for it can go out early.
+     *
+     * Four gates, all server-side: the authorised manager, the named
+     * fixture, an explicit ?stage2=1, and every revealed event actually
+     * having an account. Any one of them says no and this is the same
+     * response it has always been.
+     */
+    const pilot = stage2Pilot({
+      managerId: who.managerId,
+      matchId: id,
+      asked: askedForStage2(new URL(request.url)),
+      engineState: m.engine_state,
+      revealed: events,
+      owner: process.env.ALERT_MANAGER_ID,
+      fixture: process.env.STAGE2_MATCH_ID,
+    })
+    events = pilot.events
+
     // both clubs' league positions, once the table has this result in it
     let places: { id: string; name: string; pos: number; pts: number }[] = []
     if (m.status === 'completed' && m.league_id) {
@@ -336,6 +362,9 @@ export async function GET(request: Request) {
       // moments -- or past a pause
       liveMinute,
       events,
+      // the SERVER decides whether the account is played, not the URL. The
+      // page obeys this, so a query parameter on its own can turn nothing on.
+      stage2: pilot.stage2,
       score,
       next,
       control,

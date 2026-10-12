@@ -213,6 +213,12 @@ export default function MatchPage() {
   const [homeShape, setHomeShape] = useState({ def: 4, mid: 4, fwd: 2 })
   /** what each side was told to do, so the pitch can show the tactic (chat 43) */
   /** who is on the pitch, so the renderer can draw the account by name (chat 44) */
+  /**
+   * THE SERVER SAYS whether this viewer plays the account. The URL only
+   * ASKS; /api/match decides, against the authorised manager and the named
+   * pilot fixture, and a reload without the parameter turns it off at once.
+   */
+  const [stage2, setStage2] = useState(false)
   const [homeLineup, setHomeLineup] = useState<{ name: string; position: string }[]>([])
   const [awayLineup, setAwayLineup] = useState<{ name: string; position: string }[]>([])
   const [homeTactic, setHomeTactic] = useState<string | null>(null)
@@ -338,7 +344,11 @@ export default function MatchPage() {
       const token = data.session?.access_token
       if (!token) return
 
-      const res = await fetch(`/api/match?id=${encodeURIComponent(matchId)}`, {
+      const wants =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('stage2') === '1'
+      const res = await fetch(
+        `/api/match?id=${encodeURIComponent(matchId)}${wants ? '&stage2=1' : ''}`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       })
@@ -349,6 +359,7 @@ export default function MatchPage() {
         return
       }
 
+      setStage2(body.stage2 === true)
       offset.current = Number(body.serverNow) - Date.now()
       const m = body.match
 
@@ -1109,6 +1120,7 @@ export default function MatchPage() {
                   swapped={halfTimeGone}
                   adverts={adverts}
                   mode="sim"
+                  playAccount={stage2}
                   homeLineup={homeLineup}
                   awayLineup={awayLineup}
                   homeTactic={homeTactic}
@@ -1566,6 +1578,7 @@ export default function MatchPage() {
                       swapped={halfTimeGone}
                       adverts={adverts}
                       mode="sim"
+                      playAccount={stage2}
                       homeLineup={homeLineup}
                   awayLineup={awayLineup}
                   homeTactic={homeTactic}
