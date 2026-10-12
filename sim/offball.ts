@@ -16,6 +16,7 @@ const play: Play = startPlay(lineupOf(m.home), lineupOf(m.away), m.home.tactic!,
 
 let frames = 0
 let namedSum = 0, idleSum = 0, targetMoves = 0, samples = 0
+let idleNearBall = 0, idleFarOff = 0
 const lastGo = new Map<string, { x: number; y: number }>()
 const idleRuns = new Map<string, number>()
 let longestIdle = 0, longestWho = ''
@@ -38,6 +39,9 @@ for (const b of m.beats) {
       const arrived = Math.hypot(p.goX - p.x, p.goY - p.y) < 1.5
       const still = p.speed < 0.6
       if (arrived && still && !named.has(p.name)) {
+        const ballNear = Math.hypot(p.x - play.ball.x, p.y - play.ball.y) < 25
+        if (ballNear) idleNearBall++
+        else idleFarOff++
         idleSum++
         const run = (idleRuns.get(p.name) ?? 0) + 1 / FPS
         idleRuns.set(p.name, run)
@@ -47,6 +51,15 @@ for (const b of m.beats) {
   }
 }
 
+/**
+ * Ola: "Do not set a target of zero stationary players. Measure whether
+ * stationary behaviour is appropriate for the football situation."
+ *
+ * So standing still is split in two: a man holding a sensible position
+ * while the ball is nowhere near him and nothing is being asked of him,
+ * which is football -- and a man standing while the ball is close or
+ * his man is moving, which is not.
+ */
 console.log('=== WHO IS ACTUALLY MAKING A DECISION? ===')
 console.log(`  men named in the action being played   ${(namedSum / frames).toFixed(1)} of 22`)
 console.log(`  everyone else                          ${(22 - namedSum / frames).toFixed(1)} of 22`)
@@ -55,3 +68,7 @@ console.log('=== AND WHAT ARE THE OTHERS DOING? ===')
 console.log(`  frames a man is stood on his target    ${((100 * idleSum) / samples).toFixed(1)}%`)
 console.log(`  his target moves at all                ${((100 * targetMoves) / samples).toFixed(1)}% of frames`)
 console.log(`  longest unbroken stand                 ${longestIdle.toFixed(1)} s  (${longestWho})`)
+console.log()
+console.log('=== IS THE STANDING APPROPRIATE? ===')
+console.log(`  stood still with the ball within 25 m  ${((100 * idleNearBall) / samples).toFixed(1)}%  <- the bad kind`)
+console.log(`  stood still with the ball far away     ${((100 * idleFarOff) / samples).toFixed(1)}%  <- football`)

@@ -480,6 +480,188 @@ function claimSpaces(play: Play, side: Side): Map<string, { x: number; y: number
 }
 
 /**
+ * RESPONSIBILITIES, NOT DESTINATIONS (chat 44).
+ *
+ * The claim decides WHAT a man is responsible for; this decides where
+ * that responsibility puts him right now. The difference matters because
+ * a point is finished the moment he reaches it -- twenty of the
+ * twenty-two were executing an instruction that changed in one frame in
+ * fifteen, and one man stood still for twenty-four seconds. A
+ * relationship is to something that moves, so it is never finished.
+ *
+ * Three relationships cover nearly all off-ball football:
+ *
+ *   MARKING    a defender answers for an opponent -- tightly when that
+ *              man is dangerous, loosely when he is not, and he hands him
+ *              over when a team-mate is better placed.
+ *   THE LINE   the back four or five hold a line TOGETHER, which is a
+ *              relationship among themselves as much as with the ball.
+ *   THE LANE   a supporting player keeps a clear line to the man on the
+ *              ball, and moves when an opponent steps into it.
+ *
+ * None of this needs anything new from the account, and none of it
+ * touches the outcome engine. And none of it moves a man who has no
+ * reason to move: standing in the right place is football.
+ */
+
+/** how far up the pitch a spot is, for this side */
+function upFor(side: Side, x: number) {
+  return side === 'home' ? x : PITCH_X - x
+}
+
+/** pull a point towards another, by a fraction */
+function lean(from: Spot, to: Spot, by: number): Spot {
+  return { x: from.x + (to.x - from.x) * by, y: from.y + (to.y - from.y) * by }
+}
+
+/**
+ * WHO ANSWERS FOR WHOM.
+ *
+ * Each opponent worth marking is taken by the defender best placed to
+ * take him, and nobody takes two. A defender left without a man keeps
+ * his zone, which is the whole point of not following one player
+ * everywhere: most of the time a defender is holding a space, and only
+ * sometimes is he on somebody.
+ */
+function markingPairs(play: Play, side: Side, claims: Map<string, Spot>) {
+  const defenders = play.men.filter(
+    (m) => m.side === side && (m.role === 'cb' || m.role === 'wb'),
+  )
+  const foes = play.men.filter(
+    (m) => m.side !== side && (m.role === 'st' || m.role === 'wm' || m.role === 'cm'),
+  )
+  const pairs: { d: PlayMan; f: PlayMan; cost: number }[] = []
+  for (const d of defenders) {
+    const home = claims.get(d.name) ?? { x: d.x, y: d.y }
+    for (const f of foes) {
+      // the man he would naturally pick up: nearest to the space he holds
+      pairs.push({ d, f, cost: Math.hypot(home.x - f.x, home.y - f.y) })
+    }
+  }
+  pairs.sort((a, b) => a.cost - b.cost)
+  const taken = new Map<string, PlayMan>()
+  const done = new Set<string>()
+  for (const p of pairs) {
+    if (taken.has(p.d.name) || done.has(p.f.name)) continue
+    // beyond twenty-five metres he is not your man, he is somebody else's
+    if (p.cost > 25) continue
+    taken.set(p.d.name, p.f)
+    done.add(p.f.name)
+  }
+  return taken
+}
+
+/**
+ * Turn each man's claimed space into where his responsibility actually
+ * puts him. Everything here ADJUSTS the claim; nothing replaces it, so
+ * the shape, the roles and the tactical differences all survive.
+ */
+function applyRelations(play: Play, side: Side, claims: Map<string, Spot>) {
+  const mine = side === play.holding
+  const ourGoal = goalOf(side === 'home' ? 'away' : 'home')
+
+  if (!mine) {
+    const marks = markingPairs(play, side, claims)
+
+    // ---- each defender, against his man -------------------------------
+    for (const [name, foe] of marks) {
+      const base = claims.get(name)
+      if (!base) continue
+      /**
+       * HOW TIGHT. A man near the ball, or in the box, gets picked up
+       * properly. A man idling forty metres away is watched from inside
+       * the shape. Tightness between the two, never pinned at a fixed
+       * distance, which would make a defender a shadow rather than a
+       * defender.
+       */
+      const toBall = Math.hypot(foe.x - play.ball.x, foe.y - play.ball.y)
+      const inBox = upFor(side, foe.x) < 20
+      const danger = clamp(1 - toBall / 34, 0, 1) * (inBox ? 1 : 0.8)
+      // goal-side of him, and a stride off
+      const goalSide = lean({ x: foe.x, y: foe.y }, ourGoal, 0.06)
+      claims.set(name, lean(base, goalSide, 0.22 + danger * 0.5))
+    }
+
+    // ---- and the line holds together ----------------------------------
+    /**
+     * A back line is a unit. Each man is pulled part of the way to the
+     * line's own average depth, so when one steps up to his man the
+     * others come with him instead of leaving a hole. The CHOSEN line is
+     * this average; the OFFSIDE line is wherever the deepest of them
+     * actually is, and the two are not the same thing -- which is why a
+     * defender stepping out of the shape can play somebody onside.
+     */
+    const line = play.men.filter(
+      (m) => m.side === side && (m.role === 'cb' || m.role === 'wb'),
+    )
+    if (line.length >= 2) {
+      const depths = line.map((m) => upFor(side, (claims.get(m.name) ?? m).x))
+      const chosen = depths.reduce((s, d) => s + d, 0) / depths.length
+      for (const m of line) {
+        const c = claims.get(m.name)
+        if (!c) continue
+        const own = upFor(side, c.x)
+        // two thirds his own responsibility, one third the line's
+        const held = own + (chosen - own) * 0.34
+        claims.set(m.name, {
+          x: side === 'home' ? held : PITCH_X - held,
+          y: c.y,
+        })
+      }
+    }
+    return
+  }
+
+  // ---- in possession: keep the lane open -------------------------------
+  const carrier = play.holder
+    ? play.men.find((m) => m.name === play.holder)
+    : null
+  const from = carrier ?? { x: play.ball.x, y: play.ball.y }
+  const foes = play.men.filter((m) => m.side !== side)
+
+  for (const m of play.men) {
+    if (m.side !== side || m.role === 'gk') continue
+    if (carrier && m.name === carrier.name) continue
+    const want = claims.get(m.name)
+    if (!want) continue
+
+    /**
+     * IS ANYBODY STANDING IN IT? A supporting player is only an option
+     * if the ball can reach him. If an opponent is sitting on the line
+     * between the carrier and his space he shifts across until it is
+     * clear -- which is a man adjusting to show for the ball, and it
+     * stops two team-mates offering the same blocked angle.
+     */
+    const dx = want.x - from.x
+    const dy = want.y - from.y
+    const len = Math.hypot(dx, dy)
+    if (len < 6) continue
+    const ux = dx / len
+    const uy = dy / len
+    let worst = 0
+    let side_ = 1
+    for (const f of foes) {
+      const along = (f.x - from.x) * ux + (f.y - from.y) * uy
+      if (along < 2 || along > len - 1) continue
+      const across = (f.x - from.x) * -uy + (f.y - from.y) * ux
+      const blocked = clamp(1 - Math.abs(across) / 4.5, 0, 1)
+      if (blocked > worst) {
+        worst = blocked
+        side_ = across >= 0 ? -1 : 1
+      }
+    }
+    if (worst > 0.05) {
+      // step out of the shadow, never more than a few metres
+      const shift = worst * 6 * side_
+      claims.set(m.name, {
+        x: clamp(want.x + -uy * shift, 2, PITCH_X - 2),
+        y: clamp(want.y + ux * shift, 2, PITCH_Y - 2),
+      })
+    }
+  }
+}
+
+/**
  * WHAT EACH MAN IS FOR, phase by phase (chat 44).
  *
  * The old station() was one formula with a `mine` boolean, and every
@@ -816,10 +998,16 @@ export function step(play: Play, dt: number) {
    * the loop, would have each one claiming against half-updated
    * positions and the answer would depend on the order of the array.
    */
-  play.claims = new Map([
-    ...claimSpaces(play, 'home'),
-    ...claimSpaces(play, 'away'),
-  ])
+  const homeClaims = claimSpaces(play, 'home')
+  const awayClaims = claimSpaces(play, 'away')
+  /**
+   * The claim says what he answers for; the relations say where that
+   * puts him this instant. Applied per side, after both have claimed,
+   * so marking can see the men it is marking.
+   */
+  applyRelations(play, 'home', homeClaims)
+  applyRelations(play, 'away', awayClaims)
+  play.claims = new Map([...homeClaims, ...awayClaims])
 
   const live = play.actions[Math.min(play.at, play.actions.length - 1)]
   const next = play.actions[Math.min(play.at, play.actions.length - 1) + 1]
