@@ -67,8 +67,17 @@ export interface PitchStageProps {
   nextAt: number
   now: number
   restartUntil: number
-  /** the goal just scored, so the net can flash */
-  scored: { team: 'home' | 'away' | null; at: number } | null
+  /**
+   * the goal just scored: the net flashes, and the celebration goes up
+   * over the middle of the pitch. `who` and `club` are optional so a
+   * caller that only wants the flash still compiles.
+   */
+  scored: {
+    team: 'home' | 'away' | null
+    at: number
+    who?: string | null
+    club?: string | null
+  } | null
   /** substitutions and tactic changes to slide in */
   ticker: { ev: Moment; at: number }[]
   pausedFor: number | null
@@ -757,7 +766,27 @@ export default function PitchStage({
           (a.to.y < 2 || a.to.y > PITCH_Y - 2)
             ? 'corner'
             : a?.kind
-        const word = kind === 'corner' ? 'CORNER' : TAG[kind ?? '']
+        /**
+         * A KEEPER WHO IS BEATEN HAS NOT MADE A SAVE (chat 45).
+         *
+         * narrative.ts gives every goal a keeper action of kind 'save'
+         * -- he dives to within four metres of where the ball crossed
+         * the line, which is right, that is a beaten keeper. But the
+         * kind is the same one a real stop uses, so the caption read
+         * "V. Mensah · SAVE" a beat before "Y. Chukwu · GOAL", on all
+         * four goals of seed 7 and on every goal of every match.
+         *
+         * describe.ts never had this problem because it switches on the
+         * EVENT, and the event is a goal. So: if this passage still has
+         * a goal to come, the dive is not captioned. He moves exactly as
+         * before. A save that stays a save keeps its word, and asking
+         * "is there a goal later in this sequence" rather than "is this
+         * a goal event" keeps that true if a rebound is ever added.
+         */
+        const beaten =
+          a?.kind === 'save' &&
+          p.actions.slice(p.at + 1).some((x) => x.kind === 'goal')
+        const word = beaten ? '' : kind === 'corner' ? 'CORNER' : TAG[kind ?? '']
         if (a && word) {
           /**
            * A LABEL IS A CAPTION, NOT A STATE (chat 44).
@@ -851,6 +880,66 @@ export default function PitchStage({
         }
         ctx.fillText(label, x + 16, cardY + 17)
       })
+
+      /**
+       * THE CELEBRATION, OVER THE MIDDLE OF THE PITCH (chat 45).
+       *
+       * It used to be a fixed DOM banner pinned to the middle of the
+       * VIEWPORT, which is where the pitch is -- so the ball crossing
+       * the line was hidden behind the word GOAL, and in chat 44 Ola
+       * asked for the goal to be seen first. It went to the bottom of
+       * the screen, which on a phone is where the commentary lives, and
+       * that is where he found it.
+       *
+       * Both things are wanted, so it waits instead of moving: the net
+       * flashes and the ball is in it from the moment the score
+       * changes, and the celebration lands 700 ms later and is gone
+       * before play restarts. Drawn here rather than in the page so it
+       * is centred on the PITCH whatever the layout around it, and so
+       * the live match and the replay get the same one. The clock is
+       * `nowMs`, which this component re-bases to whatever clock its
+       * caller runs on -- wall time for a live match, playback time for
+       * the replay, so it keeps pace at 1x and at 4x alike.
+       */
+      const GOAL_IN = 700
+      const GOAL_OUT = 3000
+      if (L.scored) {
+        const age = nowMs - L.scored.at
+        if (age >= GOAL_IN && age < GOAL_OUT) {
+          const fade = clampN((GOAL_OUT - age) / 400, 0, 1)
+          const pop = clampN((age - GOAL_IN) / 180, 0, 1)
+          const detail = [L.scored.who, L.scored.club].filter(Boolean).join(' · ')
+          const w = 300
+          const h = detail ? 84 : 62
+          ctx.save()
+          ctx.globalAlpha = fade
+          ctx.translate(STAGE_W / 2, STAGE_H / 2)
+          ctx.scale(0.86 + pop * 0.14, 0.86 + pop * 0.14)
+          ctx.fillStyle = 'rgba(11,23,18,0.92)'
+          ctx.strokeStyle = '#2DBE6C'
+          ctx.lineWidth = 2
+          ctx.beginPath()
+          ctx.roundRect(-w / 2, -h / 2, w, h, 4)
+          ctx.fill()
+          ctx.stroke()
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillStyle = '#7CF2A8'
+          ctx.font = "700 40px 'Barlow Semi Condensed', system-ui, sans-serif"
+          ctx.fillText('GOAL!', 0, detail ? -h / 2 + 30 : 2)
+          if (detail) {
+            ctx.fillStyle = '#EDE7D9'
+            ctx.font = "500 16px 'Barlow Semi Condensed', system-ui, sans-serif"
+            let line = detail
+            while (ctx.measureText(line).width > w - 28 && line.length > 4) {
+              line = line.slice(0, -2) + '…'
+            }
+            ctx.fillText(line, 0, h / 2 - 22)
+          }
+          ctx.restore()
+          ctx.globalAlpha = 1
+        }
+      }
 
       // ---- the stoppage ------------------------------------------------
       if (L.pausedFor !== null) {

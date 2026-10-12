@@ -1014,9 +1014,13 @@ export default function MatchPage() {
     <main className="ce-page">
       <style>{css}</style>
 
+      {/* The pitch now shouts GOAL! over its own middle, so this is no longer
+          the celebration -- but it stays, small, because it is what a screen
+          reader announces and a canvas announces nothing to one (chat 45).
+          Two of them at full size would be shouting the same thing twice. */}
       {banner && (
         <div className="ce-goal" key={`${banner.at}`} role="status" aria-live="assertive">
-          <strong>GOAL!</strong>
+          <strong>GOAL!</strong>{' '}
           <span>
             {banner.ev.player ? `${banner.ev.player} · ` : ''}
             {clubOf(banner.ev) ?? ''}
@@ -1093,7 +1097,9 @@ export default function MatchPage() {
                   nextAt={nextAt}
                   now={now}
                   restartUntil={banner ? banner.at + 3000 : 0}
-                  scored={banner ? { team: banner.ev.team, at: banner.at } : null}
+                  scored={banner
+                    ? { team: banner.ev.team, at: banner.at, who: banner.ev.player, club: clubOf(banner.ev) }
+                    : null}
                   ticker={ticker}
                   pausedFor={control?.paused ? secondsLeft : null}
                   homeShape={homeOnPitch}
@@ -1548,7 +1554,9 @@ export default function MatchPage() {
                       nextAt={nextAt}
                       now={now}
                       restartUntil={banner ? banner.at + 3000 : 0}
-                      scored={banner ? { team: banner.ev.team, at: banner.at } : null}
+                      scored={banner
+                    ? { team: banner.ev.team, at: banner.at, who: banner.ev.player, club: clubOf(banner.ev) }
+                    : null}
                       ticker={ticker}
                       pausedFor={null}
                       homeShape={homeOnPitch}
@@ -2035,22 +2043,23 @@ const css = `
   100% { opacity: 0; }
 }
 
-@keyframes ce-goal-pulse {
-  0%, 100% { background: #1E8E4E; }
-  50% { background: #2DBE6C; }
-}
-
 /**
- * THE CELEBRATION DOES NOT COVER THE GOAL (chat 44).
+ * THE CELEBRATION DOES NOT COVER THE GOAL (chat 44), AND IS NOT IN THE
+ * COMMENTARY EITHER (chat 45).
  *
  * This was pinned at the middle of the viewport, which is exactly where the
  * pitch is: the one moment a manager most wants to watch -- the ball
  * crossing the line -- was hidden behind the word GOAL. Ola, after the
  * Arsenal match: "let managers see the actual goal before showing the
- * celebration."
+ * celebration." So it moved to the bottom of the screen -- which on a phone
+ * is where the commentary is, and that is where he found it and said it had
+ * gone missing.
  *
- * It sits along the bottom now, clear of the pitch, where it still cannot
- * be missed.
+ * Both asks hold, so the celebration waits rather than moves: PitchStage
+ * draws it over the middle of the PITCH, 700 ms after the ball is in the
+ * net. This element is no longer that celebration. It stays because it
+ * carries role="status" and is what a screen reader reads out, and a canvas
+ * reads out nothing. One line, out of the way of the football.
  */
 .ce-goal {
   position: fixed;
@@ -2058,28 +2067,25 @@ const css = `
   bottom: 5.5rem;
   z-index: 50;
   transform: translateX(-50%);
-  min-width: 14rem;
   max-width: 90vw;
   text-align: center;
-  padding: 0.7rem 1.25rem;
+  padding: 0.35rem 0.8rem;
   border-radius: 4px;
-  background: #1E8E4E;
+  background: rgba(30, 142, 78, 0.92);
   color: #fff;
-  box-shadow: 0 0 0 4px rgba(46, 190, 108, 0.35);
-  animation: ce-goal-in 3.5s ease-out forwards, ce-goal-pulse 0.5s ease-in-out 6;
+  font-size: 0.9rem;
+  animation: ce-goal-in 3.5s ease-out forwards;
   pointer-events: none;
 }
 
 .ce-goal strong {
-  display: block;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
-  font-size: 3rem;
+  font-size: 1rem;
   letter-spacing: 0.04em;
-  line-height: 1;
 }
 
-.ce-goal span { display: block; margin-top: 0.4rem; font-size: 1rem; }
+.ce-goal span { font-size: 0.9rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .ce-goal { animation: none; }

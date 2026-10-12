@@ -307,10 +307,13 @@ export default function ReplayPage() {
         `Full time · ${f.home} ${f.hg}–${f.ag} ${f.away}`,
         SHEET_W / 2, band + (BANNER_H - 8) / 2)
     } else if (f.goal) {
-      ctx.fillStyle = INK.goal
+      // quiet, like the page's own line: the pitch above is doing the shouting
+      ctx.fillStyle = INK.raised
       ctx.fillRect(SHEET_PAD, band, STAGE_W, BANNER_H - 8)
-      ctx.fillStyle = '#fff'
-      ctx.font = `700 15px ${SANS}`
+      ctx.fillStyle = INK.goal
+      ctx.fillRect(SHEET_PAD, band, 3, BANNER_H - 8)
+      ctx.fillStyle = INK.cream
+      ctx.font = `500 14px ${SANS}`
       ctx.textAlign = 'center'
       ctx.fillText(f.goal, SHEET_W / 2, band + (BANNER_H - 8) / 2)
     }
@@ -476,7 +479,23 @@ export default function ReplayPage() {
           nextAt={(beat?.to ?? 1) * 1000}
           now={elapsed * 1000}
           restartUntil={0}
-          scored={null}
+          /**
+           * The same celebration the live match gets. `at` is in playback
+           * milliseconds because that is the clock PitchStage is given
+           * here, so it keeps its place at 1x and at 4x -- and it is
+           * goalAt, the instant the ball crosses the line, which is the
+           * same instant the scoreboard above changes.
+           */
+          scored={
+            justScored
+              ? {
+                  team: justScored.ev.team,
+                  at: (justScored.goalAt as number) * 1000,
+                  who: justScored.ev.player,
+                  club: justScored.ev.team === 'home' ? match.home.name : match.away.name,
+                }
+              : null
+          }
           ticker={[]}
           pausedFor={null}
           homeShape={(FORMATIONS[match.home.formation ?? '4-4-2'] ?? FORMATIONS[DEFAULT_FORMATION]).shape}
@@ -500,8 +519,14 @@ export default function ReplayPage() {
           </p>
         )}
 
+        {/* the pitch carries the celebration; this is the spoken one */}
         {!ended && banner && (
-          <p className="ce-goal" key={`${banner.minute}-${banner.player}`}>
+          <p
+            className="ce-goal"
+            key={`${banner.minute}-${banner.player}`}
+            role="status"
+            aria-live="assertive"
+          >
             <b>GOAL!</b> {banner.player} &middot;{' '}
             {banner.team === 'home' ? match.home.name : match.away.name}
           </p>
@@ -577,16 +602,19 @@ const css = `
 }
 .ce-clock { display:flex; justify-content:space-between; margin:0.1rem 0 0.75rem; font-size:0.85rem; color:var(--muted); }
 .ce-clock b { color:var(--lamp); font-size:1rem; }
+/* the pitch shouts; this one only speaks, so a screen reader has
+   something to read and the celebration is not doubled (chat 45) */
 .ce-goal {
-  margin:0.6rem 0 0; padding:0.5rem 0.8rem; border-radius:0.5rem;
-  background:#1E8E4E; color:#fff; font-size:0.95rem;
+  margin:0.6rem 0 0; padding:0.35rem 0.7rem; border-radius:0.5rem;
+  background:var(--raised); border-left:3px solid #1E8E4E;
+  color:var(--cream); font-size:0.85rem;
 }
 .ce-fulltime {
   margin:0.6rem 0 0; padding:0.5rem 0.8rem; border-radius:0.5rem;
   background:var(--raised); border:1px solid var(--rule); color:var(--cream);
   font-family:'Barlow Semi Condensed',system-ui,sans-serif; font-weight:700; font-size:1rem;
 }
-.ce-goal b { font-family:'Barlow Semi Condensed',system-ui,sans-serif; font-size:1.2rem; }
+.ce-goal b { font-family:'Barlow Semi Condensed',system-ui,sans-serif; font-size:0.95rem; }
 .ce-controls { display:flex; gap:0.4rem; flex-wrap:wrap; margin:0.9rem 0; }
 .ce-controls button {
   background:transparent; color:var(--cream); border:1px solid var(--rule);
