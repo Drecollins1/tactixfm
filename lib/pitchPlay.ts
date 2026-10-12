@@ -1054,7 +1054,33 @@ export function step(play: Play, dt: number) {
        * somebody.
        */
       if (m.name === live.actor) {
-        to = movesBall(live.kind) ? { x: play.ball.x, y: play.ball.y } : { x: live.to.x, y: live.to.y }
+        /**
+         * A MAN WHO HAS STRUCK THE BALL DOES NOT CHASE IT (chat 45).
+         *
+         * Every ball-moving kind sent its actor after the ball, and only
+         * two of them should: carry and dribble, where he is running
+         * with it. The rest he has released. Measured over twelve
+         * matches, the man who crossed it then travelled 13.9 m along
+         * its path, the passer 12.0 m, and the keeper taking the ball
+         * back to the centre spot after conceding sprinted 26 m off his
+         * line at 8.2 m/s -- which is what Ola saw.
+         *
+         * He falls back to `to`, which is station(play, m), his ordinary
+         * tactical position. NOT to live.from: that is where he is
+         * standing already, so it would tell him to hold still for the
+         * whole action -- 3.75 s of it after a goal -- and a frozen man
+         * is the fault we have been removing, not one to add.
+         *
+         * The ball is untouched by this. It is interpolated from
+         * a.from to a.to in the branch above, which never reads a man's
+         * position, so every trajectory and every arrival is the same.
+         */
+        const withBall = live.kind === 'carry' || live.kind === 'dribble'
+        to = withBall
+          ? { x: play.ball.x, y: play.ball.y }
+          : movesBall(live.kind)
+            ? to
+            : { x: live.to.x, y: live.to.y }
       } else if (m.name === live.target && movesBall(live.kind)) {
         // the receiver is already going to meet it
         to = { x: live.to.x, y: live.to.y }
