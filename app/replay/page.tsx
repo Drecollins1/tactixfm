@@ -39,6 +39,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import PitchStage from '../match/[id]/PitchStage'
+import { STAGE_W, STAGE_H } from '../../lib/pitchView'
 import { simulateMatch, FORMATIONS, DEFAULT_FORMATION } from '../../lib/engine/match-engine'
 import type { MatchEvent, Player, Position, Tactic, Team } from '../../lib/engine/types'
 
@@ -57,6 +58,32 @@ function dice(seed: number) {
 const FIRST = ['K.', 'O.', 'C.', 'A.', 'S.', 'T.', 'Y.', 'I.', 'R.', 'M.', 'E.', 'V.']
 const LAST = ['Okafor', 'Chukwu', 'Diallo', 'Mensah', 'Afolabi', 'Dlamini', 'Owusu', 'Keita',
   'Adeyemi', 'Mokoena', 'Eze', 'Musa', 'Taiwo', 'Ndlovu', 'Toure', 'Asante']
+
+/**
+ * THE RECORDING SHEET: the whole broadcast on one canvas.
+ *
+ * Bands down the page, in logical pixels. The pitch sits in the middle
+ * at its own size so it is never rescaled, and the scoreboard, the
+ * clock, the full-time line and the feed are painted around it from the
+ * same frame -- which is the point. One canvas, one clock, so the score
+ * on screen can be checked against the ball crossing the line.
+ */
+const SHEET_PAD = 18
+const BOARD_H = 56
+const CLOCK_H = 28
+const BANNER_H = 38
+const FEED_LINE = 27
+const FEED_N = 6
+const SHEET_W = STAGE_W + SHEET_PAD * 2
+const SHEET_H =
+  SHEET_PAD + BOARD_H + CLOCK_H + STAGE_H + BANNER_H + FEED_N * FEED_LINE + SHEET_PAD
+
+const INK = {
+  back: '#0B1712', raised: '#132019', rule: '#26372D',
+  cream: '#EDE7D9', muted: '#869A8D', lamp: '#E9A13B',
+  away: '#2F6DF6', goal: '#1E8E4E',
+}
+const SANS = 'system-ui, -apple-system, Segoe UI, sans-serif'
 
 function squad(prefix: string, rating: number, formation: string, rnd: () => number): Player[] {
   const shape = (FORMATIONS[formation] ?? FORMATIONS[DEFAULT_FORMATION]).shape
@@ -206,66 +233,181 @@ export default function ReplayPage() {
    * sign in to make one, so the page makes its own: MediaRecorder on the
    * pitch canvas, saved straight to his downloads. Preview page only.
    */
-  const [taping, setTaping] = useState(false)
+  const [taping, setTaping] = useState<'' | 'pitch' | 'all'>('')
   const tape = useRef<MediaRecorder | null>(null)
 
   /**
-   * RECORD THE WHOLE SCREEN, not just the canvas.
+   * WHAT THE FRAME SAYS, for the painter to read.
    *
-   * The canvas recorder catches the pitch and nothing else, so the
-   * scoreboard, the clock and the commentary have never been checked
-   * against the football. getDisplayMedia records whatever Ola picks --
-   * this tab -- so all four end up in one file with one clock.
+   * The recorder runs on requestAnimationFrame, outside React, so it
+   * cannot close over state without reading a stale copy of it. This ref
+   * is rewritten on every render and is the only thing the painter looks
+   * at, which keeps the painted scoreboard and the painted pitch on the
+   * same frame as each other.
    */
-  const recordScreen = useCallback(async () => {
-    if (tape.current) { tape.current.stop(); tape.current = null; setTaping(false); return }
-    const media = navigator.mediaDevices as unknown as {
-      getDisplayMedia?: (c: unknown) => Promise<MediaStream>
+  const frame = useRef({
+    home: '', away: '', hg: 0, ag: 0,
+    minute: 0, clock: '0:00', total: '0:00',
+    ended: false, goal: null as string | null,
+    feed: [] as { minute: number; text: string; side: string | null }[],
+  })
+
+  /** one frame of the broadcast: board, clock, pitch, full time, feed */
+  const paint = useCallback((sheet: HTMLCanvasElement, scale: number) => {
+    const ctx = sheet.getContext('2d')
+    const pitch = document.querySelector('canvas.ce-pitch') as HTMLCanvasElement | null
+    if (!ctx) return
+    const f = frame.current
+    ctx.setTransform(scale, 0, 0, scale, 0, 0)
+    ctx.fillStyle = INK.back
+    ctx.fillRect(0, 0, SHEET_W, SHEET_H)
+    ctx.textBaseline = 'middle'
+
+    let y = SHEET_PAD
+
+    // the scoreboard
+    ctx.fillStyle = INK.cream
+    ctx.font = `600 19px ${SANS}`
+    ctx.textAlign = 'left'
+    ctx.fillText(f.home, SHEET_PAD, y + BOARD_H / 2)
+    ctx.textAlign = 'right'
+    ctx.fillText(f.away, SHEET_W - SHEET_PAD, y + BOARD_H / 2)
+    ctx.textAlign = 'center'
+    ctx.font = `700 30px ${SANS}`
+    ctx.fillText(`${f.hg} – ${f.ag}`, SHEET_W / 2, y + BOARD_H / 2)
+    y += BOARD_H
+
+    // the clock: the match minute, and how far into the playback we are
+    ctx.font = `700 17px ${SANS}`
+    ctx.fillStyle = INK.lamp
+    ctx.textAlign = 'left'
+    ctx.fillText(`${f.minute}’`, SHEET_PAD, y + CLOCK_H / 2)
+    ctx.font = `400 14px ${SANS}`
+    ctx.fillStyle = INK.muted
+    ctx.textAlign = 'right'
+    ctx.fillText(`${f.clock} of ${f.total}`, SHEET_W - SHEET_PAD, y + CLOCK_H / 2)
+    y += CLOCK_H
+
+    // the football, at its own size, never rescaled
+    if (pitch) ctx.drawImage(pitch, SHEET_PAD, y, STAGE_W, STAGE_H)
+    y += STAGE_H
+
+    // full time, or the goal just scored
+    const band = y + 4
+    if (f.ended) {
+      ctx.fillStyle = INK.raised
+      ctx.fillRect(SHEET_PAD, band, STAGE_W, BANNER_H - 8)
+      ctx.strokeStyle = INK.rule
+      ctx.lineWidth = 1
+      ctx.strokeRect(SHEET_PAD + 0.5, band + 0.5, STAGE_W - 1, BANNER_H - 9)
+      ctx.fillStyle = INK.cream
+      ctx.font = `600 15px ${SANS}`
+      ctx.textAlign = 'center'
+      ctx.fillText(
+        `Full time · ${f.home} ${f.hg}–${f.ag} ${f.away}`,
+        SHEET_W / 2, band + (BANNER_H - 8) / 2)
+    } else if (f.goal) {
+      ctx.fillStyle = INK.goal
+      ctx.fillRect(SHEET_PAD, band, STAGE_W, BANNER_H - 8)
+      ctx.fillStyle = '#fff'
+      ctx.font = `700 15px ${SANS}`
+      ctx.textAlign = 'center'
+      ctx.fillText(f.goal, SHEET_W / 2, band + (BANNER_H - 8) / 2)
     }
-    if (!media.getDisplayMedia) return
-    const stream = await media.getDisplayMedia({ video: { frameRate: 30 }, audio: false })
+    y += BANNER_H
+
+    // the commentary, newest first, exactly as the page lists it
+    ctx.textAlign = 'left'
+    for (let i = 0; i < FEED_N; i++) {
+      const line = f.feed[i]
+      if (!line) break
+      const top = y + i * FEED_LINE
+      ctx.fillStyle = INK.raised
+      ctx.fillRect(SHEET_PAD, top, STAGE_W, FEED_LINE - 4)
+      ctx.fillStyle = line.side === 'away' ? INK.away : INK.lamp
+      ctx.fillRect(SHEET_PAD, top, 3, FEED_LINE - 4)
+      ctx.font = `400 12px ${SANS}`
+      ctx.fillStyle = INK.muted
+      ctx.fillText(`${line.minute}’`, SHEET_PAD + 14, top + (FEED_LINE - 4) / 2)
+      ctx.fillStyle = INK.cream
+      let text = line.text
+      while (ctx.measureText(text).width > STAGE_W - 66 && text.length > 8) {
+        text = text.slice(0, -2)
+      }
+      ctx.fillText(text, SHEET_PAD + 48, top + (FEED_LINE - 4) / 2)
+    }
+  }, [])
+
+  /** save whatever was taped, under a name that says what is in it */
+  const saveAs = (chunks: BlobPart[], name: string) => {
+    const url = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  /**
+   * RECORD EVERYTHING — drawn by the page, not grabbed off the screen.
+   *
+   * This used to call getDisplayMedia, and every one of that call's
+   * failure modes is silent: no picker outside a secure context, a
+   * cancelled picker, a rejected promise swallowed by `void`. Nothing
+   * appeared, nothing said why, and both files Ola came back with were
+   * 1230x757 and 1106x681 -- which are 820x505, the pitch canvas, at his
+   * device pixel ratio. The screen was never the source.
+   *
+   * So the page composites its own frame instead and records that. No
+   * permission, no picker, no second source to pick the wrong one of,
+   * and the output size is ours: 856 x 820 logical, doubled.
+   */
+  const recordAll = useCallback(() => {
+    if (tape.current) { tape.current.stop(); return }
+    if (!document.querySelector('canvas.ce-pitch')) return
+    const scale = 2
+    const sheet = document.createElement('canvas')
+    sheet.width = SHEET_W * scale
+    sheet.height = SHEET_H * scale
+    let live = true
+    const draw = () => {
+      if (!live) return
+      paint(sheet, scale)
+      requestAnimationFrame(draw)
+    }
+    draw()
     const chunks: BlobPart[] = []
-    const rec = new MediaRecorder(stream, { mimeType: 'video/webm' })
+    const rec = new MediaRecorder(sheet.captureStream(30), { mimeType: 'video/webm' })
     rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
     rec.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop())
-      const url = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'tactix-stage2-full.webm'
-      a.click()
-      URL.revokeObjectURL(url)
+      live = false
+      tape.current = null
+      setTaping('')
+      saveAs(chunks, 'tactix-stage2-everything.webm')
     }
     rec.start()
     tape.current = rec
-    setTaping(true)
+    setTaping('all')
     setElapsed(0)
     setRunning(true)
-  }, [])
+  }, [paint])
 
+  /** the pitch on its own, for looking closely at the football */
   const record = useCallback(() => {
-    if (tape.current) {
-      tape.current.stop()
-      tape.current = null
-      setTaping(false)
-      return
-    }
-    const canvas = document.querySelector('canvas') as HTMLCanvasElement | null
+    if (tape.current) { tape.current.stop(); return }
+    const canvas = document.querySelector('canvas.ce-pitch') as HTMLCanvasElement | null
     if (!canvas) return
     const chunks: BlobPart[] = []
     const rec = new MediaRecorder(canvas.captureStream(30), { mimeType: 'video/webm' })
     rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
     rec.onstop = () => {
-      const url = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'tactix-stage2-match.webm'
-      a.click()
-      URL.revokeObjectURL(url)
+      tape.current = null
+      setTaping('')
+      saveAs(chunks, 'tactix-stage2-pitch.webm')
     }
     rec.start()
     tape.current = rec
-    setTaping(true)
+    setTaping('pitch')
     setElapsed(0)
     setRunning(true)
   }, [])
@@ -284,6 +426,25 @@ export default function ReplayPage() {
     .filter((b) => elapsed >= (b.goalAt as number) && elapsed - (b.goalAt as number) < 4)
     .pop()
   const banner = justScored ? justScored.ev : null
+
+  // the painter's only source, rewritten every render
+  frame.current = {
+    home: match.home.name,
+    away: match.away.name,
+    hg: goalsFor('home'),
+    ag: goalsFor('away'),
+    minute,
+    clock: clock(elapsed),
+    total: clock(match.length),
+    ended,
+    goal: banner
+      ? `GOAL!  ${banner.player} · ` +
+        `${banner.team === 'home' ? match.home.name : match.away.name}`
+      : null,
+    feed: feed.map((b) => ({
+      minute: b.ev.minute, text: b.ev.commentary, side: b.ev.team ?? null,
+    })),
+  }
 
   return (
     <main className="ce-page">
@@ -355,11 +516,21 @@ export default function ReplayPage() {
             </button>
           ))}
           <button onClick={() => setSeed((s) => s + 1)}>Another match</button>
-          <button className={taping ? 'on' : undefined} onClick={record}>
-            {taping ? 'Stop and save' : 'Record pitch'}
+          {/* only the one that is running says so, so neither can be mistaken
+              for the other halfway through a nine-minute match */}
+          <button
+            className={taping === 'pitch' ? 'on' : undefined}
+            disabled={taping === 'all'}
+            onClick={record}
+          >
+            {taping === 'pitch' ? 'Stop and save pitch' : 'Record pitch'}
           </button>
-          <button className={taping ? 'on' : undefined} onClick={() => void recordScreen()}>
-            {taping ? 'Stop and save' : 'Record everything'}
+          <button
+            className={taping === 'all' ? 'on' : undefined}
+            disabled={taping === 'pitch'}
+            onClick={recordAll}
+          >
+            {taping === 'all' ? 'Stop and save everything' : 'Record everything'}
           </button>
         </div>
 
