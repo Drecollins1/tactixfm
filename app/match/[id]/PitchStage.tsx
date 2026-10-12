@@ -751,9 +751,19 @@ export default function PitchStage({
             : a?.kind
         const word = kind === 'corner' ? 'CORNER' : TAG[kind ?? '']
         if (a && word) {
-          // full strength while it runs, then a second to read it
-          const left = Math.max(0, a.seconds - p.t)
-          const fade = left > 0 ? 1 : Math.max(0, 1 - (p.t - a.seconds))
+          /**
+           * A LABEL IS A CAPTION, NOT A STATE (chat 44).
+           *
+           * It used to stay at full strength for the WHOLE action, and a
+           * recovery run lasts up to three seconds -- so WON IT sat over
+           * S. Okafor for four seconds while play moved on, which Ola
+           * caught in the opening passage. Tying it to the action was
+           * right; giving it the action-s length was not. A second and a
+           * bit from the moment it happens, and gone.
+           */
+          const SHOWN = 1.2
+          const since = Math.max(0, p.t - Math.max(0, a.seconds - SHOWN))
+          const fade = since < SHOWN ? 1 : Math.max(0, 1 - (since - SHOWN) * 3)
           if (fade > 0) accountTag = { text: `${a.actor} · ${word}`, fade }
         }
       }

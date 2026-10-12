@@ -101,6 +101,8 @@ export interface Play {
   press: Record<Side, number>
   /** the man this passage is built to find, who is making the run */
   runner: string | null
+  /** this step-s claims, so the eleven are placed as a side not as eleven */
+  claims: Map<string, { x: number; y: number }>
 }
 
 const ROLE_OF: Record<string, 'gk' | 'cb' | 'wb' | 'cm' | 'wm' | 'st'> = {
@@ -224,6 +226,7 @@ export function startPlay(
     sinceTurnover: 99,
     press: { home: PRESS[homeTactic] ?? 0.6, away: PRESS[awayTactic] ?? 0.6 },
     runner: null,
+    claims: new Map(),
   }
 }
 
@@ -300,6 +303,154 @@ function movesBall(kind: string) {
  *                   the nearest man or two go and press it.
  */
 /**
+ * WHERE THE ELEVEN GO, DECIDED TOGETHER (chat 44).
+ *
+ * Every man used to work out his own target from the ball, his role and
+ * the phase -- alone. Men with similar jobs therefore wanted similar
+ * places, and when the ball reached the final third their depth ceilings
+ * dropped several of them into the same band. Eighty-two per cent of the
+ * match had eight or more men in one huddle, and the pairwise spacing
+ * check could not see it because nobody was actually touching.
+ *
+ * The missing idea was that a footballer takes up a space BECAUSE a
+ * team-mate has taken the other one. So the side is placed as a side: a
+ * set of spaces worth occupying is laid out for the phase, and the
+ * eleven are matched to them.
+ *
+ * NOT EXCLUSIVE ZONES. Ola was right to warn about that -- a man locked
+ * in a box is the formation-slot problem again wearing a different hat.
+ * A space has roles it SUITS, and a man outside those roles can still
+ * take it; it just costs him. So a wing-back normally has the touchline,
+ * but if he is thirty metres away a midfielder will take it instead,
+ * which is an overlap, and the wing-back takes the inside space, which is
+ * an underlap. Rotations fall out of the arithmetic rather than being
+ * special-cased.
+ *
+ * There is always one more space than there are men, so nobody is ever
+ * forced into the last remaining spot regardless of where he is.
+ */
+
+type Role = PlayMan['role']
+
+interface Space {
+  x: number
+  y: number
+  /** the roles this space suits; anyone else may take it, at a price */
+  suits: Role[]
+  tag: string
+}
+
+/** a space, from a depth up the pitch and a channel across it */
+function spaceAt(side: Side, depth: number, channel: number, suits: Role[], tag: string): Space {
+  return {
+    x: clamp(side === 'home' ? depth : PITCH_X - depth, 2, PITCH_X - 2),
+    y: clamp(PITCH_Y / 2 + channel * (PITCH_Y / 2 - 3), 2, PITCH_Y - 2),
+    suits,
+    tag,
+  }
+}
+
+/**
+ * THE SPACES WORTH OCCUPYING, for this side, in this phase.
+ *
+ * In possession: width from the touchlines, runners beyond, support at
+ * angles either side of the ball, and a rest-defence that does not join
+ * in. Out of it: a back line, a screen in front of it, and one or two
+ * ahead of that pressing or waiting.
+ */
+function spacesFor(play: Play, side: Side): Space[] {
+  const dir = side === 'home' ? 1 : -1
+  const b = play.ball
+  const ballUp = dir > 0 ? b.x : PITCH_X - b.x
+  const ballWide = ((b.y - PITCH_Y / 2) / (PITCH_Y / 2)) * dir
+  const mine = side === play.holding
+
+  if (mine) {
+    // the last defender of the other side, so a runner can sit on him
+    const theirs = play.men.filter((m) => m.side !== side && m.role !== 'gk')
+    const offside = theirs.length
+      ? Math.max(...theirs.map((m) => (dir > 0 ? m.x : PITCH_X - m.x)))
+      : ballUp + 16
+
+    const high = clamp(ballUp + 10, 28, PITCH_X - 7)
+    const support = clamp(ballUp + 1, 16, PITCH_X - 16)
+    const behind = clamp(ballUp - 9, 12, PITCH_X - 24)
+    const rest = clamp(ballUp - 28, 14, 58)
+
+    return [
+      spaceAt(side, high, -0.92, ['wb', 'wm'], 'left touchline'),
+      spaceAt(side, high, 0.92, ['wb', 'wm'], 'right touchline'),
+      spaceAt(side, clamp(offside - 2, 30, PITCH_X - 4), ballWide * 0.12 - 0.1, ['st'], 'beyond'),
+      spaceAt(side, clamp(ballUp + 6, 24, PITCH_X - 12), ballWide * 0.12 + 0.56, ['st', 'wm', 'cm'], 'inside right'),
+      spaceAt(side, clamp(ballUp + 6, 24, PITCH_X - 12), ballWide * 0.12 - 0.56, ['st', 'wm', 'cm'], 'inside left'),
+      spaceAt(side, support, ballWide * 0.22 + 0.44, ['cm', 'wm'], 'short right'),
+      spaceAt(side, support, ballWide * 0.22 - 0.44, ['cm', 'wm'], 'short left'),
+      spaceAt(side, behind, ballWide * 0.18, ['cm'], 'behind the ball'),
+      spaceAt(side, rest, -0.46, ['cb', 'wb'], 'rest left'),
+      spaceAt(side, rest - 3, 0, ['cb'], 'rest centre'),
+      spaceAt(side, rest, 0.46, ['cb', 'wb'], 'rest right'),
+      spaceAt(side, clamp(rest + 12, 16, 62), ballWide * 0.16, ['cm', 'cb'], 'screen'),
+    ]
+  }
+
+  // ---- out of possession: a block, goal-side, compact ------------------
+  const line = clamp(ballUp * 0.52 - 2, 6, 54)
+  const hunt = play.press[side]
+  const front = clamp(line + 26 + (1 - hunt) * 10, 18, PITCH_X - 12)
+
+  return [
+    spaceAt(side, line, -0.64, ['wb', 'cb'], 'back left'),
+    spaceAt(side, line, -0.3 + ballWide * 0.1, ['cb'], 'back centre left'),
+    spaceAt(side, line, 0.02 + ballWide * 0.1, ['cb'], 'back centre'),
+    spaceAt(side, line, 0.34 + ballWide * 0.1, ['cb'], 'back centre right'),
+    spaceAt(side, line, 0.64, ['wb', 'cb'], 'back right'),
+    spaceAt(side, clamp(line + 13, 8, 66), ballWide * 0.16 - 0.44, ['cm', 'wm'], 'screen left'),
+    spaceAt(side, clamp(line + 13, 8, 66), ballWide * 0.16, ['cm'], 'screen centre'),
+    spaceAt(side, clamp(line + 13, 8, 66), ballWide * 0.16 + 0.44, ['cm', 'wm'], 'screen right'),
+    spaceAt(side, clamp(line + 20, 10, 72), ballWide * 0.2 - 0.72, ['wm', 'cm'], 'wide left'),
+    spaceAt(side, clamp(line + 20, 10, 72), ballWide * 0.2 + 0.72, ['wm', 'cm'], 'wide right'),
+    spaceAt(side, front, ballWide * hunt * 0.4 - 0.16, ['st'], 'press left'),
+    spaceAt(side, front, ballWide * hunt * 0.4 + 0.16, ['st'], 'press right'),
+  ]
+}
+
+/**
+ * MATCH THE MEN TO THE SPACES, cheapest first.
+ *
+ * Cost is how far he has to go, plus a penalty if the space does not
+ * suit him. The penalty is eighteen metres: enough that a wing-back
+ * normally takes the touchline, small enough that a midfielder will
+ * overlap into it when the wing-back is somewhere else. That is the
+ * whole of the flexibility Ola asked for, and it needs no special case.
+ */
+function claimSpaces(play: Play, side: Side): Map<string, { x: number; y: number }> {
+  const men = play.men.filter((m) => m.side === side && m.role !== 'gk')
+  const spaces = spacesFor(play, side)
+  const out = new Map<string, { x: number; y: number }>()
+
+  const WRONG_ROLE = 18
+  const pairs: { m: PlayMan; s: Space; cost: number }[] = []
+  for (const m of men) {
+    for (const s of spaces) {
+      const far = Math.hypot(m.x - s.x, m.y - s.y)
+      const misfit = s.suits.includes(m.role) ? 0 : WRONG_ROLE
+      pairs.push({ m, s, cost: far + misfit })
+    }
+  }
+  pairs.sort((a, b) => a.cost - b.cost)
+
+  const takenMan = new Set<string>()
+  const takenSpace = new Set<Space>()
+  for (const p of pairs) {
+    if (takenMan.has(p.m.name) || takenSpace.has(p.s)) continue
+    takenMan.add(p.m.name)
+    takenSpace.add(p.s)
+    out.set(p.m.name, { x: p.s.x, y: p.s.y })
+  }
+  return out
+}
+
+/**
  * WHAT EACH MAN IS FOR, phase by phase (chat 44).
  *
  * The old station() was one formula with a `mine` boolean, and every
@@ -372,6 +523,14 @@ function station(play: Play, m: PlayMan): { x: number; y: number } {
       : ballUp + 16
     return place(m, clamp(Math.max(offside - 2, ballUp + 3), 30, PITCH_X - 3), widthOf(m.y) * (m.side === 'home' ? 1 : -1) * 0.8)
   }
+
+  /**
+   * HIS CLAIM. Worked out for the whole side at the top of the step, so
+   * two men can never want the same place. A space he does not suit is
+   * still open to him, which is what makes an overlap possible.
+   */
+  const claim = play.claims.get(m.name)
+  if (claim) return claim
 
   // ------------------------------------------------------------ in possession
   if (mine) {
@@ -623,6 +782,16 @@ export function step(play: Play, dt: number) {
 
   // ------------------------------------------------------------- the players
   const before = play.men.map((m) => ({ x: m.x, y: m.y }))
+  /**
+   * The side is placed before anybody moves. Doing it per man, inside
+   * the loop, would have each one claiming against half-updated
+   * positions and the answer would depend on the order of the array.
+   */
+  play.claims = new Map([
+    ...claimSpaces(play, 'home'),
+    ...claimSpaces(play, 'away'),
+  ])
+
   const live = play.actions[Math.min(play.at, play.actions.length - 1)]
   const next = play.actions[Math.min(play.at, play.actions.length - 1) + 1]
   for (const m of play.men) {

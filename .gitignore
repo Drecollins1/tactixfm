@@ -45,3 +45,7 @@ catch-up.js
 
 .vercel
 .env*
+
+# recordings: large, and the user's own
+*.webm
+*.mp4
