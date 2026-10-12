@@ -76,8 +76,41 @@ export function stage2Pilot(input: PilotInput): PilotResult {
   if (managerId !== owner) return off('not the authorised manager')
   if (matchId !== fixture) return off('not the pilot fixture')
 
-  const stored = (engineState as { events?: unknown } | null)?.events
+  const state = engineState as { events?: unknown; fromMinute?: unknown } | null
+  const stored = state?.events
   if (!Array.isArray(stored)) return off('the match has no engine state to read accounts from')
+
+  /**
+   * THE WHOLE MATCH MUST ALREADY BE STORED.
+   *
+   * A competitive fixture is simulated and written in one go at kick-off,
+   * and its engine_state carries fromMinute 999 -- thirty recent matches,
+   * thirty times 999. The chunked live-engine path writes a few minutes at
+   * a time, and its later chunks could bring events that were never
+   * narrated, which is a switch waiting to happen. So the pilot only runs
+   * on a match that is already complete on disk.
+   */
+  const fromMinute = typeof state?.fromMinute === 'number' ? state.fromMinute : -1
+  if (fromMinute < 999) return off(`the match is still being written (fromMinute ${fromMinute})`)
+
+  /**
+   * AND THE WHOLE STORED NARRATIVE MUST BE THERE, not merely the part
+   * revealed so far (chat 45).
+   *
+   * Checking only the revealed events was wrong, and Ola caught it: a
+   * match narrated for its first half and not its second ran Stage 2
+   * until the 45th minute and fell back at the 60th -- exactly the
+   * mid-match switch the all-or-nothing rule was meant to prevent. The
+   * revealed set is a growing window, so a gap further on is invisible
+   * until the window reaches it. Eligibility is therefore decided once,
+   * against every event the engine stored, and the answer is the same at
+   * every poll from kick-off to full time.
+   */
+  for (const e of stored as { team?: string | null; sequence?: unknown }[]) {
+    if (!e || typeof e !== 'object') return off('the stored events are malformed')
+    if (!needsAccount(e)) continue
+    if (!e.sequence) return off(`the stored narrative is incomplete at ${keyOf(e as Record<string, unknown>)}`)
+  }
 
   // a queue per identity, so duplicates in one minute keep their order
   const queues = new Map<string, { sequence?: unknown }[]>()
@@ -90,13 +123,14 @@ export function stage2Pilot(input: PilotInput): PilotResult {
   }
 
   /**
-   * ALL OR NOTHING, so the picture cannot change halfway through a
-   * match. If a single event that ought to have an account is missing
-   * one -- an older fixture, a half simulated before the narrative
-   * layer shipped -- the whole response falls back, and it keeps
-   * falling back on every later poll too, because the missing event is
-   * still in the revealed set. The renderer therefore never switches
-   * mid-match: it is on from the first poll or off for the whole game.
+   * ATTACHING, now that eligibility is already settled above.
+   *
+   * Every revealed event that needs an account is certain to have one --
+   * the whole stored narrative was checked a moment ago -- so the two
+   * refusals here are about IDENTITY, not completeness: a revealed event
+   * with no stored twin, or a twin that somehow lost its account between
+   * the two loops. Both would mean the arrays have diverged, which is
+   * worth refusing rather than rendering something arbitrary.
    */
   const out: MatchEvent[] = []
   for (const ev of revealed) {

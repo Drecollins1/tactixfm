@@ -67,7 +67,7 @@ const base = (over: Partial<Parameters<typeof stage2Pilot>[0]> = {}) => {
     managerId: OWNER,
     matchId: FIXTURE,
     asked: true,
-    engineState: { events: stored },
+    engineState: { events: stored, fromMinute: 999 },
     revealed: revealedTo(commentary, 90),
     owner: OWNER,
     fixture: FIXTURE,
@@ -105,7 +105,7 @@ console.log('\n=== THE FUTURE STAYS HIDDEN ===')
   const revealed = revealedTo(commentary, 30)
   const r = stage2Pilot({
     managerId: OWNER, matchId: FIXTURE, asked: true,
-    engineState: { events: stored }, revealed, owner: OWNER, fixture: FIXTURE,
+    engineState: { events: stored, fromMinute: 999 }, revealed, owner: OWNER, fixture: FIXTURE,
   })
   check('only the revealed minutes come back', r.events.length, revealed.length)
   check('   and it is on', r.stage2, true)
@@ -123,7 +123,7 @@ console.log('\n=== POLLING FORWARD, MINUTE BY MINUTE ===')
   for (const minute of [0, 5, 12, 23, 31, 45, 52, 61, 77, 88, 90]) {
     const r = stage2Pilot({
       managerId: OWNER, matchId: FIXTURE, asked: true,
-      engineState: { events: stored }, revealed: revealedTo(commentary, minute),
+      engineState: { events: stored, fromMinute: 999 }, revealed: revealedTo(commentary, minute),
       owner: OWNER, fixture: FIXTURE,
     })
     if (!r.stage2) everOff = true
@@ -149,13 +149,13 @@ console.log('\n=== WHEN THE ACCOUNTS ARE NOT THERE ===')
   const bare = commentary.map((e) => ({ ...e }))
   check('no accounts at all -> OFF, old renderer',
     stage2Pilot({ managerId: OWNER, matchId: FIXTURE, asked: true,
-      engineState: { events: bare }, revealed: revealedTo(commentary, 90),
+      engineState: { events: bare, fromMinute: 999 }, revealed: revealedTo(commentary, 90),
       owner: OWNER, fixture: FIXTURE }).stage2, false)
 
   // half a match narrated, half not -- the mixed case
   const mixed = stored.map((e, i) => (i > 5 ? { ...e, sequence: undefined } : e))
   const r = stage2Pilot({ managerId: OWNER, matchId: FIXTURE, asked: true,
-    engineState: { events: mixed }, revealed: revealedTo(commentary, 90),
+    engineState: { events: mixed, fromMinute: 999 }, revealed: revealedTo(commentary, 90),
     owner: OWNER, fixture: FIXTURE })
   check('a half-narrated match -> OFF rather than half-rendered', r.stage2, false)
   check('   and the events come back untouched', accounts(r), 0)
@@ -164,7 +164,7 @@ console.log('\n=== WHEN THE ACCOUNTS ARE NOT THERE ===')
   let flipped = false
   for (const minute of [5, 23, 52, 90]) {
     const p = stage2Pilot({ managerId: OWNER, matchId: FIXTURE, asked: true,
-      engineState: { events: mixed }, revealed: revealedTo(commentary, minute),
+      engineState: { events: mixed, fromMinute: 999 }, revealed: revealedTo(commentary, minute),
       owner: OWNER, fixture: FIXTURE })
     if (p.stage2 && minute > 45) flipped = true
   }
@@ -176,7 +176,7 @@ console.log('\n=== WHEN THE ACCOUNTS ARE NOT THERE ===')
       owner: OWNER, fixture: FIXTURE }).stage2, false)
   check('engine state without events -> OFF',
     stage2Pilot({ managerId: OWNER, matchId: FIXTURE, asked: true,
-      engineState: { carry: {} }, revealed: revealedTo(commentary, 90),
+      engineState: { carry: {}, fromMinute: 999 }, revealed: revealedTo(commentary, 90),
       owner: OWNER, fixture: FIXTURE }).stage2, false)
 }
 
@@ -185,11 +185,11 @@ console.log('\n=== A FINISHED MATCH, AND AN EMPTY ONE ===')
   const { stored, commentary } = mockMatch()
   check('full time, all 12 events, on',
     stage2Pilot({ managerId: OWNER, matchId: FIXTURE, asked: true,
-      engineState: { events: stored }, revealed: commentary,
+      engineState: { events: stored, fromMinute: 999 }, revealed: commentary,
       owner: OWNER, fixture: FIXTURE }).events.length, 12)
   check('an upcoming match with no events -> on but empty',
     stage2Pilot({ managerId: OWNER, matchId: FIXTURE, asked: true,
-      engineState: { events: stored }, revealed: [],
+      engineState: { events: stored, fromMinute: 999 }, revealed: [],
       owner: OWNER, fixture: FIXTURE }).events.length, 0)
 }
 
@@ -202,6 +202,99 @@ check('?stage2=true does not', askedForStage2(new URL('https://x/match/a?stage2=
   // removing it and reloading is the kill switch
   const r = base({ asked: askedForStage2(new URL('https://x/match/a')) })
   check('reloading without it -> OFF, and the events are clean', r.stage2 || accounts(r) > 0, false)
+}
+
+/**
+ * THE WHOLE STORED NARRATIVE, NOT JUST THE REVEALED PART (chat 45).
+ *
+ * Checking only the revealed events let a match narrated for its first
+ * half run Stage 2 until the 45th minute and fall back at the 60th.
+ * Eligibility is decided once, against everything the engine stored.
+ */
+console.log('\n=== ELIGIBILITY IS DECIDED ONCE, AGAINST THE WHOLE MATCH ===')
+{
+  // 1. a valid first half, then a missing account in the second
+  const { commentary } = mockMatch()
+  const halfNarrated = commentary.map((e, i) =>
+    e.team === null ? { ...e } : (i <= 5 ? { ...e, sequence: { a: i } } : { ...e }))
+  const states: boolean[] = []
+  for (const minute of [5, 12, 23, 31, 45, 52, 61, 77, 88, 90]) {
+    states.push(stage2Pilot({
+      managerId: OWNER, matchId: FIXTURE, asked: true,
+      engineState: { events: halfNarrated, fromMinute: 999 },
+      revealed: revealedTo(commentary, minute), owner: OWNER, fixture: FIXTURE,
+    }).stage2)
+  }
+  check('a gap in the second half -> OFF from the FIRST poll', states[0], false)
+  check('   off at every poll, never switching', states.some(Boolean), false)
+}
+{
+  // 2. only whistles and atmosphere revealed so far
+  const { stored, commentary } = mockMatch()
+  const r = stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: stored, fromMinute: 999 },
+    revealed: revealedTo(commentary, 0), owner: OWNER, fixture: FIXTURE,
+  })
+  check('only the kickoff whistle revealed -> still ON', r.stage2, true)
+  check('   one event, carrying no account', `${r.events.length}/${accounts(r)}`, '1/0')
+}
+{
+  // 3. duplicate identities revealed together
+  const { stored, commentary } = mockMatch()
+  const r = stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: stored, fromMinute: 999 },
+    revealed: revealedTo(commentary, 61), owner: OWNER, fixture: FIXTURE,
+  })
+  const sixtyOne = r.events.filter((e) => Number(e.minute) === 61)
+  check('both duplicates revealed, both accounted', sixtyOne.length, 2)
+  check('   and their accounts differ',
+    JSON.stringify(sixtyOne[0].sequence) !== JSON.stringify(sixtyOne[1].sequence), true)
+}
+{
+  // 4. delayed polling: a jump from the 5th minute to full time
+  const { stored, commentary } = mockMatch()
+  const a = stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: stored, fromMinute: 999 },
+    revealed: revealedTo(commentary, 5), owner: OWNER, fixture: FIXTURE,
+  })
+  const b = stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: stored, fromMinute: 999 },
+    revealed: revealedTo(commentary, 90), owner: OWNER, fixture: FIXTURE,
+  })
+  check('a poll jumping from the 5th minute to the 90th stays ON', a.stage2 && b.stage2, true)
+  check('   every football event in the jump is accounted', accounts(b), 9)
+}
+{
+  // 5. a complete narrative, every minute from kick-off to full time
+  const { stored, commentary } = mockMatch()
+  let everOff = false
+  for (let minute = 0; minute <= 90; minute++) {
+    const r = stage2Pilot({
+      managerId: OWNER, matchId: FIXTURE, asked: true,
+      engineState: { events: stored, fromMinute: 999 },
+      revealed: revealedTo(commentary, minute), owner: OWNER, fixture: FIXTURE,
+    })
+    if (!r.stage2) everOff = true
+  }
+  check('complete narrative: ON at all 91 minutes', everOff, false)
+}
+{
+  // a match still being written in chunks cannot qualify
+  const { stored, commentary } = mockMatch()
+  check('part-written (fromMinute 40) -> OFF', stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: stored, fromMinute: 40 },
+    revealed: revealedTo(commentary, 40), owner: OWNER, fixture: FIXTURE,
+  }).stage2, false)
+  check('no fromMinute at all -> OFF', stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: stored },
+    revealed: revealedTo(commentary, 40), owner: OWNER, fixture: FIXTURE,
+  }).stage2, false)
 }
 
 console.log(`\n${fail === 0 ? 'ALL PASS' : fail + ' FAILED'}  (${pass} checks)`)
