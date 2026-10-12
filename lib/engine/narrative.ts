@@ -706,9 +706,19 @@ export function narrate(
    */
   const worthARun = ['goal', 'penalty_goal', 'own_goal', 'shot_saved'].includes(event.type)
   const shootFrom = (who: Man) => {
+    /**
+     * HE SHOOTS FROM WHERE THE BALL IS when there is no run-up.
+     *
+     * This returned the ideal shooting spot whether or not a dribble had
+     * been pushed to get there -- so on a block or a wild effort the shot
+     * began at a point the ball had never reached, and the ball jumped up
+     * to twenty metres in a single frame to meet it. 94 of the relocations
+     * in a match were this one line. A man who hits it first time hits it
+     * from where it came to him.
+     */
+    if (!worthARun) return { ...ball }
     const spot = shotSpot(who, ball, rnd)
-    // he has to get there, and the ball with him
-    if (worthARun && dist(ball, spot) > 3) {
+    if (dist(ball, spot) > 3) {
       // a man running with the ball does about 7 m/s, not 13
       push({
         kind: 'dribble', side, actor: who.name, actorPos: who.position,
@@ -750,7 +760,19 @@ export function narrate(
         target: event.assist ?? undefined,
         from: inNet, to: inNet, seconds: 0.6,
       })
-      endBall = { x: PITCH_X / 2, y: PITCH_Y / 2 }
+      /**
+       * AND THE BALL GOES BACK TO THE MIDDLE, visibly. Setting the
+       * centre circle as the ending position with nothing to get it
+       * there left the ball to jump fifty metres out of the net the
+       * moment the next passage started.
+       */
+      const centre: Spot = { x: PITCH_X / 2, y: PITCH_Y / 2 }
+      push({
+        kind: 'clear', side: other, actor: keeper?.name ?? scorer.name,
+        actorPos: keeper?.position ?? scorer.position,
+        from: inNet, to: centre, seconds: Math.max(2, dist(inNet, centre) / 14),
+      })
+      endBall = centre
       endSide = other // they kick off
       dead = true
       break
@@ -765,7 +787,9 @@ export function narrate(
       if (keeper) {
         push({
           kind: 'save', side: other, actor: keeper.name, actorPos: 'GK',
-          from: keeper.home, to: parry, seconds: Math.max(0.4, runTime(keeper.home, parry)),
+          from: keeper.home, to: parry,
+          // long enough for the BALL to reach the parry spot, not just the keeper
+          seconds: Math.max(runTime(keeper.home, parry), travel(atGoal, parry)),
         })
       }
       endBall = parry
@@ -803,8 +827,19 @@ export function narrate(
         kind: 'wide', side, actor: scorer.name, actorPos: scorer.position,
         from: wide, to: wide, seconds: 0.4,
       })
-      // a goal kick to the other side
-      endBall = { x: side === 'home' ? PITCH_X - 5 : 5, y: PITCH_Y / 2 }
+      /**
+       * THE BALL GOES OUT, AND IS SHOWN GOING OUT. The goal-kick spot
+       * used to be set as the ending position with nothing to get it
+       * there, so the ball silently moved eight metres the moment the
+       * taker reached it next time -- seventeen of these a match.
+       */
+      const spot: Spot = { x: side === 'home' ? PITCH_X - 5 : 5, y: PITCH_Y / 2 }
+      push({
+        kind: 'clear', side: other, actor: keeper?.name ?? scorer.name,
+        actorPos: keeper?.position ?? scorer.position,
+        from: wide, to: spot, seconds: travel(wide, spot),
+      })
+      endBall = spot
       endSide = other
       dead = true
       break

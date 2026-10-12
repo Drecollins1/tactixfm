@@ -81,6 +81,8 @@ interface Beat {
   ev: MatchEvent
   from: number
   to: number
+  /** the instant the ball crosses the line, for a goal */
+  goalAt: number | null
 }
 
 export default function ReplayPage() {
@@ -120,7 +122,19 @@ export default function ReplayPage() {
     for (const ev of result.events) {
       if (!ev.sequence || ev.sequence.actions.length === 0) continue
       const len = ev.sequence.actions.reduce((s, a) => s + a.seconds, 0)
-      beats.push({ ev, from: t, to: t + len })
+      /**
+       * WHEN THE BALL CROSSES THE LINE, which is not the end of the
+       * passage: a goal is followed by the walk back to the centre
+       * circle. The score must move at the finish, not four seconds
+       * later when the restart is ready.
+       */
+      let goalAt: number | null = null
+      let run = 0
+      for (const a of ev.sequence.actions) {
+        run += a.seconds
+        if (a.kind === 'goal') { goalAt = t + run; break }
+      }
+      beats.push({ ev, from: t, to: t + len, goalAt })
       t += len
     }
     return { home, away, result, beats, length: t }
@@ -166,9 +180,10 @@ export default function ReplayPage() {
    */
   const shown = match.beats.filter((b) => elapsed >= b.to)
   const goalsFor = (side: 'home' | 'away') =>
-    shown.filter(
+    match.beats.filter(
       (b) => b.ev.team === side &&
-        ['goal', 'penalty_goal', 'own_goal'].includes(b.ev.type),
+        ['goal', 'penalty_goal', 'own_goal'].includes(b.ev.type) &&
+        elapsed >= (b.goalAt ?? b.to),
     ).length
 
   // monotonic: the minute never goes backwards
@@ -227,12 +242,11 @@ export default function ReplayPage() {
     t.players.map((p) => ({ name: p.name, position: (p.plays ?? p.position) as string }))
 
   // the goal just shown, for the banner
-  const justScored = shown[shown.length - 1]
-  const banner =
-    justScored && ['goal', 'penalty_goal', 'own_goal'].includes(justScored.ev.type) &&
-    elapsed - justScored.to < 4
-      ? justScored.ev
-      : null
+  const justScored = match.beats
+    .filter((b) => ['goal', 'penalty_goal', 'own_goal'].includes(b.ev.type) && b.goalAt !== null)
+    .filter((b) => elapsed >= (b.goalAt as number) && elapsed - (b.goalAt as number) < 4)
+    .pop()
+  const banner = justScored ? justScored.ev : null
 
   return (
     <main className="ce-page">

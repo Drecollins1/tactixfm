@@ -453,7 +453,15 @@ export function step(play: Play, dt: number) {
       }
     }
 
-    if (a.kind === 'goal') play.scored = true
+    /**
+     * THE GOAL FLAG IS A MOMENT, not a latch. It used to be set when the
+     * goal action was reached and left true for the rest of the
+     * sequence -- which now includes the walk back to the centre circle,
+     * so the pitch claimed a goal was being scored while the ball sat on
+     * the halfway line. It is true while the ball is over the line and
+     * for a second after, and that is all.
+     */
+    play.scored = a.kind === 'goal' && play.t < a.seconds + 1
 
     if (play.t >= span) {
       play.t -= span
