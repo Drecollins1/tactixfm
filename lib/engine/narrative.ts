@@ -799,16 +799,40 @@ export function narrate(
         from: inNet, to: inNet, seconds: 0.6,
       })
       /**
-       * AND THE BALL GOES BACK TO THE MIDDLE, visibly. Setting the
-       * centre circle as the ending position with nothing to get it
-       * there left the ball to jump fifty metres out of the net the
-       * moment the next passage started.
+       * THE BALL STAYS IN THE NET, and the centre spot comes to it.
+       *
+       * This used to carry the ball the fifty-odd metres back to the
+       * middle, because setting the centre as the ending position with
+       * nothing to get it there left it to jump out of the net the
+       * moment the next passage started. The carry fixed the jump and
+       * bought a worse picture: a ball gliding across the pitch on its
+       * own for nearly four seconds, with the nearest man drifting five
+       * to thirteen metres behind it.
+       *
+       * It was never needed. The passage after a goal always opens with
+       * a `restart`, which walks a named player to the centre spot and
+       * puts the ball down when he gets there -- so the kick-off was
+       * already being animated, properly, by somebody. This action is
+       * now only the pause that the celebration plays over: the ball
+       * sits in the net, which is where a ball is after a goal, and the
+       * keeper stays on his line.
+       *
+       * WHY `to` AND `endBall` DELIBERATELY DISAGREE, and please leave
+       * them disagreeing. `to` is what the pitch DRAWS -- the net,
+       * because that is where the ball visibly is. `endBall` is what
+       * match-engine.ts:780 carries into the NEXT sequence as its
+       * starting position, and that must stay the centre spot or the
+       * narrative builds the following passage from inside the goal.
+       * One is a picture, the other is a premise.
+       *
+       * The duration is still measured net-to-centre, unchanged, so the
+       * passage lasts exactly as long as it did and no beat moves.
        */
       const centre: Spot = { x: PITCH_X / 2, y: PITCH_Y / 2 }
       push({
         kind: 'clear', side: other, actor: keeper?.name ?? scorer.name,
         actorPos: keeper?.position ?? scorer.position,
-        from: inNet, to: centre, seconds: Math.max(2, dist(inNet, centre) / 14),
+        from: inNet, to: inNet, seconds: Math.max(2, dist(inNet, centre) / 14),
       })
       endBall = centre
       endSide = other // they kick off
