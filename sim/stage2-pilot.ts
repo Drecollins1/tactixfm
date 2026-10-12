@@ -31,6 +31,10 @@ function mockMatch() {
   const list: Ev[] = [
     ev(0, 'kickoff', null, null),
     ev(5, 'attack', 'home', 'A. One'),
+    // a manager changing shape mid-match: has a team, has no football in it,
+    // and the engine never narrates it (chat 45, found in the pilot fixture)
+    ev(6, 'tactic', 'away', null),
+    ev(7, 'substitution', 'home', null),
     ev(12, 'shot_saved', 'away', 'B. Two'),
     ev(23, 'goal', 'home', 'C. Three'),
     ev(31, 'foul', 'away', 'D. Four'),
@@ -82,7 +86,7 @@ console.log('=== THE FOUR GATES ===')
   const r = base()
   check('the authorised viewer, right fixture, asked, accounts present -> ON', r.stage2, true)
   check('   every football event got its account', accounts(r), 9)
-  check('   the three whistles did not', r.events.length - accounts(r), 3)
+  check('   whistles, a tactic change and a sub did not', r.events.length - accounts(r), 5)
 }
 check('a different manager -> OFF', base({ managerId: 'someone-else' }).stage2, false)
 check('a different fixture -> OFF', base({ matchId: 'match-other' }).stage2, false)
@@ -130,7 +134,7 @@ console.log('\n=== POLLING FORWARD, MINUTE BY MINUTE ===')
     counts.push(r.events.length)
   }
   check('on at every poll, never flickering', everOff, false)
-  check('the revealed set only grows', counts.join(','), '1,2,3,4,5,6,7,9,10,11,12')
+  check('the revealed set only grows', counts.join(','), '1,2,5,6,7,8,9,11,12,13,14')
 }
 
 console.log('\n=== A DUPLICATE INSIDE ONE MINUTE ===')
@@ -183,10 +187,10 @@ console.log('\n=== WHEN THE ACCOUNTS ARE NOT THERE ===')
 console.log('\n=== A FINISHED MATCH, AND AN EMPTY ONE ===')
 {
   const { stored, commentary } = mockMatch()
-  check('full time, all 12 events, on',
+  check('full time, all 14 events, on',
     stage2Pilot({ managerId: OWNER, matchId: FIXTURE, asked: true,
       engineState: { events: stored, fromMinute: 999 }, revealed: commentary,
-      owner: OWNER, fixture: FIXTURE }).events.length, 12)
+      owner: OWNER, fixture: FIXTURE }).events.length, 14)
   check('an upcoming match with no events -> on but empty',
     stage2Pilot({ managerId: OWNER, matchId: FIXTURE, asked: true,
       engineState: { events: stored, fromMinute: 999 }, revealed: [],

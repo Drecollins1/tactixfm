@@ -25,8 +25,26 @@
 
 import type { MatchEvent } from './engine/types'
 
-/** events with no team have no football in them: whistles, atmosphere */
-const needsAccount = (e: { team?: string | null }) => e.team !== null && e.team !== undefined
+/**
+ * Which events ought to carry an account.
+ *
+ * Events with no team have no football in them -- whistles, atmosphere.
+ * And so do these two, which DO carry a team and still have nothing to
+ * draw: a manager changing his shape or making a substitution. The
+ * engine never narrates them, because the live engine injects them when
+ * the manager acts rather than producing them in simulateMatch's
+ * narration loop, and PitchStage has always shown them as the ticker
+ * cards sliding in at the bottom, never as football.
+ *
+ * Found the hard way, in the pilot fixture itself: a single `tactic`
+ * event at the 49th minute -- "Da Newbreed FC switch to balanced" --
+ * left the stored narrative at 89 of 90 and the gate, correctly by its
+ * own rule, refused the whole match. Everything else was accounted:
+ * 17 attacks, 16 corners, 15 missed shots, 14 saves, every goal.
+ */
+const NO_FOOTBALL = new Set(['tactic', 'substitution'])
+const needsAccount = (e: { team?: string | null; type?: unknown }) =>
+  e.team !== null && e.team !== undefined && !NO_FOOTBALL.has(String(e.type))
 
 /**
  * Identity, not index.
