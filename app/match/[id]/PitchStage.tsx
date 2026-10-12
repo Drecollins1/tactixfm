@@ -762,8 +762,19 @@ export default function PitchStage({
            * bit from the moment it happens, and gone.
            */
           const SHOWN = 1.2
-          const since = Math.max(0, p.t - Math.max(0, a.seconds - SHOWN))
-          const fade = since < SHOWN ? 1 : Math.max(0, 1 - (since - SHOWN) * 3)
+          /**
+           * FROM THE MOMENT IT HAPPENS, for 1.2 seconds, and gone.
+           *
+           * The previous attempt computed the fade from (action length -
+           * 1.2), which delays when the fade STARTS rather than limiting
+           * how long the caption shows: for a three second recovery the
+           * label sat at full strength for the whole three seconds and
+           * then faded. Measured over a match it averaged 2.0 s and the
+           * worst was 5.5 s, and two recoveries in a row at 20 minutes
+           * put WON IT on screen for six seconds together. It capped
+           * nothing. This counts from p.t itself.
+           */
+          const fade = p.t < SHOWN ? 1 : Math.max(0, 1 - (p.t - SHOWN) * 3)
           if (fade > 0) accountTag = { text: `${a.actor} · ${word}`, fade }
         }
       }

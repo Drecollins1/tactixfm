@@ -360,7 +360,22 @@ function spaceAt(side: Side, depth: number, channel: number, suits: Role[], tag:
  */
 function spacesFor(play: Play, side: Side): Space[] {
   const dir = side === 'home' ? 1 : -1
-  const b = play.ball
+  /**
+   * THE SIDE MOVES TO WHERE THE BALL IS GOING.
+   *
+   * Spaces hung off the ball alone, so while a man jogged three seconds
+   * to a loose ball the other twenty-one had nothing to respond to and
+   * stood still -- seventeen of twenty-two at 0.0 m/s in the passage Ola
+   * flagged. A side does not wait for the ball to arrive before it
+   * moves; it goes where the ball is about to be. The reference point
+   * leans towards the end of the action in progress.
+   */
+  const act = play.actions[Math.min(play.at, play.actions.length - 1)]
+  const lead = act ? 0.45 : 0
+  const b = act
+    ? { x: play.ball.x + (act.to.x - play.ball.x) * lead,
+        y: play.ball.y + (act.to.y - play.ball.y) * lead }
+    : play.ball
   const ballUp = dir > 0 ? b.x : PITCH_X - b.x
   const ballWide = ((b.y - PITCH_Y / 2) / (PITCH_Y / 2)) * dir
   const mine = side === play.holding
@@ -372,17 +387,31 @@ function spacesFor(play: Play, side: Side): Space[] {
       ? Math.max(...theirs.map((m) => (dir > 0 ? m.x : PITCH_X - m.x)))
       : ballUp + 16
 
-    const high = clamp(ballUp + 10, 28, PITCH_X - 7)
-    const support = clamp(ballUp + 1, 16, PITCH_X - 16)
-    const behind = clamp(ballUp - 9, 12, PITCH_X - 24)
+    /**
+     * NEAR THE GOAL, THE SPACES ARE THE BOX -- near post, penalty spot,
+     * far post, the edge -- not a stack of ceilings.
+     *
+     * Every forward space was ballUp plus something, clamped at
+     * PITCH_X - 7. With the ball on the byline that put five of them
+     * within three metres of each other and twelve men in the box. A
+     * side attacking a penalty area spreads ACROSS it and leaves
+     * somebody on the edge; it does not all stand on the six-yard line.
+     */
+    const deep = ballUp > 74
+    const high = deep ? PITCH_X - 10 : clamp(ballUp + 10, 28, PITCH_X - 7)
+    const support = deep ? PITCH_X - 26 : clamp(ballUp + 1, 16, PITCH_X - 16)
+    const behind = deep ? PITCH_X - 38 : clamp(ballUp - 9, 12, PITCH_X - 24)
     const rest = clamp(ballUp - 28, 14, 58)
 
     return [
       spaceAt(side, high, -0.92, ['wb', 'wm'], 'left touchline'),
       spaceAt(side, high, 0.92, ['wb', 'wm'], 'right touchline'),
-      spaceAt(side, clamp(offside - 2, 30, PITCH_X - 4), ballWide * 0.12 - 0.1, ['st'], 'beyond'),
-      spaceAt(side, clamp(ballUp + 6, 24, PITCH_X - 12), ballWide * 0.12 + 0.56, ['st', 'wm', 'cm'], 'inside right'),
-      spaceAt(side, clamp(ballUp + 6, 24, PITCH_X - 12), ballWide * 0.12 - 0.56, ['st', 'wm', 'cm'], 'inside left'),
+      spaceAt(side, deep ? PITCH_X - 6 : clamp(offside - 2, 30, PITCH_X - 4),
+        ballWide * 0.12 - 0.1, ['st'], deep ? 'far post' : 'beyond'),
+      spaceAt(side, deep ? PITCH_X - 16 : clamp(ballUp + 6, 24, PITCH_X - 12),
+        ballWide * 0.12 + 0.56, ['st', 'wm', 'cm'], 'inside right'),
+      spaceAt(side, deep ? PITCH_X - 16 : clamp(ballUp + 6, 24, PITCH_X - 12),
+        ballWide * 0.12 - 0.56, ['st', 'wm', 'cm'], 'inside left'),
       spaceAt(side, support, ballWide * 0.22 + 0.44, ['cm', 'wm'], 'short right'),
       spaceAt(side, support, ballWide * 0.22 - 0.44, ['cm', 'wm'], 'short left'),
       spaceAt(side, behind, ballWide * 0.18, ['cm'], 'behind the ball'),
