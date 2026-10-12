@@ -273,6 +273,22 @@ export function playSequence(play: Play, seq: Sequence, seconds: number) {
    */
   const opens = seq.actions[0]
   if (opens && BALL_FROM_ACTOR.has(opens.kind)) play.ball = { ...opens.from }
+  /**
+   * A DEAD BALL IS PUT WHERE THE LAWS PUT IT, at the boundary.
+   *
+   * narrative.ts emits `restart` only when the previous account ended
+   * dead, and its `to` is that account's endBall -- where the ball went
+   * dead. For a corner, a free kick, a goal kick, that is where the ball
+   * already is, so this does nothing at all. After a GOAL it is the
+   * centre spot, and the ball is sitting in the net.
+   *
+   * So the kick-off is set here, in the one frame between two accounts,
+   * while the ball is dead and the celebration is still up -- rather
+   * than popping fifty metres across the pitch two or three seconds
+   * later when the taker finally reaches the spot. The taker then walks
+   * to a ball that is already there, which is what he is doing.
+   */
+  else if (opens && opens.kind === 'restart') play.ball = { ...opens.to }
 }
 
 /** the goal a side attacks */
