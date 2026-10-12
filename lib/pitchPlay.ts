@@ -99,6 +99,8 @@ export interface Play {
   sinceTurnover: number
   /** how hard each side hunts the ball, from its tactic */
   press: Record<Side, number>
+  /** the man this passage is built to find, who is making the run */
+  runner: string | null
 }
 
 const ROLE_OF: Record<string, 'gk' | 'cb' | 'wb' | 'cm' | 'wm' | 'st'> = {
@@ -221,6 +223,7 @@ export function startPlay(
     ballAt0: { x: PITCH_X / 2, y: PITCH_Y / 2 },
     sinceTurnover: 99,
     press: { home: PRESS[homeTactic] ?? 0.6, away: PRESS[awayTactic] ?? 0.6 },
+    runner: null,
   }
 }
 
@@ -241,6 +244,7 @@ export function playSequence(play: Play, seq: Sequence, seconds: number) {
   play.done = 0
   play.scored = false
   play.ballAt0 = { ...play.ball }
+  play.runner = seq.runner ?? null
   const total = seq.actions.reduce((s, a) => s + a.seconds, 0)
   /**
    * HOW FAST TO PLAY IT.
@@ -353,6 +357,22 @@ function station(play: Play, m: PlayMan): { x: number; y: number } {
     return place(m, 4, widthOf(b.y) * (m.side === 'home' ? 1 : -1) * 0.3)
   }
 
+  /**
+   * THE MAN THE MOVE IS BUILT TO FIND plays on the shoulder of the last
+   * defender for the whole passage, whatever his shirt says. He was
+   * standing in his ordinary position until the pass was actually
+   * struck, which left a through-ball going into space eighteen metres
+   * ahead of the only man who was supposed to attack it. A run is not
+   * something you begin when the ball has already gone.
+   */
+  if (mine && m.name === play.runner && m.role !== 'cb') {
+    const theirs = play.men.filter((o) => o.side !== m.side && o.role !== 'gk')
+    const offside = theirs.length
+      ? Math.max(...theirs.map((o) => (m.side === 'home' ? o.x : PITCH_X - o.x)))
+      : ballUp + 16
+    return place(m, clamp(Math.max(offside - 2, ballUp + 3), 30, PITCH_X - 3), widthOf(m.y) * (m.side === 'home' ? 1 : -1) * 0.8)
+  }
+
   // ------------------------------------------------------------ in possession
   if (mine) {
     switch (m.role) {
@@ -404,8 +424,23 @@ function station(play: Play, m: PlayMan): { x: number; y: number } {
       case 'st':
       default: {
         const beyond = m.roleIndex % 2 === 0
+        /**
+         * A STRIKER PLAYS OFF THE LAST MAN, not off the ball.
+         *
+         * He used to stand sixteen metres ahead of the ball wherever
+         * that happened to be, which left him eighteen metres short of
+         * the defence when the through-ball came -- so the pass was
+         * into space nobody was running into. What a forward actually
+         * does is sit on the shoulder of the deepest defender: close
+         * enough to be played in, the right side of him to be onside,
+         * and he goes when the ball goes.
+         */
+        const theirs = play.men.filter((o) => o.side !== m.side && o.role !== 'gk')
+        const offside = theirs.length
+          ? Math.max(...theirs.map((o) => (m.side === 'home' ? o.x : PITCH_X - o.x)))
+          : ballUp + 16
         const depth = beyond
-          ? clamp(ballUp + 16, 40, PITCH_X - 4)
+          ? clamp(Math.max(offside - 1.5, ballUp + 4), 34, PITCH_X - 3)
           : clamp(ballUp - 2, 30, PITCH_X - 16)
         const across = beyond ? ballWide * 0.3 + (m.roleIndex ? 0.2 : -0.2) : ballWide * 0.55
         return place(m, depth, across)
@@ -589,6 +624,7 @@ export function step(play: Play, dt: number) {
   // ------------------------------------------------------------- the players
   const before = play.men.map((m) => ({ x: m.x, y: m.y }))
   const live = play.actions[Math.min(play.at, play.actions.length - 1)]
+  const next = play.actions[Math.min(play.at, play.actions.length - 1) + 1]
   for (const m of play.men) {
     let to = station(play, m)
 
@@ -604,6 +640,18 @@ export function step(play: Play, dt: number) {
       } else if (m.name === live.target && movesBall(live.kind)) {
         // the receiver is already going to meet it
         to = { x: live.to.x, y: live.to.y }
+      } else if (next && m.name === next.target && movesBall(next.kind)) {
+        /**
+         * HE STARTS HIS RUN BEFORE THE BALL IS PLAYED.
+         *
+         * A man only began moving towards a pass once the pass had been
+         * struck, so at the moment a through-ball was played the runner
+         * was twenty-four metres behind the last defender and the ball
+         * was going into space nobody was attacking. That is not a
+         * timing problem in the pass; it is a forward who had not set
+         * off. He goes when he sees it coming.
+         */
+        to = { x: next.to.x, y: next.to.y }
       } else if (m.side !== live.side && m.line > 0) {
         /**
          * DEFENDING, which Ola asked for by name. The nearest defender

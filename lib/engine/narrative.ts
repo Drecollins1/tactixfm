@@ -93,6 +93,12 @@ export interface Action {
 
 export interface Sequence {
   minute: number
+  /**
+   * The man the move is built to reach -- the target of the last ball
+   * played. He is the one making the run, and he has been making it
+   * since the move started, not since the pass was struck.
+   */
+  runner?: string
   /** the side in possession when it ends, for the next sequence to start from */
   possession: Side
   /** where the ball finishes */
@@ -525,6 +531,21 @@ export function narrate(
    * was -- a restart if the ball was dead, a recovery if the other side had
    * it, nothing at all if this side already did.
    */
+  /**
+   * THE MAN WHO FINISHES IT DOES NOT ALSO START IT.
+   *
+   * Without this the move could open with the very man it was built to
+   * find: a winger carried the ball out of his own half, passed it
+   * away, and was then played in behind two passes later -- forty
+   * metres in two seconds, which no one can do, so the renderer showed
+   * a through-ball into space with its runner eighteen metres adrift.
+   * It was not a timing fault in the pass. It was a move that could not
+   * happen.
+   */
+  const endsOn = new Set<string>()
+  if (scorer) endsOn.add(scorer.name)
+  if (event.assist) endsOn.add(event.assist)
+
   let ball: Spot = { ...from.ball }
   let carrier: Man
 
@@ -538,7 +559,8 @@ export function narrate(
      * goes to it; the ball has not moved.
      */
     const taker =
-      nearest(men, side, ball, new Set(), rnd) ?? keeperOf(men, side) ?? sideOf(men, side)[0]
+      nearest(men, side, ball, endsOn, rnd) ?? nearest(men, side, ball, new Set(), rnd)
+      ?? keeperOf(men, side) ?? sideOf(men, side)[0]
     push({
       kind: 'restart', side, actor: taker.name, actorPos: taker.position,
       from: reachFrom(taker.home, ball), to: ball,
@@ -551,7 +573,8 @@ export function narrate(
      * about to attack goes and wins it where the ball actually is, and the
      * man who lost it is seen to be beaten.
      */
-    const winner = nearest(men, side, ball, new Set(), rnd) ?? sideOf(men, side)[0]
+    const winner = nearest(men, side, ball, endsOn, rnd)
+      ?? nearest(men, side, ball, new Set(), rnd) ?? sideOf(men, side)[0]
     const loser = nearest(men, other, ball)
     if (loser) {
       push({
@@ -567,7 +590,8 @@ export function narrate(
     })
     carrier = winner
   } else {
-    const holder = nearest(men, side, ball, new Set(), rnd) ?? sideOf(men, side)[0]
+    const holder = nearest(men, side, ball, endsOn, rnd)
+      ?? nearest(men, side, ball, new Set(), rnd) ?? sideOf(men, side)[0]
     /**
      * A MAN CARRIES THE BALL FROM WHERE IT IS, a few metres towards the
      * goal he is attacking. It used to move to wherever the carrier's SLOT
@@ -907,7 +931,13 @@ export function narrate(
     }
   }
 
-  return { minute: event.minute, possession: endSide, ball: endBall, dead, actions }
+  const lastBall = [...actions].reverse().find(
+    (a) => a.target && ['pass', 'through', 'cross'].includes(a.kind),
+  )
+  return {
+    minute: event.minute, possession: endSide, ball: endBall, dead, actions,
+    runner: lastBall?.target,
+  }
 }
 
 /**

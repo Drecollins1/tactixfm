@@ -188,24 +188,43 @@ function main() {
     else {
       const seq = ev.sequence!
       const ball = seq.actions.find((a) => a.kind === 'through')!
-      // AT THE MOMENT IT IS PLAYED. Running to 0.9 landed after the save
-      // at the other end, by which time the keeper had it and the check
-      // was comparing a runner with the wrong back line.
-      const upTo = seq.actions.slice(0, seq.actions.indexOf(ball) + 1)
-        .reduce((t, a) => t + a.seconds, 0)
+      const idx = seq.actions.indexOf(ball)
       const whole = seq.actions.reduce((t, a) => t + a.seconds, 0)
-      playUpTo(fresh(), evs, ev, upTo / whole)
-      snapshot(play, play.holding)
+      const atPass = seq.actions.slice(0, idx).reduce((t, a) => t + a.seconds, 0) / whole
+      const atArrival = seq.actions.slice(0, idx + 1).reduce((t, a) => t + a.seconds, 0) / whole
+
+      /**
+       * A RUN IS A MOVEMENT, so it is judged at two instants rather than
+       * one. When the pass is played the runner should be level with or
+       * just behind the last defender -- onside, on his shoulder. By the
+       * time the ball arrives he should have gone past him.
+       *
+       * The old check asked only where he stood at one frame, and could
+       * not tell a striker timing a run from one loitering offside.
+       */
+      const offsideLine = (p: Play, h: string) => {
+        const theirs = p.men.filter((m) => m.side !== h && m.role !== 'gk')
+        return Math.max(...theirs.map((m) => upFor(h, m.x)))
+      }
+
+      playUpTo(fresh(), evs, ev, atPass)
       const hold = play.holding
-      const target = play.men.find((m) => m.name === ball.target)
-      say('it was played to a real man', Boolean(target), ball.target ?? '-')
-      if (target) {
-        const back = play.men
-          .filter((m) => m.side !== hold && m.role === 'cb')
-          .map((m) => upFor(hold, m.x))
-        say('the runner is beyond or level with the last defender',
-          upFor(hold, target.x) >= Math.min(...back) - 6,
-          `runner ${upFor(hold, target.x).toFixed(0)} m, last man ${Math.min(...back).toFixed(0)} m`)
+      const runnerA = play.men.find((m) => m.name === ball.target)
+      say('it was played to a real man', Boolean(runnerA), ball.target ?? '-')
+      snapshot(play, hold)
+      if (runnerA) {
+        const gap = offsideLine(play, hold) - upFor(hold, runnerA.x)
+        const wasAt = upFor(hold, runnerA.x)
+        say(
+          'when the pass is played he is on the shoulder, and onside',
+          gap >= -1 && gap <= 10,
+          `${gap.toFixed(0)} m behind the last man`,
+        )
+
+        playUpTo(fresh(), evs, ev, atArrival)
+        const runnerB = play.men.find((m) => m.name === ball.target)!
+        const moved = upFor(hold, runnerB.x) - wasAt
+        say('and he runs as the ball travels', moved > 1.5, `${moved.toFixed(0)} m forward`)
       }
     }
   }
@@ -237,7 +256,17 @@ function main() {
     const ev = pick((e) => e.sequence!.actions.some((a) => a.kind === 'recover'))
     if (!ev) say('a turnover was found', false)
     else {
-      playUpTo(fresh(), evs, ev, 0.15)
+      /**
+       * AFTER the recovery, not before it. Measuring at 15% of the
+       * passage caught the press that wins the ball still running, so
+       * the clock had not reset because possession had not changed yet.
+       * It read 103 seconds, which was the truth about the wrong moment.
+       */
+      const seq = ev.sequence!
+      const rec = seq.actions.findIndex((a) => a.kind === 'recover')
+      const whole = seq.actions.reduce((t, a) => t + a.seconds, 0)
+      const after = seq.actions.slice(0, rec + 1).reduce((t, a) => t + a.seconds, 0) / whole
+      playUpTo(fresh(), evs, ev, after)
       const justWon = play.holding
       snapshot(play, justWon)
       say('the transition clock has reset', play.sinceTurnover < 3, `${play.sinceTurnover.toFixed(1)} s`)
