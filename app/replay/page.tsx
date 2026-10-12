@@ -193,6 +193,9 @@ export default function ReplayPage() {
   if (elapsed === 0) minuteRef.current = 0
   const minute = minuteRef.current
 
+  /** playback is over: a settled picture, not a frozen caption */
+  const ended = elapsed >= match.length - 0.01
+
   const feed = shown.slice(-6).reverse()
 
   const clock = (s: number) =>
@@ -205,6 +208,40 @@ export default function ReplayPage() {
    */
   const [taping, setTaping] = useState(false)
   const tape = useRef<MediaRecorder | null>(null)
+
+  /**
+   * RECORD THE WHOLE SCREEN, not just the canvas.
+   *
+   * The canvas recorder catches the pitch and nothing else, so the
+   * scoreboard, the clock and the commentary have never been checked
+   * against the football. getDisplayMedia records whatever Ola picks --
+   * this tab -- so all four end up in one file with one clock.
+   */
+  const recordScreen = useCallback(async () => {
+    if (tape.current) { tape.current.stop(); tape.current = null; setTaping(false); return }
+    const media = navigator.mediaDevices as unknown as {
+      getDisplayMedia?: (c: unknown) => Promise<MediaStream>
+    }
+    if (!media.getDisplayMedia) return
+    const stream = await media.getDisplayMedia({ video: { frameRate: 30 }, audio: false })
+    const chunks: BlobPart[] = []
+    const rec = new MediaRecorder(stream, { mimeType: 'video/webm' })
+    rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
+    rec.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop())
+      const url = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'tactix-stage2-full.webm'
+      a.click()
+      URL.revokeObjectURL(url)
+    }
+    rec.start()
+    tape.current = rec
+    setTaping(true)
+    setElapsed(0)
+    setRunning(true)
+  }, [])
 
   const record = useCallback(() => {
     if (tape.current) {
@@ -288,13 +325,21 @@ export default function ReplayPage() {
           swapped={false}
           mode="sim"
           playAccount
+          ended={ended}
           homeTactic={match.home.tactic}
           awayTactic={match.away.tactic}
           homeLineup={lineup(match.home)}
           awayLineup={lineup(match.away)}
         />
 
-        {banner && (
+        {ended && (
+          <p className="ce-fulltime">
+            Full time &middot; {match.home.name} {goalsFor('home')}&ndash;{goalsFor('away')}{' '}
+            {match.away.name}
+          </p>
+        )}
+
+        {!ended && banner && (
           <p className="ce-goal" key={`${banner.minute}-${banner.player}`}>
             <b>GOAL!</b> {banner.player} &middot;{' '}
             {banner.team === 'home' ? match.home.name : match.away.name}
@@ -311,7 +356,10 @@ export default function ReplayPage() {
           ))}
           <button onClick={() => setSeed((s) => s + 1)}>Another match</button>
           <button className={taping ? 'on' : undefined} onClick={record}>
-            {taping ? 'Stop and save' : 'Record'}
+            {taping ? 'Stop and save' : 'Record pitch'}
+          </button>
+          <button className={taping ? 'on' : undefined} onClick={() => void recordScreen()}>
+            {taping ? 'Stop and save' : 'Record everything'}
           </button>
         </div>
 
@@ -361,6 +409,11 @@ const css = `
 .ce-goal {
   margin:0.6rem 0 0; padding:0.5rem 0.8rem; border-radius:0.5rem;
   background:#1E8E4E; color:#fff; font-size:0.95rem;
+}
+.ce-fulltime {
+  margin:0.6rem 0 0; padding:0.5rem 0.8rem; border-radius:0.5rem;
+  background:var(--raised); border:1px solid var(--rule); color:var(--cream);
+  font-family:'Barlow Semi Condensed',system-ui,sans-serif; font-weight:700; font-size:1rem;
 }
 .ce-goal b { font-family:'Barlow Semi Condensed',system-ui,sans-serif; font-size:1.2rem; }
 .ce-controls { display:flex; gap:0.4rem; flex-wrap:wrap; margin:0.9rem 0; }

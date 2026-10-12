@@ -89,6 +89,14 @@ export interface PitchStageProps {
    * configuration anywhere says; /replay passes it and nothing else does.
    */
   playAccount?: boolean
+  /**
+   * Playback has finished. The canvas keeps drawing the final picture,
+   * but a caption describing an action that stopped happening is a lie
+   * about the present -- the replay ended on a frozen OFFSIDE for eight
+   * seconds because the label fades on p.t, and p.t stops when the
+   * stepping does.
+   */
+  ended?: boolean
   homeLineup?: { name: string; position: string }[]
   awayLineup?: { name: string; position: string }[]
   homeColor: string
@@ -265,7 +273,7 @@ function drawGround(
 export default function PitchStage({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
   homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], mode = 'slide',
-  homeTactic, awayTactic, homeLineup, awayLineup, playAccount = false,
+  homeTactic, awayTactic, homeLineup, awayLineup, playAccount = false, ended = false,
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
 
@@ -281,13 +289,13 @@ export default function PitchStage({
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
-    homeLineup, awayLineup, playAccount,
+    homeLineup, awayLineup, playAccount, ended,
     offset: now - Date.now(),
   })
   live.current = {
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
     homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
-    homeLineup, awayLineup, playAccount,
+    homeLineup, awayLineup, playAccount, ended,
     offset: now - Date.now(),
   }
 
@@ -739,7 +747,7 @@ export default function PitchStage({
         recover: 'WON IT', clear: 'CLEARED',
       }
       let accountTag: { text: string; fade: number } | null = null
-      if (play.current && hasAccount) {
+      if (play.current && hasAccount && !L.ended) {
         const p = play.current.play
         const a = p.actions[Math.min(p.at, p.actions.length - 1)]
         // a corner is a restart that ends on the flag
