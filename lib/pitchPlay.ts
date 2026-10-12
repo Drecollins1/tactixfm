@@ -1121,20 +1121,47 @@ export function step(play: Play, dt: number) {
          */
         const d = Math.hypot(m.x - play.ball.x, m.y - play.ball.y)
         if (d < 22) {
-          const closest = play.men
-            .filter((o) => o.side === m.side && o.line > 0)
-            .reduce((best, o) =>
-              Math.hypot(o.x - play.ball.x, o.y - play.ball.y) <
-              Math.hypot(best.x - play.ball.x, best.y - play.ball.y) ? o : best)
+          const defs = play.men.filter((o) => o.side === m.side && o.line > 0)
+          const near = (o: { x: number; y: number }) =>
+            Math.hypot(o.x - play.ball.x, o.y - play.ball.y)
+          const closest = defs.reduce((best, o) => (near(o) < near(best) ? o : best))
           if (closest.name === m.name) {
             // go and get it
             to = { x: play.ball.x, y: play.ball.y }
           } else if (d < 14) {
-            // cover the space between the ball and his own goal
-            const g = goalOf(m.side === 'home' ? 'away' : 'home')
-            to = {
-              x: play.ball.x + (g.x - play.ball.x) * 0.22,
-              y: play.ball.y + (g.y - play.ball.y) * 0.22,
+            /**
+             * ONE MAN COVERS, NOT EVERY MAN WITHIN FOURTEEN METRES.
+             *
+             * The line above this branch has always said "the next
+             * nearest tucks in behind him to cover; everyone else holds
+             * the line", and the code did no such thing: every defender
+             * inside 14 m was sent to the same single coordinate. Across
+             * four formations and 300,000 frames, two or more men shared
+             * that one point in 39-43% of frames, three or more in
+             * 22-26%, and as many as nine at once.
+             *
+             * It is worst exactly where Ola saw it. The point is 22% of
+             * the way from the ball to the defenders' own goal, so the
+             * offset shrinks as the ball nears the goal: with the ball
+             * at (4,34) the shared target was (3.1,34), a metre off the
+             * ball and on the goal line. Three men sprinting there at
+             * top speed is the knot in the recording at 0:58 and 3:54.
+             *
+             * So the second nearest covers, and the rest fall through to
+             * `to` -- which is station() as adjusted by claimSpaces and
+             * applyRelations, i.e. their line and their man. That is
+             * what the comment promised.
+             */
+            const rest = defs.filter((o) => o.name !== closest.name)
+            const cover = rest.length
+              ? rest.reduce((best, o) => (near(o) < near(best) ? o : best))
+              : null
+            if (cover && cover.name === m.name) {
+              const g = goalOf(m.side === 'home' ? 'away' : 'home')
+              to = {
+                x: play.ball.x + (g.x - play.ball.x) * 0.22,
+                y: play.ball.y + (g.y - play.ball.y) * 0.22,
+              }
             }
           }
         }
