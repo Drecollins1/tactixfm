@@ -382,13 +382,18 @@ function station(play: Play, m: PlayMan): { x: number; y: number } {
        * angle rather than a man standing in the same place.
        */
       case 'cm': {
-        const rung = [6, -6, -16][Math.min(2, m.roleIndex)]
-        const lean = [0.18, -0.22, 0.05][Math.min(2, m.roleIndex)]
-        return place(m, clamp(ballUp + rung, 14, PITCH_X - 14), ballWide * 0.45 + lean)
+        const rung = [11, -5, -15][Math.min(2, m.roleIndex)]
+        const lean = [0.2, -0.24, 0.05][Math.min(2, m.roleIndex)]
+        // 0.45 dragged the whole unit into the ball-s channel and left the
+        // far side of the pitch with two men in it
+        return place(m, clamp(ballUp + rung, 14, PITCH_X - 14), ballWide * 0.28 + lean)
       }
       /** a wide midfielder holds his touchline, high on the ball's side */
       case 'wm': {
-        const depth = clamp(ballUp + (near ? 8 : 0), 24, PITCH_X - 8)
+        // AHEAD of the ball, both of them. The far one used to sit level
+        // with it, so a side building from the back had only two men to
+        // aim at -- the two strikers.
+        const depth = clamp(ballUp + (near ? 12 : 6), 24, PITCH_X - 8)
         return place(m, depth, (flank || 1) * 0.74)
       }
       /**
