@@ -46,6 +46,7 @@
  * when this is switched on finishes the old way.
  */
 
+import { withoutAccounts } from './engine/narrative'
 import { supabaseAdmin } from './supabaseAdmin'
 import { simulateMatch, type MatchState } from './engine/match-engine'
 import { attributesFrom } from './engine/attributes'
@@ -320,7 +321,7 @@ export async function resumeAfterPause(
     .update({
       home_score: result.homeScore,
       away_score: result.awayScore,
-      commentary: result.events,
+      commentary: withoutAccounts(result.events),
       match_stats: result.stats,
       engine_state: result.state,
       started_at: startedAt.toISOString(),
@@ -483,7 +484,7 @@ export async function advanceLive(m: MatchRow): Promise<boolean> {
     p_count: state.events.length,
     p_home: result.homeScore,
     p_away: result.awayScore,
-    p_commentary: result.events,
+    p_commentary: withoutAccounts(result.events),
     p_stats: result.stats,
     p_state: result.state,
     p_full_time_at: fullTimeAt,

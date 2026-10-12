@@ -34,6 +34,8 @@
 import { supabaseAdmin } from './supabaseAdmin'
 import { attributesFrom } from './engine/attributes'
 import { simulateMatch } from './engine/match-engine'
+import { withoutAccounts } from './engine/narrative'
+import type { MatchEvent } from './engine/types'
 import { shapeFor } from './lineup'
 import { moraleForClubs } from './clubMorale'
 import type { Team, Tactic, Position } from './engine/types'
@@ -267,7 +269,8 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
         home_score: homeScore,
         away_score: awayScore,
         status: 'live',
-        commentary: events,
+        // the account is the renderer-s and the renderer is off (chat 44)
+        commentary: withoutAccounts(events as MatchEvent[]),
         match_stats: result.stats ?? null,
         stats_applied: false,
         started_at: startedAt.toISOString(),

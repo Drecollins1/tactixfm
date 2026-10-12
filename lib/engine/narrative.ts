@@ -948,3 +948,30 @@ export function narrate(
 export function layOutBoth(home: Team, away: Team): Man[] {
   return [...layOut(home, 'home'), ...layOut(away, 'away')]
 }
+
+/**
+ * STRIP THE ACCOUNT BEFORE IT IS STORED (chat 44).
+ *
+ * The account is the renderer's, and the renderer is not switched on. It
+ * was being written to `matches.commentary` all the same -- seventy-six
+ * kilobytes a match against ten without it -- and forty season 9 matches
+ * had already banked ninety kilobytes each before anybody looked. Over
+ * 1,520 fixtures that is a hundred and thirteen megabytes of a thing
+ * nothing reads.
+ *
+ * The cost that matters is not the disk. /api/match returns the whole
+ * commentary array on every poll, every two seconds, to every manager
+ * watching -- and most of them are on a phone paying for the data.
+ *
+ * The LINE is kept, because the line is written from the account and is
+ * the part a manager reads. Only the coordinates go. When Stage 2 is
+ * switched on this stops being called and the account is stored again.
+ */
+export function withoutAccounts<T extends { sequence?: Sequence }>(events: T[]): T[] {
+  return events.map((e) => {
+    if (!e.sequence) return e
+    const { sequence, ...rest } = e
+    void sequence
+    return rest as T
+  })
+}
