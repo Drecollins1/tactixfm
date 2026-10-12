@@ -786,7 +786,41 @@ export default function PitchStage({
         const beaten =
           a?.kind === 'save' &&
           p.actions.slice(p.at + 1).some((x) => x.kind === 'goal')
-        const word = beaten ? '' : kind === 'corner' ? 'CORNER' : TAG[kind ?? '']
+
+        /**
+         * AND "CLEARED" IS NOT A CLEARANCE EITHER (chat 45).
+         *
+         * `clear` is the narrative's word for getting the ball to wherever
+         * the next restart is, and it is three different things: after a
+         * goal the keeper takes it back to the centre spot (3.75 s), after
+         * a shot off target he fetches it for the goal kick (0.5 s), and
+         * on a corner the defending side puts it behind (1.6 s). Across
+         * twenty-five matches that is every single `clear` there is --
+         * 320, 290 and 62 of them -- and the pitch called all three
+         * CLEARED.
+         *
+         * So the word comes from the event now. The walk back to the
+         * centre needs no caption at all: the celebration is up, and
+         * everyone can see what happened. CLEARED stays as the default,
+         * for a genuine defensive clearance whenever one is written.
+         */
+        const RESTART: Record<string, string> = {
+          goal: '', penalty_goal: '', own_goal: '',
+          shot_missed: 'GOAL KICK', penalty_missed: 'GOAL KICK',
+          corner: 'OUT FOR A CORNER',
+        }
+        const restart =
+          a?.kind === 'clear' && L.next
+            ? RESTART[L.next.type as keyof typeof RESTART]
+            : undefined
+
+        const word = beaten
+          ? ''
+          : restart !== undefined
+            ? restart
+            : kind === 'corner'
+              ? 'CORNER'
+              : TAG[kind ?? '']
         if (a && word) {
           /**
            * A LABEL IS A CAPTION, NOT A STATE (chat 44).
