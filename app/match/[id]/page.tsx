@@ -318,11 +318,21 @@ export default function MatchPage() {
   const [speed, setSpeed] = useState(1)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
-  // when the replay last revealed a moment (drives the pitch in a replay)
+  /**
+   * WHEN THE REPLAY LAST REVEALED A MOMENT, and it must be stamped in the
+   * SAME render as the moment itself (chat 45).
+   *
+   * This used to be a useEffect on [revealed], which runs one render
+   * LATE. For that one frame the pitch had the new moment but the old
+   * window, so `through` -- (now - prevAt) / (nextAt - prevAt) -- was
+   * already past 1, the whole of the new passage was stepped in a
+   * single frame, and twenty-two men crossed the pitch between two
+   * frames. A jump at every event boundary, in replays only; a live
+   * match takes its window from the server clock and never lagged.
+   *
+   * So it is stamped alongside setRevealed, in the same batch.
+   */
   const [revealAt, setRevealAt] = useState(0)
-  useEffect(() => {
-    setRevealAt(Date.now())
-  }, [revealed])
 
   // the referee's whistle at half time and full time
   const whistled = useRef<Set<string>>(new Set())
@@ -446,8 +456,12 @@ export default function MatchPage() {
 
   function runReplay(from: number, pace: number) {
     if (timer.current) clearInterval(timer.current)
+    setRevealAt(Date.now())
     setRevealed(from)
     timer.current = setInterval(() => {
+      // the stamp and the moment go into the same batch, so the pitch never
+      // has a new passage with the previous passage's window
+      setRevealAt(Date.now())
       setRevealed((n) => {
         const next = (n ?? 0) + 1
         if (next >= events.length) {
