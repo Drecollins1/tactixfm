@@ -30,22 +30,21 @@
 alter table public.daily_rest enable row level security;
 
 -- ---------------------------------------------------------------------
--- SEPARATELY, and only after the line above has gone through.
+-- AND THE FUNCTION THAT WRITES IT, run as its own statement.
 --
--- The function that writes the table, in case it too was created in the
--- dashboard without the usual revoke. Run it as its own statement: if
--- apply_overnight_rest() turns out to take arguments, or to be named
--- differently, this errors -- and an error in the same batch as the
--- alter above would roll the alter back with it, which is how the first
--- attempt at this came back "Success" while the table stayed open.
+-- apply_overnight_rest() was created by hand with the table and no
+-- migration ever revoked it, so it still carries Postgres's default of
+-- EXECUTE to PUBLIC -- which the publishable key holds. Its signature
+-- was checked rather than assumed: pg_proc says no arguments, and
+-- restore_lineups(uuid) beside it is already locked down by 009.
 --
--- revoke all on function public.apply_overnight_rest() from public, anon, authenticated;
--- grant execute on function public.apply_overnight_rest() to service_role;
---
--- If the name is wrong, this finds it:
---   select p.proname, pg_get_function_identity_arguments(p.oid)
---   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
---   where n.nspname = 'public' and p.proname like '%rest%';
+-- Closing the table was the fix that mattered, because the day-claim
+-- row is what stops the rest applying twice. This closes the door as
+-- well as the window, and matches what the other forty-odd functions
+-- in this project already have.
+
+revoke all on function public.apply_overnight_rest() from public, anon, authenticated;
+grant execute on function public.apply_overnight_rest() to service_role;
 
 -- Check afterwards: this should return no rows.
 --
