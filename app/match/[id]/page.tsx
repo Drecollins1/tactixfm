@@ -354,6 +354,8 @@ export default function MatchPage() {
    *
    * So it is stamped alongside setRevealed, in the same batch.
    */
+  /** when the newest moment reached this browser, on the server clock */
+  const [arrival, setArrival] = useState<{ key: string; at: number }>({ key: '', at: 0 })
   const [revealAt, setRevealAt] = useState(0)
 
   /**
@@ -432,7 +434,29 @@ export default function MatchPage() {
       setStartedAt(m.startedAt ? new Date(m.startedAt).getTime() : null)
       setHomeScore(body.score?.home ?? null)
       setAwayScore(body.score?.away ?? null)
-      setEvents((body.events ?? []) as MatchEvent[])
+      /**
+       * WHEN THE MOMENT ARRIVED, stamped here rather than inferred later
+       * (chat 45).
+       *
+       * A live passage used to be timed from its NOMINAL minute --
+       * kickoff + minute x 4000 -- but moments reach the client by a
+       * two-second poll, seconds after the minute they belong to. So by
+       * the time the pitch had a passage to play, most or all of its
+       * window had already gone, `through` started near 1, and the whole
+       * move landed in one frame. That is the jumping, every event.
+       *
+       * Stamped in the handler, not in an effect, so it lands in the same
+       * React batch as the events themselves -- an effect would be one
+       * render late, which is the fault this page already had once.
+       * On the server's clock, because that is the clock the pitch reads.
+       */
+      const fresh = (body.events ?? []) as MatchEvent[]
+      const newest = fresh.length ? fresh[fresh.length - 1] : null
+      const stamp = newest
+        ? `${newest.minute}|${newest.type}|${newest.team}|${newest.player ?? ''}`
+        : ''
+      setArrival((a) => (a.key === stamp ? a : { key: stamp, at: Date.now() + offset.current }))
+      setEvents(fresh)
       setStats((body.stats ?? null) as { home: SideStats; away: SideStats } | null)
       setHint(body.next ?? null)
       if (typeof body.liveMinute === 'number') setLiveMinute(body.liveMinute)
@@ -665,12 +689,48 @@ export default function MatchPage() {
       ? { minute: 0, type: 'attack', team: hint.team, player: null, commentary: '' }
       : null
   const clockFrom = startedAt ?? kickoffMs
+  const latestKey = latest
+    ? `${latest.minute}|${latest.type}|${latest.team}|${latest.player ?? ''}`
+    : ''
+
+  /**
+   * THE WINDOW A LIVE PASSAGE PLAYS IN: it STARTS when the moment
+   * reached this browser, and it LASTS until the next one is expected.
+   *
+   * Only the start moved. The span has to stay the gap between moments,
+   * because a passage cannot be given its own length: across round 8,
+   * 54 of 72 passages are longer than the gap before them, and letting
+   * each run in full would put the pitch 3.3 MINUTES behind the match
+   * by the final whistle. Some moments even share a minute and have no
+   * gap at all. So the passage is still fitted into the gap, as it
+   * always was -- it simply now begins at nought instead of halfway
+   * through.
+   *
+   * With no hint to measure against, the passage takes its own length
+   * rather than nothing, which is the degenerate window that put a
+   * whole move into one frame.
+   */
+  const arrivedAt = isLive && arrival.key === latestKey && arrival.at > 0 ? arrival.at : null
+  const span = (() => {
+    if (!arrivedAt) return 0
+    const toHint = hint ? hint.at - arrivedAt : 0
+    return toHint > 500 ? toHint : lengthOf(latest)
+  })()
+
   const prevAt = replaying
     ? revealAt
-    : latest && Number.isFinite(clockFrom)
-      ? clockFrom + Number(latest.minute) * msPerMinute
-      : now
-  const nextAt = replaying ? revealAt + lengthOf(nextEvent) / speed : isLive && hint ? hint.at : prevAt
+    : arrivedAt
+      ? arrivedAt
+      : latest && Number.isFinite(clockFrom)
+        ? clockFrom + Number(latest.minute) * msPerMinute
+        : now
+  const nextAt = replaying
+    ? revealAt + lengthOf(nextEvent) / speed
+    : arrivedAt
+      ? arrivedAt + span
+      : isLive && hint
+        ? hint.at
+        : prevAt
 
   // ---- GOAL banner: when a new goal is revealed, live or in a replay -------
   const goalEvents = shown.filter((e) => GOAL_TYPES.includes(e.type))
