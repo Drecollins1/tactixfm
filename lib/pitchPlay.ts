@@ -241,6 +241,8 @@ export function startPlay(
  * what makes the ball look like it is being kicked rather than scheduled.
  */
 export function playSequence(play: Play, seq: Sequence, seconds: number) {
+  // has anything been played yet? decided before play.actions is replaced
+  const firstEver = play.actions.length === 0
   play.actions = seq.actions
   play.at = 0
   play.t = 0
@@ -271,8 +273,39 @@ export function playSequence(play: Play, seq: Sequence, seconds: number) {
    * metres away at the start of every recovery: 1,232 jumps a match, the
    * worst of them 23.8 metres in a thirtieth of a second.
    */
+  /**
+   * A LIVE BALL IS NOT PICKED UP AND PUT DOWN (chat 45).
+   *
+   * Ola watched the round 8 replay and said the jumping happens exactly
+   * when the commentary advances. It does, and this was the last of it.
+   * The men never moved at a boundary -- measured, 0.000 m -- but the
+   * BALL did: snapping to actions[0].from set it to where the NARRATIVE
+   * believes it is, which is not always where the renderer has just
+   * left it. Twice in round 8, 18.4 m and 19.2 m, and the whole pitch
+   * then surged after it.
+   *
+   * The two disagree legitimately. narrate() threads its own `carry`
+   * from one passage to the next, and endBall is a PREMISE for the
+   * following passage rather than a record of where the ball finished
+   * -- a goal sets it to the centre spot while the ball is drawn
+   * sitting in the net, which is the kick-off, on purpose.
+   *
+   * So for a live ball the passage now starts from where the ball
+   * actually is: the opening action is re-based rather than the ball
+   * being teleported to meet it. Same destination, same trajectory
+   * shape, no jump. A dead ball is untouched by this -- the laws put it
+   * on the spot, and the branch below still does exactly that.
+   */
   const opens = seq.actions[0]
-  if (opens && BALL_FROM_ACTOR.has(opens.kind)) play.ball = { ...opens.from }
+  if (opens && BALL_FROM_ACTOR.has(opens.kind)) {
+    if (firstEver) {
+      // kick-off: there is nowhere for the ball to have come from
+      play.ball = { ...opens.from }
+    } else {
+      // a copy, so the event's own sequence is never written to
+      play.actions = [{ ...opens, from: { x: play.ball.x, y: play.ball.y } }, ...seq.actions.slice(1)]
+    }
+  }
   /**
    * A DEAD BALL IS PUT WHERE THE LAWS PUT IT, at the boundary.
    *
