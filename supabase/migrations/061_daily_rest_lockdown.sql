@@ -1,0 +1,54 @@
+-- 061_daily_rest_lockdown.sql
+--
+-- Tactix FM: close the one table Supabase's advisor flagged.
+-- Run in the Supabase SQL Editor. This file is a RECORD of what is in
+-- the database.
+--
+-- WHY. daily_rest was created by hand alongside apply_overnight_rest()
+-- rather than by a migration, so it never got the lockdown every other
+-- bookkeeping table here has. Of the twenty-four tables in public it
+-- was the only one with rls_enabled = false, which means anyone holding
+-- the publishable key -- and that key ships in the browser bundle, so
+-- that is anyone at all -- could write to it.
+--
+-- Reading it leaks nothing: a date, a timestamp and a count. The damage
+-- is in writing. The table is how the night's rest claims the day, so
+-- deleting a row lets the rest apply again and hands every club another
+-- third of its missing fitness, as often as the attacker likes; and
+-- inserting tomorrow's date stops it applying at all. Either one moves
+-- every player's legs in a live season.
+--
+-- No policies are added. service_role bypasses RLS, the rest is applied
+-- by apply_overnight_rest() through the server's key, and nothing in
+-- the client has ever read this table -- there is not one reference to
+-- it outside the installer that created it. Enabled with no policy is
+-- therefore closed to everybody but the server, which is the same
+-- lockdown adverts, alerts, offers, team_talks and the rest already
+-- have.
+
+-- RUN THIS ON ITS OWN, FIRST. It is the whole fix.
+alter table public.daily_rest enable row level security;
+
+-- ---------------------------------------------------------------------
+-- SEPARATELY, and only after the line above has gone through.
+--
+-- The function that writes the table, in case it too was created in the
+-- dashboard without the usual revoke. Run it as its own statement: if
+-- apply_overnight_rest() turns out to take arguments, or to be named
+-- differently, this errors -- and an error in the same batch as the
+-- alter above would roll the alter back with it, which is how the first
+-- attempt at this came back "Success" while the table stayed open.
+--
+-- revoke all on function public.apply_overnight_rest() from public, anon, authenticated;
+-- grant execute on function public.apply_overnight_rest() to service_role;
+--
+-- If the name is wrong, this finds it:
+--   select p.proname, pg_get_function_identity_arguments(p.oid)
+--   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--   where n.nspname = 'public' and p.proname like '%rest%';
+
+-- Check afterwards: this should return no rows.
+--
+--   select c.relname
+--   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+--   where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity;
