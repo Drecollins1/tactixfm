@@ -356,6 +356,23 @@ export default function MatchPage() {
    */
   const [revealAt, setRevealAt] = useState(0)
 
+  /**
+   * STAMPED ON THE SAME CLOCK THE PITCH READS (chat 45).
+   *
+   * PitchStage works in server time: it is handed `now`, which is
+   * Date.now() + the server offset, and ticks on from there. revealAt
+   * was plain Date.now(), so prevAt and nowAt sat on clocks a whole
+   * skew apart and every passage began at
+   *
+   *     through = skew / window
+   *
+   * rather than at 0. A phone three seconds off the server therefore
+   * started each passage 40% of the way in -- a skip at every single
+   * commentary change, its size set by how wrong the device clock is.
+   * /replay never showed it because it runs one clock for both.
+   */
+  const stamp = () => setRevealAt(Date.now() + offset.current)
+
   // the referee's whistle at half time and full time
   const whistled = useRef<Set<string>>(new Set())
   // Whether this match has been live while the page has been open. Full time
@@ -478,7 +495,7 @@ export default function MatchPage() {
 
   function runReplay(from: number, pace: number) {
     if (timer.current) clearTimeout(timer.current)
-    setRevealAt(Date.now())
+    stamp()
     setRevealed(from)
     /**
      * Each moment is held for as long as its own passage takes, so the
@@ -489,7 +506,7 @@ export default function MatchPage() {
       timer.current = setTimeout(() => {
         // the stamp and the moment go into the same batch, so the pitch
         // never has a new passage with the previous passage's window
-        setRevealAt(Date.now())
+        stamp()
         const next = n + 1
         if (next >= events.length) {
           setRevealed(null) // finished: show everything
