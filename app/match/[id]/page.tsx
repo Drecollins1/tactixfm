@@ -76,6 +76,29 @@ const lengthOf = (e: MatchEvent | null | undefined) => {
   return secs > 0 ? secs * 1000 : TICK_MS
 }
 
+/**
+ * The shortest a passage can be and still be read. Below this a manager
+ * sees a flicker rather than a move, so under pressure we would rather
+ * skip a moment than show an unreadable one.
+ */
+const FLOOR_MS = 600
+
+/**
+ * WHAT MAY NEVER BE SKIPPED, however far behind the queue falls.
+ *
+ * Anything that changes the scoreline or the eleven: every kind of
+ * goal, both penalties, both cards, and the whistles that structure the
+ * match. A manager missing his own goal on the pitch is worse than any
+ * stutter, so these are drawn even if the queue has to stay behind to
+ * do it. Everything else -- an attack, a tackle, a foul, a corner, an
+ * offside, a shot that came to nothing -- may be dropped.
+ */
+const NEVER_SKIP = new Set([
+  'goal', 'own_goal', 'penalty_goal', 'penalty_missed',
+  'yellow_card', 'red_card', 'kickoff', 'half_time', 'full_time',
+  'substitution',
+])
+
 const SPEEDS = [1, 2, 4]
 
 const TACTICS = ['attacking', 'balanced', 'defensive', 'counter'] as const
@@ -354,8 +377,10 @@ export default function MatchPage() {
    *
    * So it is stamped alongside setRevealed, in the same batch.
    */
-  /** when the newest moment reached this browser, on the server clock */
+  /** when the moment the pitch is playing reached it, on the server clock */
   const [arrival, setArrival] = useState<{ key: string; at: number }>({ key: '', at: 0 })
+  /** how far through the queue of arrived moments the pitch has got */
+  const [cursor, setCursor] = useState(-1)
   const [revealAt, setRevealAt] = useState(0)
 
   /**
@@ -450,13 +475,7 @@ export default function MatchPage() {
        * render late, which is the fault this page already had once.
        * On the server's clock, because that is the clock the pitch reads.
        */
-      const fresh = (body.events ?? []) as MatchEvent[]
-      const newest = fresh.length ? fresh[fresh.length - 1] : null
-      const stamp = newest
-        ? `${newest.minute}|${newest.type}|${newest.team}|${newest.player ?? ''}`
-        : ''
-      setArrival((a) => (a.key === stamp ? a : { key: stamp, at: Date.now() + offset.current }))
-      setEvents(fresh)
+      setEvents((body.events ?? []) as MatchEvent[])
       setStats((body.stats ?? null) as { home: SideStats; away: SideStats } | null)
       setHint(body.next ?? null)
       if (typeof body.liveMinute === 'number') setLiveMinute(body.liveMinute)
@@ -660,8 +679,26 @@ export default function MatchPage() {
 
   const replaying = isOver && revealed !== null
 
+  /**
+   * THE QUEUE (chat 45).
+   *
+   * `shown` used to be every revealed moment, and the pitch played the
+   * newest of them. When a poll brought two at once the older was never
+   * drawn at all -- across round 8, fourteen of seventy-two moments,
+   * one in five, and the pitch relocated discontinuously each time. Ola
+   * spotted that this fits "jumping at every commentary change" far
+   * better than lag does, and he was right: it is invisible to any
+   * measurement taken over the moments that survived.
+   *
+   * So moments now queue in match order and are played one at a time.
+   * `cursor` is how far the pitch has got; the commentary card follows
+   * it, so the two cannot disagree. The queue drains because each span
+   * is divided by how many are waiting -- compression the accounts were
+   * already subject to, 54 of 72 passages being longer than their gap.
+   */
+  const arrived = isLive ? events.filter((e) => Number(e.minute) <= liveMinute) : []
   const shown = isLive
-    ? events.filter((e) => Number(e.minute) <= liveMinute)
+    ? arrived.slice(0, Math.min(cursor + 1, arrived.length))
     : replaying
       ? events.slice(0, revealed ?? 0)
       : events
@@ -674,6 +711,46 @@ export default function MatchPage() {
   const showAway = isLive || replaying ? countGoals('away') : awayScore ?? 0
 
   const latest = (isLive || replaying) && shown.length > 0 ? shown[shown.length - 1] : null
+
+  /**
+   * DRAINING THE QUEUE. Each moment is held for its natural span --
+   * the gap to the one after it -- divided by how many are waiting
+   * behind it, so a backlog is always shrinking rather than growing.
+   * Nothing is discarded for being superseded; a moment is skipped only
+   * when even the floor could not drain the queue, and only if it is
+   * not one of the things a manager must never miss.
+   */
+  useEffect(() => {
+    if (!isLive) return
+    if (arrived.length === 0) return
+    if (cursor >= arrived.length - 1) return        // level with the server
+    const naturalSpan = (i: number) => {
+      const a = arrived[i], b = arrived[i + 1]
+      if (!a) return TICK_MS
+      const gap = b ? (Number(b.minute) - Number(a.minute)) * msPerMinute : lengthOf(a)
+      return gap > 0 ? gap : lengthOf(a)
+    }
+    const waiting = arrived.length - 1 - cursor
+    const held = cursor < 0 ? 0 : Math.max(FLOOR_MS, naturalSpan(cursor) / (1 + waiting))
+    const t = setTimeout(() => {
+      let next = cursor + 1
+      // if even the floor cannot drain this, skip what may be skipped
+      while (
+        next < arrived.length - 1 &&
+        naturalSpan(next) / (arrived.length - next) < FLOOR_MS &&
+        !NEVER_SKIP.has(arrived[next].type)
+      ) next++
+      const e = arrived[next]
+      setArrival({
+        key: `${e.minute}|${e.type}|${e.team}|${e.player ?? ''}`,
+        at: Date.now() + offset.current,
+      })
+      setCursor(next)
+    }, held)
+    return () => clearTimeout(t)
+  // arrived is a fresh array every render, so depend on its LENGTH or this
+  // effect would clear and reschedule its own timer forever and never fire
+  }, [isLive, arrived.length, cursor, msPerMinute])
 
   // the last few moments, newest first. The engine records everything in the
   // same match minute together (a goal, then a foul), so showing only the
