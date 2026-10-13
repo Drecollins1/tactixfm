@@ -99,17 +99,26 @@ export function stage2Pilot(input: PilotInput): PilotResult {
   if (!Array.isArray(stored)) return off('the match has no engine state to read accounts from')
 
   /**
-   * THE WHOLE MATCH MUST ALREADY BE STORED.
+   * A LIVE MATCH IS WRITTEN IN CHUNKS, AND THAT IS FINE (chat 45).
    *
-   * A competitive fixture is simulated and written in one go at kick-off,
-   * and its engine_state carries fromMinute 999 -- thirty recent matches,
-   * thirty times 999. The chunked live-engine path writes a few minutes at
-   * a time, and its later chunks could bring events that were never
-   * narrated, which is a switch waiting to happen. So the pilot only runs
-   * on a match that is already complete on disk.
+   * This used to demand fromMinute 999 -- the whole match on disk --
+   * because thirty COMPLETED matches all carried 999 and I read that as
+   * "competitive fixtures are written in one go at kick-off". They are
+   * not. 999 is simply the value a finished match ends on; a live one
+   * is written a few minutes at a time. The guard therefore held Stage 2
+   * off for the entire pilot fixture -- fromMinute 5, 28, 49, 61, 91 --
+   * and Ola watched the old renderer for ninety minutes, jumping exactly
+   * as it always has, while the work to replace it sat behind a
+   * condition that could not become true until the whistle.
+   *
+   * The completeness check below is the one that matters, and it runs
+   * against everything stored so far on EVERY poll, so a chunk arriving
+   * without accounts still refuses the match rather than rendering half
+   * of it. Measured through that same fixture as it played: every chunk
+   * was fully narrated on arrival -- 5/5, 28/28, 47/47, 88/88 -- and the
+   * single gap in ninety-five events was a `tactic` card, which is not
+   * football and is now classified as such.
    */
-  const fromMinute = typeof state?.fromMinute === 'number' ? state.fromMinute : -1
-  if (fromMinute < 999) return off(`the match is still being written (fromMinute ${fromMinute})`)
 
   /**
    * AND THE WHOLE STORED NARRATIVE MUST BE THERE, not merely the part

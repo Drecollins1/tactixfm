@@ -286,18 +286,49 @@ console.log('\n=== ELIGIBILITY IS DECIDED ONCE, AGAINST THE WHOLE MATCH ===')
   }
   check('complete narrative: ON at all 91 minutes', everOff, false)
 }
+/**
+ * A LIVE MATCH IS WRITTEN IN CHUNKS, AND THAT IS FINE (chat 45).
+ *
+ * The fromMinute 999 guard is gone: it could not become true until the
+ * whistle, so it held Stage 2 off for an entire live match. What still
+ * has to hold is that everything stored so far is narrated.
+ */
+console.log('\n=== A MATCH STILL BEING WRITTEN ===')
 {
-  // a match still being written in chunks cannot qualify
   const { stored, commentary } = mockMatch()
-  check('part-written (fromMinute 40) -> OFF', stage2Pilot({
+  check('part-written (fromMinute 40) but fully narrated -> ON', stage2Pilot({
     managerId: OWNER, matchId: FIXTURE, asked: true,
     engineState: { events: stored, fromMinute: 40 },
     revealed: revealedTo(commentary, 40), owner: OWNER, fixture: FIXTURE,
-  }).stage2, false)
-  check('no fromMinute at all -> OFF', stage2Pilot({
+  }).stage2, true)
+  check('no fromMinute at all, fully narrated -> ON', stage2Pilot({
     managerId: OWNER, matchId: FIXTURE, asked: true,
     engineState: { events: stored },
     revealed: revealedTo(commentary, 40), owner: OWNER, fixture: FIXTURE,
+  }).stage2, true)
+
+  /**
+   * AND THE PROTECTION THAT REPLACED IT. A chunk arriving without its
+   * accounts must still refuse the whole match, at the poll it arrives
+   * and at every poll after, rather than rendering half the football.
+   */
+  const storedSoFar = stored.slice(0, 9)                     // written as far as the 52nd
+  const unnarrated = stored.slice(0, 9).concat(
+    stored.slice(9).map((e) => (e.team === null ? { ...e } : { ...e, sequence: undefined })))
+  check('a narrated chunk -> ON', stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: storedSoFar, fromMinute: 52 },
+    revealed: revealedTo(commentary, 52), owner: OWNER, fixture: FIXTURE,
+  }).stage2, true)
+  check('   then an UNNARRATED chunk arrives -> OFF', stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: unnarrated, fromMinute: 77 },
+    revealed: revealedTo(commentary, 77), owner: OWNER, fixture: FIXTURE,
+  }).stage2, false)
+  check('   and it stays off at full time', stage2Pilot({
+    managerId: OWNER, matchId: FIXTURE, asked: true,
+    engineState: { events: unnarrated, fromMinute: 999 },
+    revealed: commentary, owner: OWNER, fixture: FIXTURE,
   }).stage2, false)
 }
 
