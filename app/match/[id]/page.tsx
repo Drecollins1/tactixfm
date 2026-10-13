@@ -53,8 +53,28 @@ import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
 import EnableAlerts from '../../../components/EnableAlerts'
+import type { Sequence } from '../../../lib/engine/narrative'
 
 const TICK_MS = 5000
+
+/**
+ * HOW LONG A PASSAGE ACTUALLY TAKES (chat 45).
+ *
+ * A replay used to give every moment the same five seconds. The
+ * passages are not the same length -- across round 8: shortest 2.5 s,
+ * median 7.3 s, longest 20.7 s -- so 62 of 72 were squeezed, sixteen of
+ * them by more than double, and four were cut off by the renderer's
+ * step guard before they finished. The men therefore changed speed at
+ * every commentary line, from life pace to four times it and back,
+ * which is what reads as a skip.
+ *
+ * /replay has always paced each passage by its own length, and it does
+ * not skip. This is the same arithmetic.
+ */
+const lengthOf = (e: MatchEvent | null | undefined) => {
+  const secs = e?.sequence?.actions.reduce((s, a) => s + a.seconds, 0) ?? 0
+  return secs > 0 ? secs * 1000 : TICK_MS
+}
 
 const SPEEDS = [1, 2, 4]
 
@@ -101,6 +121,8 @@ interface MatchEvent {
   team: 'home' | 'away' | null
   player: string | null
   commentary: string
+  /** the account, when the server has authorised Stage 2 for this viewer */
+  sequence?: Sequence
 }
 
 interface Control {
@@ -316,7 +338,7 @@ export default function MatchPage() {
   // replay of a finished match: how many events are on screen, null = all
   const [revealed, setRevealed] = useState<number | null>(null)
   const [speed, setSpeed] = useState(1)
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   /**
    * WHEN THE REPLAY LAST REVEALED A MOMENT, and it must be stamped in the
@@ -450,27 +472,34 @@ export default function MatchPage() {
   // clean up the replay timer if the page goes away mid-replay
   useEffect(() => {
     return () => {
-      if (timer.current) clearInterval(timer.current)
+      if (timer.current) clearTimeout(timer.current)
     }
   }, [])
 
   function runReplay(from: number, pace: number) {
-    if (timer.current) clearInterval(timer.current)
+    if (timer.current) clearTimeout(timer.current)
     setRevealAt(Date.now())
     setRevealed(from)
-    timer.current = setInterval(() => {
-      // the stamp and the moment go into the same batch, so the pitch never
-      // has a new passage with the previous passage's window
-      setRevealAt(Date.now())
-      setRevealed((n) => {
-        const next = (n ?? 0) + 1
+    /**
+     * Each moment is held for as long as its own passage takes, so the
+     * football runs at one speed the whole way through instead of
+     * changing pace at every commentary line.
+     */
+    const schedule = (n: number) => {
+      timer.current = setTimeout(() => {
+        // the stamp and the moment go into the same batch, so the pitch
+        // never has a new passage with the previous passage's window
+        setRevealAt(Date.now())
+        const next = n + 1
         if (next >= events.length) {
-          if (timer.current) clearInterval(timer.current)
-          return null // finished: show everything
+          setRevealed(null) // finished: show everything
+          return
         }
-        return next
-      })
-    }, TICK_MS / pace)
+        setRevealed(next)
+        schedule(next)
+      }, lengthOf(events[n]) / pace)
+    }
+    schedule(from)
   }
 
   async function act(payload: Record<string, unknown>) {
@@ -583,7 +612,7 @@ export default function MatchPage() {
   }
 
   function stopReplay() {
-    if (timer.current) clearInterval(timer.current)
+    if (timer.current) clearTimeout(timer.current)
     setRevealed(null)
   }
 
@@ -624,7 +653,7 @@ export default function MatchPage() {
     : latest && Number.isFinite(clockFrom)
       ? clockFrom + Number(latest.minute) * msPerMinute
       : now
-  const nextAt = replaying ? revealAt + TICK_MS / speed : isLive && hint ? hint.at : prevAt
+  const nextAt = replaying ? revealAt + lengthOf(nextEvent) / speed : isLive && hint ? hint.at : prevAt
 
   // ---- GOAL banner: when a new goal is revealed, live or in a replay -------
   const goalEvents = shown.filter((e) => GOAL_TYPES.includes(e.type))
