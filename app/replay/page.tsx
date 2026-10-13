@@ -174,10 +174,34 @@ export default function ReplayPage() {
   useEffect(() => {
     if (!running) return
     last.current = performance.now()
+    /**
+     * ?clock=wall — THE HARNESS THAT CAN SEE THE LIVE BUG (chat 45).
+     *
+     * By default this page accumulates rAF deltas, so when the browser
+     * stops giving frames the clock stops too and the pitch is never
+     * behind. That is exactly why /replay has been clean all day while
+     * Ola's phone was not: a LIVE match takes its clock from the wall,
+     * which keeps running while the tab is hidden, and the renderer is
+     * then asked for every second it missed at once.
+     *
+     * In wall mode the clock is Date.now(), like the live page. Hide
+     * the tab, come back, and the bug is here too. Opt-in, so nothing
+     * about the default page changes.
+     */
+    const wall = typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('clock') === 'wall'
+    // captured when play/pause/speed changes, which is exactly when the
+    // baseline should move; it deliberately does not follow every frame
+    const from = { at: Date.now(), elapsed }
     const tick = (now: number) => {
-      const dt = Math.min(0.25, (now - last.current) / 1000) * speed
-      last.current = now
-      setElapsed((e) => Math.min(match.length, e + dt))
+      if (wall) {
+        const e = from.elapsed + ((Date.now() - from.at) / 1000) * speed
+        setElapsed(Math.min(match.length, e))
+      } else {
+        const dt = Math.min(0.25, (now - last.current) / 1000) * speed
+        last.current = now
+        setElapsed((e) => Math.min(match.length, e + dt))
+      }
       raf.current = requestAnimationFrame(tick)
     }
     raf.current = requestAnimationFrame(tick)
