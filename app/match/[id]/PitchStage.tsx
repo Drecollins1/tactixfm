@@ -294,6 +294,8 @@ export default function PitchStage({
 
   /** the account being played, when the engine has written one (chat 44) */
   const play = useRef<{ key: string; play: Play } | null>(null)
+  /** the tab was hidden since the last frame, so the next one rejoins rather than smears */
+  const wasHidden = useRef(false)
 
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
@@ -332,8 +334,22 @@ export default function PitchStage({
     }
     let shapeKey = ''
 
+    /**
+     * CLAMP TIME, NOT DISTANCE (chat 45, Ola's rules).
+     *
+     * requestAnimationFrame is paused in a background tab, so the first
+     * frame after a manager comes back carries a delta of seconds, and
+     * a delta of seconds asked the simulation for seconds of football
+     * in one paint. The raw gap is kept only to notice that it
+     * happened; the simulation is never given more than a frame's
+     * worth of it.
+     */
     const step = (ts: number) => {
-      const dt = clampN((ts - last) / 1000, 0, 0.05)
+      const raw = (ts - last) / 1000
+      const dt = clampN(raw, 0, 1 / 30)
+      // did the tab go away and come back? then we rejoin, we do not smear
+      const rejoined = raw > 0.5 || wasHidden.current
+      wasHidden.current = false
       last = ts
       const L = live.current
       const key = `${L.homeShape.def}${L.homeShape.mid}${L.awayShape.def}${L.awayShape.mid}`
@@ -475,15 +491,40 @@ export default function PitchStage({
           }
           const through = clampN((nowAt - L.prevAt) / Math.max(1, span), 0, 1)
           const want = through * total
-          // fixed steps, so a slow frame and a fast one draw the same football
-          let guard = 0
           const p = play.current.play
           const soFar = () => {
             let t = 0
             for (let i = 0; i < p.at && i < p.actions.length; i++) t += p.actions[i].seconds
             return t + p.t
           }
-          while (soFar() < want && !finishedPlay(p) && guard++ < 1200) stepPlay(p, 1 / 120)
+
+          /**
+           * A FRAME GETS A FRAME'S WORTH OF FOOTBALL.
+           *
+           * This used to run until it reached `want`, up to 1200 steps,
+           * so one paint could contain eighty metres of running. The
+           * cap is on TIME, not on distance: clamping how far a man may
+           * move while the clock ran on would leave him chasing a ball
+           * that had already gone.
+           *
+           *   behind by a little  -- catch up at 1.5x, which is
+           *                          invisible, and drop back to 1x
+           *   behind by a lot, or the tab was hidden -- do not animate
+           *                          through it at all. Cut to the true
+           *                          state and rejoin, the way a
+           *                          broadcast returns from an advert.
+           */
+          const behind = want - soFar()
+          if (behind > 0) {
+            let guard = 0
+            if (behind > 2 || rejoined) {
+              // a clean cut: arrive at the truth in one frame, deliberately
+              while (soFar() < want && !finishedPlay(p) && guard++ < 4000) stepPlay(p, 1 / 120)
+            } else {
+              const until = Math.min(want, soFar() + dt * (behind > 0.05 ? 1.5 : 1))
+              while (soFar() < until && !finishedPlay(p) && guard++ < 60) stepPlay(p, 1 / 120)
+            }
+          }
         } else if (play.current) {
           /**
            * Nothing to play: the whistle has gone, or a card has slid in.
@@ -1089,7 +1130,19 @@ export default function PitchStage({
     }
 
     raf = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(raf)
+    /**
+     * A backgrounded tab stops getting frames, so the one that arrives
+     * when the manager comes back would otherwise be asked for every
+     * second he was away. Noticing it here is more reliable than
+     * guessing from the delta alone, because a slow phone can produce a
+     * long frame without ever having been hidden.
+     */
+    const sawHide = () => { if (document.hidden) wasHidden.current = true }
+    document.addEventListener('visibilitychange', sawHide)
+    return () => {
+      cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', sawHide)
+    }
   }, [])
 
   return (
