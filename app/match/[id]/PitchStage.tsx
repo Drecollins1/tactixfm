@@ -393,8 +393,31 @@ export default function PitchStage({
         (playAccount || PLAY_THE_ACCOUNT) &&
         L.mode === 'sim' && !frozen &&
         (L.homeLineup?.length ?? 0) > 0 && (L.awayLineup?.length ?? 0) > 0
+      /**
+       * WHICHEVER MOMENT ACTUALLY HAS AN ACCOUNT (chat 45).
+       *
+       * This used to read L.next.sequence and nothing else, and in a
+       * LIVE match there is no such thing. The page hands down a
+       * placeholder -- { minute: 0, type: 'attack', team, player: null,
+       * commentary: '' } -- because the server deliberately never says
+       * what is about to happen. No sequence, so play.current was never
+       * created, and every live match Ola has watched -- round 8 and
+       * round 9 among them -- ran on the OLD passage generator. Stage 2
+       * had never once rendered a live match.
+       *
+       * The two callers also mean different things by `next`. /replay
+       * passes the moment it is PLAYING; the match page passes the one
+       * AHEAD, with the moment being described in `prev`. So take
+       * whichever of the two actually carries an account: /replay keeps
+       * playing `next` exactly as before, and a live match now plays
+       * `prev` -- the moment the commentary card is describing, across
+       * the window in which it is the latest. The ball is then carried
+       * by the man being named.
+       */
+      const playing = L.next?.sequence ? L.next : L.prev?.sequence ? L.prev : null
+      const account = playing?.sequence ?? null
       const hasAccount =
-        playsAccount && (L.next?.sequence != null || play.current !== null)
+        playsAccount && (account != null || play.current !== null)
 
       /**
        * A PITCH IS NEVER EMPTY (chat 45).
@@ -421,9 +444,9 @@ export default function PitchStage({
        */
       const drawAccount = play.current !== null && L.mode === 'sim'
 
-      if (hasAccount && L.next) {
-        if (L.next.sequence) {
-          const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}`
+      if (hasAccount) {
+        if (account && playing) {
+          const key = `${L.prevAt}|${playing.minute}|${playing.type}|${playing.team}`
           if (!play.current) {
             play.current = {
               key: '',
@@ -433,14 +456,24 @@ export default function PitchStage({
               ),
             }
           }
+          const total = account.actions.reduce((s, a) => s + a.seconds, 0)
+          /**
+           * The window this passage has to play in. Live, that runs from
+           * the moment to the server's hint at the next one -- but the
+           * server stops hinting at the end of a match, and nextAt then
+           * equals prevAt. A zero window makes `through` 1 on the first
+           * frame and the whole passage goes by in one, which is the
+           * teleport we have chased all day. With no window to fit, the
+           * passage simply takes as long as it takes.
+           */
+          const span = L.nextAt > L.prevAt ? L.nextAt - L.prevAt : total * 1000
           if (play.current.key !== key) {
             // the men and the ball stay exactly where the last account left
             // them; only the account being played changes
-            playSequence(play.current.play, L.next.sequence, Math.max(0.5, (L.nextAt - L.prevAt) / 1000))
+            playSequence(play.current.play, account, Math.max(0.5, span / 1000))
             play.current.key = key
           }
-          const through = clampN((nowAt - L.prevAt) / Math.max(1, L.nextAt - L.prevAt), 0, 1)
-          const total = L.next.sequence.actions.reduce((s, a) => s + a.seconds, 0)
+          const through = clampN((nowAt - L.prevAt) / Math.max(1, span), 0, 1)
           const want = through * total
           // fixed steps, so a slow frame and a fast one draw the same football
           let guard = 0
