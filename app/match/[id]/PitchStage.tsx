@@ -369,40 +369,72 @@ export default function PitchStage({
        * has no account in its events, and those managers still have to see
        * football. It is dead code the moment the last of them finishes.
        */
-      const hasAccount =
+      /**
+       * ONCE A MATCH PLAYS THE ACCOUNT, IT KEEPS PLAYING IT (chat 45).
+       *
+       * This used to also require L.next.sequence, so the moment the
+       * thing being played towards was a whistle, a half-time, an
+       * atmosphere line or a manager's tactic card -- seven of them in
+       * the round 8 match -- the renderer fell through to the old
+       * passage generator below. That generator keeps its own, separate
+       * set of positions, and `passage.current = null` a few lines down
+       * means the account had already thrown them away. So it rebuilt
+       * all twenty-two at their formation posts: a teleport out. When
+       * the next football event arrived it switched back to the account,
+       * where the men still were: a teleport back. Fourteen of those in
+       * one match, each about a fifth of a second, which is exactly what
+       * Ola filmed at 3:34.6 and 5:58.4.
+       *
+       * A whistle has no football in it to draw. So the account model
+       * stays in charge for the whole match and simply carries on
+       * settling the men where it left them.
+       */
+      const playsAccount =
         (playAccount || PLAY_THE_ACCOUNT) &&
-        L.mode === 'sim' && !frozen && L.next?.sequence != null &&
+        L.mode === 'sim' && !frozen &&
         (L.homeLineup?.length ?? 0) > 0 && (L.awayLineup?.length ?? 0) > 0
+      const hasAccount =
+        playsAccount && (L.next?.sequence != null || play.current !== null)
 
       if (hasAccount && L.next) {
-        const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}`
-        if (!play.current) {
-          play.current = {
-            key: '',
-            play: startPlay(
-              L.homeLineup ?? [], L.awayLineup ?? [],
-              L.homeTactic ?? 'balanced', L.awayTactic ?? 'balanced',
-            ),
+        if (L.next.sequence) {
+          const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}`
+          if (!play.current) {
+            play.current = {
+              key: '',
+              play: startPlay(
+                L.homeLineup ?? [], L.awayLineup ?? [],
+                L.homeTactic ?? 'balanced', L.awayTactic ?? 'balanced',
+              ),
+            }
           }
+          if (play.current.key !== key) {
+            // the men and the ball stay exactly where the last account left
+            // them; only the account being played changes
+            playSequence(play.current.play, L.next.sequence, Math.max(0.5, (L.nextAt - L.prevAt) / 1000))
+            play.current.key = key
+          }
+          const through = clampN((nowAt - L.prevAt) / Math.max(1, L.nextAt - L.prevAt), 0, 1)
+          const total = L.next.sequence.actions.reduce((s, a) => s + a.seconds, 0)
+          const want = through * total
+          // fixed steps, so a slow frame and a fast one draw the same football
+          let guard = 0
+          const p = play.current.play
+          const soFar = () => {
+            let t = 0
+            for (let i = 0; i < p.at && i < p.actions.length; i++) t += p.actions[i].seconds
+            return t + p.t
+          }
+          while (soFar() < want && !finishedPlay(p) && guard++ < 1200) stepPlay(p, 1 / 120)
+        } else if (play.current) {
+          /**
+           * Nothing to play: the whistle has gone, or a card has slid in.
+           * The men keep the positions the last account left them in and
+           * go on settling towards their stations, which is what players
+           * do while the ball is dead. No new sequence, no reset.
+           */
+          stepPlay(play.current.play, dt)
         }
-        if (play.current.key !== key) {
-          // the men and the ball stay exactly where the last account left
-          // them; only the account being played changes
-          playSequence(play.current.play, L.next.sequence!, Math.max(0.5, (L.nextAt - L.prevAt) / 1000))
-          play.current.key = key
-        }
-        const through = clampN((nowAt - L.prevAt) / Math.max(1, L.nextAt - L.prevAt), 0, 1)
-        const total = L.next.sequence!.actions.reduce((s, a) => s + a.seconds, 0)
-        const want = through * total
-        // fixed steps, so a slow frame and a fast one draw the same football
-        let guard = 0
-        const p = play.current.play
-        const soFar = () => {
-          let t = 0
-          for (let i = 0; i < p.at && i < p.actions.length; i++) t += p.actions[i].seconds
-          return t + p.t
-        }
-        while (soFar() < want && !finishedPlay(p) && guard++ < 1200) stepPlay(p, 1 / 120)
         passage.current = null
       } else if (L.mode === 'sim' && L.next && !frozen) {
         const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}|${L.homeTactic}|${L.awayTactic}`
