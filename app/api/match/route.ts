@@ -36,7 +36,7 @@ import {
 import type { MatchEvent } from '../../../lib/engine/types'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
 import { awayKitAgainst } from '../../../lib/kits'
-import { stage2Pilot, askedForStage2 } from '../../../lib/stage2Pilot'
+import { stage2Pilot } from '../../../lib/stage2Pilot'
 
 export const maxDuration = 30
 
@@ -224,13 +224,9 @@ export async function GET(request: Request) {
      * response it has always been.
      */
     const pilot = stage2Pilot({
-      managerId: who.managerId,
-      matchId: id,
-      asked: askedForStage2(new URL(request.url)),
       engineState: m.engine_state,
       revealed: events,
-      owner: process.env.ALERT_MANAGER_ID,
-      fixture: process.env.STAGE2_MATCH_ID,
+      live: phase === 'live',
     })
     events = pilot.events
 

@@ -70,29 +70,35 @@ export type PilotResult = {
 }
 
 export type PilotInput = {
-  managerId: string
-  matchId: string
-  /** the viewer asked for it: ?stage2=1 */
-  asked: boolean
   /** matches.engine_state, exactly as read */
   engineState: unknown
   /** the events the route has already decided this viewer may see */
   revealed: MatchEvent[]
-  /** process.env.ALERT_MANAGER_ID */
-  owner: string | undefined
-  /** process.env.STAGE2_MATCH_ID */
-  fixture: string | undefined
+  /**
+   * a match still being played. A live page polls every two seconds and
+   * only ever plays towards the newest moment, so only the newest few
+   * need their accounts. A finished match is being replayed from the
+   * start, so it needs all of them.
+   */
+  live: boolean
 }
 
-export function stage2Pilot(input: PilotInput): PilotResult {
-  const { managerId, matchId, asked, engineState, revealed, owner, fixture } = input
-  const off = (why: string): PilotResult => ({ events: revealed, stage2: false, why })
+/**
+ * HOW MANY ACCOUNTS A LIVE PAGE ACTUALLY NEEDS.
+ *
+ * PitchStage plays `next` -- one moment. Everything older is in the
+ * commentary list and will never be drawn again unless the manager
+ * replays the finished match, which refetches anyway. Sending the whole
+ * array every two seconds would take /api/match from about 10 KB to
+ * about 90 KB by full time: roughly 8 MB a match instead of 0.9 MB,
+ * on phones, on mobile data. Three is one for the moment being played
+ * and two of slack for a poll that arrives late or out of order.
+ */
+const KEEP_LIVE = 3
 
-  if (!owner) return off('no authorised manager is configured')
-  if (!fixture) return off('no pilot fixture is configured')
-  if (!asked) return off('the viewer did not ask for it')
-  if (managerId !== owner) return off('not the authorised manager')
-  if (matchId !== fixture) return off('not the pilot fixture')
+export function stage2Pilot(input: PilotInput): PilotResult {
+  const { engineState, revealed, live } = input
+  const off = (why: string): PilotResult => ({ events: revealed, stage2: false, why })
 
   const state = engineState as { events?: unknown; fromMinute?: unknown } | null
   const stored = state?.events
@@ -159,18 +165,21 @@ export function stage2Pilot(input: PilotInput): PilotResult {
    * the two loops. Both would mean the arrays have diverged, which is
    * worth refusing rather than rendering something arbitrary.
    */
+  // on a live page only the newest few are ever drawn; see KEEP_LIVE
+  const from = live ? Math.max(0, revealed.length - KEEP_LIVE) : 0
+
   const out: MatchEvent[] = []
-  for (const ev of revealed) {
+  for (let i = 0; i < revealed.length; i++) {
+    const ev = revealed[i]
     if (!needsAccount(ev)) { out.push(ev); continue }
     const q = queues.get(keyOf(ev as unknown as Record<string, unknown>))
     const match = q && q.length ? q.shift() : undefined
     if (!match) return off(`no stored event matches ${keyOf(ev as unknown as Record<string, unknown>)}`)
     if (!match.sequence) return off(`the account is missing for ${keyOf(ev as unknown as Record<string, unknown>)}`)
-    out.push({ ...ev, sequence: match.sequence } as MatchEvent)
+    // the queue is still consumed for every event, so identities stay aligned;
+    // only the coordinates of the older ones are left behind
+    out.push(i >= from ? ({ ...ev, sequence: match.sequence } as MatchEvent) : ev)
   }
 
   return { events: out, stage2: true, why: 'on' }
 }
-
-/** did the viewer ask for it, in the URL the page was opened with? */
-export const askedForStage2 = (url: URL) => url.searchParams.get('stage2') === '1'

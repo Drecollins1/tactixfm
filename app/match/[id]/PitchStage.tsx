@@ -396,6 +396,31 @@ export default function PitchStage({
       const hasAccount =
         playsAccount && (L.next?.sequence != null || play.current !== null)
 
+      /**
+       * A PITCH IS NEVER EMPTY (chat 45).
+       *
+       * hasAccount says whether to ADVANCE the account. It was also
+       * deciding whether to DRAW it, and those are not the same
+       * question. `frozen` is true whenever the last moment was a
+       * kickoff, a half time or a full time -- and it switches
+       * hasAccount off while the branch that would rebuild the old
+       * passage model also refuses to run, the account having already
+       * set passage.current to null. Neither model in charge, nothing
+       * drawn, twenty-two men gone from the pitch. Ola watched it
+       * happen on his laptop and it stayed empty from the 7th minute to
+       * the 21st.
+       *
+       * Harmless before Stage 2, because the branch that nulls the old
+       * model almost never ran. Now it runs constantly.
+       *
+       * So the men are drawn whenever the account HAS men, whether or
+       * not it is being advanced this frame. A whistle freezes the
+       * football; it does not remove the players. The caption below
+       * still goes by hasAccount, because a frozen moment has no action
+       * to narrate.
+       */
+      const drawAccount = play.current !== null && L.mode === 'sim'
+
       if (hasAccount && L.next) {
         if (L.next.sequence) {
           const key = `${L.prevAt}|${L.next.minute}|${L.next.type}|${L.next.team}`
@@ -495,7 +520,7 @@ export default function PitchStage({
       const my = (y: number) => (y / PITCH_Y) * H
 
       const ball =
-        play.current && hasAccount
+        play.current && drawAccount
           ? {
               x: mx(play.current.play.ball.x),
               y: my(play.current.play.ball.y),
@@ -572,7 +597,7 @@ export default function PitchStage({
        * have velocity and have been steering all along -- so none of the
        * formation-follows-the-ball arithmetic below applies to them.
        */
-      if (play.current && hasAccount) {
+      if (play.current && drawAccount) {
         // the account's own twenty-two, in the account's own places
         const holder = play.current.play.holder
         for (const m of play.current.play.men) {
@@ -601,7 +626,7 @@ export default function PitchStage({
         })
       }
 
-      for (const side of (play.current && hasAccount) || (L.mode === 'sim' && passage.current)
+      for (const side of (play.current && drawAccount) || (L.mode === 'sim' && passage.current)
         ? []
         : (['home', 'away'] as const)) {
         const isHome = side === 'home'
