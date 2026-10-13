@@ -296,6 +296,8 @@ export default function PitchStage({
   const play = useRef<{ key: string; play: Play } | null>(null)
   /** the tab was hidden since the last frame, so the next one rejoins rather than smears */
   const wasHidden = useRef(false)
+  /** how far into the passage the previous frame was asked for, to size this frame's budget */
+  const lastWant = useRef(0)
 
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
@@ -488,6 +490,7 @@ export default function PitchStage({
             // them; only the account being played changes
             playSequence(play.current.play, account, Math.max(0.5, span / 1000))
             play.current.key = key
+            lastWant.current = 0   // a new passage: `want` starts from zero again
           }
           const through = clampN((nowAt - L.prevAt) / Math.max(1, span), 0, 1)
           const want = through * total
@@ -514,6 +517,18 @@ export default function PitchStage({
            *                          state and rejoin, the way a
            *                          broadcast returns from an advert.
            */
+          /**
+           * THE BUDGET IS 1.5x WHAT THIS FRAME ASKED FOR, not 1.5x real
+           * time. A manager watching a replay at 4x is ASKING for four
+           * seconds of football a second, and a budget tied to the wall
+           * clock would leave the pitch permanently behind, cutting
+           * about once a second to catch up -- which is the glitch,
+           * reintroduced at a different speed. Sizing it by how far
+           * `want` moved since the last frame keeps 1x, 2x and 4x all
+           * honest, and still leaves half a frame spare to recover with.
+           */
+          const asked = Math.max(0, want - lastWant.current)
+          lastWant.current = want
           const behind = want - soFar()
           if (behind > 0) {
             let guard = 0
@@ -521,8 +536,8 @@ export default function PitchStage({
               // a clean cut: arrive at the truth in one frame, deliberately
               while (soFar() < want && !finishedPlay(p) && guard++ < 4000) stepPlay(p, 1 / 120)
             } else {
-              const until = Math.min(want, soFar() + dt * (behind > 0.05 ? 1.5 : 1))
-              while (soFar() < until && !finishedPlay(p) && guard++ < 60) stepPlay(p, 1 / 120)
+              const until = Math.min(want, soFar() + Math.max(asked * 1.5, dt))
+              while (soFar() < until && !finishedPlay(p) && guard++ < 240) stepPlay(p, 1 / 120)
             }
           }
         } else if (play.current) {
