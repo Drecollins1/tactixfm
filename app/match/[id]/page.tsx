@@ -720,18 +720,41 @@ export default function MatchPage() {
    * when even the floor could not drain the queue, and only if it is
    * not one of the things a manager must never miss.
    */
+  const naturalSpan = (i: number) => {
+    const a = arrived[i], b = arrived[i + 1]
+    if (!a) return TICK_MS
+    const gap = b ? (Number(b.minute) - Number(a.minute)) * msPerMinute : lengthOf(a)
+    return gap > 0 ? gap : lengthOf(a)
+  }
+
+  /**
+   * HOW LONG THIS MOMENT IS ON SCREEN. One number, used twice.
+   *
+   * It was computed twice, differently: the queue held a moment for its
+   * natural span divided by the backlog, while the pitch was given a
+   * window measured to the server's next-attack hint. The hold was
+   * nearly always the longer of the two, so the passage finished and
+   * the men then stood still until the queue moved on.
+   *
+   * In Ola's round 15 recording that is two thirds of every frame with
+   * a motionless pitch, 800 bursts of movement with a median length of
+   * ONE frame, and freezes of almost exactly two seconds -- the poll
+   * interval -- beginning on whole seconds. Fast forward, then nothing,
+   * which is what he described and what the recording measures.
+   *
+   * The passage must last exactly as long as the moment is held, so it
+   * is still moving when the next one arrives.
+   */
+  const holdMs =
+    cursor < 0 || arrived.length === 0
+      ? 0
+      : Math.max(FLOOR_MS, naturalSpan(cursor) / (1 + (arrived.length - 1 - cursor)))
+
   useEffect(() => {
     if (!isLive) return
     if (arrived.length === 0) return
     if (cursor >= arrived.length - 1) return        // level with the server
-    const naturalSpan = (i: number) => {
-      const a = arrived[i], b = arrived[i + 1]
-      if (!a) return TICK_MS
-      const gap = b ? (Number(b.minute) - Number(a.minute)) * msPerMinute : lengthOf(a)
-      return gap > 0 ? gap : lengthOf(a)
-    }
-    const waiting = arrived.length - 1 - cursor
-    const held = cursor < 0 ? 0 : Math.max(FLOOR_MS, naturalSpan(cursor) / (1 + waiting))
+    const held = holdMs
     const t = setTimeout(() => {
       let next = cursor + 1
       // if even the floor cannot drain this, skip what may be skipped
@@ -788,11 +811,8 @@ export default function MatchPage() {
    * whole move into one frame.
    */
   const arrivedAt = isLive && arrival.key === latestKey && arrival.at > 0 ? arrival.at : null
-  const span = (() => {
-    if (!arrivedAt) return 0
-    const toHint = hint ? hint.at - arrivedAt : 0
-    return toHint > 500 ? toHint : lengthOf(latest)
-  })()
+  // the same number the queue holds this moment for; see holdMs above
+  const span = arrivedAt ? holdMs : 0
 
   const prevAt = replaying
     ? revealAt
