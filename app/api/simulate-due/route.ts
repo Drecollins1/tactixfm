@@ -451,10 +451,21 @@ async function run(limit: number, leagueId: string | null) {
      */
     const broken = [...failed, ...live.failed]
     if (broken.length > 0) {
+      /**
+       * NAME THE MATCHES (chat 45). This sent the first error and nothing
+       * else -- not which match, not how many were distinct. The id is what
+       * makes the row worth reading afterwards, because everything else
+       * about a failed match can still be looked up from it hours later,
+       * when the logs have gone.
+       */
+      const detail = broken
+        .slice(0, 4)
+        .map((b) => `${b.matchId}: ${b.error}`)
+        .join(' | ')
       await alertOwner(
         'match-failed',
         `${broken.length} match${broken.length === 1 ? '' : 'es'} would not play`,
-        String(broken[0]?.error ?? '').slice(0, 160),
+        (broken.length > 4 ? `${detail} | +${broken.length - 4} more` : detail).slice(0, 500),
       )
     }
 

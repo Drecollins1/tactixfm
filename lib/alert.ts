@@ -30,14 +30,28 @@ const OWNER = process.env.ALERT_MANAGER_ID ?? ''
  * per kind. Never throws: a failing alert must not take a cron down with it.
  */
 export async function alertOwner(kind: string, title: string, body: string): Promise<boolean> {
-  if (!OWNER || !pushConfigured) return false
-
   try {
+    /**
+     * RECORD FIRST, SEND SECOND (chat 45).
+     *
+     * This used to give up before claiming when there was nobody to push
+     * to, so with ALERT_MANAGER_ID unset a fault left no trace anywhere.
+     * And even with it set, the detail lived only in the notification:
+     * Ola had one saying a match failed to play, could not find it two
+     * hours later, and the table held nothing but a count.
+     *
+     * claim_alert now writes the title and body on every call and still
+     * rations the sending, so the row answers "what broke" whether or not
+     * a phone ever lit up. 067 has the columns.
+     */
     const { data: claimed, error } = await supabaseAdmin.rpc('claim_alert', {
       p_kind: kind,
       p_every: QUIET_FOR,
+      p_title: title,
+      p_body: body,
     })
     if (error || claimed !== true) return false
+    if (!OWNER || !pushConfigured) return false
 
     const sent = await pushToManagers([OWNER], {
       title,
