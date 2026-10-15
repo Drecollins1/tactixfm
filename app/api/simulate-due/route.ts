@@ -341,11 +341,11 @@ async function run(limit: number, leagueId: string | null) {
      * later, which is how a manager came to be looking at an offer whose
      * Accept and Reject buttons both answered "The transfer window is shut".
      *
-     * It belongs on the clock rather than on a page load. Calling it every
-     * minute assumes no more than the existing call site did -- that it is
-     * safe to call whenever somebody opens a page -- and the 163 rows it has
-     * already moved to 'expired' say it does its job. Its body was created
-     * by hand and is in no migration, so it is called here and not rewritten.
+     * It belongs on the clock rather than on a page load. Its body was read
+     * out of pg_proc before this was written, and is now recorded in 064: a
+     * single update of rows already past expires_at, returning how many it
+     * moved. So it is idempotent and costs an empty update nearly every
+     * minute, which is the right price for a table that is always honest.
      * Failure is logged, never thrown: a tidy-up must not stop the league.
      */
     const { error: sweptError } = await supabaseAdmin.rpc('expire_offers')
