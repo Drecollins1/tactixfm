@@ -332,6 +332,26 @@ async function run(limit: number, leagueId: string | null) {
     const { data: rested } = await supabaseAdmin.rpc('apply_overnight_rest')
 
     /**
+     * AND OFFERS THAT HAVE RUN OUT (chat 45).
+     *
+     * expire_offers() was called from one place: a GET of /api/offers. So an
+     * offer's status moved to 'expired' when somebody happened to open the
+     * page, and not otherwise. Sixteen computer-club offers that died on the
+     * Wednesday evening were still sitting at 'pending' thirteen hours
+     * later, which is how a manager came to be looking at an offer whose
+     * Accept and Reject buttons both answered "The transfer window is shut".
+     *
+     * It belongs on the clock rather than on a page load. Calling it every
+     * minute assumes no more than the existing call site did -- that it is
+     * safe to call whenever somebody opens a page -- and the 163 rows it has
+     * already moved to 'expired' say it does its job. Its body was created
+     * by hand and is in no migration, so it is called here and not rewritten.
+     * Failure is logged, never thrown: a tidy-up must not stop the league.
+     */
+    const { error: sweptError } = await supabaseAdmin.rpc('expire_offers')
+    if (sweptError) console.error('expire_offers', sweptError.message)
+
+    /**
      * COMPUTER CLUBS GO SHOPPING (chat 42, Ola). Offers used to run one way:
      * a manager bid, an AI club answered. Now they come the other way too,
      * which is what makes a window feel like a window. The database decides

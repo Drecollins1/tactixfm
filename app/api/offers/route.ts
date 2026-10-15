@@ -74,7 +74,11 @@ export async function GET(request: Request) {
 
     const clubId = new URL(request.url).searchParams.get('club')
 
-    await supabaseAdmin.rpc('expire_offers')
+    // tidy-up, not load-bearing: the list below tests expires_at itself, so a
+    // failed sweep leaves the page right and only the rows untidy. Logged
+    // rather than thrown, or one broken RPC takes the whole page down.
+    const { error: sweepError } = await supabaseAdmin.rpc('expire_offers')
+    if (sweepError) console.error('expire_offers', sweepError.message)
 
     if (clubId) {
       const { data: club } = await supabaseAdmin
@@ -100,11 +104,14 @@ export async function GET(request: Request) {
         value.set(String(row.id), Number(row.price))
       }
 
+      // and the same test here, or a man carries "bid in" from an offer
+      // that ran out hours ago and can no longer be raised or paid
       const { data: running } = await supabaseAdmin
         .from('offers')
         .select('player_id, fee, status, counter_fee, rounds')
         .eq('from_club_id', mine?.id ?? '')
         .in('status', ['pending', 'countered'])
+        .gt('expires_at', new Date().toISOString())
 
       const bid = new Map<string, unknown>()
       for (const o of running ?? []) bid.set(String(o.player_id), o)
@@ -147,13 +154,31 @@ export async function GET(request: Request) {
       return NextResponse.json({ ok: true, made: [], received: [] })
     }
 
-    const { data: offers } = await supabaseAdmin
+    /**
+     * A LIVE OFFER IS ONE THAT HAS NOT RUN OUT (chat 45).
+     *
+     * The status column alone was the test, and the status is only moved to
+     * 'expired' when expire_offers() next runs -- which until now happened
+     * on a page load and nowhere else. So sixteen computer-club offers that
+     * died on Wednesday evening were still being served as 'pending' on
+     * Thursday morning, with Accept and Reject buttons that both answered
+     * "The transfer window is shut."
+     *
+     * expires_at is checked here as well, so the page is right the moment
+     * the deadline passes rather than the moment the sweep gets round to
+     * it. make_offer already defines a standing offer this way -- status in
+     * (pending, countered) AND expires_at > now() -- so this is the same
+     * test the database applies, asked by the reader instead.
+     */
+    const { data: offers, error: offersError } = await supabaseAdmin
       .from('offers')
       .select('id, player_id, from_club_id, to_club_id, fee, counter_fee, rounds, status, message, expires_at, created_at')
       .or(`from_club_id.eq.${mine.id},to_club_id.eq.${mine.id}`)
       .in('status', ['pending', 'countered'])
+      .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: false })
       .limit(40)
+    if (offersError) throw new Error(offersError.message)
 
     const playerIds = Array.from(new Set((offers ?? []).map((o) => o.player_id as string)))
     const clubIds = Array.from(
