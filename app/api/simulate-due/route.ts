@@ -25,6 +25,7 @@ import { alertOwner } from '../../../lib/alert'
 import { playMatch, finishDueMatches } from '../../../lib/playMatch'
 import { keepMoving, readLive, LIVE_FIELDS, type MatchRow } from '../../../lib/liveMatch'
 import { supabaseAdmin as db } from '../../../lib/supabaseAdmin'
+import { latestFriendlyKickoff } from '../../../lib/seasonGate'
 
 // Allow up to 60 seconds. The engine on Render sleeps when idle, and the
 // first match after it wakes takes 12-15 seconds.
@@ -311,6 +312,33 @@ async function run(limit: number, leagueId: string | null) {
      */
     try {
       await db.rpc('settle_friendlies')
+
+      /**
+       * AND THE OTHER HALF OF THE SAME TIDY-UP (chat 45).
+       *
+       * 057 moved settle_friendlies onto this cron for exactly the reason
+       * above and left expire_friendlies behind on /api/friendlies, where
+       * it still only ran when somebody opened the screen. So a challenge
+       * nobody answered sat at 'pending' past its own kick-off until a
+       * manager happened to look -- one was found doing just that, a day
+       * stale, while fixing the offers which had the identical fault.
+       *
+       * THE DEADLINE IS latestFriendlyKickoff(), not the raw rollover
+       * gate, because that is the figure /api/friendlies passes. Two
+       * callers of the same function disagreeing by fifteen minutes about
+       * which friendlies are stranded is the drift lib/seasonGate.ts was
+       * written to prevent; there is one definition and both read it.
+       */
+      const { data: season } = await db
+        .from('seasons')
+        .select('end_date')
+        .eq('is_active', true)
+        .maybeSingle()
+      if (season?.end_date) {
+        await db.rpc('expire_friendlies', {
+          p_gate: new Date(latestFriendlyKickoff(season.end_date as string)).toISOString(),
+        })
+      }
     } catch {
       // the next tick will get it
     }
