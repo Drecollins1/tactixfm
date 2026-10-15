@@ -40,10 +40,14 @@ async function managerFrom(request: Request) {
  * 23:15, then midnight, then Monday morning, because by its arithmetic
  * there were six days left. It had no idea the season had not started.
  *
- * friendlyWindow() in lib/seasonGate.ts owns the rule now, and the first
- * competitive kick-off comes out of the fixture list rather than being
- * assumed -- Ola asked for that specifically, and a season that one day
- * opens on a Saturday would make a hardcoded Monday silently wrong.
+ * friendlyWindow() in lib/seasonGate.ts owns the rule now, and the
+ * competitive kick-off that bounds it comes out of the fixture list rather
+ * than being assumed -- Ola asked for that specifically, and a season that
+ * one day ended on a Saturday would make a hardcoded Sunday silently wrong.
+ *
+ * WHICH kick-off changed in chat 45: it was the season's first, so that
+ * friendlies ran from the opening match onwards; it is now the season's
+ * last, so they run only after the league programme is finished.
  */
 async function windowNow() {
   const { data: season } = await supabaseAdmin
@@ -61,20 +65,27 @@ async function windowNow() {
     }
   }
 
-  // league_id is checked so a friendly can never be mistaken for the
-  // season's first competitive fixture
-  const { data: first } = await supabaseAdmin
+  /**
+   * THE SEASON'S LAST COMPETITIVE FIXTURE, not its first (chat 45).
+   *
+   * Ola, after a manager was challenged to a friendly in the middle of
+   * a league programme: friendlies belong at the END of a season, not
+   * alongside it. So the bound moved from the first fixture to the
+   * last. league_id is still checked, so a friendly can never be
+   * mistaken for the competitive fixture that bounds it.
+   */
+  const { data: last } = await supabaseAdmin
     .from('matches')
     .select('match_date')
     .eq('season_id', season.id)
     .not('league_id', 'is', null)
-    .order('match_date', { ascending: true })
+    .order('match_date', { ascending: false })
     .limit(1)
     .maybeSingle()
 
   return friendlyWindow({
     endDate: season.end_date as string,
-    firstKickoff: first?.match_date ? new Date(first.match_date as string).getTime() : null,
+    lastKickoff: last?.match_date ? new Date(last.match_date as string).getTime() : null,
     // the SERVER's clock, never whatever the phone thinks the time is
     now: Date.now(),
   })

@@ -62,31 +62,18 @@ export function latestFriendlyKickoff(endDate: string): number {
 }
 
 /**
- * WHEN FRIENDLIES ARE OPEN AT ALL (chat 44).
+ * WHEN FRIENDLIES ARE OPEN AT ALL (chat 44, re-cut in chat 45).
  *
- * THE FAULT. latestFriendlyKickoff() reads the ACTIVE season's end_date,
- * and the moment the rollover fires that becomes the NEW season, ending a
- * week later. So at 23:01 on the Sunday -- an hour after season 9 began --
- * the page was happily offering Sunday 23:15, Monday 00:00 and onwards,
- * because by its arithmetic the deadline was the following Sunday. It had
- * no notion of a season not having started yet.
+ * THE FIRST FAULT. latestFriendlyKickoff() reads the ACTIVE season's
+ * end_date, and the moment the rollover fires that becomes the NEW season,
+ * ending a week later. So at 23:01 on the Sunday -- an hour after season 9
+ * began -- the page was happily offering Sunday 23:15, Monday 00:00 and
+ * onwards, because by its arithmetic the deadline was the following
+ * Sunday. It had no notion of a season not having started yet.
  *
- * TWO RULES, and the earlier one wins.
- *
- *   A  Nothing during the closed period between a rollover and the new
- *      season's first competitive fixture. The league is being rebuilt;
- *      there is no football to be beside.
- *   B  A friendly must be FINISHED at least two hours before that first
- *      competitive fixture, so nobody arrives at his opening match with a
- *      kickabout behind him.
- *
- * The first kick-off comes from the fixture list itself, never a guess: a
- * hardcoded "Monday 10:00" would be wrong the first time a season opened
- * on a different day.
- *
- * In the season 8 to 9 turn, A is the earlier of the two and therefore the
- * one that binds: the rollover gate is Sunday 22:00 and two hours before
- * Monday 10:00 is Monday 08:00. Last kick-off stays Sunday 21:45.
+ * The answer was to bound friendlies below as well as above, with a real
+ * fixture time rather than a guessed weekday. WHICH fixture is the bound
+ * is what chat 45 changed; see friendlyWindow() below.
  */
 export interface FriendlyWindow {
   /** may a friendly be arranged right now? */
@@ -99,35 +86,41 @@ export interface FriendlyWindow {
   why: string | null
 }
 
-export const PRE_SEASON_QUIET_MS = 2 * 60 * 60 * 1000
-
+/**
+ * FRIENDLIES BELONG AT THE END OF A SEASON (chat 45).
+ *
+ * This used to bound them by the season's FIRST competitive fixture:
+ * shut in the gap after a rollover, open from the opening match
+ * onwards. So a manager could be challenged to a friendly in the middle
+ * of a league programme, which is what happened, and Ola's answer was
+ * that friendlies should not run alongside competitive football at all.
+ *
+ * The bound is now the season's LAST fixture. A friendly may be
+ * arranged once the league programme is finished and before the season
+ * turns over -- the quiet stretch at the end -- and at no other time.
+ *
+ * Both edges were already here and neither needs new arithmetic: the
+ * lower one is a real fixture time, the upper one is the rollover gate
+ * less the room a match needs to finish. And because the lower bound is
+ * a fixture rather than a date, it releases itself the moment the last
+ * match of the season kicks off.
+ */
 export function friendlyWindow(opts: {
   endDate: string
-  /** the first competitive fixture of the active season, if there is one */
-  firstKickoff: number | null
+  /** the last competitive fixture of the active season, if there is one */
+  lastKickoff: number | null
   now: number
 }): FriendlyWindow {
   const gate = rolloverGate(opts.endDate)
+  const closesAt = gate - MATCH_ROOM_MS
 
-  /**
-   * Rule B only ever binds on a first fixture that falls AFTER the gate.
-   * Once a season is under way its own opening match is in the past, and
-   * letting that bind would shut friendlies for the whole season.
-   */
-  const quiet =
-    opts.firstKickoff !== null && opts.firstKickoff > gate
-      ? opts.firstKickoff - PRE_SEASON_QUIET_MS
-      : gate
-
-  const closesAt = Math.min(gate, quiet) - MATCH_ROOM_MS
-
-  // Rule A: the closed period between the rollover and the first fixture
-  if (opts.firstKickoff !== null && opts.now < opts.firstKickoff) {
+  // the league programme is still running, so there is no room for one
+  if (opts.lastKickoff !== null && opts.now < opts.lastKickoff) {
     return {
       open: false,
       closesAt,
-      opensAt: opts.firstKickoff,
-      why: 'The new season has not kicked off yet. Friendlies open again once it has.',
+      opensAt: opts.lastKickoff,
+      why: 'The season is still being played. Friendlies open when the last fixture has been played.',
     }
   }
 
