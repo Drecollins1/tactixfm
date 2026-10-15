@@ -13,13 +13,23 @@
 -- first line without the second is how you close a door on your own
 -- server.
 --
--- WHY IT MIGHT NOT HAVE BITTEN ANYWAY. Supabase sets default privileges
--- that grant EXECUTE on newly created functions to service_role, so the
--- revoke above removes three roles and quite possibly leaves the
--- server's own grant standing. That is a reason it may still work, not a
--- reason to rely on it: a default privilege is a setting on the project,
--- somewhere else entirely, and this file should not depend on it being
--- what it is today.
+-- IT DID NOT BITE, and that was measured rather than hoped. Asked
+-- straight after 063 was applied:
+--
+--   proname                     service_role  authenticated  anon
+--   transfer_window_closes_at   true          false          false
+--   offer_dies_with_the_window  true          false          false
+--
+-- Supabase sets default privileges granting EXECUTE on newly created
+-- functions to service_role, so the revoke removed the three roles it
+-- named and left the server's own grant standing. The lockdown 063
+-- intended is therefore already exactly right in this database, and the
+-- two statements below change nothing in it.
+--
+-- They are kept because a migration should not depend on a setting that
+-- lives somewhere else. Rebuild this schema on a project whose default
+-- privileges differ and 063 on its own would revoke the server's access
+-- and grant nothing back; with this file it cannot.
 --
 -- WHY IT WOULD HAVE MATTERED. offer_dies_with_the_window() is a trigger
 -- function and SECURITY INVOKER, so it runs as whoever is inserting --
@@ -35,15 +45,17 @@
 -- all season with a revoke and no grant. It is granted here regardless,
 -- so that the next person reading these files sees one rule and not two.
 --
--- NOTHING WAS BROKEN WHILE THIS WAS MISSING. The transfer window is shut
--- from Wednesday to Saturday, and make_offer and ai_offers_round both
--- refuse before they insert, so no offer could reach the trigger between
--- 063 being applied on the Thursday and this file.
+-- AND NOTHING WAS BROKEN WHILE IT WAS MISSING, on two counts. The grant
+-- was there all along, as above; and even had it not been, the transfer
+-- window is shut from Wednesday to Saturday and make_offer and
+-- ai_offers_round both refuse before they insert, so no offer could have
+-- reached the trigger between 063 going in on the Thursday and this.
 
 grant execute on function public.transfer_window_closes_at() to service_role;
 grant execute on function public.offer_dies_with_the_window() to service_role;
 
--- Check afterwards: both columns should read true.
+-- Check afterwards: service_role should read true for both -- as it
+-- already did before this file existed.
 --
 --   select p.proname,
 --          has_function_privilege('service_role', p.oid, 'EXECUTE') as service_role
