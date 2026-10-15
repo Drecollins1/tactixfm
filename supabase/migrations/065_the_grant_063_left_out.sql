@@ -1,0 +1,52 @@
+-- 065_the_grant_063_left_out.sql
+--
+-- THE HALF OF A LOCKDOWN THAT 063 FORGOT.
+--
+-- 063 revoked two new functions from public, anon and authenticated and
+-- granted neither of them back to service_role:
+--
+--   revoke all on function public.transfer_window_closes_at() from ...
+--   revoke all on function public.offer_dies_with_the_window()  from ...
+--
+-- Every other function here is locked down in a PAIR -- 061 and 064 both
+-- revoke and then grant -- and the pair is not decoration. Taking the
+-- first line without the second is how you close a door on your own
+-- server.
+--
+-- WHY IT MIGHT NOT HAVE BITTEN ANYWAY. Supabase sets default privileges
+-- that grant EXECUTE on newly created functions to service_role, so the
+-- revoke above removes three roles and quite possibly leaves the
+-- server's own grant standing. That is a reason it may still work, not a
+-- reason to rely on it: a default privilege is a setting on the project,
+-- somewhere else entirely, and this file should not depend on it being
+-- what it is today.
+--
+-- WHY IT WOULD HAVE MATTERED. offer_dies_with_the_window() is a trigger
+-- function and SECURITY INVOKER, so it runs as whoever is inserting --
+-- service_role, through the server's key. Inside it, it calls
+-- transfer_window_closes_at(), and a function calling a function is a
+-- privilege check at RUN time against that same role. Without the grant
+-- the check can fail, and the thing it fails is the INSERT: every offer,
+-- from make_offer and from ai_offers_round on the minute cron.
+--
+-- The trigger function itself is the safer of the two, because Postgres
+-- checks EXECUTE on a trigger function when the trigger is CREATED
+-- rather than on every row -- which is why 060's two triggers have run
+-- all season with a revoke and no grant. It is granted here regardless,
+-- so that the next person reading these files sees one rule and not two.
+--
+-- NOTHING WAS BROKEN WHILE THIS WAS MISSING. The transfer window is shut
+-- from Wednesday to Saturday, and make_offer and ai_offers_round both
+-- refuse before they insert, so no offer could reach the trigger between
+-- 063 being applied on the Thursday and this file.
+
+grant execute on function public.transfer_window_closes_at() to service_role;
+grant execute on function public.offer_dies_with_the_window() to service_role;
+
+-- Check afterwards: both columns should read true.
+--
+--   select p.proname,
+--          has_function_privilege('service_role', p.oid, 'EXECUTE') as service_role
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public'
+--      and p.proname in ('transfer_window_closes_at', 'offer_dies_with_the_window');
