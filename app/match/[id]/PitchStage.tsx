@@ -56,33 +56,6 @@ import { PITCH_X, PITCH_Y } from '../../../lib/engine/narrative'
  * Everything else in this file is unchanged and still in charge.
  */
 const PLAY_THE_ACCOUNT = false
-
-/**
- * HOW LONG A FRAME MAY SPEND CATCHING UP (chat 45).
- *
- * Measured, not chosen: one step() of the account costs about 150
- * microseconds on a desktop, and a passage is around 700 of them. The old
- * code capped catch-up by COUNT -- 240 steps normally, 4000 on a cut --
- * which let a single frame run a whole passage and block for 92 ms at the
- * median and 293 ms at worst. On a phone two to six times slower that is
- * a freeze of up to a second and a half, and because the renderer treated
- * any frame gap over half a second as a rejoin, each freeze bought the
- * next one.
- *
- * A cap on TIME cannot do that, whatever the device. Half of the frame
- * that just went by, so a fast machine catches up fast and a slow one
- * still gets its share, bounded at both ends: never so small that the
- * budget is pointless, never so large that a frame is lost to it.
- */
-const CATCH_UP_MIN_MS = 4
-const CATCH_UP_MAX_MS = 12
-
-/**
- * A GAP THIS LONG IS THE TAB COMING BACK, not a slow frame. The old
- * threshold was half a second, which ordinary jank clears easily -- and
- * answering jank with a cut is what made the stutter feed itself.
- */
-const REJOIN_GAP_S = 2
 import {
   startPassage, nextMoment, step as stepSim, SPEED_UP, PASSAGE, type Sim,
 } from '../../../lib/matchSim'
@@ -323,6 +296,8 @@ export default function PitchStage({
   const play = useRef<{ key: string; play: Play } | null>(null)
   /** the tab was hidden since the last frame, so the next one rejoins rather than smears */
   const wasHidden = useRef(false)
+  /** how far into the passage the previous frame was asked for, to size this frame's budget */
+  const lastWant = useRef(0)
 
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
@@ -374,10 +349,8 @@ export default function PitchStage({
     const step = (ts: number) => {
       const raw = (ts - last) / 1000
       const dt = clampN(raw, 0, 1 / 30)
-      // did the tab go away and come back? then we rejoin, we do not smear.
-      // visibilitychange is the real signal; the gap is only a backstop for
-      // a browser that does not fire it, so it is set well past any jank.
-      const rejoined = raw > REJOIN_GAP_S || wasHidden.current
+      // did the tab go away and come back? then we rejoin, we do not smear
+      const rejoined = raw > 0.5 || wasHidden.current
       wasHidden.current = false
       last = ts
       const L = live.current
@@ -517,6 +490,7 @@ export default function PitchStage({
             // them; only the account being played changes
             playSequence(play.current.play, account, Math.max(0.5, span / 1000))
             play.current.key = key
+            lastWant.current = 0   // a new passage: `want` starts from zero again
           }
           const through = clampN((nowAt - L.prevAt) / Math.max(1, span), 0, 1)
           const want = through * total
@@ -553,42 +527,17 @@ export default function PitchStage({
            * `want` moved since the last frame keeps 1x, 2x and 4x all
            * honest, and still leaves half a frame spare to recover with.
            */
+          const asked = Math.max(0, want - lastWant.current)
+          lastWant.current = want
           const behind = want - soFar()
           if (behind > 0) {
             let guard = 0
-            if (rejoined) {
-              // the tab was away. Arrive at the truth in one frame,
-              // deliberately -- the way a broadcast returns from an advert.
-              // Bounded by the passage itself: `want` cannot exceed its end.
+            if (behind > 2 || rejoined) {
+              // a clean cut: arrive at the truth in one frame, deliberately
               while (soFar() < want && !finishedPlay(p) && guard++ < 4000) stepPlay(p, 1 / 120)
             } else {
-              /**
-               * CATCH UP AS FAR AS THIS FRAME CAN AFFORD, AND NO FURTHER.
-               *
-               * Two rules, and the first one wins:
-               *
-               *   -- always advance this frame's own worth of football, so
-               *      the pitch keeps pace with the clock even on a device
-               *      too slow to afford anything else;
-               *   -- beyond that, keep catching up only while there is
-               *      budget left in the frame.
-               *
-               * What is left over is not dropped and not jumped: `want`
-               * stays where it is and `soFar` is nearer it than it was, so
-               * the next frame resumes from here. A half-second deficit
-               * drains over a handful of frames as football, which is the
-               * difference between a fast few strides and a freeze.
-               *
-               * The clock reads `want`, which no longer moves, so the men
-               * end up exactly where the commentary says they are.
-               */
-              const must = Math.min(want, soFar() + dt)
-              const budget = clampN(raw * 500, CATCH_UP_MIN_MS, CATCH_UP_MAX_MS)
-              const began = performance.now()
-              while (soFar() < want && !finishedPlay(p) && guard++ < 4000) {
-                stepPlay(p, 1 / 120)
-                if (soFar() >= must && performance.now() - began >= budget) break
-              }
+              const until = Math.min(want, soFar() + Math.max(asked * 1.5, dt))
+              while (soFar() < until && !finishedPlay(p) && guard++ < 240) stepPlay(p, 1 / 120)
             }
           }
         } else if (play.current) {
