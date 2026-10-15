@@ -384,6 +384,43 @@ export default function SquadPage() {
 
   const problem = swapProblem()
 
+  /**
+   * A SIDE CAN BE SHORT, AND THEN SWAP IS NO USE (chat 45).
+   *
+   * Ola sold a man out of his Starting XI and the side dropped to ten.
+   * Swap is one out and one in, so it can never make eleven again; the
+   * one-time picker refuses with "You have already picked your squad";
+   * and the server rejects every save with "Pick exactly 11 different
+   * players". There was no way back from inside the game -- it took a
+   * hand-written update to the database to give him his eleventh man.
+   *
+   * 066 stops a sale emptying a place in the first place. This is the way
+   * out if a side is short anyway, for whatever reason: one tap on a man
+   * outside the eleven ADDS him, rather than demanding somebody to trade
+   * him against. It only appears when the side really is short, so it
+   * cannot be used to field twelve.
+   */
+  const XI_SIZE = 11
+  const xiCount = players.filter((x) => roleOf(x) === 'Starting XI').length
+  const canAdd = Boolean(a && !aIn && !b && xiCount < XI_SIZE)
+
+  function addProblem(): string | null {
+    if (!a || !canAdd) return null
+    const next = players.filter((x) => roleOf(x) === 'Starting XI')
+    next.push(a)
+    const chosen = new Set(next.map((x) => x.id))
+    return lineupProblem(next, players.filter((x) => !chosen.has(x.id)), rules)
+  }
+  const addIssue = addProblem()
+
+  async function addToXI() {
+    if (!a || !canAdd || addIssue) return
+    const ids = players.filter((x) => roleOf(x) === 'Starting XI').map((x) => x.id)
+    ids.push(a.id)
+    const ok = await post({ startingXI: ids }, `${a.name} is in your Starting XI.`)
+    if (ok) clear()
+  }
+
   async function swap() {
     if (!a || !b || !canSwap || problem) return
     const leaving = aIn ? a : b
@@ -905,6 +942,24 @@ export default function SquadPage() {
                           ? ', or name him a substitute.'
                           : '.'}
                     </p>
+                    {canAdd && (
+                      /* the way back from a short side; see addToXI above */
+                      <>
+                        <p className="ce-note">
+                          {addIssue ??
+                            `Your Starting XI is ${xiCount}, not ${XI_SIZE}. Add ${a.name} to make ${xiCount + 1}.`}
+                        </p>
+                        <div className="ce-compare-actions">
+                          <button
+                            className="primary"
+                            onClick={() => void addToXI()}
+                            disabled={addIssue !== null || busy}
+                          >
+                            {busy ? 'Saving' : 'Add to Starting XI'}
+                          </button>
+                        </div>
+                      </>
+                    )}
                     {roleOf(a) === 'Starting XI' && a.position !== 'GK' && (
                       /*
                         WHERE HE PLAYS, AND HOW (chat 41). Any slot of his own
