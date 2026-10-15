@@ -529,8 +529,33 @@ export default function PitchStage({
            */
           const asked = Math.max(0, want - lastWant.current)
           lastWant.current = want
+          /**
+           * THE ACCOUNT HAS RUN OUT AND THE NEXT HAS NOT ARRIVED (chat 45).
+           *
+           * Measured off a recording of a live match: the pitch played
+           * about two seconds of football and then stood PERFECTLY still
+           * for about two more, over and over, while the browser painted
+           * a flawless 60fps with no long tasks. Nothing was blocked. The
+           * passage simply reached its end, finishedPlay() went true, and
+           * both loops below then exited on their first test -- so no
+           * step ran at all until the next poll brought a new key.
+           *
+           * The branch underneath this one already knows what to do while
+           * there is no football to play: let the men go on settling
+           * towards their stations, which is what players do between
+           * phases. It could never run, because `playing` falls back to
+           * L.prev, so a FINISHED passage still counted as one to play.
+           *
+           * So: finished means settle. No new football is invented -- the
+           * ball stays exactly where the passage left it (checked: it does
+           * not move in any of the 77 passages of seed 7), nobody is
+           * repositioned, and the clock agrees, because `want` and
+           * `soFar` are both sitting at the end of the same passage.
+           */
           const behind = want - soFar()
-          if (behind > 0) {
+          if (finishedPlay(p)) {
+            stepPlay(p, dt)
+          } else if (behind > 0) {
             let guard = 0
             if (behind > 2 || rejoined) {
               // a clean cut: arrive at the truth in one frame, deliberately
