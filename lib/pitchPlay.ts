@@ -994,6 +994,57 @@ function unstack(men: PlayMan[], dt: number) {
 /** the fastest a man moves, metres a second */
 const TOP_SPEED = 8.2
 
+/**
+ * THE SHAPE KEEPS BREATHING WHEN THERE IS NO BALL TO CHASE (chat 45).
+ *
+ * Measured on a real match: the engine writes 71 moments for 90 minutes
+ * and 57 of those minutes sit inside a gap of two or more, so for about
+ * two thirds of a match the pitch has no football to animate. During a
+ * gap the ball does not move, station() is a pure function of the ball,
+ * and every man therefore runs to a CONSTANT target and stops dead
+ * within a centimetre of it. Twenty-two men holding fixed points is a
+ * photograph, which is what Ola saw: the clock ran 25' to 29' while
+ * nothing on the pitch moved at all.
+ *
+ * WHAT THIS IS NOT. The first idea was to give each man his own
+ * oscillation. Ola, rightly: "making 22 players oscillate repeatedly
+ * could look artificial... I want realistic formation adjustments, not
+ * players simply shaking". Twenty-two independent wobbles is a fidgeting
+ * crowd, not a football team.
+ *
+ * SO THE SIDE MOVES AS A SIDE. Two slow figures per team -- one up and
+ * down the pitch, one across it -- on different periods so the pair
+ * never repeats as an obvious loop, and the two teams out of step with
+ * each other. Every man reads the SAME two numbers, so the shape holds
+ * and translates rather than deforming: a back line stepping up and
+ * dropping off, the block sliding towards the ball side. The line it
+ * weighs most heavily is the defence, which is the line that actually
+ * holds a shape; the forwards drift least.
+ *
+ * It returns to base rather than wandering: the longest gap measured was
+ * twenty-four seconds, and anything that accumulated would leave men out
+ * of position by the time real football resumed -- which would then look
+ * like a teleport when the next passage snapped them back.
+ *
+ * The ball is never touched, and neither is any outcome. This is the
+ * second between the moments the engine wrote, not a moment of its own.
+ */
+function breathe(play: Play, m: PlayMan): { x: number; y: number } {
+  if (m.role === 'gk') return { x: 0, y: 0 }
+  const t = play.sinceTurnover
+  const dir = m.side === 'home' ? 1 : -1
+  // the two sides are not in step with one another
+  const ph = m.side === 'home' ? 0 : 1.7
+  // up and down the pitch: the line steps up, then drops off
+  const up = Math.sin(t * 0.42 + ph) * 1.7
+  // and across it, on a period that does not divide the first
+  const across = Math.sin(t * 0.27 + ph + 2.1) * 1.2
+  // a back line holds a line; a forward wanders his own way, less
+  const weight = m.role === 'cb' ? 1 : m.role === 'wb' ? 0.9
+    : m.role === 'cm' ? 0.75 : m.role === 'wm' ? 0.7 : 0.45
+  return { x: dir * up * weight, y: across * weight }
+}
+
 export function step(play: Play, dt: number) {
   if (dt <= 0) return
   const scaled = dt * play.rate
@@ -1199,6 +1250,15 @@ export function step(play: Play, dt: number) {
           }
         }
       }
+    }
+
+    /**
+     * Only while the account has run out. With football running, station()
+     * is already moving under the ball and this would fight it.
+     */
+    if (play.at >= play.actions.length) {
+      const b = breathe(play, m)
+      to = { x: to.x + b.x, y: to.y + b.y }
     }
 
     m.goX = to.x
