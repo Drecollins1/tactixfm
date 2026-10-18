@@ -215,7 +215,7 @@ function formatWAT(d: Date): string {
   )
 }
 
-/** A club name not already used in this league. Skips the English placeholder. */
+/** A club name not already used ANYWHERE. Skips the English placeholder. */
 function freshName(taken: Set<string>): string {
   for (let attempt = 0; attempt < 50; attempt++) {
     for (const n of generateClubNames(CLUBS_PER_INSTANCE)) {
@@ -595,6 +595,29 @@ export async function buildRolloverPlan(
 
   let colorIdx = Math.floor(Math.random() * AI_COLORS.length)
 
+  /**
+   * A CLUB NAME IS UNIQUE IN THE WORLD, NOT IN ITS DIVISION (chat 45).
+   *
+   * freshName() took a set of names already in use, and the caller built
+   * it from that league's members alone -- "not already used in this
+   * league", as its comment said. So a name taken in Gold looked free in
+   * Platinum, and with 35 prefixes against 18 suffixes and a hundred
+   * clubs, collisions were not unlikely but expected.
+   *
+   * They duly arrived. The season 10 rollover left Oshogbo City in two
+   * divisions, Calabar Rangers in two, and Jos City in three. Nothing
+   * breaks -- they are separate clubs with separate ids -- but a results
+   * feed or a transfer list showing two Jos Citys reads as a bug.
+   *
+   * One set for the whole world, built from every league's members before
+   * any of them is filled, and passed to each in turn. freshName adds
+   * what it allocates, so a name taken while filling Bronze is already
+   * spoken for by the time Elite is filled.
+   */
+  const usedNames = new Set<string>(
+    nextLeagues.flatMap((x) => x.members.map((m) => m.name.toLowerCase())),
+  )
+
   for (const l of nextLeagues) {
     const humans = l.members.filter((x) => x.human).length
 
@@ -614,7 +637,7 @@ export async function buildRolloverPlan(
     }
 
     // fill any empty places with fresh AI clubs at this tier
-    const taken = new Set(l.members.map((x) => x.name.toLowerCase()))
+    const taken = usedNames
     while (l.members.length < CLUBS_PER_INSTANCE) {
       const id = randomUUID()
       const name = freshName(taken)
