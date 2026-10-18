@@ -53,3 +53,5 @@ catch-up.js
 # generated demo viewers
 *-idle-football.html
 gap-*-to-*.html
+full-match.html
+match-data.json

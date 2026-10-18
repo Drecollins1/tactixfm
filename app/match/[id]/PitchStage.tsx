@@ -293,7 +293,7 @@ export default function PitchStage({
   const passage = useRef<{ key: string; sim: Sim; owed: number } | null>(null)
 
   /** the account being played, when the engine has written one (chat 44) */
-  const play = useRef<{ key: string; play: Play } | null>(null)
+  const play = useRef<{ key: string; play: Play; quiet: boolean } | null>(null)
   /** the tab was hidden since the last frame, so the next one rejoins rather than smears */
   const wasHidden = useRef(false)
   /** how far into the passage the previous frame was asked for, to size this frame's budget */
@@ -472,6 +472,7 @@ export default function PitchStage({
                 L.homeLineup ?? [], L.awayLineup ?? [],
                 L.homeTactic ?? 'balanced', L.awayTactic ?? 'balanced',
               ),
+              quiet: false,
             }
           }
           const total = account.actions.reduce((s, a) => s + a.seconds, 0)
@@ -490,6 +491,18 @@ export default function PitchStage({
             // them; only the account being played changes
             playSequence(play.current.play, account, Math.max(0.5, span / 1000))
             play.current.key = key
+            /**
+             * BACKGROUND FOOTBALL IS NOT CAPTIONED (chat 45).
+             *
+             * narrateIdle fills the minutes the engine left empty, and one
+             * of its kinds -- recover, when a press wins the ball back --
+             * is in the caption map. So WON IT would pop up over a passage
+             * that decides nothing, several times a minute, drawing the eye
+             * to the least important thing on the pitch. Recorded on the
+             * passage as it is loaded rather than read from the props, so
+             * the caption always describes the football actually running.
+             */
+            play.current.quiet = playing.filler === true
             lastWant.current = 0   // a new passage: `want` starts from zero again
           }
           const through = clampN((nowAt - L.prevAt) / Math.max(1, span), 0, 1)
@@ -927,7 +940,7 @@ export default function PitchStage({
         recover: 'WON IT', clear: 'CLEARED',
       }
       let accountTag: { text: string; fade: number } | null = null
-      if (play.current && hasAccount && !L.ended) {
+      if (play.current && hasAccount && !L.ended && !play.current.quiet) {
         const p = play.current.play
         const a = p.actions[Math.min(p.at, p.actions.length - 1)]
         // a corner is a restart that ends on the flag

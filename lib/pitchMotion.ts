@@ -29,6 +29,11 @@ export type Moment = {
    * renderer must still draw those.
    */
   sequence?: import('./engine/narrative').Sequence
+  /**
+   * Football for a minute in which nothing happened (chat 45). It is
+   * background: the pitch plays it, and nothing captions it.
+   */
+  filler?: boolean
 }
 
 export type Shape = { def: number; mid: number; fwd: number }
