@@ -1013,3 +1013,119 @@ export function withoutAccounts<T extends { sequence?: Sequence }>(events: T[]):
     return rest as T
   })
 }
+
+// ------------------------------------------------------- football in between
+
+/**
+ * A PASSAGE OF NOTHING IN PARTICULAR (chat 45, stage 1).
+ *
+ * Measured across six completed matches: 218 of 569 minutes produce no
+ * event at all -- 38%, about 36 minutes a match. The renderer can only
+ * animate what this module writes, so for those minutes the ball sits
+ * still while the men stand around it. Ola, watching his phone: "the
+ * ball remains stationary while players move around it. That doesn't
+ * look like real football."
+ *
+ * So this writes football for a minute in which nothing happened: a side
+ * keeping the ball, a few passes, a carry, sometimes losing it to a
+ * press. One match minute is four real seconds, so one of these per
+ * empty minute fills the clock exactly.
+ *
+ * WHAT IT MAY NOT DO, and these are the rules that keep the engine the
+ * only thing that decides a match:
+ *
+ *   -- no shot, header, save, block, goal, wide, offside or foul. Those
+ *      kinds are the engine's to write and nothing here emits one.
+ *   -- the ball never enters either penalty area, so a passage of
+ *      nothing can never look like a chance that went unrecorded.
+ *   -- it ends ALIVE, so the next real event is never handed a dead ball
+ *      it did not ask for.
+ *   -- it takes `from` and returns `ball`, `possession` and `dead` in
+ *      exactly the shape every other sequence does, so the engine's
+ *      existing carry chain chains it without knowing it is different.
+ *
+ * Deterministic, from the minute and the two club names, like seedFor:
+ * two managers watching the same match see the same football.
+ *
+ * NOT WIRED IN. Nothing in match-engine.ts calls this. Stage 1 is a
+ * demonstration; the engine integration is a decision Ola has not made.
+ */
+export function narrateIdle(
+  minute: number,
+  home: Team,
+  away: Team,
+  men: Man[],
+  from: Carry,
+): Sequence {
+  const rnd = dice(hash(`idle|${minute}|${home.name}|${away.name}`))
+  const actions: Action[] = []
+  let side: Side = from.possession
+  let ball: Spot = { ...from.ball }
+
+  /** out of both boxes: nothing in here may look like a chance */
+  const safe = (s: Spot): Spot => ({
+    x: clamp(s.x, 19, PITCH_X - 19),
+    y: clamp(s.y, 3, PITCH_Y - 3),
+  })
+
+  let holder = nearest(men, side, ball, new Set(), rnd) ?? sideOf(men, side)[0]
+  if (!holder) return { minute, possession: side, ball, dead: from.dead, actions }
+
+  // a dead ball is picked up and played, so the restart the last sequence
+  // promised actually happens
+  if (from.dead) {
+    const to = safe(reachFrom(holder.home, ball))
+    actions.push({
+      kind: 'restart', side, actor: holder.name, actorPos: holder.position,
+      from: ball, to, seconds: 1.1 + rnd() * 0.9,
+    })
+    ball = to
+  }
+
+  const recent = new Set<string>()
+  const touches = 3 + Math.floor(rnd() * 3)
+  for (let i = 0; i < touches; i++) {
+    // he drives with it now and then rather than passing every time
+    if (rnd() < 0.3) {
+      const ahead = (side === 'home' ? 1 : -1) * (4 + rnd() * 7)
+      const to = safe(jitter({ x: ball.x + ahead, y: ball.y }, 4, rnd))
+      actions.push({
+        kind: 'carry', side, actor: holder.name, actorPos: holder.position,
+        from: ball, to, seconds: runTime(ball, to, false),
+      })
+      ball = to
+      continue
+    }
+    const next = receiver(men, side, holder, 11 + rnd() * 15, recent, rnd)
+    if (!next) break
+    const to = safe(reachFrom(next.home, ball))
+    actions.push({
+      kind: 'pass', side, actor: holder.name, actorPos: holder.position,
+      target: next.name, targetPos: next.position,
+      from: ball, to, seconds: travel(ball, to),
+    })
+    ball = to
+    // he is not given it straight back
+    recent.add(holder.name)
+    holder = next
+  }
+
+  // and sometimes they lose it, which is what makes possession look earned
+  if (rnd() < 0.4) {
+    const other: Side = side === 'home' ? 'away' : 'home'
+    const presser = nearest(men, other, ball, new Set(), rnd)
+    if (presser) {
+      actions.push({
+        kind: 'press', side: other, actor: presser.name, actorPos: presser.position,
+        from: presser.home, to: ball, seconds: runTime(presser.home, ball, true),
+      })
+      actions.push({
+        kind: 'recover', side: other, actor: presser.name, actorPos: presser.position,
+        from: ball, to: ball, seconds: 0.4 + rnd() * 0.5,
+      })
+      side = other
+    }
+  }
+
+  return { minute, possession: side, ball, dead: false, actions }
+}
