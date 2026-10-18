@@ -247,7 +247,14 @@ export default function ReplayPage() {
   /** playback is over: a settled picture, not a frozen caption */
   const ended = elapsed >= match.length - 0.01
 
-  const feed = shown.slice(-6).reverse()
+  /**
+   * BACKGROUND FOOTBALL SAYS NOTHING (chat 45).
+   *
+   * narrateIdle fills the minutes the engine left empty. Those passages
+   * carry no commentary at all, so listing them would put forty blank
+   * lines through the feed. The pitch plays them; the feed ignores them.
+   */
+  const feed = shown.filter((b) => !b.ev.filler).slice(-6).reverse()
 
   const clock = (s: number) =>
     `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
