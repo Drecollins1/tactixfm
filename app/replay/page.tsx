@@ -143,12 +143,48 @@ export default function ReplayPage() {
       Math.random = original
     }
 
+    /**
+     * ?pace=live — EVERY MINUTE GETS FOUR SECONDS (chat 45).
+     *
+     * The replay lays accounts end to end at their natural length, which
+     * is the honest way to watch football but is not what a manager sees.
+     * Live, the clock is fixed: one match minute is four real seconds
+     * whatever football is in it, so each passage is squeezed into the gap
+     * before the next moment arrives. Measured on seed 7, that is 840
+     * seconds of football in a 394 second match -- the replay runs 2.13x
+     * long, and the squeeze is uneven: background passages a median 1.37x,
+     * the engine's own a median 2.30x and sometimes twenty.
+     *
+     * Uniform 2x gets the duration right and the pacing wrong. This gets
+     * both, by giving each passage the window the live page would give it,
+     * so PitchStage compresses exactly as it does in a real match.
+     *
+     * A dev switch on a dev page, like ?clock=wall beside it. The default
+     * is unchanged.
+     */
+    const live = typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('pace') === 'live'
+    const SECONDS_PER_MINUTE = 4
+
+    // the minutes that actually reach the pitch, so a gap containing a
+    // whistle is absorbed by the passage before it, as it is live
+    const played = result.events.filter(
+      (e) => e.sequence && e.sequence.actions.length > 0,
+    )
+
     // lay the accounts end to end, each at its own honest length
     const beats: Beat[] = []
     let t = 0
-    for (const ev of result.events) {
+    for (let pi = 0; pi < played.length; pi++) {
+      const ev = played[pi]
       if (!ev.sequence || ev.sequence.actions.length === 0) continue
-      const len = ev.sequence.actions.reduce((s, a) => s + a.seconds, 0)
+      const natural = ev.sequence.actions.reduce((s, a) => s + a.seconds, 0)
+      const after = played[pi + 1]
+      // two moments in the same minute arrive together and share it, as the
+      // live queue shares them; they do not get four seconds each
+      const len = live
+        ? Math.max(1, (after ? after.minute - ev.minute : 1) * SECONDS_PER_MINUTE)
+        : natural
       /**
        * WHEN THE BALL CROSSES THE LINE, which is not the end of the
        * passage: a goal is followed by the walk back to the centre
@@ -159,7 +195,12 @@ export default function ReplayPage() {
       let run = 0
       for (const a of ev.sequence.actions) {
         run += a.seconds
-        if (a.kind === 'goal') { goalAt = t + run; break }
+        if (a.kind === 'goal') {
+          // scaled by the same squeeze the passage gets, or the score moves
+          // at the wrong moment in live pacing
+          goalAt = t + (natural > 0 ? (run / natural) * len : run)
+          break
+        }
       }
       beats.push({ ev, from: t, to: t + len, goalAt })
       t += len
