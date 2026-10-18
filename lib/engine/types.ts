@@ -75,7 +75,7 @@ export interface Team {
 }
 export interface MatchInput { homeTeam: Team; awayTeam: Team; }
 
-export type EventType = "goal"|"own_goal"|"shot_saved"|"shot_missed"|"shot_blocked"|"yellow_card"|"red_card"|"foul"|"offside"|"corner"|"penalty_missed"|"penalty_goal"|"substitution"|"kickoff"|"half_time"|"full_time"|"attack"|"tackle";
+export type EventType = "goal"|"own_goal"|"shot_saved"|"shot_missed"|"shot_blocked"|"yellow_card"|"red_card"|"foul"|"offside"|"corner"|"penalty_missed"|"penalty_goal"|"substitution"|"kickoff"|"half_time"|"full_time"|"attack"|"tackle"|"idle";
 
 export interface MatchEvent {
   minute: number; type: EventType; team: "home"|"away"|null; player: string|null; commentary: string;
@@ -88,6 +88,17 @@ export interface MatchEvent {
    * same minute. Optional, so an event from before chat 44 still loads.
    */
   sequence?: import('./narrative').Sequence;
+  /**
+   * FOOTBALL FOR A MINUTE IN WHICH NOTHING HAPPENED (chat 45). Written by
+   * narrateIdle() for the 38% of minutes the engine leaves empty, so the
+   * ball is not left sitting still while the clock runs. It decides
+   * nothing: no goal, shot, card or statistic is ever attributed to one.
+   *
+   * It lives in engine_state only -- withoutAccounts() keeps it out of the
+   * commentary column -- so the ticker, the old renderer and every match
+   * played before this never see one.
+   */
+  filler?: boolean;
 }
 export interface TeamStats { shots: number; shotsOnTarget: number; possession: number; fouls: number; yellowCards: number; redCards: number; corners: number; }
 export interface MatchResult { homeTeam: string; awayTeam: string; homeScore: number; awayScore: number; winner: "home"|"away"|"draw"; events: MatchEvent[]; stats: { home: TeamStats; away: TeamStats; }; }

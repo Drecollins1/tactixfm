@@ -778,7 +778,18 @@ export default function MatchPage() {
   // the last few moments, newest first. The engine records everything in the
   // same match minute together (a goal, then a foul), so showing only the
   // last one could hide a goal.
-  const recent = isLive || replaying ? shown.slice(-1) : []
+  /**
+   * THE LINE ON SCREEN IS THE LAST THING THAT WAS SAID (chat 45).
+   *
+   * Filler passages are football and nothing else -- narrateIdle writes
+   * them for the minutes the engine left empty and they carry no
+   * commentary at all. They belong on the pitch and not in the ticker, so
+   * the last SPOKEN moment stays up while the idle football plays
+   * underneath it, rather than the line going blank for four seconds
+   * every time a quiet minute passes.
+   */
+  const spoken = shown.filter((e) => !(e as { filler?: boolean }).filler)
+  const recent = isLive || replaying ? spoken.slice(-1) : []
 
   // the pitch timeline: the moment on screen, and the one coming next
   // In a replay the page has every moment. Live, the server only says which

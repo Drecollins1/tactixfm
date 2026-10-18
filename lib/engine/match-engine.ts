@@ -7,7 +7,7 @@
  */
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
-import { narrate, layOutBoth, KICK_OFF, type Carry } from './narrative';
+import { narrate, narrateIdle, layOutBoth, KICK_OFF, type Carry } from './narrative';
 import { describe } from './describe';
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
 import { teamQuality, QUALITIES, playerQuality, onTheDay, qualityBaseline } from "./attributes";
@@ -802,6 +802,37 @@ export function simulateMatch(
       }
       if (atmosphereMinutes.has(m) && events.length === 0) {
         allEvents.push({ minute: m, type: "foul", team: null, player: null, commentary: `${m}' — ${getAtmosphereSnippet()}` });
+      }
+      /**
+       * FOOTBALL FOR A MINUTE IN WHICH NOTHING HAPPENED (chat 45).
+       *
+       * Measured across six completed matches: 218 of 569 minutes produce
+       * no event at all, about 36 a match. The renderer can only animate
+       * what narrative.ts writes, so for those minutes the ball sat still
+       * while the clock ran -- Ola, watching his phone: "the ball remains
+       * stationary while players move around it."
+       *
+       * One match minute is four real seconds, so one idle passage per
+       * empty minute fills the clock exactly.
+       *
+       * IT DECIDES NOTHING. narrateIdle cannot emit a shot, goal, card or
+       * foul, never puts the ball in a box, and no statistic is touched
+       * here -- simulateMinute has already returned, and it returned
+       * nothing. The event carries team null so stage2Pilot's
+       * needsAccount() ignores it, and `filler` keeps it out of the
+       * commentary column entirely. It exists for the pitch and for
+       * nothing else.
+       *
+       * It threads `carry` like any other passage, which is what makes the
+       * next real event start exactly where this one left the ball.
+       */
+      if (events.length === 0) {
+        const seq = narrateIdle(m, homeTeam, awayTeam, men, carry);
+        allEvents.push({
+          minute: m, type: "idle", team: null, player: null,
+          commentary: "", filler: true, sequence: seq,
+        });
+        carry = { ball: seq.ball, possession: seq.possession, dead: seq.dead };
       }
       lastPlayed = m;
     }

@@ -1005,13 +1005,29 @@ export function layOutBoth(home: Team, away: Team): Man[] {
  * the part a manager reads. Only the coordinates go. When Stage 2 is
  * switched on this stops being called and the account is stored again.
  */
-export function withoutAccounts<T extends { sequence?: Sequence }>(events: T[]): T[] {
-  return events.map((e) => {
-    if (!e.sequence) return e
-    const { sequence, ...rest } = e
-    void sequence
-    return rest as T
-  })
+export function withoutAccounts<T extends { sequence?: Sequence; filler?: boolean }>(
+  events: T[],
+): T[] {
+  /**
+   * AND FILLER NEVER REACHES THE COMMENTARY COLUMN (chat 45).
+   *
+   * narrateIdle writes a passage for an empty minute. It is football and
+   * nothing else -- no commentary line, no statistic, no outcome -- so it
+   * belongs in engine_state with the accounts and nowhere near the list
+   * the ticker reads. Dropping it here means the stored commentary is
+   * exactly what it has always been, and every reader of it -- the
+   * ticker, the old renderer, a replay of an older match -- is untouched.
+   *
+   * stage2Pilot splices it back in from engine_state, for the pitch only.
+   */
+  return events
+    .filter((e) => !e.filler)
+    .map((e) => {
+      if (!e.sequence) return e
+      const { sequence, ...rest } = e
+      void sequence
+      return rest as T
+    })
 }
 
 // ------------------------------------------------------- football in between

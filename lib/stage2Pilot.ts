@@ -181,5 +181,45 @@ export function stage2Pilot(input: PilotInput): PilotResult {
     out.push(i >= from ? ({ ...ev, sequence: match.sequence } as MatchEvent) : ev)
   }
 
-  return { events: out, stage2: true, why: 'on' }
+  /**
+   * AND THE FOOTBALL BETWEEN THE MOMENTS (chat 45).
+   *
+   * narrateIdle writes a passage for each minute the engine left empty --
+   * 38% of them. withoutAccounts keeps those out of the commentary column
+   * on purpose, so the ticker and the old renderer never see one; they
+   * exist in engine_state alone. Which means `revealed`, built from the
+   * commentary, has no idea they are there, and they have to be put back
+   * for the pitch.
+   *
+   * Spliced by minute, never past the horizon the viewer has reached: the
+   * newest revealed minute. A filler passage for the 63rd is football the
+   * 63rd minute is allowed to show, and no more.
+   *
+   * Trimmed on a live page the same way the real ones are, by its own
+   * count, so the payload does not grow with the match.
+   */
+  const horizon = revealed.length
+    ? Math.max(...revealed.map((e) => Number(e.minute)))
+    : -1
+  const fill = (stored as MatchEvent[]).filter(
+    (e) => e && (e as { filler?: boolean }).filler && e.sequence && Number(e.minute) <= horizon,
+  )
+  if (fill.length === 0) return { events: out, stage2: true, why: 'on' }
+
+  const fillFrom = live ? Math.max(0, fill.length - KEEP_LIVE) : 0
+  const merged: MatchEvent[] = []
+  let f = 0
+  for (const ev of out) {
+    while (f < fill.length && Number(fill[f].minute) < Number(ev.minute)) {
+      merged.push(f >= fillFrom ? fill[f] : ({ ...fill[f], sequence: undefined } as MatchEvent))
+      f++
+    }
+    merged.push(ev)
+  }
+  while (f < fill.length) {
+    merged.push(f >= fillFrom ? fill[f] : ({ ...fill[f], sequence: undefined } as MatchEvent))
+    f++
+  }
+
+  return { events: merged, stage2: true, why: 'on' }
 }
