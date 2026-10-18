@@ -49,3 +49,7 @@ catch-up.js
 # recordings: large, and the user's own
 *.webm
 *.mp4
+
+# generated demo viewers
+*-idle-football.html
+gap-*-to-*.html
