@@ -31,7 +31,9 @@ const ok = (what: string, pass: boolean, detail = '') => {
 const restore = seedRandom(7)
 const home = side('H', 74, '3-5-2', 'attacking', 3)
 const away = side('A', 71, '4-5-1', 'counter')
-const result = simulateMatch(home, away)
+// the switch is off by default now (sim/gate-check.ts covers that); this
+// file is about what happens when a match IS named for the trial
+const result = simulateMatch(home, away, { backgroundFootball: true })
 restore()
 
 const events = result.events as MatchEvent[]
