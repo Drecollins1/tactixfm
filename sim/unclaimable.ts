@@ -1,4 +1,12 @@
-/** READ-ONLY. How many free clubs can no longer be claimed, and why. */
+/**
+ * READ-ONLY. Clubs holding players with transfer history.
+ *
+ * This USED to mean "cannot be claimed": replace_squad deletes the old
+ * squad and transfers_player_id_fkey was NO ACTION, so the signup failed.
+ * 068 made it ON DELETE CASCADE, so it no longer blocks anything. Kept as
+ * a tripwire -- if the count of blocked clubs is ever non-zero again, the
+ * constraint has been changed back.
+ */
 import './env'
 import { supabaseAdmin } from '../lib/supabaseAdmin'
 
@@ -41,9 +49,9 @@ async function main() {
       if (examples.length < 6) examples.push(`${c.name}: ${stuck} of ${ids.length} players have transfer history`)
     } else okCount++
   }
-  console.log(`\nunclaimed clubs that CANNOT be claimed: ${blocked} of ${free.length}` +
-    `  (${Math.round((100 * blocked) / free.length)}%)`)
-  console.log(`unclaimed clubs that still work:        ${okCount}`)
+  console.log(`\nunclaimed clubs holding transferred players: ${blocked} of ${free.length}`)
+  console.log('since 068 these are claimable anyway -- the delete cascades')
+  console.log(`unclaimed clubs with no such players:       ${okCount}`)
   for (const e of examples) console.log(`  ${e}`)
 
   // and the managed ones -- would they break if re-picked? (they cannot, but
