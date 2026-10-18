@@ -19,7 +19,7 @@ async function main() {
     void extra
     const out = new Map<string, number>()
     const { data, error: e } = await supabaseAdmin
-      .from(table).select(`${col}, created_at`).gte('created_at', since).limit(2000)
+      .from(table).select('*').gte('created_at', since).limit(2000)
     if (e) return { out, err: e.message }
     for (const r of data ?? []) {
       const k = String((r as Record<string, unknown>)[col] ?? '')

@@ -26,7 +26,7 @@ async function look() {
 
   const { data: ms, error: e2 } = await supabaseAdmin
     .from('matches')
-    .select('id, round, match_date, status, home_club_id, away_club_id, started_at')
+    .select('id, round, match_date, status, home_club_id, away_club_id, started_at, is_friendly')
     .eq('status', 'scheduled')
     .order('match_date', { ascending: true })
     .limit(40)
@@ -37,18 +37,22 @@ async function look() {
 
 async function main() {
   const until = Date.now() + 5 * 60 * 60 * 1000
+  const first = await look()
+  const was = Number(first.season?.season_number ?? 0)
+  console.log(`watching for season ${was} to turn; a friendly in the old season is not the rollover`)
   for (let n = 1; Date.now() < until; n++) {
     const { season, ms, nm, human } = await look()
     const stamp = wat(Date.now())
-    if (ms.length === 0) {
-      console.log(`${stamp} WAT  season ${season?.season_number}: still no fixtures (check ${n})`)
+    const league = ms.filter((m) => !(m as { is_friendly?: boolean }).is_friendly)
+    if (Number(season?.season_number ?? 0) === was || league.length === 0) {
+      console.log(`${stamp} WAT  season ${season?.season_number}: ${league.length} league fixtures (check ${n})`)
       await sleep(3 * 60 * 1000)
       continue
     }
 
     console.log(`\n${stamp} WAT  ROLLOVER DONE -- season ${season?.season_number}` +
       `, ${ms.length} fixtures scheduled\n`)
-    const bots = ms.filter(
+    const bots = league.filter(
       (m) => !human.has(String(m.home_club_id)) && !human.has(String(m.away_club_id)) && !m.started_at,
     )
     console.log(`${bots.length} of them are computer v computer and unplayed:\n`)
