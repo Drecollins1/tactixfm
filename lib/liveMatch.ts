@@ -47,6 +47,24 @@
  */
 
 import { withoutAccounts } from './engine/narrative'
+
+/**
+ * BACKGROUND FOOTBALL, ONE FIXTURE AT A TIME (chat 45).
+ *
+ * narrateIdle writes football for the minutes the engine leaves empty.
+ * Ola: "Do not activate the new behaviour across all matches yet." So it
+ * is off everywhere except the match ids named in
+ * BACKGROUND_FOOTBALL_MATCHES, comma separated, on Vercel.
+ *
+ * Unset means off, which is what makes this safe to deploy: with no
+ * variable the engine behaves exactly as it does today, for every match
+ * in the league.
+ */
+export function backgroundFootballFor(matchId: string): boolean {
+  const list = process.env.BACKGROUND_FOOTBALL_MATCHES ?? ''
+  if (!list.trim()) return false
+  return list.split(',').map((x) => x.trim()).filter(Boolean).includes(matchId)
+}
 import { supabaseAdmin } from './supabaseAdmin'
 import { simulateMatch, type MatchState } from './engine/match-engine'
 import { attributesFrom } from './engine/attributes'
@@ -304,7 +322,10 @@ export async function resumeAfterPause(
     teamFor(m.away_club_id, m.away_formation, m.away_tactic, m.away_orders, morale[m.away_club_id]),
   ])
 
-  const result = simulateMatch(home, away, { resumeFrom: resumeState, announce })
+  const result = simulateMatch(home, away, {
+    resumeFrom: resumeState, announce,
+    backgroundFootball: backgroundFootballFor(String(m.id)),
+  })
 
   // The clock is pushed later by however long the match was paused, and full
   // time follows from the new start, so the minute on screen never jumps.
@@ -431,12 +452,17 @@ export function playOn(
   state: MatchState,
   target: number,
   wanted: PauseWanted,
+  background = false,
 ): { result: ReturnType<typeof simulateMatch>; pauseAt: number | null } {
+  const bg = { backgroundFootball: background }
   if (!wanted) {
-    return { result: simulateMatch(home, away, { resumeFrom: state, stopAfter: target }), pauseAt: null }
+    return {
+      result: simulateMatch(home, away, { resumeFrom: state, stopAfter: target, ...bg }),
+      pauseAt: null,
+    }
   }
   let st = state
-  let result = simulateMatch(home, away, { resumeFrom: st, stopAfter: st.fromMinute })
+  let result = simulateMatch(home, away, { resumeFrom: st, stopAfter: st.fromMinute, ...bg })
   for (let k = st.fromMinute; ; ) {
     const fresh = result.events.slice(st.events.length)
     const stop = fresh.find(
@@ -448,7 +474,7 @@ export function playOn(
     if (st.fromMinute >= 999) break
     k = Math.max(k + 1, st.fromMinute)
     if (k > target) break
-    result = simulateMatch(home, away, { resumeFrom: st, stopAfter: k })
+    result = simulateMatch(home, away, { resumeFrom: st, stopAfter: k, ...bg })
   }
   return { result, pauseAt: null }
 }
@@ -470,7 +496,9 @@ export async function advanceLive(m: MatchRow): Promise<boolean> {
     teamFor(m.away_club_id, m.away_formation, m.away_tactic, m.away_orders, morale[m.away_club_id]),
   ])
 
-  const { result, pauseAt } = playOn(home, away, state, target, pauseWanted(m))
+  const { result, pauseAt } = playOn(
+    home, away, state, target, pauseWanted(m), backgroundFootballFor(String(m.id)),
+  )
 
   const whistle = result.events.find((e) => e.type === 'full_time')
   const startMs = m.started_at ? new Date(m.started_at).getTime() : Date.now()

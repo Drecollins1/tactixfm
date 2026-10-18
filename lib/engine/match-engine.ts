@@ -727,6 +727,21 @@ export interface SimulateOptions {
   stopAfter?: number;
   /** lines to add before play resumes, e.g. substitutions */
   announce?: MatchEvent[];
+  /**
+   * WRITE FOOTBALL FOR THE EMPTY MINUTES (chat 45), off unless asked.
+   *
+   * narrateIdle fills the 38% of minutes simulateMinute leaves empty, so
+   * the ball is not left sitting still while the clock runs. It is off by
+   * default and stays off: a controlled trial on one fixture, not a change
+   * to every match in the league. The caller decides, from
+   * BACKGROUND_FOOTBALL_MATCHES.
+   *
+   * It cannot alter a result. simulateMinute has already returned -- and
+   * returned nothing -- before this is consulted, and narrateIdle may not
+   * emit a shot, goal, card or foul. Measured over sim/baseline.ts: goals,
+   * draws, home wins and shots are identical with it on and off.
+   */
+  backgroundFootball?: boolean;
 }
 
 export function simulateMatch(
@@ -826,7 +841,7 @@ export function simulateMatch(
        * It threads `carry` like any other passage, which is what makes the
        * next real event start exactly where this one left the ball.
        */
-      if (events.length === 0) {
+      if (events.length === 0 && options.backgroundFootball) {
         const seq = narrateIdle(m, homeTeam, awayTeam, men, carry);
         allEvents.push({
           minute: m, type: "idle", team: null, player: null,
