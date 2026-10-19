@@ -138,7 +138,10 @@ export default function ReplayPage() {
     Math.random = rnd
     let result
     try {
-      result = simulateMatch(home, away)
+      // the harness plays what production plays: background football is on
+      // for every match now, so a replay without it would be testing a build
+      // nobody is running
+      result = simulateMatch(home, away, { backgroundFootball: true })
     } finally {
       Math.random = original
     }

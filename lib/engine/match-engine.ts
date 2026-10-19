@@ -7,7 +7,7 @@
  */
 
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
-import { narrate, narrateIdle, layOutBoth, KICK_OFF, type Carry } from './narrative';
+import { narrate, narrateIdle, layOutBoth, KICK_OFF, PITCH_X, PITCH_Y, type Carry } from './narrative';
 import { describe } from './describe';
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
 import { teamQuality, QUALITIES, playerQuality, onTheDay, qualityBaseline } from "./attributes";
@@ -796,6 +796,8 @@ export function simulateMatch(
   };
 
   const allEvents: MatchEvent[] = resume ? [...resume.events] : [];
+  /** the minute a goal was last scored, so the minute after it is left alone */
+  let lastGoalMinute = -1;
   let homeScore = resume ? resume.homeScore : 0;
   let awayScore = resume ? resume.awayScore : 0;
   let homeRedded = homeStats.redCards > 0;
@@ -813,6 +815,7 @@ export function simulateMatch(
         allEvents.push(ev);
         if (ev.type === "goal" || ev.type === "own_goal" || ev.type === "penalty_goal") {
           if (ev.team === "home") homeScore++; else awayScore++;
+          lastGoalMinute = m;
         }
       }
       if (atmosphereMinutes.has(m) && events.length === 0) {
@@ -841,7 +844,30 @@ export function simulateMatch(
        * It threads `carry` like any other passage, which is what makes the
        * next real event start exactly where this one left the ball.
        */
-      if (events.length === 0 && options.backgroundFootball) {
+      /**
+       * A GOAL KEEPS THE MINUTE AFTER IT (chat 45).
+       *
+       * A scoring passage is the longest the engine writes -- the move,
+       * the shot, the keeper beaten, then a clear that holds the ball in
+       * the net for nearly four seconds while the celebration plays over
+       * it. It gets the room for that from the gap to the next moment,
+       * and before background football the minute after a goal was
+       * usually empty, so it had eight seconds or more.
+       *
+       * Filling that minute halved it. The whole passage, celebration
+       * and net included, was squeezed into four seconds, which is why
+       * Ola saw the announcement cut short and the restart arrive on top
+       * of it.
+       *
+       * So the minute after a goal is left alone. It is the one minute
+       * in a match that is better empty: the pitch is not idle during it,
+       * it is finishing the goal.
+       */
+      // the LAST event pushed is not reliably the goal: a tactic change or a
+      // card in the same minute lands after it. The minute itself is.
+      const afterGoal = lastGoalMinute === m - 1;
+
+      if (events.length === 0 && options.backgroundFootball && !afterGoal) {
         const seq = narrateIdle(m, homeTeam, awayTeam, men, carry);
         allEvents.push({
           minute: m, type: "idle", team: null, player: null,
@@ -888,6 +914,52 @@ export function simulateMatch(
       runMinutes(Math.max(start, 46), 45 + htInjury);
       if (stopAt === null || stopAt >= 45 + htInjury) {
         allEvents.push({ minute: 45+htInjury, type:"half_time", team:null, player:null, commentary: getCommentary("half_time", null, "", 45+htInjury) });
+        /**
+         * THE SECOND HALF KICKS OFF (chat 45).
+         *
+         * half_time carries team null, so account() returns before it
+         * reaches narrate() and `carry` was never touched -- the ball
+         * stayed wherever the 48th minute left it, alive, and the second
+         * half simply carried on from there. Ola: "Don't continue play
+         * from where the first half ended."
+         *
+         * It was always wrong; it was invisible while the minutes around
+         * the whistle were empty, and background football made it plain
+         * by giving the 49th minute football that resumed mid-move.
+         *
+         * So the ball goes back to the centre spot, dead, and the side
+         * that did NOT kick off the first half restarts -- which is what
+         * the laws say and what KICK_OFF already encodes for the first.
+         */
+        carry = {
+          ball: { x: PITCH_X / 2, y: PITCH_Y / 2 },
+          possession: KICK_OFF.possession === 'home' ? 'away' : 'home',
+          dead: true,
+        };
+        /**
+         * AND THE KICK-OFF IS WRITTEN, not left to whatever the 49th
+         * minute happens to hold.
+         *
+         * Resetting the carry alone was not enough. If the first event of
+         * the second half is a real one, narrate() opens it with a
+         * restart of its OWN choosing -- placed where that event wants it
+         * and taken by that event's side -- so seed 23 restarted at
+         * (55.7, 22.4) with the wrong team. The reset fixed the ball and
+         * narrate moved it again.
+         *
+         * An explicit passage settles it: the centre spot, the side that
+         * did not start the first half, and the real event that follows
+         * then carries on from there like any other.
+         */
+        if (options.backgroundFootball) {
+          const koMinute = 46 + htInjury;
+          const koSeq = narrateIdle(koMinute, homeTeam, awayTeam, men, carry);
+          allEvents.push({
+            minute: koMinute, type: "idle", team: null, player: null,
+            commentary: "", filler: true, sequence: koSeq,
+          });
+          carry = { ball: koSeq.ball, possession: koSeq.possession, dead: koSeq.dead };
+        }
         halfTimeDone = true;
       }
     }
