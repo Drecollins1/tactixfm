@@ -63,7 +63,20 @@ import { withoutAccounts } from './engine/narrative'
 export function backgroundFootballFor(matchId: string): boolean {
   const list = process.env.BACKGROUND_FOOTBALL_MATCHES ?? ''
   if (!list.trim()) return false
-  return list.split(',').map((x) => x.trim()).filter(Boolean).includes(matchId)
+  const ids = list.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)
+  /**
+   * EVERY MATCH (chat 45). Two fixtures proved it -- Lagos United v
+   * Gaborone Sunshine and Da Newbreed FC v Jos United, the second
+   * measured on Ola's own phone at 2.4% still frames against 55.9%
+   * before any of this -- so the same switch now takes 'all'.
+   *
+   * It is still a switch. Set it back to a single id, or clear it
+   * entirely, and the engine writes no background football at all; the
+   * change reaches production on the next deploy, about a minute. That
+   * is the way back if a round goes wrong.
+   */
+  if (ids.includes('all')) return true
+  return ids.includes(matchId.toLowerCase())
 }
 import { supabaseAdmin } from './supabaseAdmin'
 import { simulateMatch, type MatchState } from './engine/match-engine'

@@ -62,5 +62,15 @@ ok('and only that one', !backgroundFootballFor(B))
 process.env.BACKGROUND_FOOTBALL_MATCHES = ` ${A} , ${B} `
 ok('spaces and several ids are handled', backgroundFootballFor(A) && backgroundFootballFor(B))
 
+console.log('\n=== THE GLOBAL SWITCH ===')
+process.env.BACKGROUND_FOOTBALL_MATCHES = 'all'
+ok('"all" turns it on everywhere', backgroundFootballFor(A) && backgroundFootballFor(B))
+process.env.BACKGROUND_FOOTBALL_MATCHES = ' ALL '
+ok('case and spacing do not matter', backgroundFootballFor(A))
+process.env.BACKGROUND_FOOTBALL_MATCHES = A
+ok('back to one id: only that match', backgroundFootballFor(A) && !backgroundFootballFor(B))
+process.env.BACKGROUND_FOOTBALL_MATCHES = ''
+ok('cleared: off everywhere again', !backgroundFootballFor(A) && !backgroundFootballFor(B))
+
 console.log(bad === 0 ? '\nALL PASSED' : `\n${bad} FAILED`)
 process.exitCode = bad === 0 ? 0 : 1
