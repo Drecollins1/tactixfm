@@ -1,0 +1,330 @@
+'use client'
+
+/**
+ * Tactix FM — the transfer-window ticker.
+ *
+ * Lifted out of app/dashboard/page.tsx unchanged (chat 46) when the club page
+ * was redesigned, so the bar and its behaviour survive the move instead of
+ * being rebuilt. Everything below this header is the code and the CSS as they
+ * were, including the comments that explain why each decision was made.
+ */
+
+import { useEffect, useState } from 'react'
+
+export interface NewsItem {
+  id: string
+  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice'
+  at: string | null
+  text: string
+  mine: boolean
+}
+
+/**
+ * THE WINDOW, AT THE TOP OF THE CLUB PAGE (chat 42, Ola).
+ *
+ * Open: how long is left, so a manager knows whether to hurry. Closed: when it
+ * next opens, and how long away -- he asked for nothing at all when shut, then
+ * chose this instead, because a manager who cannot see a window coming has no
+ * reason to come back for it.
+ *
+ * Worked out here rather than asked of the server: WAT is UTC+1 all year, with
+ * no daylight saving, so the browser can do it exactly and for nothing. It
+ * must match transfer_window_open() in the database -- if one changes, change
+ * both.
+ *
+ *   Sunday from 09:15, all Monday, all Tuesday
+ *   Thursday 18:00 to 22:00
+ */
+const WINDOWS: [number, number][] = [
+  [0 * 1440 + 555, 3 * 1440], // Sun 09:15 -> Wed 00:00
+  [4 * 1440 + 1080, 4 * 1440 + 1320], // Thu 18:00 -> 22:00
+]
+const WEEK = 7 * 1440
+
+function lagosWeekMinute(at = Date.now()): number {
+  const l = new Date(at + 60 * 60 * 1000) // WAT = UTC+1
+  return l.getUTCDay() * 1440 + l.getUTCHours() * 60 + l.getUTCMinutes()
+}
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+function away(minutes: number): string {
+  if (minutes < 60) return `${Math.max(1, minutes)}m`
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+  return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`
+}
+
+function TransferWindow({ news }: { news: NewsItem[] }) {
+  const [now, setNow] = useState(() => Date.now())
+
+  /**
+   * THE TAG KEEPS UP WITH THE WORDS (chat 42, Ola: "open now remains and it
+   * talks about signings, transfers, results").
+   *
+   * The tag stood still while everything scrolled past it, so OPEN NOW ended
+   * up beside somebody's signing. The ticker takes two turns instead: the
+   * window's own line under its own tag, then the league's news under LATEST,
+   * then round again. Each turn lasts exactly as long as its words take to
+   * cross, so the two can never drift apart.
+   */
+  const [turn, setTurn] = useState<'window' | 'champions' | 'notice' | 'news'>('window')
+
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(tick)
+  }, [])
+
+  const minute = lagosWeekMinute(now)
+  const open = WINDOWS.find(([from, to]) => minute >= from && minute < to)
+
+  // A BANNER, NOT A FOOTNOTE (chat 42, Ola: "too small and does not look like
+  // an information... use all the space, bold, colourful, something catchy").
+  // It scrolls, so it moves on a page where nothing else does.
+  // The league's news rides along with it (chat 42, Ola: "can we add Around
+  // the league to it? So we don't have to scroll down to read the news"). The
+  // longer the line, the slower it must crawl, or it would fly past.
+  // A notice from the game leads the ticker while it lasts (chat 42).
+  const headlines = [
+    ...news.filter((n) => n.kind === 'notice'),
+    ...news.filter((n) => n.kind !== 'notice'),
+  ]
+    .slice(0, 8)
+    .map((n) => n.text.toUpperCase())
+  // Ola: bars between the headlines, a colon after the heading.
+  const newsLine = headlines.length
+    ? 'AROUND THE LEAGUE:  ' + headlines.join('  \u2502  ')
+    : ''
+
+  /**
+   * A TITLE GETS ITS OWN TURN (chat 42, Ola, on the night his club won the
+   * first championship). Champions and promotions are not "latest news" beside
+   * a signing: they take the bar to themselves, in gold, under CHAMPIONS.
+   */
+  const titleNews = news.filter(
+    (n) =>
+      n.id.startsWith('champions-') || n.id.startsWith('up-') || n.id.startsWith('season-'),
+  )
+
+  /**
+   * A word from the game itself (chat 42): a new rule, or an apology. Purple,
+   * under NOTICE, so it is plainly the game talking rather than the league.
+   */
+  const noticeNews = news.filter((n) => n.id.startsWith('notice-'))
+  const noticeLine = noticeNews.map((n) => n.text.toUpperCase()).join('  \u2502  ')
+  const titleLine = titleNews.map((n) => n.text.toUpperCase()).join('  \u2502  ')
+  const showTitle = turn === 'champions' && titleLine.length > 0
+  const showNotice = turn === 'notice' && noticeLine.length > 0
+  const showNews = turn === 'news' && newsLine.length > 0
+
+  const ticker = (line: string) => {
+    const seconds = Math.max(12, Math.round(line.length / 7))
+    return (
+      <span className="ce-wtrack">
+        <span
+          key={line}
+          className="ce-wtext"
+          style={{ animationDuration: `${seconds}s` }}
+          onAnimationIteration={() => {
+            // hand over at the end of a pass, never in the middle of a word
+            setTurn((t) => {
+              if (t === 'window')
+                return titleLine ? 'champions' : noticeLine ? 'notice' : newsLine ? 'news' : 'window'
+              if (t === 'champions') return noticeLine ? 'notice' : newsLine ? 'news' : 'window'
+              if (t === 'notice') return newsLine ? 'news' : 'window'
+              return 'window'
+            })
+          }}
+        >
+          {line} &nbsp;&nbsp;
+        </span>
+      </span>
+    )
+  }
+
+  // COLOUR MEANS SOMETHING (chat 42, a manager's suggestion): blue while the
+  // window is shut, green while it is open, red for the last half hour.
+  if (open) {
+    const left = open[1] - minute
+    const closing = left <= 30
+    return (
+      <div
+        className={
+          showTitle
+            ? 'ce-window champions'
+            : showNotice
+              ? 'ce-window notice'
+              : showNews
+                ? 'ce-window news'
+                : closing
+                  ? 'ce-window closing'
+                  : 'ce-window open'
+        }
+        role="status"
+      >
+        <span className="ce-wtag">
+          {showTitle
+            ? 'CHAMPIONS'
+            : showNotice
+              ? 'NOTICE'
+              : showNews
+                ? 'LATEST'
+                : closing
+                  ? 'LAST CALL'
+                  : 'OPEN NOW'}
+        </span>
+        {ticker(
+          showTitle
+            ? titleLine
+            : showNotice
+              ? noticeLine
+              : showNews
+                ? newsLine
+                : closing
+                ? `TRANSFER WINDOW SHUTS IN ${away(left)} \u00b7 LAST CHANCE TO BUY AND SELL`
+                : `TRANSFER WINDOW IS OPEN \u00b7 ${away(left)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
+        )}
+      </div>
+    )
+  }
+
+  let soonest = WEEK
+  let opensAt = WINDOWS[0][0]
+  for (const [from] of WINDOWS) {
+    const wait = (from - minute + WEEK) % WEEK
+    if (wait < soonest) {
+      soonest = wait
+      opensAt = from
+    }
+  }
+  const day = DAYS[Math.floor(opensAt / 1440)]
+  const hh = String(Math.floor((opensAt % 1440) / 60)).padStart(2, '0')
+  const mm = String(opensAt % 60).padStart(2, '0')
+
+  return (
+    <div
+      className={
+        showTitle
+          ? 'ce-window champions'
+          : showNotice
+            ? 'ce-window notice'
+            : showNews
+              ? 'ce-window news'
+              : 'ce-window'
+      }
+      role="status"
+    >
+      <span className="ce-wtag">
+        {showTitle ? 'CHAMPIONS' : showNotice ? 'NOTICE' : showNews ? 'LATEST' : 'BREAKING'}
+      </span>
+      {ticker(
+        showTitle
+          ? titleLine
+          : showNotice
+            ? noticeLine
+            : showNews
+              ? newsLine
+              : `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
+      )}
+    </div>
+  )
+}
+
+export default function TransferWindowBar({ news }: { news: NewsItem[] }) {
+  return (
+    <>
+      <style>{tickerCss}</style>
+      <TransferWindow news={news} />
+    </>
+  )
+}
+
+const tickerCss = `
+   (Ola): it scrolled away with the page, and a manager halfway down his squad
+   is exactly the one who needs to know the window is coming. */
+.ce-window {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  margin: 0 0 0.9rem;
+  border-radius: 10px;
+  overflow: hidden;
+  background: linear-gradient(90deg, #12315C, #1D4E8F);
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+}
+
+.ce-window.open { background: linear-gradient(90deg, #14532D, #2E9E5B); }
+
+/* the league's news takes its turn in the same bar */
+.ce-window.news { background: linear-gradient(90deg, #14251D, #1F3A2C); }
+
+/* the game speaking for itself: a new rule, or an apology */
+.ce-window.notice { background: linear-gradient(90deg, #3B1D6B, #7B3FBF); }
+
+/* a title, and the clubs going up: gold, and it says so */
+.ce-window.champions {
+  background: linear-gradient(90deg, #6B4A0E, #E9A13B);
+}
+.ce-window.champions .ce-wtag { color: #14100A; background: rgba(255, 255, 255, 0.45); }
+.ce-window.champions .ce-wtext { color: #14100A; }
+
+/* the last half hour */
+.ce-window.closing {
+  background: linear-gradient(90deg, #7A1F14, #C43A22);
+  animation: ce-urgent 2s ease-in-out infinite;
+}
+
+@keyframes ce-urgent {
+  0%, 100% { filter: brightness(1); }
+  50%      { filter: brightness(1.28); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-window.closing { animation: none; }
+}
+
+.ce-wtag {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0.7rem;
+  background: rgba(0, 0, 0, 0.32);
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+}
+
+.ce-wtrack {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0;
+}
+
+.ce-wtext {
+  display: inline-block;
+  white-space: nowrap;
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 0.9rem;
+  letter-spacing: 0.04em;
+  padding-left: 100%;
+  animation: ce-crawl 16s linear infinite;
+}
+
+@keyframes ce-crawl {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-100%); }
+}
+
+/* a phone that asks for less movement gets the words, standing still */
+@media (prefers-reduced-motion: reduce) {
+  .ce-wtext { animation: none; padding-left: 0.7rem; }
+}
+
+`
