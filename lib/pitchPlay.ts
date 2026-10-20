@@ -1311,3 +1311,51 @@ export function step(play: Play, dt: number) {
 export function finished(play: Play) {
   return play.at >= play.actions.length
 }
+
+/**
+ * BOTH SIDES RETURN TO THEIR OWN HALF FOR A KICK-OFF (chat 45).
+ *
+ * The renderer never repositions anybody between passages -- by design,
+ * so the men flow from one phase into the next. That is right for every
+ * restart except the two that are not restarts of play but restarts of
+ * the MATCH: a kick-off after a goal, and the second half.
+ *
+ * Ola, watching his second half begin: "the players appear to retain
+ * their previous positions. There is no clearly visible second-half
+ * kick-off from the centre." They were wherever the 47th minute's save
+ * had left them, all twenty-two inside one penalty area, while the ball
+ * sat on the centre spot.
+ *
+ * Letting them run back under their own power would take seven seconds
+ * at a sprint, and Ola was explicit: a controlled reset, not "22 players
+ * sprinting back". So they GLIDE to their stations over the dead ball,
+ * finishing exactly when the window closes -- a deliberate-looking
+ * formation reset while the celebration is up and the ball is dead,
+ * rather than a jump mid-play.
+ *
+ * `left` is how long the reset has to run. Speed is recomputed each
+ * frame from the distance still to cover, so it arrives on time however
+ * far anyone had to come, and eases out naturally as the gap closes.
+ */
+export function formUp(play: Play, dt: number, left: number): boolean {
+  let settled = true
+  const share = left > dt ? dt / left : 1
+  for (const m of play.men) {
+    const dx = m.baseX - m.x
+    const dy = m.baseY - m.y
+    const d = Math.hypot(dx, dy)
+    if (d < 0.05) { m.speed = 0; continue }
+    settled = false
+    m.x += dx * share
+    m.y += dy * share
+    m.speed = (d * share) / Math.max(0.0001, dt)
+  }
+  return settled
+}
+
+/** is this passage a restart of the MATCH -- a kick-off from the centre spot? */
+export function isKickoff(seq: { actions: { kind: string; to: Spot }[] }): boolean {
+  const a = seq.actions[0]
+  if (!a || a.kind !== 'restart') return false
+  return Math.abs(a.to.x - PITCH_X / 2) < 2 && Math.abs(a.to.y - PITCH_Y / 2) < 2
+}

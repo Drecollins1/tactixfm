@@ -20,15 +20,25 @@ for (const seed of [7, 11, 23]) {
   const evs = (r.events as MatchEvent[]).slice().sort((a, b) => a.minute - b.minute)
   console.log(`\nseed ${seed}: ${r.homeScore}-${r.awayScore}`)
 
-  // 1. the minute after a goal is never filled
-  let filledAfterGoal = 0
-  for (let i = 0; i < evs.length - 1; i++) {
+  // 1. every goal is followed by a kick-off from the centre, by the side
+  //    that conceded. Suppressing the minute after a goal was the first
+  //    attempt and it REMOVED the kick-off in 10 of 14 cases, so the
+  //    kick-off is written against the goal itself now.
+  let goals = 0, properKickoffs = 0
+  for (let i = 0; i < evs.length; i++) {
     if (!['goal', 'own_goal', 'penalty_goal'].includes(evs[i].type)) continue
-    for (let j = i + 1; j < evs.length && evs[j].minute <= evs[i].minute + 1; j++) {
-      if (evs[j].filler) filledAfterGoal++
+    goals++
+    const nxt = evs.slice(i + 1).find((e) => e.sequence)
+    const a = nxt?.sequence?.actions[0]
+    if (!a) continue
+    const onBall = a.kind === 'press' || a.kind === 'restart' ? a.to : a.from
+    const conceded = evs[i].team === 'home' ? 'away' : 'home'
+    if (Math.abs(onBall.x - 52.5) < 2 && Math.abs(onBall.y - 34) < 2 && a.side === conceded) {
+      properKickoffs++
     }
   }
-  ok('no background football in the minute after a goal', filledAfterGoal === 0, `${filledAfterGoal} found`)
+  ok('every goal restarts from the centre, conceding side',
+    goals > 0 && properKickoffs === goals, `${properKickoffs} of ${goals}`)
 
   // 2. the second half kicks off from the centre spot, by the other side
   const ht = evs.findIndex((e) => e.type === 'half_time')
@@ -36,7 +46,9 @@ for (const seed of [7, 11, 23]) {
   const after = evs.slice(ht + 1).find((e) => e.sequence)
   if (!after?.sequence) { ok('the second half has football', false); continue }
   const a0 = after.sequence.actions[0]
-  const onBall = a0.kind === 'press' ? a0.to : a0.from
+  // the ball sits at `to` for a press (the man runs at it) and for a
+  // restart (the taker walks to it); everything else starts on the ball
+  const onBall = a0.kind === 'press' || a0.kind === 'restart' ? a0.to : a0.from
   ok('the second half opens with a restart', a0.kind === 'restart', `opens with ${a0.kind}`)
   ok('from the centre spot', Math.abs(onBall.x - 52.5) < 1.5 && Math.abs(onBall.y - 34) < 1.5,
     `(${onBall.x.toFixed(1)}, ${onBall.y.toFixed(1)})`)

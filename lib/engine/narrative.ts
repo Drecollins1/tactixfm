@@ -1090,12 +1090,27 @@ export function narrateIdle(
   // a dead ball is picked up and played, so the restart the last sequence
   // promised actually happens
   if (from.dead) {
-    const to = safe(reachFrom(holder.home, ball))
+    /**
+     * A RESTART IS THE TAKER WALKING TO THE BALL (chat 45).
+     *
+     * This had it the other way round -- `from` the spot, `to` the man
+     * receiving it -- and that is the opposite of what narrate() means
+     * by a restart, which is `from: reachFrom(taker, ball), to: ball`.
+     * pitchPlay reads the convention narrate set and puts the ball at
+     * `to`, so a kick-off written here dropped the ball at the receiver
+     * and the centre spot was never shown at all. Ola, watching the
+     * second half begin: "There is no clearly visible second-half
+     * kick-off from the centre."
+     *
+     * Same convention now. The ball sits on the spot, the taker comes to
+     * it, and the pass that follows plays it away from there.
+     */
+    const walk = reachFrom(holder.home, ball)
     actions.push({
       kind: 'restart', side, actor: holder.name, actorPos: holder.position,
-      from: ball, to, seconds: 1.1 + rnd() * 0.9,
+      from: walk, to: ball, seconds: reachTime(walk, ball),
     })
-    ball = to
+    // the ball has not moved: it is on the spot, waiting to be played
   }
 
   const recent = new Set<string>()

@@ -34,7 +34,7 @@ import { STAGE_W, STAGE_H, project, lift, ballColour } from '../../../lib/pitchV
  * the engine has written an account for the minute.
  */
 import {
-  startPlay, playSequence, step as stepPlay, finished as finishedPlay, type Play,
+  startPlay, playSequence, step as stepPlay, finished as finishedPlay, formUp, isKickoff, type Play,
 } from '../../../lib/pitchPlay'
 import { PITCH_X, PITCH_Y } from '../../../lib/engine/narrative'
 
@@ -56,6 +56,16 @@ import { PITCH_X, PITCH_Y } from '../../../lib/engine/narrative'
  * Everything else in this file is unchanged and still in charge.
  */
 const PLAY_THE_ACCOUNT = false
+
+/**
+ * HOW LONG THE SHAPE TAKES TO RESET FOR A KICK-OFF (chat 45).
+ *
+ * Long enough to read as both sides walking into their own half, short
+ * enough to hide inside the dead ball it belongs to: the goal
+ * celebration runs three seconds, and half time is a whistle with no
+ * football on either side of it.
+ */
+const RESET_MS = 1800
 import {
   startPassage, nextMoment, step as stepSim, SPEED_UP, PASSAGE, type Sim,
 } from '../../../lib/matchSim'
@@ -293,7 +303,7 @@ export default function PitchStage({
   const passage = useRef<{ key: string; sim: Sim; owed: number } | null>(null)
 
   /** the account being played, when the engine has written one (chat 44) */
-  const play = useRef<{ key: string; play: Play; quiet: boolean } | null>(null)
+  const play = useRef<{ key: string; play: Play; quiet: boolean; formUntil: number } | null>(null)
   /** the tab was hidden since the last frame, so the next one rejoins rather than smears */
   const wasHidden = useRef(false)
   /** how far into the passage the previous frame was asked for, to size this frame's budget */
@@ -473,6 +483,7 @@ export default function PitchStage({
                 L.homeTactic ?? 'balanced', L.awayTactic ?? 'balanced',
               ),
               quiet: false,
+              formUntil: 0,
             }
           }
           const total = account.actions.reduce((s, a) => s + a.seconds, 0)
@@ -503,6 +514,17 @@ export default function PitchStage({
              * the caption always describes the football actually running.
              */
             play.current.quiet = playing.filler === true
+            /**
+             * A KICK-OFF RESETS THE SHAPE (chat 45).
+             *
+             * Not every restart: a throw-in or a goal kick should flow on
+             * from wherever the men are. A kick-off restarts the MATCH,
+             * and both sides belong in their own half for it. The glide
+             * runs while the ball is dead on the centre spot -- under the
+             * celebration after a goal, under the whistle at half time --
+             * and the passage itself waits for it.
+             */
+            play.current.formUntil = isKickoff(account) ? nowAt + RESET_MS : 0
             lastWant.current = 0   // a new passage: `want` starts from zero again
           }
           const through = clampN((nowAt - L.prevAt) / Math.max(1, span), 0, 1)
@@ -565,8 +587,18 @@ export default function PitchStage({
            * repositioned, and the clock agrees, because `want` and
            * `soFar` are both sitting at the end of the same passage.
            */
+          /**
+           * While the shape is resetting the football waits. The ball is
+           * already on the spot -- playSequence put it there -- so what is
+           * on screen is a dead ball and two sides walking into position.
+           */
+          const resetting = play.current.formUntil > nowAt
           const behind = want - soFar()
-          if (finishedPlay(p)) {
+          if (resetting) {
+            // only the football waits; the frame still draws, so the glide
+            // is on screen rather than the pitch freezing for two seconds
+            formUp(p, dt, Math.max(dt, (play.current.formUntil - nowAt) / 1000))
+          } else if (finishedPlay(p)) {
             stepPlay(p, dt)
           } else if (behind > 0) {
             let guard = 0

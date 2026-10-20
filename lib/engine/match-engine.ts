@@ -796,8 +796,6 @@ export function simulateMatch(
   };
 
   const allEvents: MatchEvent[] = resume ? [...resume.events] : [];
-  /** the minute a goal was last scored, so the minute after it is left alone */
-  let lastGoalMinute = -1;
   let homeScore = resume ? resume.homeScore : 0;
   let awayScore = resume ? resume.awayScore : 0;
   let homeRedded = homeStats.redCards > 0;
@@ -815,7 +813,32 @@ export function simulateMatch(
         allEvents.push(ev);
         if (ev.type === "goal" || ev.type === "own_goal" || ev.type === "penalty_goal") {
           if (ev.team === "home") homeScore++; else awayScore++;
-          lastGoalMinute = m;
+          /**
+           * AND THE GAME RESTARTS FROM THE CENTRE (chat 45).
+           *
+           * A goal leaves carry exactly right -- the centre spot, dead,
+           * the conceding side -- and narrateIdle turns that into the
+           * kick-off it describes. The trouble was relying on the next
+           * minute happening to be empty so that filler picked it up.
+           * Measured over three seeds played minute by minute: of 14
+           * goals only 4 were followed by a centre restart. The other 10
+           * were followed by a REAL event, and narrate() opened those
+           * with a restart of its own -- (43.1, 34.0), (55.7, 45.6), and
+           * often the side that had just scored taking it.
+           *
+           * Suppressing the minute after a goal made that worse, not
+           * better: it removed the one case that worked. So the kick-off
+           * is written here instead, against the goal itself, and no
+           * longer depends on what the next minute holds.
+           */
+          if (options.backgroundFootball) {
+            const koSeq = narrateIdle(m, homeTeam, awayTeam, men, carry);
+            allEvents.push({
+              minute: m, type: "idle", team: null, player: null,
+              commentary: "", filler: true, sequence: koSeq,
+            });
+            carry = { ball: koSeq.ball, possession: koSeq.possession, dead: koSeq.dead };
+          }
         }
       }
       if (atmosphereMinutes.has(m) && events.length === 0) {
@@ -844,30 +867,7 @@ export function simulateMatch(
        * It threads `carry` like any other passage, which is what makes the
        * next real event start exactly where this one left the ball.
        */
-      /**
-       * A GOAL KEEPS THE MINUTE AFTER IT (chat 45).
-       *
-       * A scoring passage is the longest the engine writes -- the move,
-       * the shot, the keeper beaten, then a clear that holds the ball in
-       * the net for nearly four seconds while the celebration plays over
-       * it. It gets the room for that from the gap to the next moment,
-       * and before background football the minute after a goal was
-       * usually empty, so it had eight seconds or more.
-       *
-       * Filling that minute halved it. The whole passage, celebration
-       * and net included, was squeezed into four seconds, which is why
-       * Ola saw the announcement cut short and the restart arrive on top
-       * of it.
-       *
-       * So the minute after a goal is left alone. It is the one minute
-       * in a match that is better empty: the pitch is not idle during it,
-       * it is finishing the goal.
-       */
-      // the LAST event pushed is not reliably the goal: a tactic change or a
-      // card in the same minute lands after it. The minute itself is.
-      const afterGoal = lastGoalMinute === m - 1;
-
-      if (events.length === 0 && options.backgroundFootball && !afterGoal) {
+      if (events.length === 0 && options.backgroundFootball) {
         const seq = narrateIdle(m, homeTeam, awayTeam, men, carry);
         allEvents.push({
           minute: m, type: "idle", team: null, player: null,
