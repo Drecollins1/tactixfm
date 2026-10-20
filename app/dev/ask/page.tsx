@@ -24,7 +24,6 @@ export default function DevAsk() {
         fontFamily: "'Barlow', system-ui, sans-serif",
       }}
     >
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@600;700&display=swap');`}</style>
       <div style={{ maxWidth: '26rem', margin: '0 auto' }}>
         <p style={{ color: '#869A8D', fontSize: 13, marginBottom: '0.75rem' }}>
           with a fixture to name

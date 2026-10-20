@@ -635,7 +635,6 @@ const css = `
 .ce-switch button.on { background: var(--cream); color: #14100A; }
 .ce-switch.small { margin-top: -0.5rem; }
 .ce-switch.small button { font-size: 0.9rem; padding: 0.4rem 0.5rem; }
-@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
 
 .ce-page {
   --pitch:  #0B1712;

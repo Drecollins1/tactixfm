@@ -1137,7 +1137,6 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
 }
 
 const css = `
-@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
 
 .ce-page {
   --pitch:  #0B1712;

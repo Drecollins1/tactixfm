@@ -229,7 +229,6 @@ export default function Admin() {
 }
 
 const css = `
-@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@600;700&display=swap');
 
 .ce-admin {
   --pitch:#0B1712; --raised:#132019; --rule:#26372D;

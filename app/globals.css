@@ -8,8 +8,8 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-barlow);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -22,7 +22,10 @@
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  /* The game's own face, bundled in app/fonts. Every page declares this for
+     itself as well; having it here means anything that sits outside a page's
+     own root inherits it too, instead of falling back to Arial. */
+  font-family: 'Barlow Semi Condensed', system-ui, Arial, sans-serif;
 }
 
 /* ---------------------------------------------------------------------------

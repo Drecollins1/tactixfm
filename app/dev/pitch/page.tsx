@@ -81,8 +81,7 @@ export default function DevPitch() {
     <main style={{ background: '#0B1712', minHeight: '100dvh', padding: '1.5rem' }}>
       {/* the same face the match page loads, or the boards are measured against
           a fallback that is far wider and this proves nothing */}
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&display=swap');
-        .ce-pitch { width: 100%; display: block; border-radius: 6px; }`}</style>
+      <style>{`        .ce-pitch { width: 100%; display: block; border-radius: 6px; }`}</style>
       <div style={{ maxWidth: '46rem', margin: '0 auto' }}>
         <p style={{ color: '#869A8D', fontFamily: 'system-ui', fontSize: 13, marginBottom: '0.75rem' }}>
           {`${prev.minute}' ${prev.type}${next ? `  →  ${next.minute}' ${next.type}` : ''}`}
