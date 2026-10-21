@@ -615,8 +615,8 @@ export default function SquadPage() {
             ? `Injured — out for ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
             : `Legs ${legs(p)} / 100`}
         </small>
-        <span className={`sq-legs ${hurt(p) ? 'hurtbar' : legsClass(legs(p))}`}>
-          <i style={{ width: `${hurt(p) ? 100 : legs(p)}%` }} />
+        <span className={`sq-legs ${legsClass(legs(p))}`}>
+          <i style={{ width: `${legs(p)}%` }} />
         </span>
         {p.profile ? (
           <p className="sq-kind">
@@ -742,17 +742,31 @@ export default function SquadPage() {
                   style={{ left: `${p.slot.x}%`, top: `${p.slot.y}%` }}
                   onClick={() => tap(man.id)}
                   aria-pressed={on}
-                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, rated ${man.overall_rating}${off ? `, out of position, worth ${fit.toFixed(2)} of himself` : ''}`}
+                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, rated ${man.overall_rating}, ${hurt(man) ? `injured for ${man.injured_for} matches` : `legs ${legs(man)} of 100`}${off ? `, out of position, worth ${fit.toFixed(2)} of himself` : ''}`}
                 >
                   <span className="sq-wrapdisc">
                     <span className={`sq-disc ${band(man.overall_rating)}${on ? ' sel' : ''}`}>
                       {man.overall_rating}
                     </span>
                     {off ? <span className="sq-dot" aria-hidden /> : null}
+                    {hurt(man) ? <span className="sq-hurt" aria-hidden>+</span> : null}
                   </span>
-                  <span className="sq-nm">{surname(man.name)}</span>
-                  <span className={`sq-sl${p.plays !== man.position ? ' away' : ''}`}>
-                    {p.plays}{lean > 0 ? ' ↑' : lean < 0 ? ' ↓' : ''}
+                  {/* Name, position and legs hang BELOW the badge and take no
+                      taps of their own. The shirt used to be as tall as all
+                      four, which at 375px made its box overlap the row beneath
+                      by up to 16px -- a tap meant for a midfielder could land
+                      on the forward in front of him. The badge alone is the
+                      target now, 44px of it, and no two overlap. */}
+                  <span className="sq-under" aria-hidden>
+                    <span className="sq-nm">{surname(man.name)}</span>
+                    <span className={`sq-sl${p.plays !== man.position ? ' away' : ''}`}>
+                      {p.plays}{lean > 0 ? ' ↑' : lean < 0 ? ' ↓' : ''}
+                    </span>
+                    {/* his legs, on the shirt: a side is picked on this as much
+                        as on the rating, so it cannot live behind a tap */}
+                    <span className={`sq-legs tiny ${legsClass(legs(man))}`}>
+                      <i style={{ width: `${legs(man)}%` }} />
+                    </span>
                   </span>
                 </button>
               )
@@ -820,13 +834,14 @@ export default function SquadPage() {
                   {chosen.retiring ? <span className="warnish">Retiring</span> : null}
                   {chosen.training_focus ? <span className="goodish">On focus</span> : null}
                 </div>
-                <span className={`sq-legs ${hurt(chosen) ? 'hurtbar' : legsClass(legs(chosen))}`}>
-                  <i style={{ width: `${hurt(chosen) ? 100 : legs(chosen)}%` }} />
+                <span className={`sq-legs ${legsClass(legs(chosen))}`}>
+                  <i style={{ width: `${legs(chosen)}%` }} />
                 </span>
-                <p className="sq-legstext">
+                <p className={`sq-legstext${hurt(chosen) ? ' hurt' : ''}`}>
+                  Legs {legs(chosen)} / 100
                   {hurt(chosen)
-                    ? `Injured — out for ${chosen.injured_for} ${chosen.injured_for === 1 ? 'match' : 'matches'}`
-                    : `Legs ${legs(chosen)} / 100`}
+                    ? ` · injured, out for ${chosen.injured_for} ${chosen.injured_for === 1 ? 'match' : 'matches'}`
+                    : ''}
                 </p>
 
                 {chosen.profile ? (
@@ -910,11 +925,17 @@ export default function SquadPage() {
                   className={`sq-sub${picked === p.id ? ' on' : ''}${hurt(p) ? ' hurt' : ''}`}
                   onClick={() => tap(p.id)}
                   aria-pressed={picked === p.id}
-                  aria-label={`${p.name}, ${a(who(p.position))}, rated ${p.overall_rating}${hurt(p) ? ', injured' : ''}`}
+                  aria-label={`${p.name}, ${a(who(p.position))}, rated ${p.overall_rating}, ${hurt(p) ? `injured for ${p.injured_for} matches` : `legs ${legs(p)} of 100`}`}
                 >
-                  <span className={`sq-disc ${band(p.overall_rating)}`}>{p.overall_rating}</span>
+                  <span className="sq-wrapdisc">
+                    <span className={`sq-disc ${band(p.overall_rating)}`}>{p.overall_rating}</span>
+                    {hurt(p) ? <span className="sq-hurt" aria-hidden>+</span> : null}
+                  </span>
                   <span className="sq-nm">{p.name}</span>
                   <span className="sq-sl">{p.position}</span>
+                  <span className={`sq-legs tiny ${legsClass(legs(p))}`} aria-hidden>
+                    <i style={{ width: `${legs(p)}%` }} />
+                  </span>
                 </button>
               ))}
               {subs.length === 0 ? <p className="sq-none">Nobody on the bench.</p> : null}
@@ -933,15 +954,18 @@ export default function SquadPage() {
                     onClick={() => tap(p.id)}
                     aria-pressed={picked === p.id}
                   >
-                    <span className="pos">{p.position}</span>
+                    <span className={`pos${hurt(p) ? ' hurt' : ''}`}>{p.position}</span>
                     <span className="nm">
                       <span>{p.name}</span>
                       <small>
                         {hurt(p)
                           ? `Injured · ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
-                          : `${p.age} yrs`}
+                          : `${p.age} yrs · legs ${legs(p)}`}
                         {p.profile ? ` · ${p.profile}` : ''}
                       </small>
+                      <span className={`sq-legs tiny ${legsClass(legs(p))}`} aria-hidden>
+                        <i style={{ width: `${legs(p)}%` }} />
+                      </span>
                     </span>
                     <span className="rt">{p.overall_rating}<small>{p.potential_rating}</small></span>
                   </button>
@@ -1033,9 +1057,11 @@ const css = `
 /* 66px, not 62: the names went up from 11px to 12.5px and need the room.
    Five across a 375px pitch stand 75px apart, so this still leaves a gap,
    and the measurements in the report count the overlaps to prove it. */
-.sq-man{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;
-  gap:3px;width:66px;min-height:46px;padding:3px 0;background:none;border:0;cursor:pointer;color:var(--text);
+.sq-man{position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;
+  width:66px;height:44px;padding:0;background:none;border:0;cursor:pointer;color:var(--text);
   font-family:inherit}
+.sq-under{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:2px;
+  width:66px;display:flex;flex-direction:column;align-items:center;gap:2px;pointer-events:none}
 .sq-man.on{filter:drop-shadow(0 0 10px rgba(75,208,122,.9))}
 .sq-wrapdisc{position:relative;display:block}
 .sq-disc{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;font-size:15px;font-weight:700;
@@ -1079,8 +1105,22 @@ const css = `
 .sq-legs.ok i{background:#9FD17A}
 .sq-legs.tired i{background:var(--gold)}
 .sq-legs.spent i{background:#D65846}
-.sq-legs.hurtbar i{background:#D65846}
+/* Injury is its OWN mark, never a full bar: a bar filled to 100% in red
+   read as a man at full fitness (Ola, chat 59). The bar now always shows
+   what his legs actually are; this says he cannot play. */
+.sq-hurt{position:absolute;top:-2px;left:-2px;width:14px;height:14px;border-radius:50%;
+  background:#D65846;color:#fff;font-size:11px;font-weight:700;line-height:14px;text-align:center;
+  box-shadow:0 0 0 2px #0A1A13}
+.sq-sub .sq-hurt{top:-3px;left:-3px}
+.sq-row .pos.hurt{color:#E79585}
+.sq-legstext.hurt{color:#E79585 !important}
 .sq-legstext{margin:5px 0 0 !important;font-size:12.5px;color:var(--dim) !important}
+/* The same four colours the details panel uses, shrunk to fit a shirt.
+   Stamina decides a team selection, so it belongs where the eye already
+   is -- on the pitch, on the bench and down the reserves (chat 58). */
+.sq-legs.tiny{width:34px;height:5px;margin-top:3px;background:rgba(255,255,255,.18)}
+.sq-sub .sq-legs.tiny{width:48px;height:5px;margin-top:2px}
+.sq-row .sq-legs.tiny{width:100%;max-width:140px;height:5px;margin-top:5px}
 .sq-kind{margin:9px 0 0 !important;font-size:12.5px;line-height:1.4;color:var(--dim) !important}
 .sq-kind b{color:var(--lime);margin-right:5px}
 
@@ -1173,7 +1213,8 @@ const css = `
   .sq-body{flex-direction:row;align-items:flex-start;gap:16px}
   .sq-pitch{flex:1 1 0;min-width:0;height:620px;border-radius:18px;position:sticky;top:16px}
   .sq-pitch .circle{width:168px;height:168px;margin:-84px 0 0 -84px}
-  .sq-man{width:100px}
+  .sq-man{width:100px;height:52px}
+  .sq-under{width:100px}
   .sq-man .sq-disc{width:46px;height:46px;font-size:18px}
   .sq-nm{font-size:14px;max-width:100px}
   .sq-sl{font-size:12px}
