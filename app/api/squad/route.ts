@@ -28,6 +28,7 @@ import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { matchInPlay, IN_PLAY_MESSAGE } from '../../../lib/inPlay'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
 import { lineupProblem } from '../../../lib/lineup'
+import { playsValue, positionWrites, reshape, slotsFor } from '../../../lib/squadShape'
 
 export const FORMATIONS = Object.keys(SHAPES)
 
@@ -54,78 +55,92 @@ export function xiRulesFor(formation: string | null | undefined) {
   ]
 }
 
-/** Which line a position belongs to. (LINE_OF is already taken further down.) */
-const SHAPE_LINE: Record<string, 'GK' | 'def' | 'mid' | 'fwd'> = {
-  GK: 'GK',
-  CB: 'def', LB: 'def', RB: 'def', LWB: 'def', RWB: 'def',
-  CDM: 'mid', CM: 'mid', CAM: 'mid', LM: 'mid', RM: 'mid',
-  ST: 'fwd', CF: 'fwd', LW: 'fwd', RW: 'fwd',
-}
-
-/** The slot a man takes when he is moved into a line that is not his own. */
-const FILLER: Record<'def' | 'mid' | 'fwd', string> = { def: 'CB', mid: 'CM', fwd: 'ST' }
-
 /**
- * Put the eleven into the shape the manager has chosen (chat 42).
+ * Put the eleven into the shape the manager has chosen (chat 42, corrected
+ * chat 49).
  *
- * A man stays in his own line while that line has room, best first; the rest
- * fill whatever is still empty, nearest line first, so a winger covers
- * midfield before a centre-back does. Nobody is refused and nothing is
- * rearranged behind the manager's back beyond the shape he asked for.
+ * WHAT WAS WRONG WITH IT. It read each man's `position` and ignored his
+ * `plays`, then wrote a value for every man in the side: null for anyone
+ * whose own line had room, and CB/CM/ST for anyone it had to move. So a
+ * manager who had put his holding midfielder on the left, or his full-back
+ * into the middle of a back three, lost that the next time he touched the
+ * formation -- and he lost it silently, because the server never said a
+ * word about it. Every man in the XI was written on every save, whether
+ * anything about him had changed or not.
+ *
+ * WHAT IT DOES NOW. It starts from where each man is actually playing
+ * (`plays ?? position`), keeps everyone whose LINE the new shape still has
+ * room for exactly where he was -- name and all -- and moves only the men a
+ * line has no room for. It writes only the rows that changed. The rule is
+ * lib/squadShape.ts's `reshape`, which is the same one the page runs, so
+ * the shape a manager is shown is the shape he gets.
  */
 async function slotIntoShape(clubId: string, formation: string) {
   const shape = (SHAPES[formation] ?? SHAPES[DEFAULT_FORMATION]).shape
-  const room: Record<'def' | 'mid' | 'fwd', number> = {
-    def: shape.def,
-    mid: shape.mid,
-    fwd: shape.fwd,
-  }
 
   const { data: xi } = await supabaseAdmin
     .from('players')
-    .select('id, position, overall_rating, plays')
+    .select('id, name, position, overall_rating, plays')
     .eq('club_id', clubId)
     .eq('squad_role', 'Starting XI')
 
-  const men = (xi ?? [])
-    .filter((p) => p.position !== 'GK')
-    .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
+  const men = (xi ?? []).map((p) => ({
+    id: p.id as string,
+    name: (p.name ?? '') as string,
+    position: p.position as string,
+    overall_rating: Number(p.overall_rating ?? 0),
+  }))
+  if (men.length === 0) return
 
-  const order: ('def' | 'mid' | 'fwd')[] = ['def', 'mid', 'fwd']
-  const distance = (from: string, to: string) =>
-    Math.abs(order.indexOf(from as 'def') - order.indexOf(to as 'def'))
+  const baseline = new Map(
+    (xi ?? []).map((p) => [p.id as string, (p.plays as string | null) ?? (p.position as string)]),
+  )
+  const { want } = reshape(men, baseline, slotsFor(formation, shape))
 
-  const placed = new Map<string, string | null>()
-  const spare: typeof men = []
-
-  // his own line first, best men first
+  const was = new Map((xi ?? []).map((p) => [p.id as string, (p.plays as string | null) ?? null]))
   for (const p of men) {
-    const line = SHAPE_LINE[p.position] ?? 'mid'
-    if (line !== 'GK' && room[line] > 0) {
-      room[line]--
-      placed.set(p.id as string, null)
-    } else {
-      spare.push(p)
-    }
+    const next = playsValue(p.position, want.get(p.id) ?? p.position)
+    if (next === (was.get(p.id) ?? null)) continue
+    await supabaseAdmin.from('players').update({ plays: next }).eq('id', p.id)
   }
+}
 
-  // then the rest, into whatever is left, nearest line first
-  for (const p of spare) {
-    const from = SHAPE_LINE[p.position] ?? 'mid'
-    const target = order
-      .filter((line) => room[line] > 0)
-      .sort((a, b) => distance(from, a) - distance(from, b))[0]
-    if (!target) {
-      placed.set(p.id as string, null)
-      continue
-    }
-    room[target]--
-    placed.set(p.id as string, FILLER[target])
-  }
+/**
+ * Save the positions the manager actually chose on the pitch.
+ *
+ * The page sends the whole eleven, so this is one request rather than one
+ * per man. The rule is pure and lives in lib/squadShape.ts, which is where
+ * the page reads it from too; only the rows that changed are written.
+ */
+async function applyPositions(
+  clubId: string,
+  requested: { playerId: string; plays: string | null }[],
+): Promise<string | null> {
+  const { data: xi, error } = await supabaseAdmin
+    .from('players')
+    .select('id, position, plays')
+    .eq('club_id', clubId)
+    .eq('squad_role', 'Starting XI')
+  if (error) throw new Error(`Could not read your Starting XI: ${error.message}`)
 
-  for (const [id, plays] of placed) {
-    await supabaseAdmin.from('players').update({ plays }).eq('id', id)
+  const outcome = positionWrites(
+    (xi ?? []).map((p) => ({
+      id: p.id as string,
+      position: p.position as string,
+      plays: (p.plays as string | null) ?? null,
+    })),
+    requested,
+  )
+  if ('error' in outcome) return outcome.error
+
+  for (const w of outcome.writes) {
+    const { error: saveErr } = await supabaseAdmin
+      .from('players')
+      .update({ plays: w.plays })
+      .eq('id', w.id)
+    if (saveErr) throw new Error(`Could not save a position: ${saveErr.message}`)
   }
+  return null
 }
 
 async function managerFrom(request: Request) {
@@ -224,6 +239,22 @@ export async function POST(request: Request) {
       ? body.bench.map((x: unknown) => String(x))
       : null
 
+    /**
+     * WHERE EACH MAN PLAYS, for the whole eleven at once (chat 49).
+     *
+     * The pitch lets a manager move anyone, so a save has to carry the
+     * positions he chose. Without this the route read the eleven and worked
+     * the positions out again from scratch, which threw his arrangement
+     * away the moment he pressed Save.
+     */
+    const positions: { playerId: string; plays: string | null }[] | null =
+      Array.isArray(body?.positions)
+        ? body.positions.map((p: { playerId?: unknown; plays?: unknown }) => ({
+            playerId: String(p?.playerId ?? ''),
+            plays: p?.plays === null || p?.plays === undefined || p?.plays === '' ? null : String(p.plays),
+          }))
+        : null
+
     const playerAction = body?.action === 'player'
 
 
@@ -250,7 +281,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, result: data })
     }
 
-    if (!formation && !tactic && !startingXI && !playerAction) {
+    if (!formation && !tactic && !startingXI && !positions && !playerAction) {
       return NextResponse.json(
         { ok: false, error: 'Nothing to save.' },
         { status: 400 },
@@ -306,7 +337,7 @@ export async function POST(request: Request) {
      * either: focus is about the week, and instructions are what the match
      * screen itself offers at any minute.
      */
-    if (startingXI || formation) {
+    if (startingXI || formation || positions) {
       if (await matchInPlay(club.id)) {
         return NextResponse.json({ ok: false, error: IN_PLAY_MESSAGE }, { status: 400 })
       }
@@ -415,7 +446,7 @@ export async function POST(request: Request) {
      * fills the gaps in the nearest line, which costs him something in the
      * engine (0.90 one line away, 0.75 two) and is shown on the pitch.
      */
-    if (formation && !startingXI) {
+    if (formation && !startingXI && !positions) {
       await slotIntoShape(club.id, formation)
     }
 
@@ -577,8 +608,24 @@ export async function POST(request: Request) {
         .eq('club_id', club.id)
         .neq('squad_role', 'Starting XI')
 
-      // the new eleven takes the shape the manager has chosen (chat 42)
-      await slotIntoShape(club.id, formation ?? club.selected_formation ?? DEFAULT_FORMATION)
+      /**
+       * The manager's own arrangement if he sent one, otherwise the shape
+       * he picked (chat 42). Only one of the two ever runs: working the
+       * positions out again after he has chosen them is exactly the bug
+       * this pair of lines used to be.
+       */
+      if (positions) {
+        const wrong = await applyPositions(club.id, positions)
+        if (wrong) return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
+      } else {
+        await slotIntoShape(club.id, formation ?? club.selected_formation ?? DEFAULT_FORMATION)
+      }
+    }
+
+    // positions on their own, with no change to the eleven
+    if (positions && !startingXI) {
+      const wrong = await applyPositions(club.id, positions)
+      if (wrong) return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
     }
 
     // ---- tactic (and formation, still stored) --------------------------------
@@ -608,6 +655,7 @@ export async function POST(request: Request) {
       tactic: savedTactic,
       lineupSaved: Boolean(startingXI),
       benchSaved: Boolean(chosenBench),
+      positionsSaved: Boolean(positions),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not save.'

@@ -77,7 +77,7 @@ export function lineupProblem(
 }
 
 /** Which line a position belongs to. */
-const LINE_OF: Record<string, 'GK' | 'DEF' | 'MID' | 'FWD'> = {
+export const LINE_OF: Record<string, 'GK' | 'DEF' | 'MID' | 'FWD'> = {
   GK: 'GK',
   CB: 'DEF', LB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
   CDM: 'MID', CM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',

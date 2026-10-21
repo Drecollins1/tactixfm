@@ -1,40 +1,53 @@
 'use client'
 
 /**
- * Tactix FM — Squad  (/squad)
+ * Tactix FM — Squad & Tactics  (/squad)
  *
- * Three sections: Starting XI, Bench, Reserves.
+ * The pitch first. Tap a man, tap a place, they trade; tap a substitute and
+ * then a man on the pitch and they change over. Pick a shape and the side
+ * is put into it, and told who moved. Nothing is written until Save, and
+ * Save says exactly what it is about to change.
  *
- * Changing the side (chat 39, from Ola's walkthrough):
- *   1. Tap a player -- he is highlighted, nothing moves.
- *   2. Tap another -- a side-by-side comparison appears.
- *   3. If one is in the Starting XI and the other is not, "Swap" saves it.
- * The comparison shows what the match engine actually uses today: overall
- * rating (the decider) and position, plus age and potential. Detailed
- * attributes are not shown because the engine does not use them yet.
+ * THREE THINGS KEPT APART, which this page used to run together:
  *
- * The bench is the 7 substitutes for a match -- only they can come on during
- * a match (chat 39). It starts as the best 7 of the rest, and a manager can
- * move any player between the bench and the reserves. Reserves stay at home.
- * Moving one is a named button, never a tap (chat 41, from Dare's test).
+ *   `want`      what each man PLAYS. The truth, and what gets saved.
+ *   the slots   where he STANDS in the drawing. Geometry, nothing more:
+ *               moving the drawing never moves the man.
+ *   `baseWant`  the arrangement the manager has actually asked for.
+ *               Choosing a formation is worked out from THIS, never from
+ *               the last automatic answer, so cycling through shapes and
+ *               back lands exactly where it started.
  *
- * FORMATION (chat 39): the engine uses it now, so the picker is back. The
- * Starting XI must match the shape chosen -- pick 3-5-2 and you field 3
- * defenders, 5 midfielders and 2 forwards. Changing formation checks the side
- * you already have; if it does not fit, one tap rearranges it, keeping as many
- * of the manager's own picks as possible.
+ * OPENING CHANGES NOTHING (chat 49). The side is drawn from the stored
+ * positions and not re-derived, so a man's tag reads what the database
+ * actually holds -- a holding midfielder stays CDM in a shape whose middle
+ * places are marked CM -- and opening the page and pressing Save cannot
+ * move anybody. The arithmetic is in lib/squadShape.ts, tested on its own
+ * in sim/squad-shape.ts, and the save path is tested through the real route
+ * in sim/squad-route.ts.
  *
- * The side is drawn on a pitch in its shape (chat 39, from Ola's phone test):
- * tap a shirt, tap another, and they swap. Beside the Starting XI list on a
- * wide screen, above it on a phone. Then substitutes, then reserves.
+ * WHAT IT COSTS TO PLAY A MAN OUT OF POSITION comes from the engine's own
+ * slotFit, never a copy of it. Wide against central and left against right
+ * cost nothing, because the engine charges for a change of LINE and nothing
+ * else; the pitch draws them because a manager thinks in them.
+ *
+ * Instructions, training focus and moving a man between the substitutes and
+ * the reserves still save on their own, so they are held back while the side
+ * has unsaved changes rather than quietly throwing them away.
+ *
  * The one-time player pick lives at /squad/select, not here.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { profileByName } from '../../lib/engine/attributes'
-import { lineupProblem } from '../../lib/lineup'
+import { shapeFor } from '../../lib/lineup'
+import {
+  bestBench, bestEleven, diffLineup, fitOf, lineupOf, placeOnPitch, playsValue,
+  reshape, reshuffled, slotsFor, wantOf,
+} from '../../lib/squadShape'
+import type { Change, Lineup, Man, Move, Shape, Want } from '../../lib/squadShape'
 
 interface Player {
   id: string
@@ -44,173 +57,109 @@ interface Player {
   squad_role: string | null
   overall_rating: number
   potential_rating: number
-  /** what kind of player he is, e.g. "Poacher" (chat 40) */
   profile: string | null
-  /** how much is left in his legs, 100 down to 0 (chat 40) */
   freshness?: number
-  /** matches still to sit out, 0 if fit (chat 40) */
   injured_for?: number
-  /** where the manager has put him within his line, if not his own position (chat 41) */
   plays?: string | null
-  /** his instruction: -1 hold back, 0 normal, 1 push up (chat 41) */
   push?: number
-  /** retires at the end of this season -- decided a season ahead (chat 41) */
   retiring?: boolean
-  /** appearances this season; a young player needs about 19 to grow fully (chat 41) */
   apps?: number
-  /** on training focus at the club's hub (chat 41) */
   training_focus?: boolean
 }
 
-/** Green while he has legs, amber when he is going, red when he is spent. */
+/** The long name of a PLACE on the pitch: "to left wing". */
+const FULL: Record<string, string> = {
+  GK: 'Goalkeeper', CB: 'Centre-back', LB: 'Left-back', RB: 'Right-back',
+  LWB: 'Left wing-back', RWB: 'Right wing-back',
+  CDM: 'Holding midfielder', CM: 'Midfielder', CAM: 'Attacking midfielder',
+  LM: 'Left midfield', RM: 'Right midfield',
+  ST: 'Striker', CF: 'Centre-forward', LW: 'Left wing', RW: 'Right wing',
+}
+
+/**
+ * The long name of the MAN: "he is a left winger". Four positions are named
+ * after the place rather than the player, and "he is a right midfield" is
+ * not English.
+ */
+const MAN: Record<string, string> = {
+  LM: 'left midfielder', RM: 'right midfielder',
+  LW: 'left winger', RW: 'right winger',
+}
+
+const role = (pos: string) => (FULL[pos] ?? pos).toLowerCase()
+const who = (pos: string) => MAN[pos] ?? role(pos)
+const a = (s: string) => (/^[aeiou]/i.test(s) ? `an ${s}` : `a ${s}`)
+const sentence = (s: string) => s[0].toUpperCase() + s.slice(1)
+
+/** Only the surname goes on the pitch: five across 375px is tight. */
+function surname(full: string): string {
+  const bits = full.trim().split(/\s+/)
+  return bits.length > 1 ? bits[bits.length - 1] : full
+}
+
+function band(r: number): string {
+  if (r >= 85) return 'b1'
+  if (r >= 75) return 'b2'
+  return 'b3'
+}
+
 function legsClass(freshness: number): string {
-  if (freshness >= 75) return 'fresh'
-  if (freshness >= 45) return 'tiring'
+  if (freshness >= 80) return 'fresh'
+  if (freshness >= 55) return 'ok'
+  if (freshness >= 30) return 'tired'
   return 'spent'
 }
 
-interface XiRule {
-  label: string
-  positions: string[]
-  min: number
-  max: number
-}
-
-const POSITION_ORDER = [
-  'GK', 'CB', 'LB', 'RB', 'LWB', 'RWB',
-  'CDM', 'CM', 'CAM', 'LM', 'RM',
-  'ST', 'CF', 'LW', 'RW',
-]
-
-function byPosition(a: Player, b: Player) {
-  const ai = POSITION_ORDER.indexOf(a.position)
-  const bi = POSITION_ORDER.indexOf(b.position)
-  if (ai !== bi) return ai - bi
-  return b.overall_rating - a.overall_rating
-}
-
-const roleOf = (p: Player) => p.squad_role ?? 'Reserve'
-
-/**
- * WHERE ON THE PITCH A MAN STANDS, left to right and up and down (chat 41).
- *
- * Each line used to be drawn in POSITION_ORDER -- CDM, CM, CAM, LM, RM -- which
- * is a sensible order for a list and a wrong one for a pitch: a CM always came
- * before an LM, so he was drawn on the far left. Ola bought A. Diallo, a CM,
- * and found him "forced to left wing". He was always playing CM; he was only
- * drawn out wide.
- *
- * Now each line runs left-sided players, then central, then right-sided. And a
- * man's own position sets his depth a little: an attacking midfielder stands
- * ahead of the midfield line, a holding one behind it, a wing-back ahead of the
- * full-backs. It is the picture of what his position already means -- the
- * engine still reads the line he is in, not where his shirt is drawn.
- */
-/** Slots of each line, left to right: the order a line is drawn in. */
-const LINE_SLOTS_ORDER: Record<'def' | 'mid' | 'fwd', string[]> = {
-  def: ['LWB', 'LB', 'CB', 'RB', 'RWB'],
-  mid: ['LM', 'CDM', 'CM', 'CAM', 'RM'],
-  fwd: ['LW', 'ST', 'CF', 'RW'],
-}
-/** Where a man stands: the slot he has been put in, else his own position (chat 41). */
-const spotOf = (p: Player) => p.plays ?? p.position
-/**
- * A line is drawn in SLOT order, left to right, and men sharing a slot keep a
- * fixed order between them (chat 41). It used to sort by side and then by
- * rating, so moving one man rippled across the line: Ola sent B. Keita to the
- * right and watched Diallo and Nwachukwu slide over to fill the gap. Now
- * nobody moves unless the manager moves him.
- */
-const slotIndex = (p: Player) => {
-  const all = [...LINE_SLOTS_ORDER.def, ...LINE_SLOTS_ORDER.mid, ...LINE_SLOTS_ORDER.fwd]
-  const i = all.indexOf(spotOf(p))
-  return i < 0 ? 99 : i
-}
-const leftToRight = (a: Player, b: Player) =>
-  slotIndex(a) - slotIndex(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-
-
-/**
- * A man's depth on the pitch comes from HIS MANAGER and nobody else (chat 41).
- * The first version drew attacking midfielders forward by default, and Ola:
- * "why did you push Adeyemi by yourself? I want to be able to do that as a
- * MANAGER." Every shirt in a line now starts level; only Push up or Hold back
- * moves one.
- */
-function depthOf(p: Player): 'up' | 'down' | undefined {
-  if ((p.push ?? 0) > 0) return 'up'
-  if ((p.push ?? 0) < 0) return 'down'
-  return undefined
-}
-
-/**
- * THE SLOTS IN EACH LINE, left to right (chat 41). A man may be put in any of
- * the slots of his own line; out of his own position he gives a little less,
- * which is what makes moving someone matter.
- */
-const LINE_SLOTS: Record<string, string[]> = {
-  def: ['LWB', 'LB', 'CB', 'RB', 'RWB'],
-  mid: ['LM', 'CDM', 'CM', 'CAM', 'RM'],
-  fwd: ['LW', 'ST', 'CF', 'RW'],
-}
-const lineKeyOf = (position: string) =>
-  LINE_SLOTS.def.includes(position) ? 'def'
-    : LINE_SLOTS.mid.includes(position) ? 'mid'
-      : LINE_SLOTS.fwd.includes(position) ? 'fwd'
-        : 'gk'
-
-/** How far a man is from his own line: 0 in it, 1 next to it, 2 beyond. */
-function linesApart(p: { position: string; plays?: string | null }): number {
-  const order = ['def', 'mid', 'fwd']
-  const own = lineKeyOf(p.position)
-  const at = lineKeyOf(p.plays ?? p.position)
-  if (own === 'gk' || at === 'gk') return own === at ? 0 : 2
-  return Math.abs(order.indexOf(own) - order.indexOf(at))
-}
-
-const outOfLine = (p: { position: string; plays?: string | null }) => linesApart(p) > 0
-
-/** What he is worth in the slot he has been given (chat 42). */
-function playingAt(p: {
-  position: string
-  plays?: string | null
-  overall_rating: number
-}): number {
-  const gap = linesApart(p)
-  const factor = gap === 0 ? 1 : gap === 1 ? 0.9 : 0.75
-  return Math.round((p.overall_rating ?? 0) * factor)
-}
-
-
 const INSTRUCTIONS: [number, string][] = [[-1, 'Hold back'], [0, 'Normal'], [1, 'Push up']]
+
+const DEFAULT_SHAPE: Shape = { def: 4, mid: 4, fwd: 2 }
 
 export default function SquadPage() {
   const { loading: authLoading, signedIn } = useManager({
     requireAuth: true,
-    // a manager names his club and picks his eleven before he plays (chat 40)
     requireSetup: true,
     requireSquad: true,
   })
 
-  const [loading, setLoading] = useState(true)
   const [players, setPlayers] = useState<Player[]>([])
   const [clubName, setClubName] = useState('')
   const [squadPicked, setSquadPicked] = useState(true)
-  /** how many players the training hub allows on focus (chat 41) */
   const [trainingSlots, setTrainingSlots] = useState(1)
-  const [tactics, setTactics] = useState<string[]>([])
   const [formations, setFormations] = useState<string[]>([])
-  const [shapes, setShapes] = useState<Record<string, { def: number; mid: number; fwd: number }>>({})
+  const [shapes, setShapes] = useState<Record<string, Shape>>({})
+  const [tactics, setTactics] = useState<string[]>([])
+
   const [formation, setFormation] = useState('4-4-2')
-  const [savedFormation, setSavedFormation] = useState('4-4-2')
   const [tactic, setTactic] = useState('balanced')
-  const [savedTactic, setSavedTactic] = useState('balanced')
-  const [rules, setRules] = useState<XiRule[]>([])
-  const [first, setFirst] = useState<string | null>(null)
-  const [second, setSecond] = useState<string | null>(null)
+  const [xiIds, setXiIds] = useState<string[]>([])
+  const [benchIds, setBenchIds] = useState<string[]>([])
+
+  /** what each man plays now, and the arrangement the manager has asked for */
+  const [want, setWant] = useState<Want>(new Map())
+  const [baseWant, setBaseWant] = useState<Want>(new Map())
+
+  /** the side as it was loaded, which is what "nothing to save" means */
+  const [saved, setSaved] = useState<Lineup | null>(null)
+
+  const [picked, setPicked] = useState<string | null>(null)
+  /**
+   * COMPARING TWO PLAYERS (chat 50). The old page did this with a bare tap,
+   * which is now how a manager swaps two men, so it is a named button
+   * instead: tap a man, press Compare, tap the man to weigh him against.
+   * Nothing is saved by it, so it is the one action that still works while
+   * the side has unsaved changes.
+   */
+  const [comparing, setComparing] = useState(false)
+  const [compareWith, setCompareWith] = useState<string | null>(null)
+  const [moved, setMoved] = useState<Move[]>([])
+  /** what the last automatic selection did, so it can be read before saving */
+  const [autoNote, setAutoNote] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
+
+  // -------------------------------------------------------------- loading
 
   const load = useCallback(async () => {
     const { data } = await supabase.auth.getSession()
@@ -218,28 +167,44 @@ export default function SquadPage() {
     if (!token) return
 
     try {
-      const res = await fetch('/api/squad', {
-        headers: { Authorization: `Bearer ${token}` },
-      })
+      const res = await fetch('/api/squad', { headers: { Authorization: `Bearer ${token}` } })
       const body = await res.json()
+      if (!body.ok) { setError(body.error ?? 'Could not load your squad.'); return }
 
-      if (!body.ok) {
-        setError(body.error ?? 'Could not load your squad.')
-        return
-      }
+      const all = (body.players ?? []) as Player[]
+      const shape = String(body.club?.formation ?? '4-4-2')
+      const how = String(body.club?.tactic ?? 'balanced')
+      const xi = all.filter((p) => p.squad_role === 'Starting XI')
 
-      setClubName(body.club.name)
-      setSquadPicked(body.club.squadPicked)
-      setTrainingSlots(Number(body.club.trainingSlots ?? 1))
-      setTactic(body.club.tactic)
-      setSavedTactic(body.club.tactic)
-      setTactics(body.tactics ?? [])
-      setFormations(body.formations ?? [])
-      setShapes(body.shapes ?? {})
-      setFormation(body.club.formation)
-      setSavedFormation(body.club.formation)
-      setRules((body.xiRules ?? []) as XiRule[])
-      setPlayers((body.players ?? []) as Player[])
+      /**
+       * STRAIGHT FROM THE DATABASE, not worked out again. Everything below
+       * is a copy of what is stored, so the page opens on the side that was
+       * saved and the diff against it starts empty. Re-deriving it here is
+       * how a saved arrangement used to be tidied away before the manager
+       * had even touched anything.
+       */
+      const stored: Want = new Map(xi.map((p) => [p.id, p.plays ?? p.position]))
+
+      setPlayers(all)
+      setClubName(String(body.club?.name ?? ''))
+      setSquadPicked(Boolean(body.club?.squadPicked))
+      setTrainingSlots(Number(body.club?.trainingSlots ?? 1))
+      setFormations((body.formations ?? []) as string[])
+      setShapes((body.shapes ?? {}) as Record<string, Shape>)
+      setTactics((body.tactics ?? []) as string[])
+      setFormation(shape)
+      setTactic(how)
+      setXiIds(xi.map((p) => p.id))
+      setBenchIds(all.filter((p) => p.squad_role === 'Bench').map((p) => p.id))
+      setWant(stored)
+      setBaseWant(new Map(stored))
+      setSaved(lineupOf(xi as Man[], stored, shape, how))
+      setMoved([])
+      setAutoNote(null)
+      setPicked(null)
+      setComparing(false)
+      setCompareWith(null)
+      setError(null)
     } catch {
       setError('Could not reach the server. Check your connection.')
     } finally {
@@ -247,38 +212,229 @@ export default function SquadPage() {
     }
   }, [])
 
-  useEffect(() => {
-    if (!authLoading && signedIn) load()
-  }, [authLoading, signedIn, load])
+  useEffect(() => { if (!authLoading && signedIn) void load() }, [authLoading, signedIn, load])
 
-  async function post(payload: Record<string, unknown>, done: string) {
+  // -------------------------------------------------------------- derived
+
+  const byId = useMemo(() => new Map(players.map((p) => [p.id, p])), [players])
+  const xi = useMemo(
+    () => xiIds.map((id) => byId.get(id)).filter(Boolean) as Player[],
+    [xiIds, byId],
+  )
+  const outside = useMemo(() => {
+    const inXi = new Set(xiIds)
+    return players.filter((p) => !inXi.has(p.id))
+  }, [players, xiIds])
+  const subs = useMemo(() => {
+    const onBench = new Set(benchIds)
+    return outside.filter((p) => onBench.has(p.id))
+  }, [outside, benchIds])
+  const reserves = useMemo(() => {
+    const onBench = new Set(benchIds)
+    return outside.filter((p) => !onBench.has(p.id))
+  }, [outside, benchIds])
+
+  const slots = useMemo(
+    () => slotsFor(formation, shapes[formation] ?? DEFAULT_SHAPE),
+    [formation, shapes],
+  )
+  const placed = useMemo(() => placeOnPitch(xi as Man[], want, slots), [xi, want, slots])
+
+  /** the shape the eleven actually makes, from the engine's own function */
+  const actual = useMemo(
+    () => shapeFor(
+      xi.map((p) => ({ position: p.position, plays: playsValue(p.position, wantOf(p as Man, want)) })),
+      formation,
+    ),
+    [xi, want, formation],
+  )
+
+  const offLine = placed.filter((p) => fitOf(p.player.position, p.plays) < 1).length
+  const inLine = placed.filter((p) => reshuffled(p.player.position, p.plays)).length
+
+  const changes: Change[] = useMemo(() => {
+    if (!saved) return []
+    return diffLineup(saved, lineupOf(xi as Man[], want, formation, tactic))
+  }, [saved, xi, want, formation, tactic])
+
+  const dirty = changes.length > 0
+
+  /**
+   * THE SERVER WILL REFUSE A BENCH WITH NO FIT KEEPER while the squad has
+   * one to spare (chat 42, after Opefc was left with no keeper at all when
+   * his starter was hurt two minutes before kickoff). The page used to
+   * find this out only when Save came back red, so it says it up front --
+   * and the substitutes buttons in a player's details are how to fix it.
+   */
+  const keeperOnBench = useMemo(() => {
+    const onBench = new Set(benchIds)
+    const outsideXi = players.filter((p) => !xiIds.includes(p.id))
+    const fitKeeper = (p: Player) => p.position === 'GK' && (p.injured_for ?? 0) === 0
+    if (outsideXi.some((p) => onBench.has(p.id) && fitKeeper(p))) return true
+    return !outsideXi.some(fitKeeper)
+  }, [players, xiIds, benchIds])
+
+  const nameOf = (id: string) => byId.get(id)?.name ?? 'a player'
+  function describe(c: Change): string {
+    if (c.kind === 'formation') return `Formation to ${c.to}`
+    if (c.kind === 'tactic') return `Tactic to ${sentence(c.to)}`
+    if (c.kind === 'sub') return `${nameOf(c.onId)} on for ${nameOf(c.offId)}`
+    const man = byId.get(c.id)
+    return `${nameOf(c.id)} to ${role(c.to ?? man?.position ?? '')}`
+  }
+
+  // --------------------------------------------------------------- editing
+
+  /** Picking a shape works the side out from the baseline, and says who moved. */
+  function chooseShape(next: string) {
+    if (next === formation || busy) return
+    const out = reshape(xi as Man[], baseWant, slotsFor(next, shapes[next] ?? DEFAULT_SHAPE))
+    setWant(out.want)
+    setFormation(next)
+    setMoved(out.moved)
+    setAutoNote(null)
+    clearPick()
+    setFlash(null)
+  }
+
+  /**
+   * PICK MY STRONGEST ELEVEN. A different job from choosing a shape, and a
+   * separate button for that reason: a formation rearranges the men who
+   * are already in the side, this one decides who is in it (Ola, chat 51).
+   *
+   * It proposes, it does not save. Everything it changes shows up in the
+   * list of changes and Undo all puts it back, so a manager can look at
+   * what it picked before committing to it.
+   */
+  function autoPick() {
+    if (busy) return
+    const shape = shapes[formation] ?? DEFAULT_SHAPE
+    const ids = bestEleven(players as Man[], shape)
+    if (ids.length !== 11) {
+      setError('You do not have eleven fit players.')
+      return
+    }
+
+    const chosenXi = ids.map((id) => byId.get(id)).filter(Boolean) as Player[]
+    const rest = players.filter((p) => !ids.includes(p.id))
+    const own: Want = new Map(chosenXi.map((p) => [p.id, p.position]))
+    const out = reshape(chosenXi as Man[], own, slotsFor(formation, shape))
+
+    const before = new Set(xiIds)
+    const changed = ids.filter((id) => !before.has(id)).length
+
+    setXiIds(ids)
+    setBenchIds(bestBench(rest as Man[]))
+    setWant(out.want)
+    setBaseWant(new Map(out.want))
+    setMoved([])
+    setAutoNote(
+      changed === 0
+        ? `Your strongest ${formation} is the side you already had.`
+        : `Picked your strongest ${formation}: ${changed} ${changed === 1 ? 'player' : 'players'} came in. Look it over, then Save — or Undo all.`,
+    )
+    clearPick()
+    setFlash(null)
+  }
+
+  /** Put the selection down, and whatever was being compared with it. */
+  function clearPick() {
+    setPicked(null)
+    setComparing(false)
+    setCompareWith(null)
+  }
+
+  /**
+   * Tap a man, tap a place: they trade, and nobody else is disturbed. A man
+   * from outside the eleven comes on in the place of the man he is tapped
+   * against, which is what makes his fit and his line the departing man's.
+   *
+   * Both halves of a deliberate change go into the baseline, so the choice
+   * survives a later change of shape. An automatic rearrangement never does.
+   */
+  function tap(id: string) {
+    if (busy) return
+    setFlash(null)
+
+    // waiting for the second man of a comparison: nobody moves
+    if (comparing && picked) {
+      if (id === picked) { setComparing(false); return }
+      setCompareWith(id)
+      setComparing(false)
+      return
+    }
+    if (compareWith) { setCompareWith(null) }
+
+    if (picked === null) { setPicked(id); return }
+    if (picked === id) { clearPick(); return }
+
+    const aIn = xiIds.includes(picked)
+    const bIn = xiIds.includes(id)
+    const one = byId.get(picked)
+    const two = byId.get(id)
+    if (!one || !two) { setPicked(null); return }
+
+    if (aIn && bIn) {
+      const next: Want = new Map(want)
+      const base: Want = new Map(baseWant)
+      const was = wantOf(one as Man, want)
+      const now = wantOf(two as Man, want)
+      next.set(one.id, now); next.set(two.id, was)
+      base.set(one.id, now); base.set(two.id, was)
+      setWant(next); setBaseWant(base)
+    } else if (!aIn && !bIn) {
+      // two men outside the eleven: the second is simply the new choice
+      setPicked(id)
+      return
+    } else {
+      const off = aIn ? one : two
+      const on = aIn ? two : one
+      if ((off.position === 'GK') !== (on.position === 'GK')) {
+        setError('A goalkeeper can only be swapped for a goalkeeper.')
+        setPicked(null)
+        return
+      }
+      if ((on.injured_for ?? 0) > 0) {
+        setError(`${on.name} is injured and cannot play yet.`)
+        setPicked(null)
+        return
+      }
+      const place = wantOf(off as Man, want)
+      const next: Want = new Map(want)
+      const base: Want = new Map(baseWant)
+      next.delete(off.id); next.set(on.id, place)
+      base.delete(off.id); base.set(on.id, place)
+      setWant(next); setBaseWant(base)
+      setXiIds(xiIds.map((x) => (x === off.id ? on.id : x)))
+      // he keeps the place on the bench that the man coming on has left
+      setBenchIds(benchIds.map((x) => (x === on.id ? off.id : x)))
+    }
+
+    setError(null)
+    setMoved([])
+    clearPick()
+  }
+
+  // ---------------------------------------------------------------- saving
+
+  async function post(payload: Record<string, unknown>, done: string): Promise<boolean> {
     setBusy(true)
     setError(null)
     setFlash(null)
     try {
       const { data } = await supabase.auth.getSession()
       const token = data.session?.access_token
-      if (!token) {
-        setError('Your session has expired. Sign in again.')
-        return false
-      }
+      if (!token) { setError('Your session has expired. Sign in again.'); return false }
 
       const res = await fetch('/api/squad', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(payload),
       })
-
       const body = await res.json()
-      if (!body.ok) {
-        setError(body.error ?? 'Could not save.')
-        return false
-      }
+      if (!body.ok) { setError(body.error ?? 'Could not save.'); return false }
 
-      // re-read from the server rather than trusting what we sent
+      // read it back rather than trusting what we sent
       await load()
       setFlash(done)
       return true
@@ -290,1369 +446,657 @@ export default function SquadPage() {
     }
   }
 
-  function tap(id: string) {
-    setError(null)
-    setFlash(null)
-    if (first === id) {
-      // tapping the highlighted player again clears everything
-      setFirst(null)
-      setSecond(null)
-    } else if (!first) {
-      setFirst(id)
-    } else if (second === id) {
-      setSecond(null)
-    } else {
-      setSecond(id)
-    }
-  }
-
-  function clear() {
-    setFirst(null)
-    setSecond(null)
-  }
-
-  const a = players.find((p) => p.id === first) ?? null
-  const b = players.find((p) => p.id === second) ?? null
-
-  const aIn = a ? roleOf(a) === 'Starting XI' : false
-  const bIn = b ? roleOf(b) === 'Starting XI' : false
-  const canSwap = Boolean(a && b && aIn !== bIn)
-
-  /**
-   * A substitute and a reserve trade places (chat 42, from Dare: "I can't rest
-   * a player on substitute to reserve"). He tapped a tired substitute and a
-   * fresh reserve and was told there was nothing to swap. Now there is. Only
-   * the keeper rule applies: a keeper stays among the substitutes if the
-   * squad has one to spare.
-   */
-  const benchSwap = Boolean(a && b && !aIn && !bIn && roleOf(a) !== roleOf(b))
-  const benchOut = benchSwap ? (roleOf(a!) === 'Bench' ? a : b) : null
-  const benchIn = benchSwap ? (roleOf(a!) === 'Bench' ? b : a) : null
-  function benchSwapProblem(): string | null {
-    if (!benchOut || !benchIn) return null
-    const next = players.filter((p) => roleOf(p) === 'Bench' && p.id !== benchOut.id)
-    next.push(benchIn)
-    /**
-     * A FIT keeper, and say what to do about it (chat 42, from Opefc: the
-     * Swap button worked and nothing happened). The rule counted an injured
-     * keeper as cover, and the refusal said only that a keeper must stay on
-     * the bench -- not which man to move instead.
-     */
-    const fitSpare = players.some(
-      (p) => roleOf(p) !== 'Starting XI' && p.position === 'GK' && (p.injured_for ?? 0) === 0,
-    )
-    const fitOnBench = next.some((p) => p.position === 'GK' && (p.injured_for ?? 0) === 0)
-    if (fitSpare && !fitOnBench) {
-      return 'Keep a fit goalkeeper among your substitutes. Swap him for one of your reserve keepers instead.'
-    }
-    return null
-  }
-  const benchProblem = benchSwapProblem()
-
-  async function swapBench() {
-    if (!benchOut || !benchIn || benchProblem) return
-    const next = players
-      .filter((p) => roleOf(p) === 'Bench' && p.id !== benchOut.id)
-      .map((p) => p.id)
-    next.push(benchIn.id)
-    const ok = await post(
-      { startingXI: players.filter((x) => roleOf(x) === 'Starting XI').map((x) => x.id), bench: next },
-      `${benchIn.name} is a substitute. ${benchOut.name} moves to the reserves.`,
-    )
-    if (ok) clear()
-  }
-
-  /**
-   * What the Starting XI would look like after the swap, checked before saving
-   * -- by the same rule the server uses, so the page can never offer something
-   * the server would refuse (chat 41).
-   *
-   * A keeper for a keeper changes no line and always passes. This used to judge
-   * the whole eleven, so a side that was short anywhere refused every swap in
-   * the squad: Ola was told a goalkeeper swap would leave him a defender short.
-   */
-  function swapProblem(): string | null {
-    if (!a || !b || aIn === bIn) return null
-    const leaving = aIn ? a : b
-    const joining = aIn ? b : a
-    const next = players.filter((p) => roleOf(p) === 'Starting XI' && p.id !== leaving.id)
-    next.push(joining)
-    const chosen = new Set(next.map((p) => p.id))
-    const outside = players.filter((p) => !chosen.has(p.id))
-    return lineupProblem(next, outside, rules)
-  }
-
-  const problem = swapProblem()
-
-  /**
-   * A SIDE CAN BE SHORT, AND THEN SWAP IS NO USE (chat 45).
-   *
-   * Ola sold a man out of his Starting XI and the side dropped to ten.
-   * Swap is one out and one in, so it can never make eleven again; the
-   * one-time picker refuses with "You have already picked your squad";
-   * and the server rejects every save with "Pick exactly 11 different
-   * players". There was no way back from inside the game -- it took a
-   * hand-written update to the database to give him his eleventh man.
-   *
-   * 066 stops a sale emptying a place in the first place. This is the way
-   * out if a side is short anyway, for whatever reason: one tap on a man
-   * outside the eleven ADDS him, rather than demanding somebody to trade
-   * him against. It only appears when the side really is short, so it
-   * cannot be used to field twelve.
-   */
-  const XI_SIZE = 11
-  const xiCount = players.filter((x) => roleOf(x) === 'Starting XI').length
-  const canAdd = Boolean(a && !aIn && !b && xiCount < XI_SIZE)
-
-  function addProblem(): string | null {
-    if (!a || !canAdd) return null
-    const next = players.filter((x) => roleOf(x) === 'Starting XI')
-    next.push(a)
-    const chosen = new Set(next.map((x) => x.id))
-    return lineupProblem(next, players.filter((x) => !chosen.has(x.id)), rules)
-  }
-  const addIssue = addProblem()
-
-  async function addToXI() {
-    if (!a || !canAdd || addIssue) return
-    const ids = players.filter((x) => roleOf(x) === 'Starting XI').map((x) => x.id)
-    ids.push(a.id)
-    const ok = await post({ startingXI: ids }, `${a.name} is in your Starting XI.`)
-    if (ok) clear()
-  }
-
-  async function swap() {
-    if (!a || !b || !canSwap || problem) return
-    const leaving = aIn ? a : b
-    const joining = aIn ? b : a
-    const xi = players
-      .filter((p) => roleOf(p) === 'Starting XI' && p.id !== leaving.id)
-      .map((p) => p.id)
-    xi.push(joining.id)
-    const ok = await post({ startingXI: xi }, `${joining.name} is in. ${leaving.name} is out.`)
-    if (ok) clear()
-  }
-
-  const xi = players.filter((p) => roleOf(p) === 'Starting XI').sort(byPosition)
-  const bench = players.filter((p) => roleOf(p) === 'Bench').sort(byPosition)
-  const reserves = players.filter((p) => roleOf(p) === 'Reserve').sort(byPosition)
-
-  const tacticChanged = tactic !== savedTactic
-  const formationChanged = formation !== savedFormation
-
-  // does the side already picked fit the shape being considered?
-  const shape = shapes[formation]
-  const fits = shape
-    ? rules.map((r) => {
-        const want =
-          r.label === 'goalkeeper' ? 1
-          : r.label === 'defenders' ? shape.def
-          : r.label === 'midfielders' ? shape.mid
-          : shape.fwd
-        const have = xi.filter((p) => r.positions.includes(p.position)).length
-        return { label: r.label, want, have, ok: have === want }
-      })
-    : []
-  const misfit = fits.find((f) => !f.ok) ?? null
-
-
-  /**
-   * Rearrange the side to fit a shape, keeping as many of the manager's own
-   * picks as possible: only the lines that are over-filled give players up,
-   * and the best available player fills each empty place.
-   */
-  async function fitTo(target: string) {
-    const want = shapes[target]
-    if (!want) return
-
-    const groupOf = (p: Player) =>
-      p.position === 'GK' ? 'gk'
-      : ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(p.position) ? 'def'
-      : ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(p.position) ? 'mid'
-      : 'fwd'
-
-    const need: Record<string, number> = { gk: 1, def: want.def, mid: want.mid, fwd: want.fwd }
-    const keep: Player[] = []
-    const byGroup: Record<string, Player[]> = { gk: [], def: [], mid: [], fwd: [] }
-
-    /**
-     * AN INJURED MAN IS NOT AVAILABLE (chat 42, Ola: "O. Ndlovu is injured and
-     * I have moved him to reserve, so what is your formation code's business
-     * saying I cannot use 3-5-2?"). He was right: this picked a side without
-     * looking at who was fit, so an injured man was put in the eleven and the
-     * server refused the whole shape. Nobody hurt is picked now.
-     */
-    const available = (p: Player) => (p.injured_for ?? 0) === 0
-
-    // keep the best of the current XI in each line, up to what the shape wants
-    for (const p of xi.filter(available)) byGroup[groupOf(p)].push(p)
-    for (const g of Object.keys(need)) {
-      byGroup[g]
-        .sort((x, y) => y.overall_rating - x.overall_rating)
-        .slice(0, need[g])
-        .forEach((p) => keep.push(p))
-    }
-
-    // fill any empty places from the rest of the squad, best first
-    const kept = new Set(keep.map((p) => p.id))
-    const rest = players
-      .filter((p) => !kept.has(p.id) && available(p))
-      .sort((x, y) => y.overall_rating - x.overall_rating)
-
-    for (const g of Object.keys(need)) {
-      let have = keep.filter((p) => groupOf(p) === g).length
-      for (const p of rest) {
-        if (have >= need[g]) break
-        if (kept.has(p.id) || groupOf(p) !== g) continue
-        keep.push(p)
-        kept.add(p.id)
-        have++
-      }
-    }
-
-    /**
-     * NOBODY IS TOLD TO GO AND SIGN A PLAYER (chat 42, Ola: "STOP forcing
-     * formation down their throat... when they change to 5-3-2, give them
-     * 5-3-2").
-     *
-     * This used to give up when the squad had too few men of a line -- three
-     * midfielders and a 4-5-1 wanted five -- and refuse the whole shape. A
-     * manager may play anyone anywhere now, so the places left over are filled
-     * with the best men still available, whatever their position, and the
-     * server slots them into the shape. What it costs each of them is on his
-     * shirt.
-     */
-    for (const p of rest) {
-      if (keep.length >= 11) break
-      if (kept.has(p.id)) continue
-      keep.push(p)
-      kept.add(p.id)
-    }
-
-    if (keep.length !== 11) {
-      setError('You do not have eleven fit players.')
-      return
-    }
-
+  async function save() {
+    if (!dirty || busy) return
     await post(
-      { formation: target, tactic, startingXI: keep.map((p) => p.id) },
-      `Lined up in a ${target}.`,
-    )
-  }
-
-  /** Move a player between the substitutes and the reserves. */
-  /**
-   * Put a man in a slot of his own line (chat 41). If a team-mate already
-   * stands in that slot, the two SWAP -- Ola: "if I move B. Keita to C. Keita's
-   * position, I expect them to swap." Otherwise the man simply moves there.
-   */
-  async function place(p: Player, slot: string) {
-    const holder = players.find(
-      (x) =>
-        x.id !== p.id &&
-        roleOf(x) === 'Starting XI' &&
-        lineKeyOf(x.position) === lineKeyOf(p.position) &&
-        spotOf(x) === slot,
-    )
-    if (holder) {
-      await swapPlaces(p, holder)
-      return
-    }
-    await post(
-      { action: 'player', playerId: p.id, plays: slot },
-      slot === p.position ? `${p.name} is back in his own position.` : `${p.name} plays ${slot}.`,
-    )
-  }
-
-  /** Put a man on training focus, or take him off it (chat 41). */
-  async function focus(p: Player, on: boolean) {
-    await post(
-      { action: 'focus', playerId: p.id, on },
-      on ? `${p.name} is on training focus.` : `${p.name} is off training focus.`,
+      {
+        formation,
+        tactic,
+        startingXI: placed.map((p) => p.player.id),
+        bench: benchIds,
+        positions: placed.map((p) => ({
+          playerId: p.player.id,
+          plays: playsValue(p.player.position, p.plays),
+        })),
+      },
+      changes.length === 1 ? 'Saved.' : `Saved ${changes.length} changes.`,
     )
   }
 
   /** Tell a man to push up, hold back, or play as normal (chat 41). */
-  async function instruct(p: Player, push: number) {
-    const said = push > 0 ? 'pushes up' : push < 0 ? 'holds back' : 'plays as normal'
-    await post({ action: 'player', playerId: p.id, push }, `${p.name} ${said}.`)
-  }
+  const instruct = (p: Player, push: number) =>
+    post(
+      { action: 'player', playerId: p.id, push },
+      `${p.name} ${push > 0 ? 'pushes up' : push < 0 ? 'holds back' : 'plays as normal'}.`,
+    )
 
-  /** Two men of the same line trade places (chat 41). */
-  async function swapPlaces(x: Player, y: Player) {
-    const sx = spotOf(x)
-    const sy = spotOf(y)
-    const first = await post({ action: 'player', playerId: x.id, plays: sy }, '')
-    if (!first) return
-    await post({ action: 'player', playerId: y.id, plays: sx }, `${x.name} and ${y.name} swap places.`)
-    clear()
-  }
+  /** Put a man on training focus, or take him off it (chat 41). */
+  const focus = (p: Player, on: boolean) =>
+    post(
+      { action: 'focus', playerId: p.id, on },
+      on ? `${p.name} is on training focus.` : `${p.name} is off training focus.`,
+    )
 
+  /** Move a man between the substitutes and the reserves (chat 41). */
   async function moveBench(p: Player, to: 'bench' | 'reserve') {
-    const current = players.filter((x) => roleOf(x) === 'Bench').map((x) => x.id)
-    const next =
-      to === 'bench'
-        ? [...current, p.id]
-        : current.filter((id) => id !== p.id)
-
-    if (to === 'bench' && current.length >= 7) {
+    if (to === 'bench' && benchIds.length >= 7) {
       setError('You already have 7 substitutes. Send one to the reserves first.')
       return
     }
-
+    const next = to === 'bench' ? [...benchIds, p.id] : benchIds.filter((id) => id !== p.id)
     await post(
-      { startingXI: players.filter((x) => roleOf(x) === 'Starting XI').map((x) => x.id), bench: next },
+      { startingXI: xiIds, bench: next },
       to === 'bench' ? `${p.name} is a substitute.` : `${p.name} moves to the reserves.`,
     )
   }
 
-  /**
-   * How wide a line stands: two strikers play close together, three
-   * centre-backs stay central, and only full-backs and wide midfielders hug
-   * the touchline. Even spacing made a 4-4-2 look like two wingers up front.
-   */
-  function lineWidth(group: string, n: number): 'narrow' | 'mid' | 'wide' {
-    if (group === 'gk' || n <= 1) return 'narrow'
-    if (group === 'fwd') return n === 2 ? 'narrow' : 'wide'
-    if (group === 'def') return n === 3 ? 'mid' : 'wide'
-    return n <= 3 ? 'mid' : 'wide'
-  }
+  // ---------------------------------------------------------------- render
 
-  /** The side drawn in its shape: goalkeeper at the bottom, forwards at the top. */
-  function pitch() {
-    const shapeNow = shapes[savedFormation] ?? { def: 4, mid: 4, fwd: 2 }
-    /**
-     * DRAWN WHERE HE PLAYS, NOT WHERE HE WAS BORN (chat 42, Ola: "see where it
-     * went and dropped it, i expected it to pull it backwards").
-     *
-     * A man may now be put in any outfield slot, and the shape counts him
-     * there -- but the pitch was still drawing him by his natural position, so
-     * a winger told to play CM stood among the strikers in a side the game
-     * called 3-5-2. His slot decides his row, as it decides everything else.
-     * His slot label stays gold, so it is plain he is out of his own line.
-     */
-    const rowOf = (p: Player) => {
-      const at = spotOf(p)
-      if (at === 'GK') return 'gk'
-      if (['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(at)) return 'def'
-      if (['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(at)) return 'mid'
-      return 'fwd'
-    }
-    const lines: { key: string; players: Player[] }[] = [
-      { key: 'fwd', players: xi.filter((p) => rowOf(p) === 'fwd').sort(leftToRight) },
-      { key: 'mid', players: xi.filter((p) => rowOf(p) === 'mid').sort(leftToRight) },
-      { key: 'def', players: xi.filter((p) => rowOf(p) === 'def').sort(leftToRight) },
-      { key: 'gk', players: xi.filter((p) => rowOf(p) === 'gk') },
-    ]
-
+  if (authLoading || loading) {
     return (
-      <div className="ce-pitch" aria-label={`Your side in a ${savedFormation}`}>
-        <span className="ce-shapetag">{savedFormation}</span>
-        {lines.map((line) => (
-          <div key={line.key} className={`ce-line w-${lineWidth(line.key, line.players.length)}`}>
-            {line.players.map((p) => {
-              const picked = p.id === first || p.id === second
-              const depth = depthOf(p)
-              const moved = Boolean(p.plays && p.plays !== p.position)
-              return (
-                <button
-                  key={p.id}
-                  className={['ce-shirt', picked ? 'picked' : '', depth ?? ''].filter(Boolean).join(' ')}
-                  onClick={() => tap(p.id)}
-                  aria-pressed={picked}
-                >
-                  {/* WHAT HE ACTUALLY PLAYS AT (chat 42, Ola: "if someone is
-                      playing off position, that yellow colour cannot make
-                      sense" -- once a whole side is slotted into a chosen
-                      shape, half of it can be out of line and a wall of gold
-                      says nothing). The big number is what he is worth in the
-                      slot he has been given, his own rating struck through
-                      beside it. Same figures the engine uses: 0.90 one line
-                      away, 0.75 two. */}
-                  <span className={outOfLine(p) ? 'ce-num lowered' : 'ce-num'}>
-                    {playingAt(p)}
-                  </span>
-                  {outOfLine(p) && <span className="ce-was">{p.overall_rating}</span>}
-                  <span className="ce-shirtname">{p.name}</span>
-                  <span className={moved ? 'ce-shirtpos moved' : 'ce-shirtpos'}>
-                    {spotOf(p)}
-                    {(p.push ?? 0) > 0 ? ' \u2191' : (p.push ?? 0) < 0 ? ' \u2193' : ''}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        ))}
-        {xi.length !== 11 && (
-          <p className="ce-note">Your side has {xi.length} players.</p>
-        )}
-        <span className="ce-pitchhint">
-          {first ? 'Now tap who should replace him.' : 'Tap a shirt to change it.'}
-        </span>
-      </div>
+      <main className="sq"><style>{css}</style>
+        <div className="sq-wrap"><div className="sq-skel" /><div className="sq-skel tall" /></div>
+      </main>
     )
   }
 
+  const chosen = picked ? byId.get(picked) ?? null : null
+  const chosenIn = chosen ? xiIds.includes(chosen.id) : false
+  const chosenAt = chosen && chosenIn ? wantOf(chosen as Man, want) : null
+  const chosenFit = chosen && chosenAt ? fitOf(chosen.position, chosenAt) : 1
   const legs = (p: Player) => (typeof p.freshness === 'number' ? p.freshness : 100)
   const hurt = (p: Player) => (p.injured_for ?? 0) > 0
-
-  function row(p: Player, where: 'xi' | 'bench' | 'reserve') {
-    const picked = p.id === first || p.id === second
-    const inXi = roleOf(p) === 'Starting XI'
-    return (
-      <li key={p.id} className="pick">
-        <button
-          className={picked ? 'ce-row picked' : inXi ? 'ce-row on' : 'ce-row'}
-          /*
-            A TAP ONLY EVER HIGHLIGHTS (chat 41, from Dare's test). It used to
-            move a bench player straight to the reserves when nothing was
-            selected -- he tapped five players to look at them and sent all five
-            home without knowing he had done anything. Moving someone is now a
-            named button in the panel below, chosen on purpose.
-          */
-          onClick={() => tap(p.id)}
-          aria-pressed={picked}
-        >
-          <span className="ce-pos">{p.position}</span>
-          <span className="ce-name">
-            <span>{p.name}</span>
-            <small>
-              {p.profile ? <b className="ce-profile">{p.profile}</b> : null}
-              {hurt(p) ? (
-                <b className="ce-hurt">
-                  Injured &middot; {p.injured_for}{' '}
-                  {p.injured_for === 1 ? 'match' : 'matches'}
-                </b>
-              ) : (
-                `${p.age} yrs`
-              )}
-              {p.retiring && <b className="ce-retiring">Retiring after this season</b>}
-              {p.training_focus && <b className="ce-focus">Focus</b>}
-            </small>
-            {/* his legs, at a glance -- the whole point of resting anyone */}
-            <span className={`ce-legs ${hurt(p) ? 'hurtbar' : legsClass(legs(p))}`}>
-              <i style={{ width: `${hurt(p) ? 100 : legs(p)}%` }} />
-            </span>
-          </span>
-          <span className="ce-rating">
-            {p.overall_rating}
-            <small>{p.potential_rating}</small>
-          </span>
-        </button>
-      </li>
-    )
-  }
+  const onFocus = players.filter((p) => p.training_focus).length
+  const against = compareWith ? byId.get(compareWith) ?? null : null
+  const roleOf = (p: Player) =>
+    xiIds.includes(p.id) ? 'Starting XI' : benchIds.includes(p.id) ? 'Substitute' : 'Reserve'
 
   /**
-   * One man's card, beside another's (chat 42, Ola's screenshot).
-   *
-   *  - the same rows in the same order on both sides, so the eye can run
-   *    across: appearances showed on one card and not the other
-   *  - what a profile MEANS is printed only when the two differ: two Target
-   *    Men said "wins every header" twice and took a third of the panel
+   * One man's card, beside another's. The same rows in the same order on
+   * both sides so the eye can run across, and what a profile MEANS printed
+   * only when the two differ -- two Target Men said "wins every header"
+   * twice and took a third of the panel (chat 42).
    */
   function card(p: Player, other: Player | null) {
     const better = other ? p.overall_rating > other.overall_rating : false
     const sameKind = Boolean(other && p.profile && other.profile === p.profile)
+    const at = xiIds.includes(p.id) ? wantOf(p as Man, want) : null
     return (
-      <div className="ce-card">
+      <div className="sq-card">
         <b>{p.name}</b>
-        <div className={better ? 'big better' : 'big'}>{p.overall_rating}</div>
+        <span className={better ? 'big better' : 'big'}>{p.overall_rating}</span>
         <small>
-          {p.position} &middot; {p.age} yrs
-          <br />
-          Potential {p.potential_rating}
-          <br />
-          {/* shown either side so the rows line up, even past 29 */}
-          {p.apps ?? 0} {(p.apps ?? 0) === 1 ? 'app' : 'apps'} this season
-          <br />
-          {p.retiring && (
-            <>
-              Retiring after this season
-              <br />
-            </>
-          )}
-          {roleOf(p)}
-          <br />
+          {p.position}{at && at !== p.position ? ` · playing ${at}` : ''}<br />
+          {p.age} yrs<br />
+          Potential {p.potential_rating}<br />
+          {p.apps ?? 0} {(p.apps ?? 0) === 1 ? 'app' : 'apps'}<br />
+          {p.retiring ? <>Retiring after this season<br /></> : null}
+          {roleOf(p)}<br />
           {hurt(p)
             ? `Injured — out for ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
             : `Legs ${legs(p)} / 100`}
         </small>
-        {p.profile && (
-          <p className="ce-kind">
+        <span className={`sq-legs ${hurt(p) ? 'hurtbar' : legsClass(legs(p))}`}>
+          <i style={{ width: `${hurt(p) ? 100 : legs(p)}%` }} />
+        </span>
+        {p.profile ? (
+          <p className="sq-kind">
             <b>{p.profile}</b>
-            {!sameKind && profileByName(p.profile) ? (
-              <span>{profileByName(p.profile)!.blurb}</span>
-            ) : null}
+            {!sameKind && profileByName(p.profile) ? <span>{profileByName(p.profile)!.blurb}</span> : null}
           </p>
-        )}
+        ) : null}
       </div>
     )
   }
 
   return (
-    <main className="ce-page">
+    <main className="sq">
       <style>{css}</style>
+      <div className="sq-wrap">
 
-      <div className="ce-frame">
-        <p className="ce-mark">Tactix FM</p>
+        <header className="sq-head">
+          <div>
+            <h1>Squad &amp; Tactics</h1>
+            <p>
+              {clubName} · {players.length} players · your eleven makes{' '}
+              <b className="sq-shape">{actual}</b>
+            </p>
+          </div>
+        </header>
 
-        {authLoading || loading ? (
-          <p className="ce-lede">Loading your squad.</p>
-        ) : error && players.length === 0 ? (
-          <>
-            <h1 className="ce-title">Something is wrong.</h1>
-            <p className="ce-lede">{error}</p>
-          </>
-        ) : (
-          <>
-            <h1 className="ce-title">{clubName}</h1>
-            <p className="ce-lede">{players.length} players.</p>
+        {!squadPicked ? (
+          <p className="sq-note">
+            You have not picked your squad yet. <a href="/squad/select">Pick it now</a>.
+          </p>
+        ) : null}
 
-            {!squadPicked && (
-              <p className="ce-callout">
-                You have not picked your squad yet.{' '}
-                <a href="/squad/select">Pick it now</a>.
-              </p>
-            )}
-
-            <section className="ce-tactics ce-tactic">
-              <label className="ce-select">
-                <span>Formation</span>
-                <select value={formation} onChange={(e) => setFormation(e.target.value)}>
-                  {formations.map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="ce-select">
-                <span>Tactic</span>
-                <select value={tactic} onChange={(e) => setTactic(e.target.value)}>
-                  {tactics.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </section>
-
-            {formationChanged && (
-              <div className="ce-counts">
-                {fits.map((f) => (
-                  <span key={f.label} className={f.ok ? 'ce-count' : 'ce-count bad'}>
-                    {f.label} {f.have}/{f.want}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {formationChanged && misfit ? (
-              <>
-                <button className="ce-go" onClick={() => fitTo(formation)} disabled={busy}>
-                  {busy ? 'Saving' : `Use my best ${formation}`}
-                </button>
-                <p className="ce-note">
-                  Your side does not fit a {formation} yet. This keeps as many of
-                  your picks as it can and fills the rest.
-                </p>
-              </>
-            ) : (
+        <section className="sq-chips">
+          <span className="sq-lbl">FORMATION</span>
+          <div className="sq-chiprow">
+            {formations.map((f) => (
               <button
-                className="ce-go"
-                onClick={() =>
-                  post(
-                    { tactic, ...(formationChanged ? { formation } : {}) },
-                    formationChanged ? 'Formation and tactic saved.' : 'Tactic saved.',
-                  )
-                }
-                disabled={(!tacticChanged && !formationChanged) || busy}
+                key={f}
+                type="button"
+                className={`sq-chip${f === formation ? ' on' : ''}`}
+                onClick={() => chooseShape(f)}
               >
-                {busy ? 'Saving' : tacticChanged || formationChanged ? 'Save' : 'Saved'}
+                {f}
               </button>
-            )}
+            ))}
+          </div>
+        </section>
 
-            {a ? (
-              <div className="ce-compare">
-                {b ? (
-                  <>
-                    <div className="ce-compare-grid">
-                      {card(a, b)}
-                      {card(b, a)}
-                    </div>
-                    <p className="ce-note">
-                      {benchSwap
-                        ? benchProblem ??
-                          `${benchOut!.name} goes to the reserves and ${benchIn!.name} becomes a substitute.`
-                        : problem ??
-                        (canSwap
-                          ? `Swap ${a.name} and ${b.name}?`
-                          : aIn && bIn && a.position !== 'GK' && b.position !== 'GK'
-                            ? `Swap places: ${a.name} would play ${spotOf(b)} and ${b.name} ${spotOf(a)}.`
-                            : 'Both are ' + (aIn ? 'in' : 'out of') + ' your Starting XI, so there is nothing to swap.')}
-                    </p>
-                    <div className="ce-compare-actions">
-                      <button onClick={clear}>Cancel</button>
-                      {aIn && bIn && a.position !== 'GK' && b.position !== 'GK' ? (
-                        /* ANY TWO MEN IN THE SIDE CAN TRADE PLACES (chat 42,
-                           Ola: "allow me to swap as I deem fit... formation is
-                           not your business, just do everything freely, if
-                           they lose, their luck"). This used to allow it only
-                           within a line, so a striker and a midfielder --
-                           exactly the swap he wanted -- was refused with
-                           "there is nothing to swap". Only the keeper is
-                           fixed. */
-                        <button
-                          className="primary"
-                          onClick={() => void swapPlaces(a, b)}
-                          disabled={busy}
-                        >
-                          {busy ? 'Saving' : 'Swap places'}
-                        </button>
-                      ) : benchSwap ? (
-                        // a substitute and a reserve trade places (chat 42)
-                        <button
-                          className="primary"
-                          onClick={() => void swapBench()}
-                          disabled={benchProblem !== null || busy}
-                        >
-                          {busy ? 'Saving' : 'Swap'}
-                        </button>
-                      ) : (
-                        <button
-                          className="primary"
-                          onClick={swap}
-                          disabled={!canSwap || problem !== null || busy}
-                        >
-                          {busy ? 'Saving' : 'Swap'}
-                        </button>
-                      )}
-                    </div>
-                  </>
+        <section className="sq-chips">
+          <span className="sq-lbl">TACTIC</span>
+          <div className="sq-chiprow">
+            {tactics.map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={`sq-chip small${t === tactic ? ' on' : ''}`}
+                onClick={() => { setTactic(t); setPicked(null); setFlash(null) }}
+              >
+                {sentence(t)}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="sq-chips">
+          <span className="sq-lbl">SELECTION</span>
+          <div className="sq-chiprow">
+            <button type="button" className="sq-chip small" disabled={busy} onClick={autoPick}>
+              Auto-pick best XI
+            </button>
+          </div>
+        </section>
+
+        {!keeperOnBench ? (
+          <p className="sq-warn">
+            No fit goalkeeper among your substitutes. Saving will be refused until there
+            is one.{benchIds.length >= 7 ? ' Your bench is full, so send a substitute to the reserves first,' : ''}{' '}
+            tap a reserve keeper below and choose <b>Make him a substitute</b>.
+            {' '}<b>Auto-pick best XI</b> does it for you.
+          </p>
+        ) : null}
+
+        {autoNote ? <p className="sq-moved">{autoNote}</p> : null}
+
+        {actual !== formation ? (
+          <p className="sq-warn">
+            You picked <b className="sq-shape">{formation}</b>, your eleven makes{' '}
+            <b className="sq-shape">{actual}</b>. <b className="sq-shape">{actual}</b> is what gets played.
+          </p>
+        ) : null}
+
+        {moved.length ? (
+          <p className="sq-moved">
+            Changing to <b className="sq-shape">{formation}</b> moved {moved.length}{' '}
+            {moved.length === 1 ? 'player' : 'players'}:{' '}
+            {moved.map((m) => `${m.name} to ${role(m.to)}`).join(', ')}.
+          </p>
+        ) : null}
+
+        {error ? <p className="sq-err" role="alert">{error}</p> : null}
+        {flash && !error ? <p className="sq-flash">{flash}</p> : null}
+
+        <div className="sq-body">
+          <div className="sq-pitch">
+            <div className="stripes" aria-hidden />
+            <div className="circle" aria-hidden />
+            <div className="halfway" aria-hidden />
+            <div className="boxb" aria-hidden />
+            <div className="boxt" aria-hidden />
+            <div className="lamp" aria-hidden />
+
+            {placed.map((p) => {
+              const man = p.player as Player
+              const fit = fitOf(man.position, p.plays)
+              const off = fit < 1
+              const on = picked === man.id
+              const lean = man.push ?? 0
+              return (
+                <button
+                  key={man.id}
+                  type="button"
+                  className={`sq-man${on ? ' on' : ''}`}
+                  style={{ left: `${p.slot.x}%`, top: `${p.slot.y}%` }}
+                  onClick={() => tap(man.id)}
+                  aria-pressed={on}
+                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, rated ${man.overall_rating}${off ? `, out of position, worth ${fit.toFixed(2)} of himself` : ''}`}
+                >
+                  <span className="sq-wrapdisc">
+                    <span className={`sq-disc ${band(man.overall_rating)}${on ? ' sel' : ''}`}>
+                      {man.overall_rating}
+                    </span>
+                    {off ? <span className="sq-dot" aria-hidden /> : null}
+                  </span>
+                  <span className="sq-nm">{surname(man.name)}</span>
+                  <span className={`sq-sl${p.plays !== man.position ? ' away' : ''}`}>
+                    {p.plays}{lean > 0 ? ' ↑' : lean < 0 ? ' ↓' : ''}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="sq-side">
+            <p className="sq-key">
+              The tag under a man is <b>the position he will be played in</b>, not the
+              position he is. It turns amber when that is not his own, and
+              <i className="sq-dot still" aria-hidden /> a dot on his badge means the
+              engine docks him for it.
+            </p>
+
+            {chosen && against ? (
+              <div className="sq-detail">
+                <div className="sq-comparehead">
+                  <span className="sq-lbl">COMPARING</span>
+                  <button type="button" className="sq-x" onClick={() => setCompareWith(null)}>Close</button>
+                </div>
+                <div className="sq-compare">
+                  {card(chosen, against)}
+                  {card(against, chosen)}
+                </div>
+              </div>
+            ) : chosen ? (
+              <div className="sq-detail">
+                <div className="row">
+                  <span className={`sq-disc ${band(chosen.overall_rating)}`}>{chosen.overall_rating}</span>
+                  <span className="who">
+                    <b>{chosen.name}</b>
+                    <i>
+                      He is {a(who(chosen.position))}
+                      {chosenAt ? ` · playing ${role(chosenAt)}` : ' · not in the eleven'}
+                    </i>
+                  </span>
+                  {chosenIn ? (
+                    <span className={`sq-fit${chosenFit < 1 ? ' off' : ''}`}>{chosenFit.toFixed(2)}x</span>
+                  ) : null}
+                </div>
+
+                {chosenIn && chosenAt ? (
+                  <p className={chosenFit < 1 ? '' : 'level'}>
+                    {chosenAt === chosen.position
+                      ? `His own position. He gives you all of his ${chosen.overall_rating}.`
+                      : chosenFit === 1
+                        ? `${sentence(a(who(chosen.position)))} in ${a(who(chosenAt))}'s place — the same line, and the engine only charges for changing line. He still gives you all of his ${chosen.overall_rating}.`
+                        : `${chosenFit === 0.9 ? 'One line' : chosenFit === 0.75 ? 'Two lines' : 'Keeper to outfield'} from home. He is worth ${Math.round(chosen.overall_rating * chosenFit)} of his ${chosen.overall_rating} here.`}
+                  </p>
+                ) : null}
+
+                <div className="sq-facts">
+                  <span>{chosen.age} yrs</span>
+                  <span>Potential {chosen.potential_rating}</span>
+                  <span>{chosen.apps ?? 0} {(chosen.apps ?? 0) === 1 ? 'app' : 'apps'}</span>
+                  {chosen.retiring ? <span className="warnish">Retiring</span> : null}
+                  {chosen.training_focus ? <span className="goodish">On focus</span> : null}
+                </div>
+                <span className={`sq-legs ${hurt(chosen) ? 'hurtbar' : legsClass(legs(chosen))}`}>
+                  <i style={{ width: `${hurt(chosen) ? 100 : legs(chosen)}%` }} />
+                </span>
+                <p className="sq-legstext">
+                  {hurt(chosen)
+                    ? `Injured — out for ${chosen.injured_for} ${chosen.injured_for === 1 ? 'match' : 'matches'}`
+                    : `Legs ${legs(chosen)} / 100`}
+                </p>
+
+                {chosen.profile ? (
+                  <p className="sq-kind">
+                    <b>{chosen.profile}</b>
+                    {profileByName(chosen.profile) ? <span>{profileByName(chosen.profile)!.blurb}</span> : null}
+                  </p>
+                ) : null}
+
+                {dirty ? (
+                  <p className="hint">Save your side first to change his instructions.</p>
                 ) : (
                   <>
-                    <p className="ce-note">
-                      {a.name} selected. Tap another player to compare them
-                      {roleOf(a) === 'Bench'
-                        ? ', or send him home.'
-                        : roleOf(a) === 'Reserve'
-                          ? ', or name him a substitute.'
-                          : '.'}
-                    </p>
-                    {canAdd && (
-                      /* the way back from a short side; see addToXI above */
-                      <>
-                        <p className="ce-note">
-                          {addIssue ??
-                            `Your Starting XI is ${xiCount}, not ${XI_SIZE}. Add ${a.name} to make ${xiCount + 1}.`}
-                        </p>
-                        <div className="ce-compare-actions">
+                    {chosenIn && chosen.position !== 'GK' ? (
+                      <div className="sq-seg" role="group" aria-label="Instruction">
+                        {INSTRUCTIONS.map(([v, label]) => (
                           <button
-                            className="primary"
-                            onClick={() => void addToXI()}
-                            disabled={addIssue !== null || busy}
+                            key={v}
+                            type="button"
+                            className={(chosen.push ?? 0) === v ? 'on' : ''}
+                            disabled={busy}
+                            onClick={() => void instruct(chosen, v)}
                           >
-                            {busy ? 'Saving' : 'Add to Starting XI'}
+                            {label}
                           </button>
-                        </div>
-                      </>
-                    )}
-                    {roleOf(a) === 'Starting XI' && a.position !== 'GK' && (
-                      /*
-                        WHERE HE PLAYS, AND HOW (chat 41). Any slot of his own
-                        line at full strength, and an instruction that trades
-                        attack for defence against the right opponent.
-                      */
-                      <div className="ce-role">
-                        <p className="ce-rolehead">Plays as</p>
-                        <div className="ce-rolerow">
-                          {(a.position === 'GK'
-                            ? ['GK']
-                            : [...LINE_SLOTS.def, ...LINE_SLOTS.mid, ...LINE_SLOTS.fwd]
-                          ).map((slot) => {
-                            const on = spotOf(a) === slot
-                            return (
-                              <button
-                                key={slot}
-                                className={on ? 'on' : ''}
-                                disabled={busy || on}
-                                onClick={() => void place(a, slot)}
-                              >
-                                {/* Slot only (chat 42, Ola: the panel "has
-                                    pushed the squad downwards"). Thirteen
-                                    slots with a line of text under each filled
-                                    the screen. A slot out of his own line is
-                                    simply gold. */}
-                                {/* Green is his own line, where he is at his
-                                    best; gold is outside it (chat 42, Ola:
-                                    "put 'his own' or 'strong' or something in
-                                    players area of strength"). */}
-                                <b
-                                  className={
-                                    lineKeyOf(slot) !== lineKeyOf(a.position) ? 'far' : 'near'
-                                  }
-                                >
-                                  {slot}
-                                </b>
-                                {slot === a.position && <small>his own</small>}
-                              </button>
-                            )
-                          })}
-                        </div>
-                        <p className="ce-rolehead">Instruction</p>
-                        <div className="ce-rolerow">
-                          {INSTRUCTIONS.map(([n, label]) => {
-                            const on = (a.push ?? 0) === n
-                            return (
-                              <button
-                                key={n}
-                                className={on ? 'on' : ''}
-                                disabled={busy || on}
-                                onClick={() => void instruct(a, n)}
-                              >
-                                <b>{label}</b>
-                              </button>
-                            )
-                          })}
-                        </div>
-                        {/* Said once, small (chat 42): the paragraph took a
-                            third of the panel and pushed the squad off the
-                            screen. It is in the guide in full. */}
-                        <p className="ce-note tiny">
-                          Push up trades defence for attack. Hold back is the reverse.
-                        </p>
+                        ))}
                       </div>
-                    )}
-                    {/* TRAINING FOCUS (chat 41), for anyone in the squad */}
-                    <div className="ce-role">
-                      <p className="ce-rolehead">
-                        Training focus &middot;{' '}
-                        {players.filter((x) => x.training_focus).length} of {trainingSlots} used
-                      </p>
-                      <div className="ce-rolerow">
-                        <button
-                          className={a.training_focus ? 'on' : ''}
-                          disabled={busy}
-                          onClick={() => void focus(a, !a.training_focus)}
-                        >
-                          <b>{a.training_focus ? 'On focus' : 'Put on focus'}</b>
-                        </button>
-                      </div>
-                    </div>
-                    <div className="ce-compare-actions">
-                      <button onClick={clear}>Cancel</button>
-                      {roleOf(a) === 'Bench' && (
-                        <button
-                          disabled={busy}
-                          onClick={() => {
-                            const p = a
-                            clear()
-                            void moveBench(p, 'reserve')
-                          }}
-                        >
-                          {busy ? 'Saving' : 'To reserves'}
-                        </button>
-                      )}
-                      {roleOf(a) === 'Reserve' && (
-                        <button
-                          disabled={busy}
-                          onClick={() => {
-                            const p = a
-                            clear()
-                            void moveBench(p, 'bench')
-                          }}
-                        >
-                          {busy ? 'Saving' : 'To substitutes'}
-                        </button>
-                      )}
+                    ) : null}
+                    <div className="sq-acts">
+                      {!chosenIn ? (
+                        benchIds.includes(chosen.id) ? (
+                          <button type="button" className="sq-btn ghost sm" disabled={busy}
+                            onClick={() => void moveBench(chosen, 'reserve')}>
+                            To the reserves
+                          </button>
+                        ) : (
+                          <button type="button" className="sq-btn ghost sm" disabled={busy}
+                            onClick={() => void moveBench(chosen, 'bench')}>
+                            Make him a substitute
+                          </button>
+                        )
+                      ) : null}
+                      <button
+                        type="button"
+                        className="sq-btn ghost sm"
+                        disabled={busy || (!chosen.training_focus && onFocus >= trainingSlots)}
+                        onClick={() => void focus(chosen, !chosen.training_focus)}
+                      >
+                        {chosen.training_focus ? 'Off training focus' : `On training focus (${onFocus}/${trainingSlots})`}
+                      </button>
                     </div>
                   </>
                 )}
+
+                {/* comparing writes nothing, so it works while the side is unsaved */}
+                <div className="sq-acts">
+                  <button
+                    type="button"
+                    className={`sq-btn ghost sm${comparing ? ' armed' : ''}`}
+                    onClick={() => setComparing(!comparing)}
+                  >
+                    {comparing ? 'Pick the other man' : 'Compare with…'}
+                  </button>
+                </div>
+
+                <p className="hint">
+                  {comparing
+                    ? 'Now tap the man to weigh him against.'
+                    : chosenIn
+                      ? 'Now tap the place he should take.'
+                      : 'Now tap the man he comes on for.'}
+                </p>
               </div>
             ) : (
-              <p className="ce-note">
-                Tap a player, then another, to compare them and swap.
+              <p className="sq-summary">
+                {offLine ? <i className="sq-dot still" aria-hidden /> : null}
+                {offLine > 0
+                  ? `${offLine} ${offLine === 1 ? 'man' : 'men'} out of position. Tap one to see what it costs.`
+                  : inLine > 0
+                    ? `No penalties — every man is in his own line. ${inLine} of them ${inLine === 1 ? 'stands' : 'stand'} in a different place inside it, which the engine does not charge for.`
+                    : 'Every man is in his own position.'}
               </p>
             )}
 
-            {error && (
-              <p className="ce-error" role="alert">
-                {error}
-              </p>
-            )}
-            {flash && <p className="ce-flash">{flash}</p>}
-
-            <div className="ce-side">
-              {pitch()}
-
-              <div className="ce-xilist">
-                <h2 className="ce-h2">
-                  Starting XI <span>{xi.length}</span>
-                </h2>
-                <ul className="ce-list">{xi.map((p) => row(p, 'xi'))}</ul>
-              </div>
+            <div className="sq-benchhead">
+              <span className="sq-lbl">SUBSTITUTES</span>
+              <span>{subs.length}</span>
+            </div>
+            <div className="sq-bench">
+              {subs.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`sq-sub${picked === p.id ? ' on' : ''}${hurt(p) ? ' hurt' : ''}`}
+                  onClick={() => tap(p.id)}
+                  aria-pressed={picked === p.id}
+                  aria-label={`${p.name}, ${a(who(p.position))}, rated ${p.overall_rating}${hurt(p) ? ', injured' : ''}`}
+                >
+                  <span className={`sq-disc ${band(p.overall_rating)}`}>{p.overall_rating}</span>
+                  <span className="sq-nm">{p.name}</span>
+                  <span className="sq-sl">{p.position}</span>
+                </button>
+              ))}
+              {subs.length === 0 ? <p className="sq-none">Nobody on the bench.</p> : null}
             </div>
 
-            <h2 className="ce-h2">
-              Substitutes <span>{bench.length}/7</span>
-            </h2>
-            <p className="ce-note">
-              Only these 7 can come on during a match. Tap one to select him,
-              then use the button to move him between the substitutes and the
-              reserves.
-            </p>
-            <ul className="ce-list">{bench.map((p) => row(p, 'bench'))}</ul>
+            <div className="sq-benchhead">
+              <span className="sq-lbl">RESERVES</span>
+              <span>{reserves.length}</span>
+            </div>
+            <ul className="sq-list">
+              {reserves.map((p) => (
+                <li key={p.id}>
+                  <button
+                    type="button"
+                    className={`sq-row${picked === p.id ? ' on' : ''}`}
+                    onClick={() => tap(p.id)}
+                    aria-pressed={picked === p.id}
+                  >
+                    <span className="pos">{p.position}</span>
+                    <span className="nm">
+                      <span>{p.name}</span>
+                      <small>
+                        {hurt(p)
+                          ? `Injured · ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
+                          : `${p.age} yrs`}
+                        {p.profile ? ` · ${p.profile}` : ''}
+                      </small>
+                    </span>
+                    <span className="rt">{p.overall_rating}<small>{p.potential_rating}</small></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
 
-            <h2 className="ce-h2">
-              Reserves <span>{reserves.length}</span>
-            </h2>
-            <p className="ce-note">Reserves stay at home on matchday.</p>
-            <ul className="ce-list">{reserves.map((p) => row(p, 'reserve'))}</ul>
-          </>
-        )}
+        {dirty ? (
+          <ul className="sq-diff">
+            {changes.map((c) => <li key={`${c.kind}:${describe(c)}`}>{describe(c)}</li>)}
+          </ul>
+        ) : null}
+
+        {/* the list scrolls with the page; only the buttons stick, or a long
+            list of changes covers the squad it is describing */}
+        <div className="sq-bar">
+          {dirty ? (
+            <div className="act">
+              <button type="button" className="sq-btn ghost" disabled={busy}
+                onClick={() => { setPicked(null); void load() }}>
+                Undo all
+              </button>
+              <button type="button" className="sq-btn go" disabled={busy} onClick={() => void save()}>
+                {busy ? 'Saving' : `Save ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`}
+              </button>
+            </div>
+          ) : (
+            <p className="saved">
+              Your side is as it stands on <b className="sq-shape">{formation}</b>. Nothing to save.
+            </p>
+          )}
+        </div>
+
       </div>
     </main>
   )
 }
 
 const css = `
+.sq{--bg:#050A08;--card:#0B1411;--line:rgba(255,255,255,.075);--line2:rgba(255,255,255,.14);
+  --bright:#4BD07A;--lime:#7BE39F;--gold:#E9B44C;--amber:#F2CB85;--text:#EAF2EC;--dim:#87A296;
+  background:var(--bg);color:var(--text);min-height:100dvh;
+  font-family:'Barlow Semi Condensed',system-ui,sans-serif}
+.sq-wrap{max-width:1340px;margin:0 auto;padding:13px 14px 20px;display:flex;flex-direction:column;gap:10px}
 
-.ce-page {
-  --pitch:  #0B1712;
-  --raised: #132019;
-  --rule:   #26372D;
-  --cream:  #EDE7D9;
-  --muted:  #869A8D;
-  --lamp:   #E9A13B;
+/* nowrap on the button and min-width:0 on the text: at 375px a long club
+   name used to push it onto its own line and half off the right edge.
+   .sq-shape keeps "3-5-2" in one piece -- overflow-wrap:anywhere split it
+   after the first hyphen (chat 49, screenshot 1). */
+.sq-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:nowrap}
+.sq-head>div{flex:1 1 auto;min-width:0}
+.sq-head h1{margin:0;font-size:19px;font-weight:700;line-height:1.1}
+.sq-head p{margin:2px 0 0;font-size:12px;color:var(--dim);overflow-wrap:anywhere}
+.sq-head p b{color:var(--lime)}
+.sq-shape{white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
 
-  min-height: 100dvh;
-  background: var(--pitch);
-  color: var(--cream);
-  font-family: 'Barlow', system-ui, sans-serif;
-  display: flex;
-  justify-content: center;
-  padding: 2rem 1.25rem 3rem;
+.sq-note{margin:0;font-size:12px;color:var(--dim);background:rgba(255,255,255,.03);
+  border:1px solid var(--line);border-radius:10px;padding:8px 11px}
+.sq-note a{color:var(--lime)}
+.sq-lbl{font-size:10.5px;letter-spacing:1.1px;color:var(--dim);font-weight:600}
+/* wrapped, not scrolled: seven shapes do not fit a 375px row, and two of
+   them were hidden off the right edge where nobody would look for them */
+.sq-chiprow{display:flex;flex-wrap:wrap;gap:7px;padding:6px 0 2px}
+.sq-chip{flex:none;min-height:44px;padding:8px 15px;border-radius:11px;font-size:14.5px;font-weight:700;
+  color:var(--text);background:rgba(255,255,255,.04);border:1px solid var(--line2);cursor:pointer;
+  font-family:inherit}
+.sq-chip.on{color:#04140B;background:linear-gradient(180deg,#45C77F,#1C8552);border-color:#55D98E}
+.sq-chip.small{min-height:44px;padding:9px 14px;font-size:13.5px}
+
+.sq-warn,.sq-moved,.sq-err,.sq-flash{margin:0;padding:10px 12px;border-radius:12px;font-size:12.5px;line-height:1.35}
+.sq-warn{background:rgba(233,180,76,.11);border:1px solid rgba(233,180,76,.32);color:var(--amber)}
+.sq-warn b{color:#fff}
+.sq-moved,.sq-flash{background:rgba(75,208,122,.1);border:1px solid rgba(75,208,122,.28);color:var(--lime)}
+.sq-err{background:rgba(214,88,70,.12);border:1px solid rgba(214,88,70,.34);color:#E79585}
+
+.sq-body{display:flex;flex-direction:column;gap:10px}
+.sq-pitch{position:relative;height:376px;border-radius:16px;overflow:hidden;border:1px solid var(--line2);
+  background:linear-gradient(180deg,#0C2019,#09170F 55%,#061009)}
+.sq-pitch .stripes{position:absolute;inset:0;background:repeating-linear-gradient(180deg,rgba(255,255,255,.035) 0 32px,transparent 32px 64px)}
+.sq-pitch .circle{position:absolute;left:50%;top:50%;width:112px;height:112px;margin:-56px 0 0 -56px;border:1px solid rgba(255,255,255,.09);border-radius:50%}
+.sq-pitch .halfway{position:absolute;left:10px;right:10px;top:50%;height:1px;background:rgba(255,255,255,.09)}
+.sq-pitch .boxb{position:absolute;left:50%;bottom:-1px;width:140px;height:40px;margin-left:-70px;border:1px solid rgba(255,255,255,.09);border-bottom:0}
+.sq-pitch .boxt{position:absolute;left:50%;top:-1px;width:140px;height:40px;margin-left:-70px;border:1px solid rgba(255,255,255,.09);border-top:0}
+.sq-pitch .lamp{position:absolute;left:50%;top:-14px;width:88px;height:50px;margin-left:-44px;border-radius:50%;
+  background:radial-gradient(closest-side,rgba(255,250,232,.46),transparent);filter:blur(5px)}
+
+/* 66px, not 62: the names went up from 11px to 12.5px and need the room.
+   Five across a 375px pitch stand 75px apart, so this still leaves a gap,
+   and the measurements in the report count the overlaps to prove it. */
+.sq-man{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;
+  gap:3px;width:66px;min-height:46px;padding:3px 0;background:none;border:0;cursor:pointer;color:var(--text);
+  font-family:inherit}
+.sq-man.on{filter:drop-shadow(0 0 10px rgba(75,208,122,.9))}
+.sq-wrapdisc{position:relative;display:block}
+.sq-disc{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;font-size:15px;font-weight:700;
+  box-shadow:0 2px 7px rgba(0,0,0,.55)}
+.b1{color:#fff;background:#1C8552;box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 2px #55D98E}
+.b2{color:var(--text);background:#1A4A36;box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 2px #3C9163}
+.b3{color:#D8E2D6;background:#2A2E24;box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 2px #6E7A64}
+.sq-disc.sel{box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 3px var(--lime)}
+.sq-dot{position:absolute;top:-1px;right:-1px;width:11px;height:11px;border-radius:50%;background:var(--gold);
+  box-shadow:0 0 0 2px #0A1A13}
+.sq-dot.still{position:static;box-shadow:none;width:9px;height:9px;flex:none}
+.sq-nm{font-size:12.5px;font-weight:600;line-height:1.15;text-align:center;max-width:66px;
+  overflow-wrap:anywhere;text-shadow:0 1px 3px #000}
+.sq-sl{font-size:11px;letter-spacing:.5px;font-weight:700;color:#9FBCAD}
+.sq-sl.away{color:var(--gold)}
+
+.sq-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+.sq-key{margin:0;font-size:12.5px;line-height:1.55;color:var(--dim)}
+.sq-key .sq-dot.still{display:inline-block;vertical-align:middle;margin:0 3px}
+.sq-key b{color:#C9D9CE;font-weight:600}
+
+.sq-summary{margin:0;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);min-height:22px}
+.sq-detail{padding:11px 13px;border-radius:13px;background:var(--card);border:1px solid var(--line2)}
+.sq-detail .row{display:flex;align-items:center;gap:11px}
+.sq-detail .row .sq-disc{width:40px;height:40px;font-size:16px;flex:none}
+.sq-detail .who{flex:1;min-width:0;display:flex;flex-direction:column}
+.sq-detail .who b{font-size:15px;font-weight:600;line-height:1.15}
+.sq-detail .who i{font-style:normal;font-size:12.5px;color:var(--dim);margin-top:1px}
+.sq-fit{flex:none;font-size:14px;font-weight:700;padding:4px 10px;border-radius:999px;
+  color:var(--lime);background:rgba(75,208,122,.13)}
+.sq-fit.off{color:var(--amber);background:rgba(233,180,76,.14)}
+.sq-detail p{margin:8px 0 0;font-size:13px;line-height:1.4;color:var(--amber)}
+.sq-detail p.level{color:var(--lime)}
+.sq-detail p.hint{color:var(--dim);margin-top:8px}
+.sq-facts{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:9px;font-size:12.5px;color:var(--dim)}
+.sq-facts .warnish{color:var(--amber)}
+.sq-facts .goodish{color:var(--lime)}
+.sq-legs{display:block;height:4px;border-radius:999px;background:rgba(255,255,255,.08);margin-top:7px;overflow:hidden}
+.sq-legs i{display:block;height:100%;border-radius:999px}
+.sq-legs.fresh i{background:var(--bright)}
+.sq-legs.ok i{background:#9FD17A}
+.sq-legs.tired i{background:var(--gold)}
+.sq-legs.spent i{background:#D65846}
+.sq-legs.hurtbar i{background:#D65846}
+.sq-legstext{margin:5px 0 0 !important;font-size:12.5px;color:var(--dim) !important}
+.sq-kind{margin:9px 0 0 !important;font-size:12.5px;line-height:1.4;color:var(--dim) !important}
+.sq-kind b{color:var(--lime);margin-right:5px}
+
+/* two cards, side by side even at 375px: the whole point is reading across
+   them, so they stay in one row and the type shrinks instead of stacking */
+.sq-comparehead{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px}
+.sq-x{background:none;border:0;color:var(--lime);font-size:13.5px;font-weight:600;cursor:pointer;
+  font-family:inherit;padding:10px 6px;min-height:44px;min-width:44px}
+.sq-compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sq-card{min-width:0;padding:9px 10px;border-radius:11px;background:rgba(255,255,255,.03);
+  border:1px solid var(--line)}
+.sq-card>b{display:block;font-size:14px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+.sq-card .big{display:block;margin:4px 0 2px;font-size:26px;font-weight:700;line-height:1;color:var(--text)}
+.sq-card .big.better{color:var(--bright)}
+.sq-card small{display:block;font-size:12px;line-height:1.55;color:var(--dim)}
+.sq-card .sq-legs{margin-top:7px}
+.sq-card .sq-kind{margin:7px 0 0 !important}
+.sq-btn.armed{border-color:var(--lime);color:var(--lime)}
+
+.sq-seg{display:flex;gap:6px;margin-top:10px}
+.sq-seg button{flex:1;min-height:44px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;
+  border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--text);font-family:inherit}
+.sq-seg button.on{border-color:#55D98E;color:#04140B;background:linear-gradient(180deg,#45C77F,#1C8552)}
+.sq-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+
+.sq-benchhead{display:flex;align-items:baseline;justify-content:space-between;padding-top:2px}
+.sq-benchhead span:last-child{font-size:12.5px;color:var(--bright);font-weight:600}
+.sq-bench{display:flex;gap:8px;overflow-x:auto;padding:6px 0 4px}
+.sq-sub{flex:none;width:78px;min-height:44px;display:flex;flex-direction:column;align-items:center;gap:4px;
+  padding:9px 6px;border-radius:13px;background:var(--card);border:1px solid var(--line);color:var(--text);
+  cursor:pointer;font-family:inherit}
+.sq-sub.on{border-color:var(--lime)}
+.sq-sub.hurt{opacity:.55}
+.sq-sub .sq-disc{width:32px;height:32px;font-size:13.5px;box-shadow:none}
+.sq-sub .b1{box-shadow:inset 0 0 0 2px #55D98E}
+.sq-sub .b2{box-shadow:inset 0 0 0 2px #3C9163}
+.sq-sub .b3{box-shadow:inset 0 0 0 2px #6E7A64}
+.sq-none{margin:0;font-size:12px;color:var(--dim)}
+
+.sq-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.sq-row{width:100%;min-height:52px;display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:11px;
+  background:var(--card);border:1px solid var(--line);color:var(--text);cursor:pointer;font-family:inherit;
+  text-align:left}
+.sq-row.on{border-color:var(--lime)}
+.sq-row .pos{flex:none;width:40px;font-size:12px;font-weight:700;letter-spacing:.5px;color:#9FBCAD}
+.sq-row .nm{flex:1;min-width:0;display:flex;flex-direction:column}
+.sq-row .nm span{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sq-row .nm small{font-size:12px;color:var(--dim)}
+.sq-row .rt{flex:none;font-size:15px;font-weight:700}
+.sq-row .rt small{font-size:11px;color:var(--dim);margin-left:4px;font-weight:600}
+
+.sq-diff{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px}
+.sq-diff li{font-size:12.5px;font-weight:600;padding:5px 10px;border-radius:999px;
+  color:var(--lime);background:rgba(75,208,122,.12);border:1px solid rgba(75,208,122,.26)}
+
+/* clear of the fixed bottom navigation: at bottom:0 the buttons sat behind
+   it and the last of the changes was unreadable */
+.sq-bar{position:sticky;bottom:calc(73px + env(safe-area-inset-bottom, 0px));padding:10px 0 0;
+  background:linear-gradient(180deg,transparent,var(--bg) 22%)}
+.sq-bar .act{display:flex;gap:10px}
+.sq-btn{min-height:46px;padding:13px 16px;border-radius:12px;font-size:14.5px;font-weight:600;cursor:pointer;
+  border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--text);text-decoration:none;
+  display:inline-flex;align-items:center;justify-content:center;font-family:inherit}
+.sq-btn.sm{min-height:44px;padding:11px 14px;font-size:13.5px}
+.sq-btn.go{flex:1;border-color:#55D98E;background:linear-gradient(180deg,#45C77F,#1C8552);color:#04140B;font-weight:700;font-size:15px}
+.sq-btn:disabled{opacity:.5;cursor:default}
+.sq-bar .saved{margin:0;text-align:center;font-size:13px;color:var(--dim);min-height:46px;display:flex;
+  align-items:center;justify-content:center}
+
+.sq-skel{height:120px;border-radius:14px;background:linear-gradient(90deg,#0B1411,#13211B,#0B1411);
+  background-size:200% 100%;animation:sqs 1.3s linear infinite}
+.sq-skel.tall{height:360px}
+@keyframes sqs{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+@media (min-width:1024px){
+  .sq-wrap{padding:20px 24px 28px;gap:12px}
+  .sq-head h1{font-size:26px}
+  .sq-head p{font-size:13px}
+  .sq-body{flex-direction:row;align-items:flex-start;gap:16px}
+  .sq-pitch{flex:1 1 0;min-width:0;height:620px;border-radius:18px;position:sticky;top:16px}
+  .sq-pitch .circle{width:168px;height:168px;margin:-84px 0 0 -84px}
+  .sq-man{width:100px}
+  .sq-man .sq-disc{width:46px;height:46px;font-size:18px}
+  .sq-nm{font-size:14px;max-width:100px}
+  .sq-sl{font-size:12px}
+  .sq-side{flex:none;width:380px}
+  .sq-bench{flex-wrap:wrap;overflow:visible}
+  /* static here: a sticky bar is pinned to the foot of a tall page, which on
+     a wide screen means pinned on top of the substitutes beside the pitch */
+  .sq-bar{position:static;background:none;padding-top:4px}
+  .sq-bar .act{justify-content:flex-end}
+  .sq-btn.go{flex:none;padding:13px 26px}
 }
-
-.ce-frame { width: 100%; max-width: 30rem; }
-
-.ce-mark {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  color: var(--muted);
-  margin: 0 0 2.5rem;
-}
-
-.ce-title {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: clamp(2.2rem, 10vw, 3rem);
-  line-height: 1;
-  margin: 0 0 0.4rem;
-}
-
-.ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 2rem; }
-
-.ce-callout {
-  margin: 0 0 1.75rem;
-  padding: 0.8rem 0.9rem;
-  background: var(--raised);
-  border-left: 2px solid var(--lamp);
-  font-size: 0.95rem;
-  line-height: 1.5;
-}
-
-.ce-callout a { color: var(--lamp); }
-
-.ce-tactics { display: flex; gap: 1rem; margin-bottom: 1.25rem; }
-
-.ce-select { flex: 1; display: block; }
-
-.ce-select span {
-  display: block;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.9rem;
-  color: var(--muted);
-  margin-bottom: 0.35rem;
-}
-
-.ce-select select {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--raised);
-  color: var(--cream);
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  padding: 0.7rem 0.6rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.1rem;
-}
-
-.ce-select select:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
-
-.ce-go {
-  width: 100%;
-  margin-bottom: 2.5rem;
-  background: var(--lamp);
-  color: #14100A;
-  border: 0;
-  border-radius: 2px;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.1rem;
-  padding: 0.85rem 1rem;
-  cursor: pointer;
-}
-
-.ce-go:disabled { opacity: 0.35; cursor: default; }
-
-.ce-go:focus-visible { outline: 2px solid var(--cream); outline-offset: 3px; }
-
-.ce-error, .ce-flash {
-  margin: 0 0 1rem;
-  padding: 0.65rem 0.85rem;
-  background: var(--raised);
-  font-size: 0.95rem;
-  line-height: 1.45;
-}
-
-.ce-error { border-left: 2px solid #D4674A; }
-.ce-flash { border-left: 2px solid #2E7D52; }
-
-.ce-h2 {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.05rem;
-  color: var(--muted);
-  margin: 0 0 0.5rem;
-  padding-bottom: 0.4rem;
-  border-bottom: 1px solid var(--rule);
-  display: flex;
-  justify-content: space-between;
-}
-
-.ce-h2 span { color: var(--lamp); }
-
-.ce-list { list-style: none; margin: 0 0 2.25rem; padding: 0; }
-
-.ce-list li {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  padding: 0.6rem 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.ce-pos {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.85rem;
-  color: var(--muted);
-  width: 2.6rem;
-  flex: none;
-}
-
-/* his legs (chat 40) */
-.ce-legs {
-  display: block;
-  height: 0.22rem;
-  margin-top: 0.3rem;
-  background: var(--rule);
-  border-radius: 2px;
-  overflow: hidden;
-  max-width: 9rem;
-}
-.ce-legs i { display: block; height: 100%; border-radius: 2px; }
-.ce-legs.fresh i  { background: #2E7D52; }
-.ce-legs.tiring i { background: var(--lamp); }
-.ce-legs.spent i  { background: #C0563E; }
-.ce-legs.hurtbar i { background: #7A3B2E; }
-
-.ce-hurt { color: #E08A6E; font-weight: 600; }
-
-/* what kind of player he is (chat 40) */
-.ce-profile {
-  color: var(--lamp);
-  font-weight: 600;
-}
-.ce-profile::after { content: ' · '; color: var(--muted); font-weight: 400; }
-
-.ce-kind {
-  margin: 0.5rem 0 0;
-  font-size: 0.78rem;
-  line-height: 1.35;
-  color: var(--muted);
-}
-.ce-kind b { color: var(--lamp); display: block; }
-.ce-kind span { display: block; }
-
-.ce-name {
-  flex: 1;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.1rem;
-  display: flex;
-  flex-direction: column;
-}
-
-.ce-name small {
-  font-family: 'Barlow', system-ui, sans-serif;
-  font-weight: 400;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-
-.ce-rating {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.4rem;
-  text-align: right;
-  display: flex;
-  flex-direction: column;
-  line-height: 1;
-}
-
-.ce-rating small {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--muted);
-  margin-top: 0.15rem;
-}
-.ce-tactic { margin-bottom: 1rem; }
-
-.ce-counts { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem; }
-
-.ce-count {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.85rem;
-  padding: 0.2rem 0.5rem;
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  color: var(--muted);
-}
-
-.ce-count.bad { color: var(--lamp); border-color: var(--lamp); }
-
-.ce-note { font-size: 0.9rem; color: var(--muted); margin: 0 0 1rem; line-height: 1.5; }
-
-.ce-list li.pick { padding: 0; }
-
-.ce-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  padding: 0.6rem 0.5rem;
-  background: transparent;
-  border: 0;
-  border-left: 2px solid transparent;
-  color: var(--cream);
-  text-align: left;
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.ce-row.on { background: var(--raised); border-left-color: var(--lamp); }
-
-.ce-row.on .ce-pos { color: var(--lamp); }
-
-.ce-row:focus-visible { outline: 2px solid var(--lamp); outline-offset: -2px; }
-
-.ce-tag {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.75rem;
-  color: var(--muted);
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  padding: 0.05rem 0.35rem;
-  margin-left: 0.4rem;
-}
-.ce-compare {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: var(--raised);
-  border: 1px solid var(--lamp);
-  border-radius: 12px;
-  padding: 0.7rem;
-  margin: 0 0 1rem;
-  /*
-    IT MUST NOT SWALLOW THE SQUAD (chat 42, Ola's screenshot: after tapping a
-    player, everything below was one keeper and half a name). The panel keeps
-    to half the screen and scrolls inside itself, so the list is always there
-    to tap the second player from.
-  */
-  max-height: 52dvh;
-  overflow-y: auto;
-}
-
-.ce-compare .ce-role { margin-top: 0.6rem; }
-.ce-compare .ce-rolehead { margin: 0 0 0.3rem; }
-.ce-compare .ce-rolerow button { padding: 0.4rem 0.3rem; }
-
-/* every outfield slot is offered now (chat 42), so they wrap -- and they are
-   small, because the squad below them is what a manager came for */
-.ce-rolerow { flex-wrap: wrap; gap: 0.3rem; }
-
-.ce-rolerow button {
-  flex: 0 0 auto;
-  min-width: 2.6rem;
-  padding: 0.3rem 0.35rem;
-  font-size: 0.8rem;
-  line-height: 1.1;
-}
-
-.ce-rolerow button b { font-size: 0.82rem; }
-.ce-rolerow button b.far { color: var(--lamp); }
-.ce-rolerow button b.near { color: #6FC79A; }
-.ce-rolerow button small { display: block; font-size: 0.6rem; color: var(--muted); }
-.ce-rolerow button.on b.near, .ce-rolerow button.on small { color: inherit; }
-.ce-rolerow button.on b.far { color: inherit; }
-
-.ce-role { margin-top: 0.5rem; }
-.ce-rolehead { margin: 0 0 0.25rem; font-size: 0.72rem; }
-.ce-compare .ce-note.tiny { font-size: 0.74rem; margin: 0.3rem 0 0; }
-.ce-compare .ce-note.tiny { font-size: 0.78rem; line-height: 1.35; margin: 0.4rem 0 0; }
-/*
-  THE BUTTONS COME TO THE THUMB (chat 42, Ola: "you have to scroll back up to
-  click Swap, no matter how far down you have scrolled, that's not cool").
-  Choosing the second player means scrolling down the squad; the buttons now
-  sit above the menu at the foot of the screen for as long as anyone is
-  selected, so Swap is always a thumb away.
-*/
-.ce-compare-actions {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px));
-  z-index: 8;
-  width: min(100% - 2.5rem, 27.5rem);
-  margin: 0;
-  padding: 0.45rem;
-  background: var(--raised);
-  border: 1px solid var(--lamp);
-  border-radius: 999px;
-  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.55);
-}
-
-/*
-  Room for the pinned bar (chat 42): the bar floats over the page, so the last
-  rows of the squad could never be scrolled clear of it. The list ends above
-  the bar instead of behind it.
-*/
-.ce-list:last-of-type { padding-bottom: 7.5rem; }
-
-/* and a little air under the cards, so the panel's edge does not cut through
-   a player's legs bar */
-.ce-compare { padding-bottom: 1rem; }
-
-/* a dark strip behind the pinned bar, so a squad row does not show around it */
-.ce-compare-actions::before {
-  content: '';
-  position: absolute;
-  left: -0.75rem;
-  right: -0.75rem;
-  top: -0.75rem;
-  bottom: -0.75rem;
-  background: var(--pitch);
-  border-radius: 999px;
-  z-index: -1;
-}
-
-.ce-compare-actions button {
-  flex: 1;
-  padding: 0.6rem 0.5rem;
-  border-radius: 999px;
-}
-
-.ce-compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
-
-.ce-card { border: 1px solid var(--rule); border-radius: 2px; padding: 0.6rem; }
-
-.ce-card b {
-  display: block;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-size: 1.05rem;
-}
-
-.ce-card .big {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 2rem;
-  line-height: 1.1;
-}
-
-.ce-card .big.better { color: var(--lamp); }
-
-.ce-card small { display: block; color: var(--muted); font-size: 0.8rem; line-height: 1.5; }
-
-/* where he plays, and how (chat 41) */
-.ce-role { margin-top: 0.5rem; }
-.ce-rolehead {
-  margin: 0.9rem 0 0.4rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.ce-rolerow { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.ce-rolerow button {
-  flex: 1 1 3.6rem;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.1rem;
-  background: var(--raised);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  color: var(--cream);
-  padding: 0.5rem 0.3rem;
-  font: inherit;
-  cursor: pointer;
-}
-.ce-rolerow button b { font-family: 'Barlow Semi Condensed', system-ui, sans-serif; font-weight: 700; font-size: 0.95rem; }
-.ce-rolerow button small { font-size: 0.72rem; color: var(--muted); }
-.ce-rolerow button.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
-.ce-rolerow button.on small { color: #14100A; }
-.ce-rolerow button:disabled:not(.on) { opacity: 0.5; cursor: default; }
-.ce-shirtpos.moved { color: #FFD27A; }
-.ce-num.lowered { color: #FFD27A; }
-.ce-was {
-  position: absolute;
-  top: 0.05rem;
-  right: 0.3rem;
-  font-size: 0.58rem;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.55);
-  text-decoration: line-through;
-}
-.ce-retiring { color: #D98B6A; margin-left: 0.35rem; font-weight: 600; }
-.ce-focus { color: #7FC8A0; margin-left: 0.35rem; font-weight: 600; }
-
-.ce-compare-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
-
-.ce-compare-actions button {
-  flex: 1;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1rem;
-  padding: 0.6rem;
-  border-radius: 2px;
-  cursor: pointer;
-  border: 1px solid var(--rule);
-  background: transparent;
-  color: var(--cream);
-}
-
-.ce-compare-actions button.primary { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
-
-.ce-compare-actions button:disabled { opacity: 0.4; cursor: default; }
-
-.ce-row.picked { background: var(--raised); border-left-color: var(--lamp); outline: 1px dashed var(--lamp); outline-offset: -1px; }
-.ce-side { display: block; }
-
-.ce-pitch {
-  position: relative;
-  background: #2E7D3A;
-  background-image: repeating-linear-gradient(
-    to bottom, #2E7D3A 0 8%, #2A7335 8% 16%
-  );
-  border-radius: 4px;
-  padding: 1.1rem 0.5rem;
-  margin: 0 0 1.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-}
-
-.ce-shapetag {
-  position: absolute;
-  top: 0.4rem;
-  right: 0.5rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.8rem;
-  color: rgba(255,255,255,0.85);
-}
-
-.ce-pitchhint {
-  display: block;
-  text-align: center;
-  font-size: 0.8rem;
-  color: rgba(255,255,255,0.8);
-  margin-top: 0.2rem;
-}
-
-.ce-line { display: flex; justify-content: space-evenly; gap: 0.3rem; }
-
-.ce-shirt {
-  position: relative;
-  flex: 1;
-  max-width: 5.2rem;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.15rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-}
-
-.ce-num {
-  width: 2.4rem;
-  height: 2.4rem;
-  border-radius: 50%;
-  background: var(--pitch);
-  color: var(--cream);
-  border: 2px solid rgba(255,255,255,0.75);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 1rem;
-}
-
-.ce-shirt.picked .ce-num { background: var(--lamp); color: #14100A; border-color: #fff; }
-
-.ce-shirtname {
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: #fff;
-  text-align: center;
-  line-height: 1.1;
-  max-width: 5rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ce-shirtpos { font-size: 0.65rem; color: rgba(255,255,255,0.8); font-weight: 600; }
-
-.ce-shirt:focus-visible .ce-num { outline: 2px solid var(--lamp); outline-offset: 2px; }
-
-/* wide screens: the pitch and the Starting XI side by side */
-@media (min-width: 46rem) {
-  .ce-frame { max-width: 52rem; }
-  .ce-side { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; }
-  .ce-side .ce-list { margin-bottom: 0; }
-}
-/* a man's position sets his depth a little within his line (chat 41) */
-.ce-shirt.up   { transform: translateY(-0.9rem); }
-.ce-shirt.down { transform: translateY(0.7rem); }
-
-.ce-line.w-narrow { width: 62%; margin: 0 auto; }
-.ce-line.w-mid { width: 82%; margin: 0 auto; }
-.ce-line.w-wide { width: 100%; }
 `
