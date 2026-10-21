@@ -521,8 +521,13 @@ export default function DashboardPage() {
                 </div>
               </div>
             </div>
+          </header>
 
-            <div className="tx-tiles">
+          {/* HOW THE SEASON IS GOING. Out of the hero (chat 46, Ola) so the
+              next match can sit above it on a phone -- a manager opening the
+              game wants the fixture before the arithmetic. On a desktop it
+              sits straight under the club, where it always has. */}
+          <div className="tx-tiles">
               <div className="tx-tile">
                 <span>Record</span>
                 {st ? <b>{st.won}<i>W</i> {st.drawn}<i>D</i> {st.lost}<i>L</i></b>
@@ -531,10 +536,10 @@ export default function DashboardPage() {
               <div className="tx-tile tx-goals">
                 <span>Goals</span>
                 {st ? (
-                  <>
-                    <b><em>{st.goals_for}</em> Scored</b>
-                    <b><em>{st.goals_against}</em> Conceded</b>
-                  </>
+                  <div className="tx-goalpair">
+                    <div><em>{st.goals_for}</em><u>Scored</u></div>
+                    <div><em>{st.goals_against}</em><u>Conceded</u></div>
+                  </div>
                 ) : <b className="tx-dim">—</b>}
               </div>
               <div className="tx-tile">
@@ -546,7 +551,6 @@ export default function DashboardPage() {
                 <Pills recent={recent} />
               </div>
             </div>
-          </header>
 
           {/* A manager who has not picked an eleven cannot play. useManager
               sends him to the picker before this renders, so this is the
@@ -1061,17 +1065,28 @@ const css = `
 .tx-bal.cash b{color:var(--text)}
 
 /* the stat strip, sitting on the hero like the one in image 1 */
-.tx-tiles{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:7px;
-  margin-top:15px;align-items:stretch}
+.tx-tiles{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:8px;
+  align-items:stretch}
+/* record and league points share the first row, goals takes the second to
+   itself, form the third. Placed rather than flowed, or the wide goals
+   plate pushes the other two onto rows of their own. */
+.tx-tiles>:nth-child(1){grid-area:1/1/auto/2}
+.tx-tiles>:nth-child(3){grid-area:1/2/auto/-1}
+.tx-goals{grid-area:2/1/auto/-1}
+.tx-tileform{grid-area:3/1/auto/-1}
 .tx-tile{background:rgba(5,12,9,.56);border:1px solid var(--line);border-radius:11px;
   padding:8px 9px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);min-width:0}
 .tx-tile>span:first-child{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:1.1px;
   color:var(--dim);font-weight:600;margin-bottom:3px}
 .tx-tile b{font-size:18px;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
 .tx-tile b i{font-style:normal;font-size:11.5px;color:var(--dim);font-weight:600;margin:0 3px 0 1px}
-.tx-goals b{font-size:13px;font-weight:600;color:var(--dim);display:flex;
-  align-items:baseline;gap:5px;white-space:nowrap;line-height:1.25}
-.tx-goals b em{font-style:normal;font-size:18px;font-weight:700;color:var(--text)}
+.tx-goalpair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:1px}
+.tx-goalpair>div{display:flex;flex-direction:column;gap:1px;min-width:0}
+.tx-goalpair>div+div{padding-left:10px;border-left:1px solid var(--line)}
+.tx-goalpair em{font-style:normal;font-size:22px;font-weight:700;letter-spacing:-.3px;
+  color:var(--text);line-height:1.1}
+.tx-goalpair u{text-decoration:none;font-size:11px;font-weight:600;color:var(--dim);
+  text-transform:uppercase;letter-spacing:.7px}
 .tx-tileform{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .tx-tileform>span:first-child{margin-bottom:0}
 .tx-pills{display:flex;gap:5px}
@@ -1162,9 +1177,11 @@ const css = `
 .tx-column{display:contents}
 .tx-admin{display:flex;flex-direction:column;gap:13px}
 .tx-ticker{order:0}
-.tx-hero{order:1}.tx-callout{order:2}.tx-race{order:3}.tx-setup{order:4}.tx-warn{order:5}
-.tx-match{order:6}.tx-alerts{order:7}.tx-prematch{order:8}.tx-newscard{order:9}
-.tx-recent{order:10}.tx-admin{order:11}.tx-rest{order:12}.tx-foot{order:13}
+.tx-hero{order:1}.tx-callout{order:2}
+.tx-match{order:3}.tx-alerts{order:4}.tx-tiles{order:5}
+.tx-race{order:6}.tx-setup{order:7}.tx-warn{order:8}
+.tx-prematch{order:9}.tx-newscard{order:10}
+.tx-recent{order:11}.tx-admin{order:12}.tx-rest{order:13}.tx-foot{order:14}
 .tx-fold{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.045)}
 .tx-fold summary{display:flex;align-items:center;gap:9px;padding:15px;cursor:pointer;
@@ -1279,7 +1296,7 @@ const css = `
     padding:20px 24px 30px;gap:18px;
     display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);
     grid-template-areas:
-      'ticker ticker' 'hero hero' 'callout callout' 'race setup' 'warn warn'
+      'ticker ticker' 'hero hero' 'stats stats' 'callout callout' 'race setup' 'warn warn'
       'match side' 'alerts side' 'recent side' 'rest side' 'foot foot';
     align-items:start;
   }
@@ -1294,7 +1311,10 @@ const css = `
     align-self:center}
   .tx-bal{padding:10px 15px}
   .tx-bal b{font-size:23px}
-  .tx-tiles{grid-template-columns:repeat(4,1fr);gap:11px;margin-top:20px}
+  .tx-tiles{grid-template-columns:repeat(4,1fr);gap:11px}
+  /* the phone places these four by hand; a desktop lets them flow four
+     across, so the placements must be undone at the same specificity */
+  .tx-tiles>:nth-child(1),.tx-tiles>:nth-child(3),.tx-goals,.tx-tileform{grid-area:auto}
   .tx-tile{padding:11px 13px}
   .tx-tile b{font-size:21px}
   .tx-goals b{font-size:14px}
@@ -1314,7 +1334,11 @@ const css = `
   .tx-column{grid-area:side;display:flex;flex-direction:column;gap:18px}
   .tx-admin{gap:18px}
   .tx-hero,.tx-match,.tx-prematch,.tx-newscard,.tx-recent,.tx-admin,.tx-rest,
-  .tx-ticker,.tx-callout,.tx-race,.tx-setup,.tx-warn,.tx-alerts{order:0}
+  .tx-ticker,.tx-callout,.tx-race,.tx-setup,.tx-warn,.tx-alerts,.tx-tiles{order:0}
+  /* the plates tuck up under the club panel, as though still on it */
+  .tx-hero{border-radius:20px 20px 0 0}
+  .tx-tiles{grid-area:stats;margin-top:-18px;padding:14px;border-radius:0 0 20px 20px;
+    border:1px solid var(--line2);border-top:0;background:#070F0C}
   .tx-ticker{grid-area:ticker}
   .tx-callout{grid-area:callout}
   .tx-race{grid-area:race}
