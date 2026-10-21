@@ -871,7 +871,7 @@ function raceNote(
       ? 'In the relegation places.'
       : canGoUp
         ? 'The top three go up.'
-        : 'Nothing above this division.'
+        : 'Top Division'
 
   const pts = (n: number) => `${n} point${n === 1 ? '' : 's'}`
 
@@ -887,7 +887,7 @@ function raceNote(
         bits.push(`${pts(race.thirdPoints - points)} off the top three`)
       }
       if (canGoDown && race.dropPoints !== null) {
-        bits.push(`${pts(points - race.dropPoints)} clear of the drop`)
+        bits.push(`${pts(points - race.dropPoints)} clear of relegation`)
       }
     }
   }
