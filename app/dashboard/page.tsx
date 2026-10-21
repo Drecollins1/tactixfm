@@ -523,16 +523,26 @@ export default function DashboardPage() {
             </div>
           </header>
 
-          {/* HOW THE SEASON IS GOING. Out of the hero (chat 46, Ola) so the
-              next match can sit above it on a phone -- a manager opening the
-              game wants the fixture before the arithmetic. On a desktop it
-              sits straight under the club, where it always has. */}
-          <div className="tx-tiles">
-              <div className="tx-tile">
+          {/* HOW THE SEASON IS GOING, in two groups (chat 46, Ola).
+              On a phone the first pair sits above the next match and the
+              second below it, which is the order he asked for; the wrapper
+              is display:contents there so each group can be placed on its
+              own. On a desktop the wrapper is the grid and both groups are
+              display:contents, so all four plates land in one row under the
+              club exactly as before. */}
+          <div className="tx-stats">
+            <div className="tx-tiles tx-tiles-a">
+              <div className="tx-tile tx-t-record">
                 <span>Record</span>
                 {st ? <b>{st.won}<i>W</i> {st.drawn}<i>D</i> {st.lost}<i>L</i></b>
                   : <b className="tx-dim">—</b>}
               </div>
+              <div className="tx-tile tx-tileform">
+                <span>Form</span>
+                <Pills recent={recent} />
+              </div>
+            </div>
+            <div className="tx-tiles tx-tiles-b">
               <div className="tx-tile tx-goals">
                 <span>Goals</span>
                 {st ? (
@@ -542,15 +552,12 @@ export default function DashboardPage() {
                   </div>
                 ) : <b className="tx-dim">—</b>}
               </div>
-              <div className="tx-tile">
+              <div className="tx-tile tx-t-points">
                 <span>League points</span>
                 <b>{st ? st.points : 0}</b>
               </div>
-              <div className="tx-tile tx-tileform">
-                <span>Form</span>
-                <Pills recent={recent} />
-              </div>
             </div>
+          </div>
 
           {/* A manager who has not picked an eleven cannot play. useManager
               sends him to the picker before this renders, so this is the
@@ -1065,15 +1072,13 @@ const css = `
 .tx-bal.cash b{color:var(--text)}
 
 /* the stat strip, sitting on the hero like the one in image 1 */
-.tx-tiles{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:8px;
-  align-items:stretch}
-/* record and league points share the first row, goals takes the second to
-   itself, form the third. Placed rather than flowed, or the wide goals
-   plate pushes the other two onto rows of their own. */
-.tx-tiles>:nth-child(1){grid-area:1/1/auto/2}
-.tx-tiles>:nth-child(3){grid-area:1/2/auto/-1}
-.tx-goals{grid-area:2/1/auto/-1}
-.tx-tileform{grid-area:3/1/auto/-1}
+.tx-stats{display:contents}
+.tx-tiles{position:relative;display:grid;gap:8px;align-items:stretch}
+/* record beside the form, with the form given the extra width its five
+   results need on a 375px screen */
+.tx-tiles-a{grid-template-columns:1fr 1.15fr}
+/* goals wants the room; the points are one number */
+.tx-tiles-b{grid-template-columns:2fr 1fr}
 .tx-tile{background:rgba(5,12,9,.56);border:1px solid var(--line);border-radius:11px;
   padding:8px 9px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);min-width:0}
 .tx-tile>span:first-child{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:1.1px;
@@ -1087,8 +1092,8 @@ const css = `
   color:var(--text);line-height:1.1}
 .tx-goalpair u{text-decoration:none;font-size:11px;font-weight:600;color:var(--dim);
   text-transform:uppercase;letter-spacing:.7px}
-.tx-tileform{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px}
-.tx-tileform>span:first-child{margin-bottom:0}
+.tx-tileform .tx-pills{gap:4px}
+.tx-tileform .tx-pill{width:23px;height:23px;border-radius:7px;font-size:11.5px}
 .tx-pills{display:flex;gap:5px}
 .tx-pill{width:25px;height:25px;border-radius:8px;display:grid;place-items:center;
   font-size:12px;font-weight:700;background:#1B2E24;color:var(--dim)}
@@ -1177,11 +1182,11 @@ const css = `
 .tx-column{display:contents}
 .tx-admin{display:flex;flex-direction:column;gap:13px}
 .tx-ticker{order:0}
-.tx-hero{order:1}.tx-callout{order:2}
-.tx-match{order:3}.tx-alerts{order:4}.tx-tiles{order:5}
-.tx-race{order:6}.tx-setup{order:7}.tx-warn{order:8}
-.tx-prematch{order:9}.tx-newscard{order:10}
-.tx-recent{order:11}.tx-admin{order:12}.tx-rest{order:13}.tx-foot{order:14}
+.tx-hero{order:1}.tx-callout{order:2}.tx-tiles-a{order:3}
+.tx-match{order:4}.tx-prematch{order:5}.tx-tiles-b{order:6}
+.tx-race{order:7}.tx-setup{order:8}.tx-warn{order:9}
+.tx-newscard{order:10}.tx-recent{order:11}.tx-admin{order:12}.tx-rest{order:13}
+.tx-alerts{order:14}.tx-foot{order:15}
 .tx-fold{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.045)}
 .tx-fold summary{display:flex;align-items:center;gap:9px;padding:15px;cursor:pointer;
@@ -1220,6 +1225,8 @@ const css = `
 .tx-warn b{color:#fff}
 .tx-warn a{color:var(--bright);font-weight:600}
 .tx-alerts:empty{display:none}
+.tx-alerts .ce-alertnote{font-size:11.5px;opacity:.55;text-align:center;line-height:1.35}
+.tx-alerts .ce-alerts{padding:0 6px}
 .tx-build{background:linear-gradient(180deg,#2B6D49,#175635);border-color:#3C9163;color:#fff}
 .tx-build:disabled{opacity:.5;cursor:not-allowed}
 .tx-builderror{margin:0;font-size:13px;color:#E79585}
@@ -1311,16 +1318,12 @@ const css = `
     align-self:center}
   .tx-bal{padding:10px 15px}
   .tx-bal b{font-size:23px}
-  .tx-tiles{grid-template-columns:repeat(4,1fr);gap:11px}
-  /* the phone places these four by hand; a desktop lets them flow four
-     across, so the placements must be undone at the same specificity */
-  .tx-tiles>:nth-child(1),.tx-tiles>:nth-child(3),.tx-goals,.tx-tileform{grid-area:auto}
+  .tx-tileform .tx-pill{width:25px;height:25px;border-radius:8px;font-size:12px}
   .tx-tile{padding:11px 13px}
   .tx-tile b{font-size:21px}
   .tx-goals b{font-size:14px}
   .tx-goals b em{font-size:21px}
-  .tx-tileform{grid-column:auto;display:block}
-  .tx-tileform>span:first-child{margin-bottom:5px}
+
   .tx-lamp{width:120px;height:74px;top:-34px}
 
   .tx-match{grid-area:match}
@@ -1334,11 +1337,17 @@ const css = `
   .tx-column{grid-area:side;display:flex;flex-direction:column;gap:18px}
   .tx-admin{gap:18px}
   .tx-hero,.tx-match,.tx-prematch,.tx-newscard,.tx-recent,.tx-admin,.tx-rest,
-  .tx-ticker,.tx-callout,.tx-race,.tx-setup,.tx-warn,.tx-alerts,.tx-tiles{order:0}
+  .tx-ticker,.tx-callout,.tx-race,.tx-setup,.tx-warn,.tx-alerts,
+  .tx-tiles-a,.tx-tiles-b{order:0}
   /* the plates tuck up under the club panel, as though still on it */
   .tx-hero{border-radius:20px 20px 0 0}
-  .tx-tiles{grid-area:stats;margin-top:-18px;padding:14px;border-radius:0 0 20px 20px;
+  .tx-stats{grid-area:stats;display:grid;grid-template-columns:repeat(4,1fr);gap:11px;
+    margin-top:-18px;padding:14px;border-radius:0 0 20px 20px;
     border:1px solid var(--line2);border-top:0;background:#070F0C}
+  /* the two groups vanish so their four plates share one row, in the order
+     the approved desktop had them */
+  .tx-tiles-a,.tx-tiles-b{display:contents}
+  .tx-t-record{order:1}.tx-goals{order:2}.tx-t-points{order:3}.tx-tileform{order:4}
   .tx-ticker{grid-area:ticker}
   .tx-callout{grid-area:callout}
   .tx-race{grid-area:race}
