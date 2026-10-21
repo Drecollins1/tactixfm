@@ -244,7 +244,14 @@ function Stadium({ turf = true }: { turf?: boolean }) {
 }
 
 function Pills({ recent }: { recent: Fixture[] }) {
-  const five = recent.filter((r) => r.outcome).slice(0, 5)
+  /**
+   * Form reads left to right, oldest to newest, as it does on every
+   * scoreboard and league table there has ever been. The server sends the
+   * five NEWEST, newest first, so the five are taken before the order is
+   * turned round -- reversing first would show the five OLDEST, which is a
+   * worse bug than the one being fixed (Ola, chat 60).
+   */
+  const five = recent.filter((r) => r.outcome).slice(0, 5).reverse()
   if (!five.length) return <span className="tx-dim">No matches played</span>
   return (
     <span className="tx-pills">

@@ -228,7 +228,13 @@ export async function GET(request: Request) {
       // the form dots are a competitive record: a friendly in among them
       // would read as a win or a defeat that counted for something (054)
       .eq('is_friendly', false)
+      // Newest first, and settled. No club has two completed matches at the
+      // same kickoff today, but round and id make the five the same five
+      // every time if that ever changes. The page turns them round to read
+      // oldest to newest.
       .order('match_date', { ascending: false })
+      .order('round', { ascending: false })
+      .order('id', { ascending: false })
       .limit(5)
 
     // ---- name the opponents ----------------------------------------------
