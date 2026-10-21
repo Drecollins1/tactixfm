@@ -153,6 +153,9 @@ const WHEN = new Intl.DateTimeFormat('en-GB', {
 const DAY = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Lagos', day: 'numeric', month: 'short',
 })
+/** Coins: the currency everything in the game is actually bought with. */
+const coins = (n: number) => n.toLocaleString('en-GB')
+/** Cash: naira. A separate balance, and not the one that buys players. */
 const money = (n: number) => '₦' + n.toLocaleString('en-GB')
 
 /** The five destinations the game already has. The rail does not invent a sixth. */
@@ -501,6 +504,23 @@ export default function DashboardPage() {
                   Manager <b>{manager}</b>
                 </p>
               </div>
+
+              {/* WHAT HE HAS TO SPEND (chat 46, Ola: coins and cash were not
+                  both visible). Two balances, told apart on purpose: coins
+                  buy players and build the ground, cash is naira and is a
+                  separate thing. Nothing here is worked out -- both are read
+                  from the manager record exactly as the rest of the game
+                  reads them. */}
+              <div className="tx-purse">
+                <div className="tx-bal coin">
+                  <span>Coins</span>
+                  <b>{coins(data?.manager?.coins ?? 0)}</b>
+                </div>
+                <div className="tx-bal cash">
+                  <span>Cash <i>soon</i></span>
+                  <b>{money(data?.manager?.cash_balance ?? 0)}</b>
+                </div>
+              </div>
             </div>
 
             <div className="tx-tiles">
@@ -690,7 +710,7 @@ export default function DashboardPage() {
                       {data.stadium.capped
                         ? 'Fully built.'
                         : data.stadium.nextCost !== null
-                          ? `Next level ${money(data.stadium.nextCost)}`
+                          ? `Next level ${coins(data.stadium.nextCost)} coins`
                           : ''}
                     </p>
                   </div>
@@ -704,7 +724,7 @@ export default function DashboardPage() {
                       {data.training.capped
                         ? 'Fully built.'
                         : data.training.nextCost !== null
-                          ? `Next level ${money(data.training.nextCost)}`
+                          ? `Next level ${coins(data.training.nextCost)} coins`
                           : ''}
                     </p>
                   </div>
@@ -716,7 +736,7 @@ export default function DashboardPage() {
               {ground && !ground.capped && ground.nextCost !== null ? (
                 <button className="tx-btn tx-build" onClick={() => void build('stadium')}
                   disabled={building || !ground.canAfford}>
-                  {building ? 'Building' : `Build ground level ${ground.level + 1} — ${money(ground.nextCost)}`}
+                  {building ? 'Building' : `Build ground level ${ground.level + 1} — ${coins(ground.nextCost)} coins`}
                 </button>
               ) : null}
               {ground?.capped ? (
@@ -727,7 +747,7 @@ export default function DashboardPage() {
               {hub && !hub.capped && hub.nextCost !== null ? (
                 <button className="tx-btn tx-build" onClick={() => void build('training')}
                   disabled={building || !hub.canAfford}>
-                  {building ? 'Building' : `Build training level ${hub.level + 1} — ${money(hub.nextCost)}`}
+                  {building ? 'Building' : `Build training level ${hub.level + 1} — ${coins(hub.nextCost)} coins`}
                 </button>
               ) : null}
               <p className="tx-dim tx-small">
@@ -739,17 +759,6 @@ export default function DashboardPage() {
 
             <Fold title="Money and transfers" open={wide}
               note={data?.offersWaiting ? `${data.offersWaiting} offer${data.offersWaiting === 1 ? '' : 's'}` : undefined}>
-              <div className="tx-two">
-                <div>
-                  <span className="tx-statlabel">Coins</span>
-                  <b className="tx-statbig">{(data?.manager?.coins ?? 0).toLocaleString('en-GB')}</b>
-                </div>
-                <div>
-                  <span className="tx-statlabel">Cash · soon</span>
-                  <b className="tx-statbig">₦0</b>
-                </div>
-              </div>
-
               {/* Dimmed when the coins are not there (chat 40): a call to
                   action when you can act on it, a note of what to save for
                   when you cannot. */}
@@ -763,9 +772,9 @@ export default function DashboardPage() {
                   </span>
                   <b>{data.target.name} · {data.target.rating}</b>
                   <span className="tx-dim tx-small">
-                    {data.target.star ? 'from ' : ''}{money(data.target.price)}
+                    {data.target.star ? 'from ' : ''}{coins(data.target.price)} coins
                     {(data.manager?.coins ?? 0) < data.target.price
-                      ? ` · ${money(data.target.price - (data.manager?.coins ?? 0))} more`
+                      ? ` · ${coins(data.target.price - (data.manager?.coins ?? 0))} more`
                       : ''}
                   </span>
                 </Link>
@@ -1030,6 +1039,23 @@ const css = `
   font-size:11px;font-weight:700;color:#1A1205;letter-spacing:.3px;
   background:linear-gradient(160deg,#F6DCA2,#E9B44C);box-shadow:0 1px 5px rgba(0,0,0,.5)}
 
+/* the purse: what he has to spend. Its own line under the club on a phone,
+   beside the club in the header on a desktop. */
+.tx-identity{flex-wrap:wrap}
+.tx-purse{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1 0 100%;min-width:0}
+.tx-bal{display:flex;flex-direction:column;gap:1px;padding:9px 11px;border-radius:12px;
+  background:rgba(5,12,9,.55);border:1px solid var(--line);
+  backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);min-width:0}
+.tx-bal span{font-size:10.5px;text-transform:uppercase;letter-spacing:1.1px;
+  color:var(--dim);font-weight:600;display:flex;align-items:center;gap:5px}
+.tx-bal span i{font-style:normal;font-size:8.5px;letter-spacing:.6px;padding:1px 4px;
+  border-radius:4px;background:rgba(255,255,255,.09);color:var(--dim)}
+.tx-bal b{font-size:19px;font-weight:700;letter-spacing:-.3px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.tx-bal.coin{border-color:rgba(233,180,76,.32)}
+.tx-bal.coin b{color:var(--gold)}
+.tx-bal.cash b{color:var(--text)}
+
 /* the stat strip, sitting on the hero like the one in image 1 */
 .tx-tiles{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:7px;
   margin-top:15px;align-items:start}
@@ -1256,6 +1282,11 @@ const css = `
   .tx-eyebrow{font-size:12.5px}
   .tx-manager{font-size:15px;margin-top:9px}
   .tx-avatar{width:27px;height:27px;font-size:12px}
+  .tx-identity{flex-wrap:nowrap}
+  .tx-purse{flex:0 0 auto;margin-left:auto;grid-template-columns:auto auto;gap:10px;
+    align-self:center}
+  .tx-bal{padding:10px 15px}
+  .tx-bal b{font-size:23px}
   .tx-tiles{grid-template-columns:repeat(4,1fr);gap:11px;margin-top:20px}
   .tx-tile{padding:11px 13px}
   .tx-tile b{font-size:21px}
