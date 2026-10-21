@@ -430,7 +430,6 @@ export default function DashboardPage() {
       club.selected_formation &&
       data.playingShape !== club.selected_formation,
   )
-  const gd = st ? st.goals_for - st.goals_against : null
   const manager = data?.manager?.username ?? 'you'
 
   /** the one thing to do, and it follows the match rather than the clock */
@@ -529,13 +528,18 @@ export default function DashboardPage() {
                 {st ? <b>{st.won}<i>W</i> {st.drawn}<i>D</i> {st.lost}<i>L</i></b>
                   : <b className="tx-dim">—</b>}
               </div>
-              <div className="tx-tile">
+              <div className="tx-tile tx-goals">
                 <span>Goals</span>
-                {st ? <b>{st.goals_for}<i>/</i>{st.goals_against}</b> : <b className="tx-dim">—</b>}
+                {st ? (
+                  <>
+                    <b><em>{st.goals_for}</em> Scored</b>
+                    <b><em>{st.goals_against}</em> Conceded</b>
+                  </>
+                ) : <b className="tx-dim">—</b>}
               </div>
               <div className="tx-tile">
-                <span>Points</span>
-                <b>{st ? st.points : 0}{gd !== null ? <i>{gd >= 0 ? `+${gd}` : gd} GD</i> : null}</b>
+                <span>League points</span>
+                <b>{st ? st.points : 0}</b>
               </div>
               <div className="tx-tile tx-tileform">
                 <span>Form</span>
@@ -1058,13 +1062,16 @@ const css = `
 
 /* the stat strip, sitting on the hero like the one in image 1 */
 .tx-tiles{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:7px;
-  margin-top:15px;align-items:start}
+  margin-top:15px;align-items:stretch}
 .tx-tile{background:rgba(5,12,9,.56);border:1px solid var(--line);border-radius:11px;
   padding:8px 9px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);min-width:0}
 .tx-tile>span:first-child{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:1.1px;
   color:var(--dim);font-weight:600;margin-bottom:3px}
 .tx-tile b{font-size:18px;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
 .tx-tile b i{font-style:normal;font-size:11.5px;color:var(--dim);font-weight:600;margin:0 3px 0 1px}
+.tx-goals b{font-size:13px;font-weight:600;color:var(--dim);display:flex;
+  align-items:baseline;gap:5px;white-space:nowrap;line-height:1.25}
+.tx-goals b em{font-style:normal;font-size:18px;font-weight:700;color:var(--text)}
 .tx-tileform{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .tx-tileform>span:first-child{margin-bottom:0}
 .tx-pills{display:flex;gap:5px}
@@ -1290,6 +1297,8 @@ const css = `
   .tx-tiles{grid-template-columns:repeat(4,1fr);gap:11px;margin-top:20px}
   .tx-tile{padding:11px 13px}
   .tx-tile b{font-size:21px}
+  .tx-goals b{font-size:14px}
+  .tx-goals b em{font-size:21px}
   .tx-tileform{grid-column:auto;display:block}
   .tx-tileform>span:first-child{margin-bottom:5px}
   .tx-lamp{width:120px;height:74px;top:-34px}
