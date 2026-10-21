@@ -44,8 +44,8 @@ import { useManager } from '../../lib/useManager'
 import { profileByName } from '../../lib/engine/attributes'
 import { shapeFor } from '../../lib/lineup'
 import {
-  bestBench, bestEleven, diffLineup, fitOf, lineupOf, placeOnPitch, playsValue,
-  reshape, reshuffled, slotsFor, wantOf,
+  bandsFor, bestBench, bestEleven, diffLineup, fitOf, lineupOf, placeOnPitch,
+  playsValue, reshape, reshuffled, slotsFor, wantOf,
 } from '../../lib/squadShape'
 import type { Change, Lineup, Man, Move, Shape, Want } from '../../lib/squadShape'
 
@@ -242,6 +242,16 @@ export default function SquadPage() {
 
   const slots = useMemo(
     () => slotsFor(formation, shapes[formation] ?? DEFAULT_SHAPE),
+    [formation, shapes],
+  )
+  /**
+   * A shape with five rows needs a taller pitch than one with four, or the
+   * rows come closer together than a man is tall. 4-2-3-1 is the only one
+   * with five today; asking the shape rather than naming it means a new one
+   * gets the room automatically.
+   */
+  const rows = useMemo(
+    () => bandsFor(formation, shapes[formation] ?? DEFAULT_SHAPE).length,
     [formation, shapes],
   )
   const placed = useMemo(() => placeOnPitch(xi as Man[], want, slots), [xi, want, slots])
@@ -720,7 +730,13 @@ export default function SquadPage() {
         {flash && !error ? <p className="sq-flash">{flash}</p> : null}
 
         <div className="sq-body">
-          <div className="sq-pitch">
+          <div
+            className="sq-pitch"
+            style={{
+              ['--pitch' as string]: rows >= 5 ? '480px' : '392px',
+              ['--pitchwide' as string]: rows >= 5 ? '700px' : '620px',
+            }}
+          >
             <div className="stripes" aria-hidden />
             <div className="circle" aria-hidden />
             <div className="halfway" aria-hidden />
@@ -1044,12 +1060,12 @@ const css = `
 .sq-err{background:rgba(214,88,70,.12);border:1px solid rgba(214,88,70,.34);color:#E79585}
 
 .sq-body{display:flex;flex-direction:column;gap:10px}
-.sq-pitch{position:relative;height:376px;border-radius:16px;overflow:hidden;border:1px solid var(--line2);
+.sq-pitch{position:relative;height:var(--pitch,384px);border-radius:16px;overflow:hidden;border:1px solid var(--line2);
   background:linear-gradient(180deg,#0C2019,#09170F 55%,#061009)}
 .sq-pitch .stripes{position:absolute;inset:0;background:repeating-linear-gradient(180deg,rgba(255,255,255,.035) 0 32px,transparent 32px 64px)}
 .sq-pitch .circle{position:absolute;left:50%;top:50%;width:112px;height:112px;margin:-56px 0 0 -56px;border:1px solid rgba(255,255,255,.09);border-radius:50%}
 .sq-pitch .halfway{position:absolute;left:10px;right:10px;top:50%;height:1px;background:rgba(255,255,255,.09)}
-.sq-pitch .boxb{position:absolute;left:50%;bottom:-1px;width:140px;height:40px;margin-left:-70px;border:1px solid rgba(255,255,255,.09);border-bottom:0}
+.sq-pitch .boxb{position:absolute;left:50%;bottom:-1px;width:150px;height:26px;margin-left:-75px;border:1px solid rgba(255,255,255,.09);border-bottom:0}
 .sq-pitch .boxt{position:absolute;left:50%;top:-1px;width:140px;height:40px;margin-left:-70px;border:1px solid rgba(255,255,255,.09);border-top:0}
 .sq-pitch .lamp{position:absolute;left:50%;top:-14px;width:88px;height:50px;margin-left:-44px;border-radius:50%;
   background:radial-gradient(closest-side,rgba(255,250,232,.46),transparent);filter:blur(5px)}
@@ -1211,7 +1227,7 @@ const css = `
   .sq-head h1{font-size:26px}
   .sq-head p{font-size:13px}
   .sq-body{flex-direction:row;align-items:flex-start;gap:16px}
-  .sq-pitch{flex:1 1 0;min-width:0;height:620px;border-radius:18px;position:sticky;top:16px}
+  .sq-pitch{flex:1 1 0;min-width:0;height:var(--pitchwide,620px);border-radius:18px;position:sticky;top:16px}
   .sq-pitch .circle{width:168px;height:168px;margin:-84px 0 0 -84px}
   .sq-man{width:100px;height:52px}
   .sq-under{width:100px}

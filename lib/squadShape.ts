@@ -129,24 +129,70 @@ function fwdLine(n: number): string[] {
  * shape added there appears here without being retyped.
  */
 export function slotsFor(name: string, shape: Shape): Slot[] {
-  const slots: Slot[] = [{ pos: 'GK', x: 50, y: 88 }]
-  const push = (names: string[], y: number) => {
-    const xs = across(names.length)
-    names.forEach((pos, i) => slots.push({ pos, x: xs[i], y }))
-  }
+  const slots: Slot[] = []
+  const bands = bandsFor(name, shape)
 
-  push(defLine(shape.def), shape.def >= 5 ? 72 : 70)
+  /**
+   * The rows are spread evenly down the pitch, top to bottom.
+   *
+   * They used to sit at fixed percentages -- 16, 46, 70, 88 -- chosen by
+   * eye for a 3-5-2 and then used for everything. A man is not a badge
+   * though: he is a badge with a name, a position and a stamina bar hanging
+   * under it, about 60px of him below the badge's centre and 22 above. At
+   * those percentages a 4-2-3-1's five rows stood 56px apart in places, so
+   * the midfielders' labels sat on top of the centre-backs' badges, and the
+   * keeper's name fell off the bottom of the pitch entirely (Ola, chat 61,
+   * with screenshots from an iPhone and an Android).
+   *
+   * Even spacing between TOP and BOTTOM gives every shape room for the
+   * whole block, and the page makes the pitch taller when a shape has five
+   * rows rather than four. BOTTOM keeps the keeper's own label inside the
+   * pitch instead of clipped by it.
+   */
+  /**
+   * Measured, not guessed: a man's block is 89px tall from the top of his
+   * badge on a phone -- badge, name, position, stamina bar. Rows therefore
+   * need about 95px between badge centres, and the last row needs 71px of
+   * pitch below its centre or the keeper's name is clipped by the edge.
+   *
+   * Those two demands are what set the pitch heights the page uses (392px
+   * for four rows, 480px for five): the numbers below put the rows inside
+   * them with room to spare, and sim/squad-layout.ts checks the arithmetic
+   * without a browser.
+   */
+  const { top: TOP, bottom: BOTTOM } = bands.length >= 5
+    ? { top: 5.5, bottom: 85 }
+    : { top: 7, bottom: 81 }
+  const step = bands.length > 1 ? (BOTTOM - TOP) / (bands.length - 1) : 0
 
-  // 4-2-3-1 is the one shape whose midfield stands in two bands
+  bands.forEach((row, i) => {
+    const y = TOP + step * i
+    const xs = across(row.length)
+    row.forEach((pos, j) => slots.push({ pos, x: xs[j], y }))
+  })
+
+  // the goalkeeper first, as every other reader of this list expects
+  return slots.sort((p, q) => (p.pos === 'GK' ? -1 : q.pos === 'GK' ? 1 : 0))
+}
+
+/**
+ * The rows of a shape, from the forwards down to the goalkeeper. Separated
+ * out so the page can ask how many there are and give a five-row shape a
+ * taller pitch.
+ */
+export function bandsFor(name: string, shape: Shape): string[][] {
+  const bands: string[][] = [fwdLine(shape.fwd)]
+
+  // 4-2-3-1 is the one shape whose midfield stands in two bands; every
+  // other five is flat, which is what makes it a 4-5-1 and not this
   if (name === '4-2-3-1' && shape.mid === 5) {
-    push(['CDM', 'CDM'], 55)
-    push(['LM', 'CAM', 'RM'], 32)
+    bands.push(['LM', 'CAM', 'RM'], ['CDM', 'CDM'])
   } else {
-    push(midLine(shape.mid), shape.fwd >= 3 ? 50 : 46)
+    bands.push(midLine(shape.mid))
   }
 
-  push(fwdLine(shape.fwd), shape.fwd === 1 ? 14 : 16)
-  return slots
+  bands.push(defLine(shape.def), ['GK'])
+  return bands
 }
 
 // ------------------------------------------------------- assignment, exactly
