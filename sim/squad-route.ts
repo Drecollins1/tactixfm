@@ -460,15 +460,20 @@ async function main() {
       (fake.tables.players as Row[]).filter(
         (p) => p.squad_role === 'Bench' && p.position === 'GK' && (p.injured_for ?? 0) === 0).length, 0)
 
-    // (a) the page's own payload is refused -- this is the earlier 400
+    /**
+     * (a) This is the payload that returned 400 in the browser in chat 52.
+     * It is accepted now: the rule asks whether a save TAKES the last fit
+     * keeper off the bench, not whether the bench happens to be short, so a
+     * manager already in that state is no longer locked out of saving
+     * anything at all (chat 56). The bench is left exactly as he sent it.
+     */
     const asThePageSends = await post(route, {
       formation: '4-4-2', tactic: 'balanced', startingXI: xi, bench: benchNoKeeper,
       positions: xi.map((playerId) => ({ playerId, plays: null })),
     })
-    ok('a save carrying that bench is refused',
-      [asThePageSends.status, asThePageSends.body.error],
-      [400, 'Keep a fit goalkeeper among your substitutes. Swap him for one of your reserve keepers instead.'])
-    ok('and nothing was written', stateOf(fake).bench.sort(), [...benchNoKeeper].sort())
+    ok('a save carrying that same bench now goes through',
+      [asThePageSends.status, asThePageSends.body.ok], [200, true])
+    ok('and the bench is untouched, not rebuilt', stateOf(fake).bench.sort(), [...benchNoKeeper].sort())
 
     // (b) correcting it is accepted
     const corrected = ['p12', 'p13', 'p14', 'p15', 'p16', 'p17', 'p18']
@@ -536,6 +541,88 @@ async function main() {
       [stateOf(fake).formation, stateOf(fake).tactic], [before.formation, before.tactic])
     const reread = await reloaded(route)
     ok('and a reload agrees', [reread.plays, reread.xi, reread.bench], [before.plays, before.xi, before.bench])
+  }
+
+  head('12. SWAPPING KEEPERS WITH A BENCH THAT HAS NONE')
+  {
+    /**
+     * Ola's club, chat 56: his bench holds no goalkeeper and his spare one
+     * is in the reserves. Swapping the two keepers is a legitimate thing to
+     * want, and Save has to succeed -- without rebuilding his bench behind
+     * his back and without softening the rule for anyone whose bench does
+     * have a keeper to lose.
+     */
+    const setup = () => {
+      fake.reset()
+      const players = fake.tables.players as Row[]
+      players.find((p) => p.id === 'p12')!.squad_role = 'Reserve'  // the spare keeper
+      players.find((p) => p.id === 'p19')!.squad_role = 'Bench'    // an outfielder takes his place
+      return players
+    }
+    const XI = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11']
+    const BENCH = ['p13', 'p14', 'p15', 'p16', 'p17', 'p18', 'p19']
+
+    // --- the keeper swap, exactly as the page sends it
+    setup()
+    const keeperSwapXI = XI.map((id) => (id === 'p01' ? 'p12' : id))
+    const swap = await post(route, {
+      formation: '4-4-2', tactic: 'balanced',
+      startingXI: keeperSwapXI, bench: BENCH,
+      positions: keeperSwapXI.map((playerId) => ({ playerId, plays: null })),
+    })
+    ok('swapping the starting keeper for the reserve keeper saves', [swap.status, swap.body.ok], [200, true])
+
+    const after = stateOf(fake)
+    ok('the reserve keeper is now starting', after.xi.includes('p12'), true)
+    ok('the old keeper is out of the eleven', after.xi.includes('p01'), false)
+    ok('the eleven is still eleven', after.xi.length, 11)
+    ok('the bench was NOT rebuilt', after.bench, [...BENCH].sort())
+    ok('nobody else moved', after.xi, [...keeperSwapXI].sort())
+
+    const back = await reloaded(route)
+    ok('reopening finds the right keeper starting', back.xi.includes('p12'), true)
+    ok('and the old one not', back.xi.includes('p01'), false)
+    ok('and the bench as it was', back.bench, [...BENCH].sort())
+    ok('the old keeper is a reserve now',
+      (fake.tables.players as Row[]).find((p) => p.id === 'p01')!.squad_role, 'Reserve')
+
+    // --- an ordinary outfield swap under the same conditions
+    setup()
+    const outfieldXI = XI.map((id) => (id === 'p09' ? 'p13' : id))
+    const plain = await post(route, {
+      formation: '4-4-2', tactic: 'balanced',
+      startingXI: outfieldXI, bench: ['p09', 'p14', 'p15', 'p16', 'p17', 'p18', 'p19'],
+      positions: outfieldXI.map((playerId) => ({ playerId, plays: null })),
+    })
+    ok('an ordinary outfield swap saves too', [plain.status, plain.body.ok], [200, true])
+    ok('the man coming on is in', stateOf(fake).xi.includes('p13'), true)
+    ok('the man going off took his place on the bench',
+      stateOf(fake).bench.includes('p09'), true)
+
+    // --- the protection still holds where there IS a keeper to lose
+    fake.reset()   // seed: p12 is a fit keeper ON the bench
+    ok('this club starts with a keeper on the bench',
+      (fake.tables.players as Row[]).some(
+        (p) => p.squad_role === 'Bench' && p.position === 'GK' && (p.injured_for ?? 0) === 0), true)
+    const strip = await post(route, {
+      startingXI: XI, bench: ['p13', 'p14', 'p15', 'p16', 'p17', 'p18', 'p19'],
+    })
+    ok('taking the last fit bench keeper off is still refused',
+      [strip.status, strip.body.error],
+      [400, 'Keep a fit goalkeeper among your substitutes. Swap him for one of your reserve keepers instead.'])
+
+    // --- and swapping that bench keeper INTO the side still works,
+    //     because the man going out takes his place
+    fake.reset()
+    const upXI = XI.map((id) => (id === 'p01' ? 'p12' : id))
+    const promote = await post(route, {
+      startingXI: upXI, bench: ['p01', 'p13', 'p14', 'p15', 'p16', 'p17', 'p18'],
+    })
+    ok('promoting the bench keeper, the old one dropping to the bench, is accepted',
+      [promote.status, promote.body.ok], [200, true])
+    ok('and the bench still has a fit keeper',
+      (fake.tables.players as Row[]).some(
+        (p) => p.squad_role === 'Bench' && p.position === 'GK' && (p.injured_for ?? 0) === 0), true)
   }
 
   head('VERDICT')

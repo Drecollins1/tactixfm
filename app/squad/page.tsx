@@ -149,8 +149,14 @@ export default function SquadPage() {
    * Nothing is saved by it, so it is the one action that still works while
    * the side has unsaved changes.
    */
-  const [comparing, setComparing] = useState(false)
-  const [compareWith, setCompareWith] = useState<string | null>(null)
+  /**
+   * The second man of a pair. Tapping two players never moves anybody: it
+   * puts them side by side with a Swap button, and only Swap exchanges
+   * them (Ola, chat 55 -- "do not automatically swap players just because
+   * I tap two of them"). It is also the comparison, which is the same
+   * thing looked at a different way.
+   */
+  const [pairWith, setPairWith] = useState<string | null>(null)
   const [moved, setMoved] = useState<Move[]>([])
   /** what the last automatic selection did, so it can be read before saving */
   const [autoNote, setAutoNote] = useState<string | null>(null)
@@ -202,8 +208,7 @@ export default function SquadPage() {
       setMoved([])
       setAutoNote(null)
       setPicked(null)
-      setComparing(false)
-      setCompareWith(null)
+      setPairWith(null)
       setError(null)
     } catch {
       setError('Could not reach the server. Check your connection.')
@@ -340,8 +345,7 @@ export default function SquadPage() {
   /** Put the selection down, and whatever was being compared with it. */
   function clearPick() {
     setPicked(null)
-    setComparing(false)
-    setCompareWith(null)
+    setPairWith(null)
   }
 
   /**
@@ -355,58 +359,74 @@ export default function SquadPage() {
   function tap(id: string) {
     if (busy) return
     setFlash(null)
-
-    // waiting for the second man of a comparison: nobody moves
-    if (comparing && picked) {
-      if (id === picked) { setComparing(false); return }
-      setCompareWith(id)
-      setComparing(false)
-      return
-    }
-    if (compareWith) { setCompareWith(null) }
-
+    setError(null)
     if (picked === null) { setPicked(id); return }
     if (picked === id) { clearPick(); return }
+    if (pairWith === id) { setPairWith(null); return }
+    setPairWith(id)
+  }
 
-    const aIn = xiIds.includes(picked)
-    const bIn = xiIds.includes(id)
+  /**
+   * What tapping Swap would do with the two men, and why it cannot when it
+   * cannot. Worked out in one place so the button, its label and the
+   * reason it is missing can never disagree.
+   */
+  function swapPlan(one: Player, two: Player): { kind: 'places' | 'roles'; label: string } | { why: string } {
+    const aIn = xiIds.includes(one.id)
+    const bIn = xiIds.includes(two.id)
+    if (aIn && bIn) return { kind: 'places', label: 'Swap their positions' }
+    if (!aIn && !bIn) {
+      return { why: 'Both are outside your eleven. Pick one of them and a man on the pitch.' }
+    }
+    const off = aIn ? one : two
+    const on = aIn ? two : one
+    if ((off.position === 'GK') !== (on.position === 'GK')) {
+      return { why: 'A goalkeeper can only be swapped for a goalkeeper.' }
+    }
+    if ((on.injured_for ?? 0) > 0) {
+      return { why: `${on.name} is injured and cannot play yet.` }
+    }
+    return { kind: 'roles', label: `Swap ${on.name} for ${off.name}` }
+  }
+
+  /**
+   * Exchange the two. Men already in the eleven trade positions; otherwise
+   * the one outside comes in and takes the other's place, and the other
+   * takes his -- substitute for substitute, reserve for reserve, keeper
+   * for keeper. A starting keeper and a RESERVE keeper change over
+   * directly: there is no step through the bench (Ola, chat 55).
+   *
+   * Both halves of a deliberate change go into the baseline, so the choice
+   * survives a later change of shape.
+   */
+  function doSwap() {
+    if (busy || !picked || !pairWith) return
     const one = byId.get(picked)
-    const two = byId.get(id)
-    if (!one || !two) { setPicked(null); return }
+    const two = byId.get(pairWith)
+    if (!one || !two) { clearPick(); return }
+    const plan = swapPlan(one, two)
+    if ('why' in plan) { setError(plan.why); return }
 
-    if (aIn && bIn) {
-      const next: Want = new Map(want)
-      const base: Want = new Map(baseWant)
+    const next: Want = new Map(want)
+    const base: Want = new Map(baseWant)
+
+    if (plan.kind === 'places') {
       const was = wantOf(one as Man, want)
       const now = wantOf(two as Man, want)
       next.set(one.id, now); next.set(two.id, was)
       base.set(one.id, now); base.set(two.id, was)
       setWant(next); setBaseWant(base)
-    } else if (!aIn && !bIn) {
-      // two men outside the eleven: the second is simply the new choice
-      setPicked(id)
-      return
     } else {
+      const aIn = xiIds.includes(one.id)
       const off = aIn ? one : two
       const on = aIn ? two : one
-      if ((off.position === 'GK') !== (on.position === 'GK')) {
-        setError('A goalkeeper can only be swapped for a goalkeeper.')
-        setPicked(null)
-        return
-      }
-      if ((on.injured_for ?? 0) > 0) {
-        setError(`${on.name} is injured and cannot play yet.`)
-        setPicked(null)
-        return
-      }
       const place = wantOf(off as Man, want)
-      const next: Want = new Map(want)
-      const base: Want = new Map(baseWant)
       next.delete(off.id); next.set(on.id, place)
       base.delete(off.id); base.set(on.id, place)
       setWant(next); setBaseWant(base)
       setXiIds(xiIds.map((x) => (x === off.id ? on.id : x)))
-      // he keeps the place on the bench that the man coming on has left
+      // the man going out takes the place the man coming on has left:
+      // the bench if he was a substitute, the reserves if he was one
       setBenchIds(benchIds.map((x) => (x === on.id ? off.id : x)))
     }
 
@@ -507,7 +527,8 @@ export default function SquadPage() {
   const legs = (p: Player) => (typeof p.freshness === 'number' ? p.freshness : 100)
   const hurt = (p: Player) => (p.injured_for ?? 0) > 0
   const onFocus = players.filter((p) => p.training_focus).length
-  const against = compareWith ? byId.get(compareWith) ?? null : null
+  const against = pairWith ? byId.get(pairWith) ?? null : null
+  const plan = chosen && against ? swapPlan(chosen, against) : null
   const roleOf = (p: Player) =>
     xiIds.includes(p.id) ? 'Starting XI' : benchIds.includes(p.id) ? 'Substitute' : 'Reserve'
 
@@ -613,8 +634,9 @@ export default function SquadPage() {
 
         {!keeperOnBench ? (
           <p className="sq-warn">
-            No fit goalkeeper among your substitutes. Saving will be refused until there
-            is one.{benchIds.length >= 7 ? ' Your bench is full, so send a substitute to the reserves first,' : ''}{' '}
+            No fit goalkeeper among your substitutes. If your keeper is hurt before
+            kickoff you will have nobody to bring
+            on.{benchIds.length >= 7 ? ' Your bench is full, so send a substitute to the reserves first, then' : ''}{' '}
             tap a reserve keeper below and choose <b>Make him a substitute</b>.
             {' '}<b>Auto-pick best XI</b> does it for you.
           </p>
@@ -691,13 +713,21 @@ export default function SquadPage() {
             {chosen && against ? (
               <div className="sq-detail">
                 <div className="sq-comparehead">
-                  <span className="sq-lbl">COMPARING</span>
-                  <button type="button" className="sq-x" onClick={() => setCompareWith(null)}>Close</button>
+                  <span className="sq-lbl">SWAP THESE TWO?</span>
+                  <button type="button" className="sq-x" onClick={clearPick}>Cancel</button>
                 </div>
                 <div className="sq-compare">
                   {card(chosen, against)}
                   {card(against, chosen)}
                 </div>
+                {plan && 'label' in plan ? (
+                  <button type="button" className="sq-btn go wide" disabled={busy} onClick={doSwap}>
+                    {plan.label}
+                  </button>
+                ) : (
+                  <p className="hint">{plan && 'why' in plan ? plan.why : null}</p>
+                )}
+                <p className="hint">Nothing is saved until you press Save.</p>
               </div>
             ) : chosen ? (
               <div className="sq-detail">
@@ -793,23 +823,10 @@ export default function SquadPage() {
                   </>
                 )}
 
-                {/* comparing writes nothing, so it works while the side is unsaved */}
-                <div className="sq-acts">
-                  <button
-                    type="button"
-                    className={`sq-btn ghost sm${comparing ? ' armed' : ''}`}
-                    onClick={() => setComparing(!comparing)}
-                  >
-                    {comparing ? 'Pick the other man' : 'Compare with…'}
-                  </button>
-                </div>
 
                 <p className="hint">
-                  {comparing
-                    ? 'Now tap the man to weigh him against.'
-                    : chosenIn
-                      ? 'Now tap the place he should take.'
-                      : 'Now tap the man he comes on for.'}
+                  Now tap the man to swap him with — on the pitch, the bench or
+                  the reserves. You will see them side by side before anything moves.
                 </p>
               </div>
             ) : (
@@ -1023,7 +1040,7 @@ const css = `
 .sq-card small{display:block;font-size:12px;line-height:1.55;color:var(--dim)}
 .sq-card .sq-legs{margin-top:7px}
 .sq-card .sq-kind{margin:7px 0 0 !important}
-.sq-btn.armed{border-color:var(--lime);color:var(--lime)}
+.sq-btn.wide{width:100%;margin-top:10px}
 
 .sq-seg{display:flex;gap:6px;margin-top:10px}
 .sq-seg button{flex:1;min-height:44px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;

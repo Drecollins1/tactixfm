@@ -544,12 +544,29 @@ export async function POST(request: Request) {
          * with an injured man holding the only bench keeper's place -- and,
          * when his starting keeper was hurt two minutes before kickoff, with
          * no keeper on the pitch at all.
+         *
+         * WHAT IT ASKS NOW (chat 56). It used to refuse whenever the bench
+         * being saved had no fit keeper and the squad had one anywhere. For
+         * a manager whose bench ALREADY had none that refused everything:
+         * Ola could not swap his keepers, could not move an outfielder, could
+         * not save at all, because every save was judged against a state he
+         * was already in and could not leave. The rule now refuses the thing
+         * it was written to stop -- a save that TAKES the last fit keeper off
+         * the bench -- and lets a bench that was already short be saved
+         * without being made worse. Nobody's bench is rebuilt for them; the
+         * squad page says plainly when a keeper is missing and offers to fix
+         * it.
          */
         const fit = (p: { injured_for?: number | null }) => (p.injured_for ?? 0) === 0
+        const isKeeper = (p: { position?: string; injured_for?: number | null }) =>
+          p.position === 'GK' && fit(p)
         const benchKeepers = rest.filter(
-          (p) => bench.includes(p.id as string) && p.position === 'GK' && fit(p),
+          (p) => bench.includes(p.id as string) && isKeeper(p),
         ).length
-        if (benchKeepers < 1 && rest.some((p) => p.position === 'GK' && fit(p))) {
+        const hadBenchKeeper = (squad ?? []).some(
+          (p) => p.squad_role === 'Bench' && isKeeper(p),
+        )
+        if (benchKeepers < 1 && hadBenchKeeper) {
           return NextResponse.json(
             {
               ok: false,

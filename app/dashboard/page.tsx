@@ -638,7 +638,10 @@ export default function DashboardPage() {
                 </p>
 
                 <div className="tx-actions">
-                  <Link className={`tx-btn tx-primary${live ? ' pulse' : ''}`} href={action.href}>
+                  <Link
+                    className={`tx-btn tx-primary${action.live ? ' live pulse' : ''}`}
+                    href={action.href}
+                  >
                     {action.label}
                     <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
                       <path d="M5 12h13m-5-6 6 6-6 6" fill="none" stroke="currentColor"
@@ -1146,6 +1149,12 @@ const css = `
   font-weight:700;box-shadow:0 7px 20px rgba(28,133,82,.35)}
 .tx-primary.pulse{animation:txp 2.4s ease-in-out infinite}
 @keyframes txp{0%,100%{box-shadow:0 7px 20px rgba(28,133,82,.35)}50%{box-shadow:0 7px 30px rgba(75,208,122,.55)}}
+/* A match being played is not a choice to make but a thing happening now,
+   so Watch Live is red while Set Tactics stays green (Ola, chat 55). */
+.tx-primary.live{background:linear-gradient(180deg,#E0604B,#A8321F);border-color:#F07A64;
+  color:#FFF4F1;box-shadow:0 7px 20px rgba(168,50,31,.38)}
+.tx-primary.live.pulse{animation:txlive 2.4s ease-in-out infinite}
+@keyframes txlive{0%,100%{box-shadow:0 7px 20px rgba(168,50,31,.38)}50%{box-shadow:0 7px 30px rgba(224,96,75,.6)}}
 .tx-ghost{background:rgba(255,255,255,.03)}
 
 /* ---------- news ---------- */
@@ -1361,7 +1370,7 @@ const css = `
   .tx-foot{grid-area:foot}
 }
 @media (prefers-reduced-motion:reduce){
-  .tx-skel,.tx-primary.pulse,.tx-livedot{animation:none}
+  .tx-skel,.tx-primary.pulse,.tx-primary.live.pulse,.tx-livedot{animation:none}
   .tx-fold summary svg{transition:none}
 }
 `
