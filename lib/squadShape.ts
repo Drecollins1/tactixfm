@@ -366,6 +366,8 @@ export interface Lineup {
   formation: string
   tactic: string
   xi: string[]
+  /** the substitutes, who can come on; everyone else is a reserve */
+  bench: string[]
   /** player id -> what a save would store, null when it is his own position */
   plays: Record<string, string | null>
 }
@@ -375,6 +377,7 @@ export type Change =
   | { kind: 'tactic'; to: string }
   | { kind: 'sub'; onId: string; offId: string }
   | { kind: 'moved'; id: string; from: string | null; to: string | null }
+  | { kind: 'bench'; onId: string; offId: string }
 
 /**
  * What a save would actually change, by comparing two states rather than
@@ -403,6 +406,22 @@ export function diffLineup(saved: Lineup, now: Lineup): Change[] {
     const after = now.plays[id] ?? null
     if (before !== after) out.push({ kind: 'moved', id, from: before, to: after })
   }
+
+  /**
+   * Who changed places between the substitutes and the reserves. Men
+   * already counted in a substitution are left out of it: one of them
+   * leaving the bench is part of coming on, not a separate decision.
+   */
+  const inSub = new Set([...dropped, ...added])
+  const benchWas = saved.bench.filter((id) => !inSub.has(id))
+  const benchNow = now.bench.filter((id) => !inSub.has(id))
+  const off = benchWas.filter((id) => !benchNow.includes(id))
+  const on = benchNow.filter((id) => !benchWas.includes(id))
+  off.forEach((offId, i) => {
+    const onId = on[i]
+    if (onId) out.push({ kind: 'bench', onId, offId })
+  })
+
   return out
 }
 
@@ -524,8 +543,9 @@ export function lineupOf(
   want: Want,
   formation: string,
   tactic: string,
+  bench: string[] = [],
 ): Lineup {
   const plays: Record<string, string | null> = {}
   for (const p of xi) plays[p.id] = playsValue(p.position, wantOf(p, want))
-  return { formation, tactic, xi: xi.map((p) => p.id), plays }
+  return { formation, tactic, xi: xi.map((p) => p.id), bench, plays }
 }

@@ -625,6 +625,76 @@ async function main() {
         (p) => p.squad_role === 'Bench' && p.position === 'GK' && (p.injured_for ?? 0) === 0), true)
   }
 
+  head('13. SUBSTITUTE AND RESERVE CHANGING PLACES')
+  {
+    /**
+     * Ola's case, chat 57: his reserve keeper takes a substitute's place on
+     * the bench, and the substitute goes to the reserves. Nobody's position
+     * is decided by it, so the goalkeeper-for-goalkeeper rule does not
+     * apply -- a keeper may replace a right-back on the bench. The eleven
+     * is untouched and the bench stays seven.
+     */
+    fake.reset()
+    const players = fake.tables.players as Row[]
+    players.find((p) => p.id === 'p12')!.squad_role = 'Reserve'  // the keeper, in the reserves
+    players.find((p) => p.id === 'p19')!.squad_role = 'Bench'    // an outfielder on the bench
+
+    const XI = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11']
+    const before = stateOf(fake)
+    ok('the bench starts seven strong', before.bench.length, 7)
+    ok('and holds no keeper',
+      before.bench.filter((id) => players.find((p) => p.id === id)!.position === 'GK').length, 0)
+
+    // the keeper takes p19's place; p19 goes to the reserves
+    const bench = before.bench.map((id) => (id === 'p19' ? 'p12' : id))
+    const res = await post(route, {
+      formation: '4-4-2', tactic: 'balanced', startingXI: XI, bench,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+    })
+    ok('a keeper replacing an outfielder on the bench saves', [res.status, res.body.ok], [200, true])
+
+    const after = stateOf(fake)
+    ok('the keeper is a substitute now',
+      players.find((p) => p.id === 'p12')!.squad_role, 'Bench')
+    ok('the outfielder is a reserve now',
+      players.find((p) => p.id === 'p19')!.squad_role, 'Reserve')
+    ok('the bench is still seven', after.bench.length, 7)
+    ok('and now holds a fit keeper',
+      after.bench.filter((id) => players.find((p) => p.id === id)!.position === 'GK').length, 1)
+    ok('the eleven never moved', after.xi, before.xi)
+    ok('nobody was given a position', Object.values(after.plays).filter(Boolean), [])
+    ok('nor did the other six substitutes move',
+      after.bench.filter((id) => id !== 'p12').sort(),
+      before.bench.filter((id) => id !== 'p19').sort())
+
+    const back = await reloaded(route)
+    ok('reopening keeps the keeper on the bench', back.bench.includes('p12'), true)
+    ok('and the outfielder out of it', back.bench.includes('p19'), false)
+    ok('and the eleven as it was', back.xi, before.xi)
+
+    // the reverse direction works too
+    const undo = await post(route, {
+      formation: '4-4-2', tactic: 'balanced', startingXI: XI, bench: before.bench,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+    })
+    ok('putting it back is refused, because that bench loses its only keeper',
+      [undo.status, undo.body.error],
+      [400, 'Keep a fit goalkeeper among your substitutes. Swap him for one of your reserve keepers instead.'])
+    ok('so the bench keeps its keeper', stateOf(fake).bench.includes('p12'), true)
+
+    // swapping two OUTFIELD men between bench and reserves is ordinary
+    const nowBench = stateOf(fake).bench
+    const outfieldSwap = nowBench.map((id) => (id === 'p13' ? 'p20' : id))
+    const plain = await post(route, {
+      formation: '4-4-2', tactic: 'balanced', startingXI: XI, bench: outfieldSwap,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+    })
+    ok('an outfielder changing places with a reserve saves', [plain.status, plain.body.ok], [200, true])
+    ok('he is a substitute', players.find((p) => p.id === 'p20')!.squad_role, 'Bench')
+    ok('and the other a reserve', players.find((p) => p.id === 'p13')!.squad_role, 'Reserve')
+    ok('the bench is still seven', stateOf(fake).bench.length, 7)
+  }
+
   head('VERDICT')
   console.log(`${pass} checks passed, ${fail} failed`)
   for (const f of failures) console.log('  FAIL  ' + f)

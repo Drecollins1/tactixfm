@@ -509,6 +509,42 @@ head('6. AUTO-PICK — the strongest eleven, which is not the same job as a shap
   }
 }
 
+// ============================== 7. the bench is part of what a save changes
+
+head('7. BENCH AND RESERVES — a change of role is a change to save')
+
+{
+  const xi = squadAt(FORMATION_XI['4-4-2'] as string[])
+  const spare = squadAt(['GK', 'CB', 'CM', 'ST', 'LM', 'RB', 'CAM', 'LW'], 'x')
+  const base = own(xi)
+  const bench = spare.slice(0, 7).map((p) => p.id)
+  const reserve = spare[7].id
+  const saved = lineupOf(xi, base, '4-4-2', 'balanced', bench)
+
+  ok('an untouched side has nothing to save',
+    diffLineup(saved, lineupOf(xi, base, '4-4-2', 'balanced', bench)), [])
+
+  // a substitute and a reserve change places
+  const swapped = bench.map((id) => (id === bench[6] ? reserve : id))
+  const changes = diffLineup(saved, lineupOf(xi, base, '4-4-2', 'balanced', swapped))
+  ok('it counts as one change', changes.length, 1)
+  ok('and it says which way round', changes[0], { kind: 'bench', onId: reserve, offId: bench[6] })
+  ok('putting them back leaves nothing to save',
+    diffLineup(saved, lineupOf(xi, base, '4-4-2', 'balanced', bench)), [])
+
+  // a substitution is not also counted as a bench change
+  const on = spare[0]
+  const off = xi.find((p) => p.position === 'ST')!
+  const nextXi = xi.filter((p) => p !== off).concat(on)
+  const nextWant: Want = new Map(base)
+  nextWant.delete(off.id)
+  nextWant.set(on.id, wantOf(off, base))
+  const nextBench = bench.map((id) => (id === on.id ? off.id : id))
+  const subChanges = diffLineup(saved, lineupOf(nextXi, nextWant, '4-4-2', 'balanced', nextBench))
+  ok('a substitution is one change, not two', subChanges.length, 1)
+  ok('and it is a substitution', subChanges[0].kind, 'sub')
+}
+
 // ------------------------------------------------------------------ verdict
 
 head('VERDICT')

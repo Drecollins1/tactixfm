@@ -204,7 +204,8 @@ export default function SquadPage() {
       setBenchIds(all.filter((p) => p.squad_role === 'Bench').map((p) => p.id))
       setWant(stored)
       setBaseWant(new Map(stored))
-      setSaved(lineupOf(xi as Man[], stored, shape, how))
+      setSaved(lineupOf(xi as Man[], stored, shape, how,
+        all.filter((p) => p.squad_role === 'Bench').map((p) => p.id)))
       setMoved([])
       setAutoNote(null)
       setPicked(null)
@@ -259,8 +260,8 @@ export default function SquadPage() {
 
   const changes: Change[] = useMemo(() => {
     if (!saved) return []
-    return diffLineup(saved, lineupOf(xi as Man[], want, formation, tactic))
-  }, [saved, xi, want, formation, tactic])
+    return diffLineup(saved, lineupOf(xi as Man[], want, formation, tactic, benchIds))
+  }, [saved, xi, want, formation, tactic, benchIds])
 
   const dirty = changes.length > 0
 
@@ -284,6 +285,7 @@ export default function SquadPage() {
     if (c.kind === 'formation') return `Formation to ${c.to}`
     if (c.kind === 'tactic') return `Tactic to ${sentence(c.to)}`
     if (c.kind === 'sub') return `${nameOf(c.onId)} on for ${nameOf(c.offId)}`
+    if (c.kind === 'bench') return `${nameOf(c.onId)} to the bench, ${nameOf(c.offId)} to the reserves`
     const man = byId.get(c.id)
     return `${nameOf(c.id)} to ${role(c.to ?? man?.position ?? '')}`
   }
@@ -367,26 +369,68 @@ export default function SquadPage() {
   }
 
   /**
-   * What tapping Swap would do with the two men, and why it cannot when it
-   * cannot. Worked out in one place so the button, its label and the
-   * reason it is missing can never disagree.
+   * What Swap would do with the two men, and why it cannot when it cannot.
+   * Worked out in one place so the button, its wording and the reason it is
+   * missing can never disagree.
+   *
+   * All four exchanges a manager can mean (Ola, chat 57):
+   *   two in the eleven        they trade positions
+   *   one in, one out          the outsider comes on in the other's place
+   *   substitute and reserve   they trade squad roles, and nothing else
+   *   -- and nothing where there is nothing to exchange.
+   *
+   * The goalkeeper rule guards the ELEVEN: a side must field exactly one
+   * keeper, so a keeper may only be exchanged for a keeper when one of them
+   * is entering or leaving the side. Moving a man between the bench and the
+   * reserves decides nobody's position, so it does not apply there -- which
+   * is how a reserve keeper takes a substitute's place.
    */
-  function swapPlan(one: Player, two: Player): { kind: 'places' | 'roles'; label: string } | { why: string } {
+  function swapPlan(one: Player, two: Player):
+    | { kind: 'places' | 'in' | 'bench'; label: string; detail: string }
+    | { why: string } {
     const aIn = xiIds.includes(one.id)
     const bIn = xiIds.includes(two.id)
-    if (aIn && bIn) return { kind: 'places', label: 'Swap their positions' }
-    if (!aIn && !bIn) {
-      return { why: 'Both are outside your eleven. Pick one of them and a man on the pitch.' }
+
+    if (aIn && bIn) {
+      return {
+        kind: 'places',
+        label: 'Swap Players',
+        detail: `${one.name} to ${role(wantOf(two as Man, want))} · ${two.name} to ${role(wantOf(one as Man, want))}`,
+      }
     }
+
+    if (!aIn && !bIn) {
+      const aBench = benchIds.includes(one.id)
+      const bBench = benchIds.includes(two.id)
+      if (aBench === bBench) {
+        return {
+          why: aBench
+            ? 'Both are already substitutes. Pick one of them and a reserve.'
+            : 'Both are already reserves. Pick one of them and a substitute, or a man on the pitch.',
+        }
+      }
+      const up = aBench ? two : one      // coming onto the bench
+      const down = aBench ? one : two    // going to the reserves
+      return {
+        kind: 'bench',
+        label: 'Swap Players',
+        detail: `${up.name} to the bench · ${down.name} to the reserves`,
+      }
+    }
+
     const off = aIn ? one : two
     const on = aIn ? two : one
     if ((off.position === 'GK') !== (on.position === 'GK')) {
-      return { why: 'A goalkeeper can only be swapped for a goalkeeper.' }
+      return { why: 'A goalkeeper can only be swapped for a goalkeeper in your eleven.' }
     }
     if ((on.injured_for ?? 0) > 0) {
       return { why: `${on.name} is injured and cannot play yet.` }
     }
-    return { kind: 'roles', label: `Swap ${on.name} for ${off.name}` }
+    return {
+      kind: 'in',
+      label: 'Swap Players',
+      detail: `${on.name} into the side · ${off.name} to the ${benchIds.includes(on.id) ? 'bench' : 'reserves'}`,
+    }
   }
 
   /**
@@ -409,6 +453,20 @@ export default function SquadPage() {
 
     const next: Want = new Map(want)
     const base: Want = new Map(baseWant)
+
+    if (plan.kind === 'bench') {
+      // squad roles only: the one on the bench goes to the reserves and the
+      // one in the reserves takes his place, so the bench stays seven and
+      // nobody else is touched
+      const aBench = benchIds.includes(one.id)
+      const up = aBench ? two : one
+      const down = aBench ? one : two
+      setBenchIds(benchIds.map((x) => (x === down.id ? up.id : x)))
+      setError(null)
+      setMoved([])
+      clearPick()
+      return
+    }
 
     if (plan.kind === 'places') {
       const was = wantOf(one as Man, want)
@@ -635,9 +693,8 @@ export default function SquadPage() {
         {!keeperOnBench ? (
           <p className="sq-warn">
             No fit goalkeeper among your substitutes. If your keeper is hurt before
-            kickoff you will have nobody to bring
-            on.{benchIds.length >= 7 ? ' Your bench is full, so send a substitute to the reserves first, then' : ''}{' '}
-            tap a reserve keeper below and choose <b>Make him a substitute</b>.
+            kickoff you will have nobody to bring on. Tap a reserve keeper and the
+            substitute he should replace, then <b>Swap Players</b>.
             {' '}<b>Auto-pick best XI</b> does it for you.
           </p>
         ) : null}
@@ -713,7 +770,7 @@ export default function SquadPage() {
             {chosen && against ? (
               <div className="sq-detail">
                 <div className="sq-comparehead">
-                  <span className="sq-lbl">SWAP THESE TWO?</span>
+                  <span className="sq-lbl">TWO PLAYERS SELECTED</span>
                   <button type="button" className="sq-x" onClick={clearPick}>Cancel</button>
                 </div>
                 <div className="sq-compare">
@@ -721,8 +778,9 @@ export default function SquadPage() {
                   {card(against, chosen)}
                 </div>
                 {plan && 'label' in plan ? (
-                  <button type="button" className="sq-btn go wide" disabled={busy} onClick={doSwap}>
-                    {plan.label}
+                  <button type="button" className="sq-swap" disabled={busy} onClick={doSwap}>
+                    <b>&#8646; {plan.label}</b>
+                    <i>{plan.detail}</i>
                   </button>
                 ) : (
                   <p className="hint">{plan && 'why' in plan ? plan.why : null}</p>
@@ -1040,7 +1098,18 @@ const css = `
 .sq-card small{display:block;font-size:12px;line-height:1.55;color:var(--dim)}
 .sq-card .sq-legs{margin-top:7px}
 .sq-card .sq-kind{margin:7px 0 0 !important}
-.sq-btn.wide{width:100%;margin-top:10px}
+/* the one button on this panel, and it has to be unmissable on a phone:
+   what it does on the first line, what it will do to these two on the
+   second (Ola, chat 57) */
+.sq-swap{width:100%;margin-top:12px;min-height:60px;padding:11px 14px;border-radius:13px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  cursor:pointer;font-family:inherit;border:1px solid #55D98E;
+  background:linear-gradient(180deg,#45C77F,#1C8552);color:#04140B;
+  box-shadow:0 6px 18px rgba(28,133,82,.34)}
+.sq-swap b{font-size:16px;font-weight:700;letter-spacing:.2px}
+.sq-swap i{font-style:normal;font-size:12px;font-weight:600;color:#0A3A24;text-align:center;
+  line-height:1.3}
+.sq-swap:disabled{opacity:.55;cursor:default}
 
 .sq-seg{display:flex;gap:6px;margin-top:10px}
 .sq-seg button{flex:1;min-height:44px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;
