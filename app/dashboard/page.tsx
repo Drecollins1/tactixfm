@@ -76,7 +76,7 @@ interface Standing {
 }
 interface NewsItem {
   id: string
-  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice'
+  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice' | 'reunion'
   at: string | null
   text: string
   mine: boolean
@@ -1171,6 +1171,8 @@ const css = `
 .tx-dot{width:7px;height:7px;border-radius:50%;margin-top:6px;flex:0 0 auto;background:var(--dim)}
 .k-signing{background:var(--bright)}.k-result{background:var(--gold)}
 .k-top{background:#7AA7F0}.k-retirement{background:#E2907F}.k-notice{background:var(--dim)}
+/* a man against the club that sold him (chat 65) */
+.k-reunion{background:var(--gold);box-shadow:0 0 0 3px rgba(233,180,76,.2)}
 .tx-viewall{display:block;width:100%;background:transparent;border:0;border-top:1px solid var(--line);
   color:var(--bright);font-family:inherit;font-size:13.5px;font-weight:600;padding:12px;
   cursor:pointer;margin-top:4px}

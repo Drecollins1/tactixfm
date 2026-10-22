@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react'
 
 export interface NewsItem {
   id: string
-  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice'
+  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice' | 'reunion'
   at: string | null
   text: string
   mine: boolean

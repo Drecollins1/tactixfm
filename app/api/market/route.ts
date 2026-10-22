@@ -277,10 +277,39 @@ export async function GET(request: Request) {
     if (poolErr) throw new Error(`Could not read the market: ${poolErr.message}`)
     if (squadErr) throw new Error(`Could not read your squad: ${squadErr.message}`)
 
+    /**
+     * WHERE EACH MAN HAS BEEN (chat 65, 68).
+     *
+     * The transfers table has held every move since 14 September and nothing
+     * but a 48-hour news window has ever read it. Two queries add it to the
+     * screen: the rows for the men on show, and the names of the clubs they
+     * name. No migration, nothing written, and a player with no rows simply
+     * has no history -- which is most of the pool.
+     *
+     * Club names are resolved here rather than stored on the row, so a club
+     * the rollover has deleted comes back as a null id. The page says "a club
+     * since dissolved" rather than dropping the move; keeping the name on the
+     * row is the Phase 1 repair.
+     */
+    const onShow = [
+      ...((pool ?? []) as { id: string }[]).map((p) => p.id),
+      ...((squad ?? []) as { id: string }[]).map((p) => p.id),
+    ]
+    const history = await historyFor(onShow)
+
+    /**
+     * And what his own men have done this season, for the player panel:
+     * squad_values is about money and does not carry it. His club only --
+     * the pool is nobody's.
+     */
+    const stats = await statsFor(club.id)
+
     return NextResponse.json({
       ok: true,
       clubName: club.name,
       tier,
+      history,
+      stats,
       squadPicked: Boolean(club.squad_selected_at),
       windowOpen: await windowOpen(),
       coins: manager?.coins ?? 0,
@@ -355,6 +384,94 @@ export async function POST(request: Request) {
     const message = err instanceof Error ? err.message : 'Could not complete that.'
     return NextResponse.json({ ok: false, error: message }, { status: 400 })
   }
+}
+
+/**
+ * A club's own men, this season, keyed by player (chat 68). Appearances and
+ * goals are reset every rollover by apply_ageing, so these are the season's
+ * figures and the player panel says so: career totals are Phase 2.
+ */
+async function statsFor(clubId: string): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {}
+  try {
+    const { data } = await supabaseAdmin
+      .from('players')
+      .select('id, apps, goals, assists, freshness, injured_for')
+      .eq('club_id', clubId)
+    for (const p of data ?? []) {
+      out[p.id as string] = {
+        apps: Number(p.apps ?? 0),
+        goals: Number(p.goals ?? 0),
+        assists: Number(p.assists ?? 0),
+        freshness: Number(p.freshness ?? 100),
+        injuredFor: Number(p.injured_for ?? 0),
+      }
+    }
+  } catch {
+    // the panel shows dashes rather than failing the screen
+  }
+  return out
+}
+
+/**
+ * Every move made by the men on this screen, keyed by player (chat 68).
+ *
+ * `fee` is the row's own price, which since 069 is the one-sided balance: on
+ * a swap a zero means the man came the other way in an exchange rather than
+ * that he was free, and lib/playerHistory says so in words instead of
+ * printing a number it cannot stand behind.
+ *
+ * Nothing here is allowed to break the market. A history that cannot be read
+ * is a missing line under a name, not a screen that fails to load.
+ */
+async function historyFor(playerIds: string[]): Promise<Record<string, unknown[]>> {
+  const out: Record<string, unknown[]> = {}
+  if (playerIds.length === 0) return out
+
+  try {
+    const { data: moves } = await supabaseAdmin
+      .from('transfers')
+      .select('player_id, from_club_id, to_club_id, price, transfer_type, created_at, swap_with')
+      .in('player_id', playerIds)
+      .order('created_at', { ascending: true })
+
+    if (!moves || moves.length === 0) return out
+
+    const clubIds = Array.from(
+      new Set(moves.flatMap((m) => [m.from_club_id, m.to_club_id]).filter(Boolean) as string[]),
+    )
+    const partnerIds = Array.from(new Set(moves.map((m) => m.swap_with).filter(Boolean) as string[]))
+
+    const [{ data: clubs }, { data: partners }] = await Promise.all([
+      clubIds.length > 0
+        ? supabaseAdmin.from('clubs').select('id, name').in('id', clubIds)
+        : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+      partnerIds.length > 0
+        ? supabaseAdmin.from('players').select('id, name').in('id', partnerIds)
+        : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+    ])
+
+    const clubName = new Map((clubs ?? []).map((c) => [c.id as string, c.name as string]))
+    const manName = new Map((partners ?? []).map((p) => [p.id as string, p.name as string]))
+
+    for (const m of moves) {
+      const key = m.player_id as string
+      ;(out[key] ??= []).push({
+        at: m.created_at,
+        kind: m.transfer_type,
+        fromClub: m.from_club_id ? (clubName.get(m.from_club_id as string) ?? null) : null,
+        toClub: m.to_club_id ? (clubName.get(m.to_club_id as string) ?? null) : null,
+        // the id survived its club: say so rather than calling it the pool
+        fromGone: Boolean(m.from_club_id) && !clubName.has(m.from_club_id as string),
+        toGone: Boolean(m.to_club_id) && !clubName.has(m.to_club_id as string),
+        fee: Number(m.price ?? 0),
+        swapWith: m.swap_with ? (manName.get(m.swap_with as string) ?? null) : null,
+      })
+    }
+  } catch {
+    // a missing line under a name must never stop the market loading
+  }
+  return out
 }
 
 /**

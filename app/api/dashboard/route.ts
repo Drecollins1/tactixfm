@@ -11,6 +11,7 @@
 
 import { shapeFor } from '../../../lib/lineup'
 import { NextResponse } from 'next/server'
+import { reunionsIn, beforeTheMatch, afterTheMatch } from '../../../lib/formerClub'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { formSplit, worthSaying, type Tally } from '../../../lib/formSplit'
 
@@ -538,7 +539,7 @@ export async function GET(request: Request) {
 
 export interface NewsItem {
   id: string
-  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice'
+  kind: 'signing' | 'result' | 'top' | 'retirement' | 'notice' | 'reunion'
   at: string | null
   text: string
   /** the club it is about, so the manager's own news can stand out */
@@ -926,6 +927,9 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       if (items.filter((i) => i.kind === 'result').length >= 4) break
     }
 
+    // ---- a man against the club that sold him (chat 65) --------------------
+    items.push(...(await formerClubNews(myClubId, nameOf)))
+
     // ---- who is top -------------------------------------------------------
     // Sorted the way the TABLE sorts (chat 40). Asking the database for the
     // highest points and taking the first row named whichever club Postgres
@@ -1037,4 +1041,143 @@ async function leagueNews(leagueId: string, myClubId: string): Promise<NewsItem[
       return new Date(y.at).getTime() - new Date(x.at).getTime()
     })
     .slice(0, 8)
+}
+
+/**
+ * A MAN AGAINST THE CLUB THAT SOLD HIM (chat 65).
+ *
+ * Worked out from what already happened, like the rest of this feed: the
+ * transfer rows say who used to be where, matches.lineup_before says who was
+ * actually on the pitch at kickoff, and the commentary says who scored.
+ * Nothing is written down separately, because a second copy of the facts
+ * drifts from the facts.
+ *
+ * Scope is the manager's OWN next fixture and his last completed one. Doing
+ * it for every club in the league would mean reading twenty squads and their
+ * transfer histories on every dashboard load, which is a lot of work for a
+ * line about somebody else's full-back. The league-wide version can come
+ * when there is a reason to pay for it.
+ *
+ * lib/formerClub decides what may be said. Before kickoff a man COULD face
+ * them, because his manager has not picked the side yet; afterwards only
+ * what the record shows, and nothing at all for a substitute who never came
+ * on. A goal is only his if one man of that name was on the pitch.
+ *
+ * As with every other kind here, a failure costs a line of news and never
+ * the page.
+ */
+async function formerClubNews(
+  myClubId: string,
+  nameOf: Map<string, string>,
+): Promise<NewsItem[]> {
+  const out: NewsItem[] = []
+  try {
+    const { data: fixtures } = await supabaseAdmin
+      .from('matches')
+      .select('id, match_date, status, home_club_id, away_club_id, lineup_before, commentary')
+      .or(`home_club_id.eq.${myClubId},away_club_id.eq.${myClubId}`)
+      .order('match_date', { ascending: false })
+      .limit(16)
+
+    const all = fixtures ?? []
+    const next = [...all]
+      .filter((m) => m.status === 'scheduled')
+      .sort((a, b) => new Date(a.match_date as string).getTime() - new Date(b.match_date as string).getTime())[0]
+    const last = all.find((m) => m.status === 'completed')
+
+    const wanted = [next, last].filter(Boolean) as typeof all
+    if (wanted.length === 0) return out
+
+    const clubIds = Array.from(
+      new Set(wanted.flatMap((m) => [m.home_club_id as string, m.away_club_id as string])),
+    )
+    const { data: men } = await supabaseAdmin
+      .from('players')
+      .select('id, name, club_id, overall_rating')
+      .in('club_id', clubIds)
+    if (!men || men.length === 0) return out
+
+    const { data: moves } = await supabaseAdmin
+      .from('transfers')
+      .select('player_id, from_club_id, to_club_id, price, created_at')
+      .in('player_id', men.map((p) => p.id as string))
+    if (!moves || moves.length === 0) return out
+
+    const resolved = moves.map((m) => ({
+      playerId: m.player_id as string,
+      fromClub: m.from_club_id ? (nameOf.get(m.from_club_id as string) ?? null) : null,
+      toClub: m.to_club_id ? (nameOf.get(m.to_club_id as string) ?? null) : null,
+      fee: Number(m.price ?? 0),
+      at: m.created_at as string,
+    }))
+    const squadOf = men.map((p) => ({
+      id: p.id as string,
+      name: p.name as string,
+      clubId: p.club_id as string,
+      rating: Number(p.overall_rating ?? 0),
+    }))
+
+    const now = new Date()
+
+    for (const m of wanted) {
+      const sides = [m.home_club_id as string, m.away_club_id as string]
+        .map((id) => ({ id, name: nameOf.get(id) ?? '' }))
+        .filter((s) => s.name !== '')
+      if (sides.length !== 2) continue
+
+      const here = squadOf.filter((p) => sides.some((s) => s.id === p.clubId))
+      const reunions = reunionsIn(here, resolved, sides)
+      if (reunions.length === 0) continue
+
+      if (m.status === 'scheduled') {
+        const line = beforeTheMatch(reunions, now)
+        if (line) {
+          out.push({
+            id: `reunion-${m.id}`,
+            kind: 'reunion',
+            at: m.match_date as string,
+            clubId: myClubId,
+            mine: true,
+            text: `${sides[0].name} v ${sides[1].name}: ${line}`,
+          })
+        }
+        continue
+      }
+
+      // what the record says actually happened
+      const lineup = (m.lineup_before ?? null) as
+        | { home?: { xi?: string[] }; away?: { xi?: string[] } }
+        | null
+      const startedIds = [...(lineup?.home?.xi ?? []), ...(lineup?.away?.xi ?? [])]
+      const events = Array.isArray(m.commentary)
+        ? (m.commentary as { type?: string; player?: string | null }[])
+        : []
+      const cameOnNames = events
+        .filter((e) => e.type === 'substitution' && e.player)
+        .map((e) => String(e.player))
+      const scorerNames = events
+        .filter((e) => (e.type === 'goal' || e.type === 'penalty_goal') && e.player)
+        .map((e) => String(e.player))
+      const onThePitch = squadOf.filter((p) => startedIds.includes(p.id)).map((p) => p.name)
+
+      for (const [i, line] of afterTheMatch(reunions, {
+        startedIds,
+        cameOnNames,
+        scorerNames,
+        namesOnThePitch: [...onThePitch, ...cameOnNames],
+      }, now).entries()) {
+        out.push({
+          id: `reunion-done-${m.id}-${i}`,
+          kind: 'reunion',
+          at: m.match_date as string,
+          clubId: myClubId,
+          mine: true,
+          text: line,
+        })
+      }
+    }
+  } catch {
+    // a missing story must never stop the dashboard loading
+  }
+  return out
 }
