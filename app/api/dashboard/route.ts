@@ -1072,20 +1072,35 @@ async function formerClubNews(
 ): Promise<NewsItem[]> {
   const out: NewsItem[] = []
   try {
-    const { data: fixtures } = await supabaseAdmin
-      .from('matches')
-      .select('id, match_date, status, home_club_id, away_club_id, lineup_before, commentary')
-      .or(`home_club_id.eq.${myClubId},away_club_id.eq.${myClubId}`)
-      .order('match_date', { ascending: false })
-      .limit(16)
+    /**
+     * TWO QUERIES, NOT ONE.
+     *
+     * The first version of this asked for a club's sixteen most recent
+     * matches by date and picked the next and the last out of them. Mid
+     * season every one of those sixteen is a fixture that has not been
+     * played -- the whole remaining season is dated later than anything
+     * already finished -- so the completed match never came back and a
+     * post-match story could not appear at all. It is the same shape as
+     * the Form bug: taking the newest N and then filtering is not the same
+     * as asking for the newest of each kind.
+     *
+     * So the soonest unplayed one and the most recently finished one are
+     * asked for separately, each with its own ordering.
+     */
+    const mine = `home_club_id.eq.${myClubId},away_club_id.eq.${myClubId}`
+    const FIELDS = 'id, match_date, status, home_club_id, away_club_id, lineup_before, commentary'
+    const [{ data: soonest }, { data: latest }] = await Promise.all([
+      supabaseAdmin.from('matches').select(FIELDS).or(mine)
+        .eq('status', 'scheduled')
+        .order('match_date', { ascending: true })
+        .limit(1),
+      supabaseAdmin.from('matches').select(FIELDS).or(mine)
+        .eq('status', 'completed')
+        .order('match_date', { ascending: false })
+        .limit(1),
+    ])
 
-    const all = fixtures ?? []
-    const next = [...all]
-      .filter((m) => m.status === 'scheduled')
-      .sort((a, b) => new Date(a.match_date as string).getTime() - new Date(b.match_date as string).getTime())[0]
-    const last = all.find((m) => m.status === 'completed')
-
-    const wanted = [next, last].filter(Boolean) as typeof all
+    const wanted = [...(soonest ?? []), ...(latest ?? [])]
     if (wanted.length === 0) return out
 
     const clubIds = Array.from(
