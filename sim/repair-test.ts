@@ -22,8 +22,22 @@
  */
 import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
-const BLOCK = readFileSync(process.argv[2], 'utf8')
+/** the block from migration 070, or a file named on the command line */
+function block(): string {
+  if (process.argv[2]) return readFileSync(process.argv[2], 'utf8')
+  const sql = readFileSync(
+    join(import.meta.dirname ?? __dirname, '..', 'supabase', 'migrations',
+         '070_the_six_swaps_say_what_was_paid.sql'), 'utf8')
+  const open = 'do $' + 'repair$'
+  const close = '$' + 'repair$;'
+  const start = sql.indexOf(open)
+  const end = sql.indexOf(close, start)
+  if (start < 0 || end < 0) throw new Error('no repair block in 070')
+  return sql.slice(start, end + close.length)
+}
+const BLOCK = block()
 
 /** the twelve rows exactly as production holds them, from the generator */
 const ROWS: [string, number][] = [

@@ -7,44 +7,39 @@
  * hours to answer; after that the offer dies on its own.
  *
  * The rules are the database's: respond_offer refuses an expired offer, one
- * that is not yours, and one already answered.
+ * that is not yours, and one already answered. Nothing on this page decides
+ * anything -- it sends the same six actions it always did and shows what came
+ * back.
+ *
+ * WHAT CHANGED (chat 68). Everything you can see moved into
+ * components/OfferList, so the same markup can be shown with controlled test
+ * data at /dev/offers rather than by making a real offer to a real manager.
+ * This file is now the session, the fetching and the actions.
+ *
+ * The screen itself was wrong in three ways before that, and all three were
+ * the same omission: GET /api/offers never sent swap_player_id. A swap
+ * therefore read as a plain cash bid, the fee was shown without saying which
+ * way it travelled, and Accept committed a deal it had only described a third
+ * of. lib/offerDeal.ts now works out who leaves, who arrives, how much and
+ * which way, and Accept shows that sentence before it does anything.
  */
 
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
-
-interface Offer {
-  id: string
-  fee: number
-  counter_fee: number | null
-  rounds?: number
-  status: string
-  message: string | null
-  expires_at: string
-  fromClub: string
-  toClub: string
-  player: { name: string; position: string; overall_rating: number; age: number; profile: string | null } | null
-}
+import OfferList from '../../components/OfferList'
+import type { OfferRow } from '../../lib/offerDeal'
 
 const fmt = (n: number) => n.toLocaleString('en-GB')
 
-function hoursLeft(at: string) {
-  const ms = new Date(at).getTime() - Date.now()
-  if (ms <= 0) return 'gone'
-  const hours = Math.floor(ms / 3600000)
-  return hours >= 1 ? `${hours}h left` : `${Math.max(1, Math.round(ms / 60000))}m left`
-}
-
 export default function OffersPage() {
   const { loading: authLoading, signedIn, manager } = useManager({ requireAuth: true })
-  const [made, setMade] = useState<Offer[]>([])
-  const [received, setReceived] = useState<Offer[]>([])
+  const [made, setMade] = useState<OfferRow[]>([])
+  const [received, setReceived] = useState<OfferRow[]>([])
+  const [clubId, setClubId] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [countering, setCountering] = useState<string | null>(null)
-  const [counter, setCounter] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -57,8 +52,9 @@ export default function OffersPage() {
         setNotice(body.error ?? 'Could not load your offers.')
         return
       }
-      setMade((body.made ?? []) as Offer[])
-      setReceived((body.received ?? []) as Offer[])
+      setClubId(String(body.clubId ?? ''))
+      setMade((body.made ?? []) as OfferRow[])
+      setReceived((body.received ?? []) as OfferRow[])
     } catch {
       setNotice('Could not reach the server.')
     } finally {
@@ -87,13 +83,11 @@ export default function OffersPage() {
         setNotice(body.error ?? 'That did not work.')
         return
       }
-      setCountering(null)
-      setCounter('')
       // say what happened, rather than leaving the same buttons on screen
       const r = (body.result ?? {}) as { status?: string; fee?: number }
       setNotice(
         r.status === 'accepted'
-          ? `Done${r.fee ? ` at ${fmt(Number(r.fee))}` : ''}.`
+          ? `Done${r.fee ? ` at ${fmt(Math.abs(Number(r.fee)))}` : ''}.`
           : r.status === 'rejected'
             ? 'They said no.'
             : r.status === 'countered'
@@ -109,11 +103,6 @@ export default function OffersPage() {
       setBusy(false)
     }
   }
-
-  const line = (o: Offer) =>
-    o.player
-      ? `${o.player.name} · ${o.player.position} · ${o.player.overall_rating}`
-      : 'A player'
 
   return (
     <main className="ce-page">
@@ -132,140 +121,14 @@ export default function OffersPage() {
         {loading ? (
           <p className="ce-lede">Loading.</p>
         ) : (
-          <>
-            <h2 className="ce-h2">For your players</h2>
-            {received.length === 0 ? (
-              <p className="ce-lede">Nobody has bid for your men.</p>
-            ) : (
-              <ul className="ce-list">
-                {received.map((o) => (
-                  <li key={o.id}>
-                    <p className="ce-what">
-                      <b>{o.fromClub}</b> offer <b>{fmt(o.fee)}</b> for {line(o)}
-                    </p>
-                    <p className="ce-when">
-                      {o.status === 'countered'
-                        ? `You asked for ${fmt(Number(o.counter_fee))} · waiting for them`
-                        : hoursLeft(o.expires_at)}
-                    </p>
-                    {/* An offer already answered is theirs to move, not his
-                        (chat 42, Ola: "I asked for more but the page remains
-                        like this, so I am not sure if it went through"). */}
-                    {o.status === 'countered' ? null : countering === o.id ? (
-                      <div className="ce-form">
-                        <input
-                          inputMode="numeric"
-                          value={counter}
-                          onChange={(e) => setCounter(e.target.value.replace(/[^0-9]/g, ''))}
-                        />
-                        <button
-                          className="ce-go"
-                          disabled={busy}
-                          onClick={() => void act(o.id, 'counter', Number(counter))}
-                        >
-                          Ask for it
-                        </button>
-                        <button className="ce-pill" onClick={() => setCountering(null)}>
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="ce-actions">
-                        <button className="ce-go" disabled={busy} onClick={() => void act(o.id, 'accept')}>
-                          Accept
-                        </button>
-                        {(o.rounds ?? 0) < 3 && (
-                          <button
-                            className="ce-pill"
-                            disabled={busy}
-                            onClick={() => {
-                              setCountering(o.id)
-                              setCounter(String(Math.round(o.fee * 1.3)))
-                            }}
-                          >
-                            Ask for more
-                          </button>
-                        )}
-                        <button className="ce-pill" disabled={busy} onClick={() => void act(o.id, 'reject')}>
-                          Reject
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <h2 className="ce-h2">Your offers</h2>
-            {made.length === 0 ? (
-              <p className="ce-lede">You have no offers out.</p>
-            ) : (
-              <ul className="ce-list">
-                {made.map((o) => (
-                  <li key={o.id}>
-                    <p className="ce-what">
-                      {fmt(o.fee)} to <b>{o.toClub}</b> for {line(o)}
-                    </p>
-                    <p className="ce-when">
-                      {o.status === 'countered'
-                        ? `They want ${fmt(Number(o.counter_fee))}`
-                        : 'Waiting for an answer'}
-                      {' · '}
-                      {hoursLeft(o.expires_at)}
-                      {(o.rounds ?? 0) >= 3 ? ' · no more haggling' : ''}
-                    </p>
-                    {/* A BUYER CAN COME BACK (chat 42, Ola: "there should be
-                        room for me to either increase or decrease the offer
-                        from this page, then maybe after 2 bargains, only pay
-                        and withdraw would remain"). Three rounds each, then
-                        the haggling is over. */}
-                    {countering === o.id ? (
-                      <div className="ce-form">
-                        <input
-                          inputMode="numeric"
-                          value={counter}
-                          onChange={(e) => setCounter(e.target.value.replace(/[^0-9]/g, ''))}
-                        />
-                        <button
-                          className="ce-go"
-                          disabled={busy}
-                          onClick={() => void act(o.id, 'raise', Number(counter))}
-                        >
-                          Offer it
-                        </button>
-                        <button className="ce-pill" onClick={() => setCountering(null)}>
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="ce-actions">
-                        {o.status === 'countered' && (
-                          <button className="ce-go" disabled={busy} onClick={() => void act(o.id, 'pay')}>
-                            Pay {fmt(Number(o.counter_fee))}
-                          </button>
-                        )}
-                        {o.status === 'countered' && (o.rounds ?? 0) < 3 && (
-                          <button
-                            className="ce-pill"
-                            disabled={busy}
-                            onClick={() => {
-                              setCountering(o.id)
-                              setCounter(String(o.fee))
-                            }}
-                          >
-                            New offer
-                          </button>
-                        )}
-                        <button className="ce-pill" disabled={busy} onClick={() => void act(o.id, 'withdraw')}>
-                          Withdraw
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
+          <OfferList
+            clubId={clubId}
+            received={received}
+            made={made}
+            coins={Number(manager?.coins ?? 0)}
+            busy={busy}
+            onAct={(id, action, amount) => void act(id, action, amount)}
+          />
         )}
       </div>
     </main>
@@ -273,33 +136,48 @@ export default function OffersPage() {
 }
 
 const css = `
-
 .ce-page {
-  --pitch:#0B1712; --raised:#132019; --rule:#26372D; --cream:#EDE7D9; --muted:#869A8D; --lamp:#E9A13B;
-  min-height:100dvh; background:var(--pitch); color:var(--cream);
-  font-family:'Barlow', system-ui, sans-serif; display:flex; justify-content:center;
-  padding:2rem 1.25rem 3rem;
+  --pitch:  #050A08;
+  --raised: #0B1411;
+  --rule:   #26372D;
+  --cream:  #EAF2EC;
+  --muted:  #A7BCB0;
+  --lamp:   #E9A13B;
+
+  min-height: 100dvh;
+  background: var(--pitch);
+  color: var(--cream);
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  display: flex;
+  justify-content: center;
+  padding: 1.5rem 1rem 2.5rem;
+  letter-spacing: .1px;
 }
-.ce-frame { width:100%; max-width:30rem; }
-.ce-top { margin:0 0 1rem; font-size:0.9rem; }
-.ce-top a { color:var(--muted); }
-.ce-title { font-family:'Barlow Semi Condensed', system-ui, sans-serif; font-weight:700; font-size:2.4rem; margin:0 0 0.4rem; }
-.ce-lede { font-size:0.92rem; color:var(--muted); margin:0 0 1.25rem; }
-.ce-h2 {
-  font-family:'Barlow Semi Condensed', system-ui, sans-serif; font-weight:700; font-size:1rem;
-  color:var(--lamp); margin:1.5rem 0 0.6rem; padding-bottom:0.3rem; border-bottom:1px solid var(--rule);
+
+/* was 30rem, which on a desktop was a phone column adrift in the middle of
+   the window (chat 68) */
+.ce-frame { width: 100%; max-width: 78rem; }
+
+.ce-top { margin: 0 0 1rem; font-size: 0.95rem; }
+.ce-top a { color: var(--muted); text-decoration: none; }
+.ce-top a:hover { color: var(--cream); }
+
+.ce-title {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: clamp(2rem, 8vw, 2.6rem);
+  line-height: 1;
+  margin: 0 0 0.5rem;
 }
-.ce-said { margin:0 0 1rem; padding:0.6rem 0.75rem; background:var(--raised); border-left:2px solid var(--lamp); border-radius:10px; font-size:0.9rem; }
-.ce-list { list-style:none; margin:0; padding:0; }
-.ce-list li { background:var(--raised); border:1px solid var(--rule); border-radius:14px; padding:0.75rem 0.85rem; margin-bottom:0.7rem; }
-.ce-what { margin:0 0 0.2rem; font-size:0.95rem; }
-.ce-when { margin:0 0 0.6rem; font-size:0.8rem; color:var(--muted); }
-.ce-actions, .ce-form { display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; }
-.ce-form input {
-  flex:1; min-width:6rem; background:var(--pitch); color:var(--cream);
-  border:1px solid var(--rule); border-radius:999px; padding:0.4rem 0.7rem; font-family:inherit; font-size:1rem;
+
+.ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 1.5rem; }
+
+.ce-said {
+  margin: 0 0 1.25rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid rgba(233, 161, 59, 0.4);
+  border-radius: 0.75rem;
+  background: rgba(233, 161, 59, 0.08);
+  font-size: 0.92rem;
 }
-.ce-go { background:var(--lamp); color:#14100A; border:0; border-radius:999px; padding:0.4rem 1rem; font-family:'Barlow Semi Condensed', system-ui, sans-serif; font-weight:700; cursor:pointer; }
-.ce-pill { background:transparent; color:var(--cream); border:1px solid var(--rule); border-radius:999px; padding:0.4rem 0.9rem; font-family:'Barlow Semi Condensed', system-ui, sans-serif; font-weight:600; cursor:pointer; }
-.ce-go:disabled, .ce-pill:disabled { opacity:0.5; }
 `

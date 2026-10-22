@@ -172,7 +172,17 @@ export async function GET(request: Request) {
      */
     const { data: offers, error: offersError } = await supabaseAdmin
       .from('offers')
-      .select('id, player_id, from_club_id, to_club_id, fee, counter_fee, rounds, status, message, expires_at, created_at')
+      /**
+       * swap_player_id IS PART OF THE DEAL (chat 68).
+       *
+       * It was never selected, so the offers screen could not know a swap was
+       * a swap: every bid arrived looking like cash for one man, and a
+       * manager could press Accept without being told which of his own
+       * players was leaving. The column has been on the table since 042 and
+       * complete_offer has always moved that man; only the reading of it was
+       * missing.
+       */
+      .select('id, player_id, swap_player_id, from_club_id, to_club_id, fee, counter_fee, rounds, status, message, expires_at, created_at')
       .or(`from_club_id.eq.${mine.id},to_club_id.eq.${mine.id}`)
       .in('status', ['pending', 'countered'])
       .gt('expires_at', new Date().toISOString())
@@ -180,7 +190,14 @@ export async function GET(request: Request) {
       .limit(40)
     if (offersError) throw new Error(offersError.message)
 
-    const playerIds = Array.from(new Set((offers ?? []).map((o) => o.player_id as string)))
+    // both men, so a swap can be named in full
+    const playerIds = Array.from(
+      new Set(
+        (offers ?? [])
+          .flatMap((o) => [o.player_id, o.swap_player_id])
+          .filter(Boolean) as string[],
+      ),
+    )
     const clubIds = Array.from(
       new Set((offers ?? []).flatMap((o) => [o.from_club_id as string, o.to_club_id as string])),
     )
@@ -203,6 +220,8 @@ export async function GET(request: Request) {
     const shape = (o: Record<string, unknown>) => ({
       ...o,
       player: men.get(String(o.player_id)) ?? null,
+      // null for a straight cash bid; the man going the other way for a swap
+      swapPlayer: o.swap_player_id ? (men.get(String(o.swap_player_id)) ?? null) : null,
       fromClub: names.get(String(o.from_club_id)) ?? '',
       toClub: names.get(String(o.to_club_id)) ?? '',
     })

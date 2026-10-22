@@ -347,15 +347,15 @@ async function run(label: string, fnSql: string) {
 
 ;(async () => {
   console.log('complete_offer, seven scenarios, PostgreSQL in process. Nothing touches Supabase.')
-  const badNow = await run('as it is INSTALLED in Supabase today (read 22 Oct)',
+  const badNow = await run('as it stood BEFORE 069 (captured from production, 22 Oct)',
     fromText(liveSql(), 'sim/live-complete-offer.sql'))
   const badFix = await run('as migration 069 proposes it',
     offerFunction('069_the_offer_function_forgets_nothing.sql'))
 
   console.log('')
   console.log(badNow > 0
-    ? `the installed function fails ${badNow} check(s) — reproduced from its own text, not assumed.`
-    : 'the installed function passed everything, which contradicts the live data: look again.')
+    ? `the old function fails ${badNow} check(s) — reproduced from production's own text, not assumed.`
+    : 'the old function passed everything, which contradicts the live data: look again.')
   console.log(badFix === 0
     ? '069 passes every check.'
     : `069 still fails ${badFix} check(s) — it is not ready.`)

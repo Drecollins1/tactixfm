@@ -10,12 +10,13 @@ import './env'
 import { supabaseAdmin as db } from '../lib/supabaseAdmin'
 ;(async () => {
   const { count: total } = await db.from('players').select('id', { count: 'exact', head: true })
-  const rows: { club_id: string | null; squad_role: string | null }[] = []
+  type Row = { club_id: string | null; squad_role: string | null }
+  const rows: Row[] = []
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db.from('players')
       .select('club_id, squad_role').order('id').range(from, from + 999)
     if (error) throw new Error(error.message)
-    rows.push(...(data ?? []) as never)
+    rows.push(...((data ?? []) as unknown as Row[]))
     if (!data || data.length < 1000) break
   }
   console.log(`players in the table: ${total} | rows read: ${rows.length}`)
