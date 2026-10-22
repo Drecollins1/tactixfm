@@ -816,14 +816,7 @@ export default function SquadPage() {
                   {card(chosen, against)}
                   {card(against, chosen)}
                 </div>
-                {plan && 'label' in plan ? (
-                  <button type="button" className="sq-swap" disabled={busy} onClick={doSwap}>
-                    <b>&#8646; {plan.label}</b>
-                    <i>{plan.detail}</i>
-                  </button>
-                ) : (
-                  <p className="hint">{plan && 'why' in plan ? plan.why : null}</p>
-                )}
+                {plan && 'why' in plan ? <p className="hint">{plan.why}</p> : null}
                 <p className="hint">Nothing is saved until you press Save.</p>
               </div>
             ) : chosen ? (
@@ -1010,8 +1003,32 @@ export default function SquadPage() {
 
         {/* the list scrolls with the page; only the buttons stick, or a long
             list of changes covers the squad it is describing */}
-        <div className="sq-bar">
-          {dirty ? (
+        {/* ONE action area, never two. A pair of men selected turns it into
+            the swap; otherwise it is Save and Undo, or a word that there is
+            nothing to save. The button used to sit inside the comparison
+            panel, which on a phone is often below the fold -- a manager
+            could pick two men and never see it (Ola, chat 65). */}
+        <div className={`sq-bar${chosen && against ? ' swapping' : ''}`}>
+          {chosen && against ? (
+            <>
+              <p className="sq-pair">
+                <b>{chosen.name}</b> <span aria-hidden>&#8646;</span> <b>{against.name}</b>
+                {plan && 'detail' in plan ? <i>{plan.detail}</i> : null}
+              </p>
+              <div className="act">
+                <button type="button" className="sq-btn ghost" onClick={clearPick}>
+                  Cancel
+                </button>
+                {plan && 'label' in plan ? (
+                  <button type="button" className="sq-btn go" disabled={busy} onClick={doSwap}>
+                    &#8646; {plan.label}
+                  </button>
+                ) : (
+                  <span className="sq-cannot">{plan && 'why' in plan ? plan.why : ''}</span>
+                )}
+              </div>
+            </>
+          ) : dirty ? (
             <div className="act">
               <button type="button" className="sq-btn ghost" disabled={busy}
                 onClick={() => { setPicked(null); void load() }}>
@@ -1173,15 +1190,19 @@ const css = `
 /* the one button on this panel, and it has to be unmissable on a phone:
    what it does on the first line, what it will do to these two on the
    second (Ola, chat 57) */
-.sq-swap{width:100%;margin-top:12px;min-height:60px;padding:11px 14px;border-radius:13px;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
-  cursor:pointer;font-family:inherit;border:1px solid #55D98E;
-  background:linear-gradient(180deg,#45C77F,#1C8552);color:#04140B;
-  box-shadow:0 6px 18px rgba(28,133,82,.34)}
-.sq-swap b{font-size:16px;font-weight:700;letter-spacing:.2px}
-.sq-swap i{font-style:normal;font-size:12px;font-weight:600;color:#0A3A24;text-align:center;
-  line-height:1.3}
-.sq-swap:disabled{opacity:.55;cursor:default}
+/* the two men about to change places, above the button that does it */
+.sq-pair{margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;
+  gap:4px 8px;font-size:13.5px;color:var(--dim);text-align:center}
+.sq-pair b{color:var(--text);font-weight:600}
+.sq-pair i{flex-basis:100%;font-style:normal;font-size:12px;color:var(--dim)}
+.sq-cannot{flex:1;display:flex;align-items:center;justify-content:center;min-height:46px;
+  padding:0 10px;font-size:12.5px;line-height:1.3;color:var(--amber);text-align:center}
+/* Carrying the swap it is a bar, not text floating over the pitch: solid
+   behind, edged and lifted, so the two names stay legible wherever the
+   page happens to be scrolled. */
+.sq-bar.swapping{padding:11px 12px 2px;margin:0 -12px;background:#070F0C;
+  border-top:1px solid var(--line2);border-radius:14px 14px 0 0;
+  box-shadow:0 -10px 24px rgba(0,0,0,.55)}
 
 .sq-seg{display:flex;gap:6px;margin-top:10px}
 .sq-seg button{flex:1;min-height:44px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;
