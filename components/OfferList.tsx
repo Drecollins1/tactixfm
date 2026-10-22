@@ -140,7 +140,7 @@ export default function OfferList({
 
   return (
     <div className="of-cols">
-      <style>{css}</style>
+      <style>{offerCss}</style>
 
       <section className="of-col">
         <h2 className="of-h2">For your players</h2>
@@ -242,7 +242,39 @@ export default function OfferList({
   )
 }
 
-const css = `
+/** exported so a page can style its own shell before the list mounts */
+export const offerCss = `
+/* THE SHELL LIVES HERE TOO (chat 69).
+
+   app/globals.css caps body > main.ce-page at 30rem above 700px on
+   purpose: "the game sits in a rounded panel of phone width in the middle of
+   a dark backdrop". That is right for most screens and wrong for this one,
+   which is two columns of deals -- and it beat the page's own max-width,
+   because the cap is on the PARENT. Dashboard, Squad and Market each escape
+   the panel with a wrapper of their own; this is the offers one.
+
+   It sits in the component rather than in the page so that /dev/offers
+   renders the same shell. The first version of that fixtures page had a
+   wrapper of its own, which is exactly why the local test passed while the
+   live page was still 448px wide. */
+.of-page {
+  min-height: 100dvh; background: #050A08; color: #EAF2EC;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  display: flex; justify-content: center;
+  padding: 1.5rem 1rem 2.5rem; letter-spacing: .1px;
+}
+.of-frame { width: 100%; max-width: 78rem; }
+.of-back { margin: 0 0 1rem; font-size: 0.95rem; }
+.of-back a { color: #A7BCB0; text-decoration: none; }
+.of-back a:hover { color: #EAF2EC; }
+.of-title { font-weight: 700; font-size: clamp(2rem, 8vw, 2.6rem); line-height: 1; margin: 0 0 0.5rem; }
+.of-lede { font-size: 0.95rem; color: #A7BCB0; margin: 0 0 1.5rem; }
+.of-said {
+  margin: 0 0 1.25rem; padding: 0.7rem 0.85rem;
+  border: 1px solid rgba(233, 161, 59, 0.4); border-radius: 0.75rem;
+  background: rgba(233, 161, 59, 0.08); font-size: 0.92rem;
+}
+
 /* Two columns where there is room, one where there is not. The old screen
    was a 30rem column centred in a 1340px window with 900px of nothing
    either side (chat 68). */

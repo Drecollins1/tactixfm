@@ -12,13 +12,19 @@
  * read as a cash bid for months without anyone noticing. This feeds the real
  * component the seven shapes a deal can take, side by side.
  *
+ * IT USES THE REAL SHELL. The first version of this page had a wrapper of its
+ * own, so the two-column layout looked right here while the live page was
+ * still 448px wide: app/globals.css caps body > main.ce-page at 30rem above
+ * 700px and the real page was still wearing that class. A fixtures page that
+ * does not render what the real page renders tests nothing worth knowing.
+ *
  * It reads nothing and writes nothing. The rows below are invented, the clubs
  * are invented, and `onAct` is deliberately not passed, so every button is
  * inert: there is no code path from this page to the database. It follows
  * /dev/pitch, which exists for the same reason.
  */
 
-import OfferList from '../../../components/OfferList'
+import OfferList, { offerCss } from '../../../components/OfferList'
 import type { OfferRow, DealPlayer } from '../../../lib/offerDeal'
 
 const ME = 'club-me'
@@ -84,30 +90,16 @@ const MADE: OfferRow[] = [
 
 export default function DevOffers() {
   return (
-    <main className="dv">
-      <style>{css}</style>
-      <div className="dv-frame">
-        <p className="dv-flag">Development only &middot; invented data &middot; every button is inert</p>
-        <h1 className="dv-title">Offers</h1>
-        <p className="dv-lede">You have 410,177 coins. An offer nobody answers dies after a day.</p>
+    <main className="of-page">
+      <style>{offerCss}</style>
+      <div className="of-frame">
+        <p className="of-said">
+          Development only &middot; invented data &middot; every button is inert
+        </p>
+        <h1 className="of-title">Offers</h1>
+        <p className="of-lede">You have 410,177 coins. An offer nobody answers dies after a day.</p>
         <OfferList clubId={ME} received={RECEIVED} made={MADE} coins={410177} />
       </div>
     </main>
   )
 }
-
-const css = `
-.dv {
-  min-height: 100dvh; background: #050A08; color: #EAF2EC;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  display: flex; justify-content: center; padding: 1.5rem 1rem 2.5rem; letter-spacing: .1px;
-}
-.dv-frame { width: 100%; max-width: 78rem; }
-.dv-flag {
-  margin: 0 0 1rem; padding: 0.55rem 0.8rem; border-radius: 0.7rem;
-  background: rgba(233,161,59,.1); border: 1px solid rgba(233,161,59,.4);
-  color: #F0C572; font-size: 0.85rem; font-weight: 600;
-}
-.dv-title { font-weight: 700; font-size: clamp(2rem, 8vw, 2.6rem); line-height: 1; margin: 0 0 .5rem; }
-.dv-lede { font-size: 0.95rem; color: #A7BCB0; margin: 0 0 1.5rem; }
-`

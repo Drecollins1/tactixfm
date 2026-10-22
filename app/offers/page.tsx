@@ -11,19 +11,22 @@
  * anything.
  *
  * WHAT CHANGED (chat 68, 69). Everything you can see is in
- * components/OfferList, so the same markup can be shown with controlled test
- * data at /dev/offers rather than by making a real offer to a real manager;
- * the loading and the six actions are in lib/useOffers, so the Market screen
- * can carry Offers as a tab without a second copy of either. This page is now
- * the shell, and it stays because the inbox links straight to it.
+ * components/OfferList -- the shell as well as the cards -- so the same
+ * markup can be shown with controlled test data at /dev/offers rather than by
+ * making a real offer to a real manager. The loading and the six actions are
+ * in lib/useOffers, so the Market screen can carry Offers as a tab without a
+ * second copy of either. This page is the session and nothing else, and it
+ * stays because the inbox links straight to it.
  *
- * The screen was wrong in three ways before that, all of them one omission:
- * GET /api/offers never sent swap_player_id. A swap therefore read as a plain
- * cash bid, the fee was shown without saying which way it travelled, and
- * Accept committed a deal it had described a third of.
+ * The wrapper is `of-page`, not the house `ce-page`. app/globals.css caps
+ * `body > main.ce-page` at 30rem above 700px on purpose -- the game sits in a
+ * panel of phone width on a desktop -- and that cap is on the parent, so it
+ * beat this page's own max-width and left the two columns 448px wide on a
+ * 1340px screen. Dashboard, Squad and Market each escape the panel the same
+ * way.
  */
 
-import OfferList from '../../components/OfferList'
+import OfferList, { offerCss } from '../../components/OfferList'
 import { useManager } from '../../lib/useManager'
 import { useOffers } from '../../lib/useOffers'
 
@@ -34,21 +37,21 @@ export default function OffersPage() {
   const offers = useOffers(!authLoading && signedIn)
 
   return (
-    <main className="ce-page">
-      <style>{css}</style>
-      <div className="ce-frame">
-        <p className="ce-top">
+    <main className="of-page">
+      <style>{offerCss}</style>
+      <div className="of-frame">
+        <p className="of-back">
           <a href="/market">&larr; Back to the market</a>
         </p>
-        <h1 className="ce-title">Offers</h1>
-        <p className="ce-lede">
+        <h1 className="of-title">Offers</h1>
+        <p className="of-lede">
           You have {fmt(manager?.coins ?? 0)} coins. An offer nobody answers dies after a day.
         </p>
 
-        {offers.notice && <p className="ce-said">{offers.notice}</p>}
+        {offers.notice && <p className="of-said">{offers.notice}</p>}
 
         {offers.loading ? (
-          <p className="ce-lede">Loading.</p>
+          <p className="of-lede">Loading.</p>
         ) : (
           <OfferList
             clubId={offers.clubId}
@@ -63,36 +66,3 @@ export default function OffersPage() {
     </main>
   )
 }
-
-const css = `
-.ce-page {
-  min-height: 100dvh;
-  background: #050A08;
-  color: #EAF2EC;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  display: flex;
-  justify-content: center;
-  padding: 1.5rem 1rem 2.5rem;
-  letter-spacing: .1px;
-}
-
-/* was 30rem, which on a desktop was a phone column adrift in the middle of
-   the window (chat 68) */
-.ce-frame { width: 100%; max-width: 78rem; }
-
-.ce-top { margin: 0 0 1rem; font-size: 0.95rem; }
-.ce-top a { color: #A7BCB0; text-decoration: none; }
-.ce-top a:hover { color: #EAF2EC; }
-
-.ce-title { font-weight: 700; font-size: clamp(2rem, 8vw, 2.6rem); line-height: 1; margin: 0 0 0.5rem; }
-.ce-lede { font-size: 0.95rem; color: #A7BCB0; margin: 0 0 1.5rem; }
-
-.ce-said {
-  margin: 0 0 1.25rem;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid rgba(233, 161, 59, 0.4);
-  border-radius: 0.75rem;
-  background: rgba(233, 161, 59, 0.08);
-  font-size: 0.92rem;
-}
-`
