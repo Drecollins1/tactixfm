@@ -24,10 +24,11 @@
  * (judge_swap_offer, decide_offer_ai) are never reached here and are not
  * claimed to be covered.
  *
- * pglite is not a dependency of the app and is deliberately not added to
- * package.json. Install it when you want to run this:
- *
- *   npm install --no-save @electric-sql/pglite
+ * pglite is a devDependency: PostgreSQL compiled to WASM, in this process,
+ * nothing to install or run. It is in package.json because tsconfig covers
+ * sim/ -- next build type-checks these files, so a dependency kept out of
+ * the manifest builds here and fails on Vercel, which is exactly what it
+ * did.
  */
 
 import { PGlite } from '@electric-sql/pglite'

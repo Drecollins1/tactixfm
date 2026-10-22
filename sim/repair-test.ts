@@ -3,10 +3,11 @@
  *
  *   npx --yes tsx sim/repair-test.ts
  *
- * pglite is not a dependency of the app and is deliberately not added to
- * package.json -- it is only needed to run this. Install it when you want it:
- *
- *   npm install --no-save @electric-sql/pglite
+ * pglite is a devDependency: PostgreSQL compiled to WASM, in this process,
+ * nothing to install or run. It is in package.json because tsconfig covers
+ * sim/ -- next build type-checks these files, so a dependency kept out of
+ * the manifest builds here and fails on Vercel, which is exactly what it
+ * did.
  *
  * Runs the generated block against a throwaway Postgres in this process,
  * seeded with the twelve rows in the broken state production holds today.

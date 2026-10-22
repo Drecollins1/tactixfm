@@ -3,10 +3,11 @@
  *
  *   npx --yes tsx sim/offer-function.ts
  *
- * pglite is not a dependency of the app and is deliberately not added to
- * package.json -- it is only needed to run this. Install it when you want it:
- *
- *   npm install --no-save @electric-sql/pglite
+ * pglite is a devDependency: PostgreSQL compiled to WASM, in this process,
+ * nothing to install or run. It is in package.json because tsconfig covers
+ * sim/ -- next build type-checks these files, so a dependency kept out of
+ * the manifest builds here and fails on Vercel, which is exactly what it
+ * did.
  *
  * Migration 066 was written on top of the 042 body of complete_offer rather
  * than the one that was running, so 043's swap record and 050's live-match
