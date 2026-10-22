@@ -16,6 +16,7 @@
 
 import { useState } from 'react'
 import OfferList from './OfferList'
+import { timeLeft as hoursLeft } from '../lib/offerDeal'
 import { profileByName } from '../lib/engine/attributes'
 import { arrivalLine, spells, longDate } from '../lib/playerHistory'
 import type { Move } from '../lib/playerHistory'
@@ -64,6 +65,24 @@ const lineOf = (position: string) =>
   GROUPS.find((g) => g.positions.includes(position))?.key.toLowerCase() ?? 'mid'
 
 
+export interface OtherPlayer {
+  id: string
+  name: string
+  age: number
+  position: string
+  overall_rating: number
+  potential_rating: number
+  profile: string | null
+  squad_role: string
+  injured_for: number
+  clubId: string
+  clubName: string
+  managed: boolean
+  worth: number | null
+  /** a live bid of mine for THIS player, matched by id */
+  bid: { fee: number; counterFee: number | null; status: string; expiresAt: string } | null
+}
+
 export interface MarketScreenProps {
   clubName: string
   tier: string
@@ -90,6 +109,13 @@ export interface MarketScreenProps {
   /** true when he agreed, so the haggle can close */
   onOffer?: (playerId: string, amount: number) => Promise<boolean> | boolean
   onClearReply?: () => void
+  /** the league's other squads, loaded only when that half is opened */
+  others?: OtherPlayer[] | null
+  othersLoading?: boolean
+  onLoadOthers?: () => void
+  /** which half of Buy to open on. Only the fixtures page sets it, so that
+   *  both halves can be photographed; the real page always starts on the pool. */
+  initialHalf?: 'pool' | 'clubs'
 }
 
 export default function MarketScreen({
@@ -97,9 +123,12 @@ export default function MarketScreen({
   pool, squad, history, stats, offersADay, offersMade,
   offers, loading, error, flash, reply, busy,
   onDeal, onOffer, onClearReply,
+  others, othersLoading, onLoadOthers, initialHalf = 'pool',
 }: MarketScreenProps) {
   const [tab, setTab] = useState<'buy' | 'sell' | 'offers'>('buy')
   const [group, setGroup] = useState('ALL')
+  /** which half of Buy: the tier's pool, or the league's other squads */
+  const [half, setHalf] = useState<'pool' | 'clubs'>(initialHalf)
   const [confirming, setConfirming] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
 
@@ -313,8 +342,50 @@ export default function MarketScreen({
     )
   }
 
+  /**
+   * A man at another club (chat 73).
+   *
+   * The button goes to the club page rather than opening a composer here:
+   * that page already builds an offer, with a swap picker and the balance,
+   * and one composer is better than two that must stay in step. The market's
+   * job is finding him.
+   *
+   * squad_role is shown because it is a fact about him. It is not a hint:
+   * nothing in this codebase knows what a club would accept, since a human
+   * decides for himself and decide_offer_ai is not in this repository.
+   */
+  function OtherRow({ p }: { p: OtherPlayer }) {
+    const live = p.bid
+    return (
+      <li>
+        <span className="mk-who as-text">
+          <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
+          <span className="mk-name">
+            <b>{p.name}</b>
+            <small className="mk-at">{p.clubName} &middot; {p.squad_role}</small>
+            <small>{p.worth === null ? `${p.age} yrs` : `Worth ${fmt(p.worth)} · ${p.age} yrs`}</small>
+          </span>
+          <span className="mk-rate">{p.overall_rating}<small>{p.potential_rating}</small></span>
+        </span>
+        {live ? (
+          <span className="mk-do waiting" aria-live="off">
+            Bid in
+            <small>{live.status === 'countered' ? 'they answered' : hoursLeft(live.expiresAt)}</small>
+          </span>
+        ) : (
+          <a className="mk-do bid" href={`/club/${p.clubId}?player=${p.id}`}>
+            Make an offer
+            <small>at {p.clubName}</small>
+          </a>
+        )}
+      </li>
+    )
+  }
+
+  const otherShown = (others ?? []).filter((p) => inGroup(p.position))
+
   const shown = tab === 'buy'
-    ? pool.filter((p) => inGroup(p.position))
+    ? (half === 'pool' ? pool.filter((p) => inGroup(p.position)) : [])
     : squad.filter((p) => inGroup(p.position))
 
   return (
@@ -369,6 +440,19 @@ export default function MarketScreen({
                 </button>
               </div>
 
+              {tab === 'buy' && (
+                <div className="mk-half" role="group" aria-label="Which half of the market">
+                  <button type="button" className={half === 'pool' ? 'on' : undefined}
+                    onClick={() => { setHalf('pool'); setPicked(null) }}>
+                    Free agents <i>{pool.length}</i>
+                  </button>
+                  <button type="button" className={half === 'clubs' ? 'on' : undefined}
+                    onClick={() => { setHalf('clubs'); setPicked(null); if (!others) onLoadOthers?.() }}>
+                    At other clubs {others ? <i>{others.length}</i> : null}
+                  </button>
+                </div>
+              )}
+
               {tab !== 'offers' && (
                 <div className="mk-filters">
                   {GROUPS.map((g) => (
@@ -384,9 +468,12 @@ export default function MarketScreen({
               <p className="mk-rules">
                 {tab === 'offers'
                   ? 'Three offers a day for any one player. A bid you never answer dies after 24 hours.'
-                  : windowOpen
-                    ? `Your squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. A man in your eleven cannot be sold. Selling returns 70% of his price.`
-                    : 'The window opens again on Sunday at 09:15, after the morning round, and runs until Tuesday night.'}
+                  : !windowOpen
+                    ? 'The window opens again on Sunday at 09:15, after the morning round, and runs until Tuesday night.'
+                    : tab === 'buy' && half === 'clubs'
+                      /* browsing other squads: selling is not what he is doing */
+                      ? `Every club in your league is here. A bid goes to them and they decide — they can accept, ask for more, or say no. Your squad must stay between ${squadMin} and ${squadMax} players.`
+                      : `Your squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. A man in your eleven cannot be sold. Selling returns 70% of his price.`}
               </p>
             </aside>
 
@@ -441,21 +528,44 @@ export default function MarketScreen({
                       </div>
                     )}
 
-                    <ul className="mk-rows">
-                      {tab === 'buy'
-                        ? (shown as PoolPlayer[]).map((p) => <PoolRow key={p.id} p={p} />)
-                        : (shown as SquadPlayer[]).map((p) => <SquadRow key={p.id} p={p} />)}
-                    </ul>
-                    {shown.length === 0 && (
-                      <p className="mk-lede">
-                        {tab === 'buy' ? 'Nobody in that part of the pool.' : 'Nobody of yours there.'}
-                      </p>
+                    {tab === 'buy' && half === 'clubs' ? (
+                      othersLoading ? (
+                        <p className="mk-lede">Reading the other squads.</p>
+                      ) : (
+                        <>
+                          <ul className="mk-rows">
+                            {otherShown.map((p) => <OtherRow key={p.id} p={p} />)}
+                          </ul>
+                          {otherShown.length === 0 && (
+                            <p className="mk-lede">
+                              {others === null || others === undefined
+                                ? 'Reading the other squads.'
+                                : 'Nobody of that kind at the other clubs.'}
+                            </p>
+                          )}
+                        </>
+                      )
+                    ) : (
+                      <>
+                        <ul className="mk-rows">
+                          {tab === 'buy'
+                            ? (shown as PoolPlayer[]).map((p) => <PoolRow key={p.id} p={p} />)
+                            : (shown as SquadPlayer[]).map((p) => <SquadRow key={p.id} p={p} />)}
+                        </ul>
+                        {shown.length === 0 && (
+                          <p className="mk-lede">
+                            {tab === 'buy' ? 'Nobody in that part of the pool.' : 'Nobody of yours there.'}
+                          </p>
+                        )}
+                      </>
                     )}
                   </>
                 )}
               </section>
 
-              {tab !== 'offers' && <aside className="mk-panel"><Panel /></aside>}
+              {tab !== 'offers' && !(tab === 'buy' && half === 'clubs') && (
+                <aside className="mk-panel"><Panel /></aside>
+              )}
             </div>
           </div>
         </div>
@@ -512,6 +622,37 @@ const css = `
 .mk-count {
   font-style: normal; min-width: 21px; padding: 1px 6px; border-radius: 999px;
   background: #E9B44C; color: #11170F; font-size: 12.5px; font-weight: 700;
+}
+
+/* which half of Buy you are looking at (chat 73) */
+.mk-half {
+  display: flex; gap: 0; padding: 3px; border-radius: 12px;
+  background: #0B1411; border: 1px solid rgba(255,255,255,.1);
+}
+.mk-half button {
+  flex: 1 1 0; min-width: 0; min-height: 40px; border-radius: 9px; border: 0;
+  background: transparent; color: #A7BCB0; font-family: inherit;
+  font-size: 14.5px; font-weight: 600; cursor: pointer;
+}
+.mk-half button.on { background: rgba(255,255,255,.09); color: #EAF2EC; font-weight: 700; }
+.mk-half i { font-style: normal; color: #7F978A; margin-left: 3px; }
+.mk-half button.on i { color: #A7BCB0; }
+
+.mk-who.as-text { cursor: default; }
+.mk-name small.mk-at { color: #9CC6F5; }
+
+.mk-do.bid {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; text-decoration: none;
+  border-color: rgba(233,180,76,.5); background: rgba(233,180,76,.12); color: #F2CB85;
+  font-size: 13.5px;
+}
+.mk-do.bid small { color: #C9A978; }
+.mk-do.waiting {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center;
+  border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.03);
+  color: #93A89C; font-weight: 600; font-size: 13.5px;
 }
 
 .mk-filters { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -648,7 +789,8 @@ const css = `
 }
 @media (min-width: 900px) {
   .mk-wrap { padding: 1.6rem 1.4rem 2.5rem; }
-  .mk-tabs { flex-direction: column; }
+  .mk-tabs, .mk-half { flex-direction: column; }
+  .mk-half button { text-align: left; padding: 0 12px; }
   .mk-tab { justify-content: flex-start; }
   .mk-chip { flex: 0 1 auto; }
   .mk-chip .wide { display: inline; }

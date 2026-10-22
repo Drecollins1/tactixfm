@@ -38,7 +38,7 @@ import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { useOffers } from '../../lib/useOffers'
 import MarketScreen from '../../components/MarketScreen'
-import type { PoolPlayer, SquadPlayer, Stat } from '../../components/MarketScreen'
+import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer } from '../../components/MarketScreen'
 import type { Move } from '../../lib/playerHistory'
 
 const fmt = (n: number) => n.toLocaleString('en-GB')
@@ -56,6 +56,9 @@ export default function MarketPage() {
   const [flash, setFlash] = useState<string | null>(null)
   const [reply, setReply] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** the league's other squads: null until that half of Buy is opened */
+  const [others, setOthers] = useState<OtherPlayer[] | null>(null)
+  const [othersLoading, setOthersLoading] = useState(false)
 
   const [data, setData] = useState({
     clubName: '', tier: '', squadPicked: true, windowOpen: false, coins: 0,
@@ -105,6 +108,31 @@ export default function MarketPage() {
   useEffect(() => {
     if (!authLoading && signedIn) void load()
   }, [authLoading, signedIn, load])
+
+  /**
+   * Pricing a whole league is nineteen squad_worth calls, and every ordinary
+   * GET runs the pool top-ups, which generate players. So this is its own
+   * request, made once, the first time he looks.
+   */
+  const loadOthers = useCallback(async () => {
+    setOthersLoading(true)
+    try {
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) return
+      const res = await fetch('/api/market?others=1', { headers: { Authorization: `Bearer ${token}` } })
+      const body = await res.json()
+      if (!body.ok) {
+        setError(body.error ?? 'Could not read the other squads.')
+        return
+      }
+      setOthers((body.others ?? []) as OtherPlayer[])
+    } catch {
+      setError('Could not reach the server.')
+    } finally {
+      setOthersLoading(false)
+    }
+  }, [])
 
   async function onDeal(action: 'buy' | 'sell', id: string, expected: number, name: string) {
     setBusy(true)
@@ -199,6 +227,9 @@ export default function MarketPage() {
       onDeal={onDeal}
       onOffer={onOffer}
       onClearReply={() => setReply(null)}
+      others={others}
+      othersLoading={othersLoading}
+      onLoadOthers={() => void loadOthers()}
     />
   )
 }

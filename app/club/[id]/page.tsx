@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { useParams } from 'next/navigation'
+import { useParams, useSearchParams } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 
@@ -41,6 +41,19 @@ const fmt = (n: number) => n.toLocaleString('en-GB')
 
 export default function OtherClubPage() {
   const params = useParams<{ id: string }>()
+  /**
+   * ?player=<id> opens the composer for that man as the page loads (chat 73).
+   *
+   * The market's new "At other clubs" half is where he is found; this page is
+   * where an offer is actually built, because it already has the swap picker
+   * and the balance. A second composer in the market would be a second thing
+   * to keep in step, so the row links here and the composer opens itself.
+   *
+   * By id, never by name. The generator repeats surnames heavily -- three
+   * C. Asantes and four K. Adeyemis are in the game today -- so a name would
+   * open the wrong man's negotiation.
+   */
+  const wanted = useSearchParams().get('player')
   const clubId = String(params?.id ?? '')
   const { loading: authLoading, signedIn, manager } = useManager({ requireAuth: true })
 
@@ -72,14 +85,24 @@ export default function OtherClubPage() {
       }
       setClub({ name: body.club.name, tier: body.club.tier, human: body.club.human })
       setMineClub(Boolean(body.mine))
-      setPlayers((body.players ?? []) as Man[])
+      const men = (body.players ?? []) as Man[]
+      setPlayers(men)
       setOwnSquad((body.ownSquad ?? []) as Man[])
+
+      // open the composer for the man the market sent us to
+      if (wanted) {
+        const him = men.find((m) => m.id === wanted)
+        if (him && !him.offer && !him.no_fee) {
+          setPicked(him)
+          setFee(him.worth ? String(Math.round(him.worth * 1.1)) : '')
+        }
+      }
     } catch {
       setNotice('Could not reach the server.')
     } finally {
       setLoading(false)
     }
-  }, [clubId])
+  }, [clubId, wanted])
 
   useEffect(() => {
     if (!authLoading && signedIn) void load()

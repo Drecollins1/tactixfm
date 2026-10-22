@@ -16,7 +16,7 @@
  */
 
 import MarketScreen from '../../../components/MarketScreen'
-import type { PoolPlayer, SquadPlayer, Stat } from '../../../components/MarketScreen'
+import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer } from '../../../components/MarketScreen'
 import type { Move } from '../../../lib/playerHistory'
 
 const CLUB = 'Da Newbreed FC'
@@ -72,7 +72,31 @@ const STATS: Record<string, Stat> = {
   s6: { apps: 3, goals: 0, assists: 0, freshness: 94, injuredFor: 2 },
 }
 
-export default function DevMarket() {
+/**
+ * And the league's other squads, read the same day. One of them already has
+ * a live bid against him, so the "Bid in" state can be seen without making
+ * one.
+ */
+const other = (o: Partial<OtherPlayer> & { id: string; name: string; position: string; overall_rating: number; clubName: string }): OtherPlayer => ({
+  age: 26, potential_rating: o.overall_rating, profile: null, squad_role: 'Starting XI',
+  injured_for: 0, clubId: 'club-' + o.clubName.toLowerCase().replace(/[^a-z]/g, ''),
+  managed: false, worth: null, bid: null, ...o,
+})
+
+const OTHERS: OtherPlayer[] = [
+  other({ id: 'o1', name: 'S. Diallo', position: 'CAM', overall_rating: 90, potential_rating: 92, age: 27, clubName: 'Nairobi City', worth: 500000 }),
+  other({ id: 'o2', name: 'S. Okafor', position: 'RB', overall_rating: 89, age: 29, clubName: 'Warri Dynamos', worth: 456000 }),
+  other({ id: 'o3', name: 'B. Khumalo', position: 'CDM', overall_rating: 89, age: 31, clubName: 'Uyo Kings', squad_role: 'Bench', worth: 456000 }),
+  other({ id: 'o4', name: 'N. Khumalo', position: 'CB', overall_rating: 88, age: 24, clubName: 'Kumasi Pillars', squad_role: 'Reserve', worth: 416500 }),
+  other({ id: 'o5', name: 'O. Asante', position: 'CM', overall_rating: 88, age: 28, clubName: 'Kumasi Pillars', worth: 291500 }),
+  // a live bid of mine, so the button says so instead of inviting a second one
+  other({ id: 'o6', name: 'C. Asante', position: 'GK', overall_rating: 89, age: 28, clubName: 'Drey Fc', managed: true, worth: 480000,
+    bid: { fee: 206950, counterFee: 480000, status: 'countered', expiresAt: new Date(Date.now() + 14 * 3600_000).toISOString() } }),
+  // the man you sold four days ago, now at the club you play next
+  other({ id: 'o7', name: 'L. Asante', position: 'CB', overall_rating: 66, age: 23, clubName: 'Durban Rovers', managed: true, worth: 54000 }),
+]
+
+export default function DevMarket({ half }: { half?: 'pool' | 'clubs' }) {
   return (
     <>
       <p style={{
@@ -98,6 +122,9 @@ export default function DevMarket() {
         history={HISTORY}
         stats={STATS}
         offers={null}
+        others={OTHERS}
+        othersLoading={false}
+        initialHalf={half ?? 'pool'}
         loading={false}
         error={null}
         flash={null}

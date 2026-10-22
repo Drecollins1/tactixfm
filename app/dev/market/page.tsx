@@ -15,7 +15,8 @@
 import { notFound } from 'next/navigation'
 import DevMarket from './DevMarket'
 
-export default function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ half?: string }> }) {
   if (process.env.VERCEL_ENV === 'production') notFound()
-  return <DevMarket />
+  const { half } = await searchParams
+  return <DevMarket half={half === 'clubs' ? 'clubs' : 'pool'} />
 }

@@ -258,6 +258,25 @@ export async function GET(request: Request) {
       return NextResponse.json({ ok: false, error: MESSAGES.NO_CLUB }, { status: 400 })
     }
 
+    /**
+     * AT OTHER CLUBS (chat 73).
+     *
+     * Asked for on its own, and only when a manager switches to that half of
+     * the Buy tab. Two reasons it is not part of the ordinary load: pricing a
+     * whole league is nineteen squad_worth calls (measured at 270ms), and
+     * every ordinary GET runs the pool top-ups, which generate players. A man
+     * browsing other clubs' squads should not cause free agents to appear.
+     *
+     * It returns what the club page already returns, for the whole league at
+     * once: who he is, which club, which role, what he is worth, and whether
+     * this manager already has a live bid for him. Nothing new is decided
+     * here and no transaction happens -- the bid itself goes through the
+     * composer on the club page, which is the only place that builds one.
+     */
+    if (new URL(request.url).searchParams.get('others') === '1') {
+      return NextResponse.json({ ok: true, others: await othersInLeague(club.id as string) })
+    }
+
     const tier = TIERS.includes(club.league_tier as Tier) ? (club.league_tier as Tier) : 'Bronze'
 
     await Promise.all([topUpPool(tier), topUpStars(tier), topUpVeterans(tier)])
@@ -529,4 +548,101 @@ async function recordTransfer(
   } catch {
     // deliberately silent: the transfer itself is done and paid for
   }
+}
+
+/**
+ * Every player at every OTHER club in this manager's league, priced, with any
+ * live bid of his own against the man (chat 73).
+ *
+ * Until now those men were reachable only by opening the league table and
+ * clicking into one club at a time -- a link that appears in exactly one
+ * place in the app. 476 players at 19 clubs in the Elite league, and almost
+ * nobody found them.
+ *
+ * WHAT IT DOES NOT DO. It does not rank or mark a man as more likely to be
+ * sold. squad_role is shown because it is a fact about him, but nothing here
+ * knows what a club would accept: a human decides for himself, and a computer
+ * club decides in decide_offer_ai, which is not in this repository. Ordering
+ * is by rating, the same as the pool, so the screen makes no claim it cannot
+ * support.
+ *
+ * A LIVE BID IS MATCHED BY PLAYER ID, never by name. The generator repeats
+ * surnames heavily -- three C. Asantes and four K. Adeyemis are in the game
+ * today -- so matching a bid by name would put "already bid" against the
+ * wrong man and hide a button that should work.
+ */
+async function othersInLeague(myClubId: string) {
+  const { data: membership } = await supabaseAdmin
+    .from('league_clubs')
+    .select('league_id')
+    .eq('club_id', myClubId)
+    .maybeSingle()
+  if (!membership) return []
+
+  const { data: peers } = await supabaseAdmin
+    .from('league_clubs')
+    .select('club_id')
+    .eq('league_id', membership.league_id)
+  const clubIds = (peers ?? [])
+    .map((p) => p.club_id as string)
+    .filter((id) => id !== myClubId)
+  if (clubIds.length === 0) return []
+
+  const [{ data: clubs }, { data: men }, { data: bids }, worths] = await Promise.all([
+    supabaseAdmin.from('clubs').select('id, name, claimed_by').in('id', clubIds),
+    supabaseAdmin
+      .from('players')
+      .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, club_id')
+      .in('club_id', clubIds),
+    supabaseAdmin
+      .from('offers')
+      .select('player_id, fee, counter_fee, status, expires_at')
+      .eq('from_club_id', myClubId)
+      .in('status', ['pending', 'countered'])
+      .gt('expires_at', new Date().toISOString()),
+    // the database is the only place prices are worked out (chat 39)
+    Promise.all(clubIds.map((id) => supabaseAdmin.rpc('squad_worth', { p_club: id }))),
+  ])
+
+  const club = new Map((clubs ?? []).map((c) => [c.id as string, c]))
+  const worth = new Map<string, number>()
+  for (const w of worths) {
+    for (const row of ((w.data ?? []) as { id: string; price: number }[])) {
+      worth.set(row.id, Number(row.price))
+    }
+  }
+  const bid = new Map(
+    (bids ?? []).map((b) => [
+      b.player_id as string,
+      {
+        fee: Number(b.fee ?? 0),
+        counterFee: b.counter_fee === null ? null : Number(b.counter_fee),
+        status: b.status as string,
+        expiresAt: b.expires_at as string,
+      },
+    ]),
+  )
+
+  return (men ?? [])
+    .map((p) => {
+      const c = club.get(p.club_id as string)
+      return {
+        id: p.id as string,
+        name: p.name as string,
+        age: Number(p.age ?? 0),
+        position: p.position as string,
+        overall_rating: Number(p.overall_rating ?? 0),
+        potential_rating: Number(p.potential_rating ?? 0),
+        profile: (p.profile as string) ?? null,
+        squad_role: (p.squad_role as string) ?? 'Reserve',
+        injured_for: Number(p.injured_for ?? 0),
+        clubId: p.club_id as string,
+        clubName: c?.name ?? '',
+        managed: Boolean(c?.claimed_by),
+        worth: worth.get(p.id as string) ?? null,
+        bid: bid.get(p.id as string) ?? null,
+      }
+    })
+    .filter((p) => p.clubName !== '')
+    .sort((a, b) => b.overall_rating - a.overall_rating || a.name.localeCompare(b.name))
 }
