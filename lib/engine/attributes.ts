@@ -498,13 +498,46 @@ export function onTheDay(p: { position: Position; plays?: Position; freshness?: 
  * older caller, or a club loaded before chat 40) is read as a perfectly
  * average player of his rating, so he behaves exactly as he did before.
  */
+/**
+ * Which archetype a man's attributes are marked against: the job he has
+ * been given, not the one he trained for (chat 64).
+ *
+ * It used to be always his own, and that quietly handed back most of what
+ * slotFit charges a man for crossing a line. A centre-back sent up front
+ * was graded as a perfectly good centre-back rather than a poor forward,
+ * so the attack's quality edge went UP as its strength came down. A
+ * striker dropped into defence cost his side 0.03 points a match -- next
+ * to nothing.
+ *
+ * Marking him against the position he actually plays charges him for the
+ * attributes the job wants and he has not got: a centre-back at striker
+ * costs 0.36 points a match rather than 0.22, a striker at centre-back
+ * 0.11 rather than 0.03, and four men in nonsense roles 0.84 rather than
+ * 0.46 (chat 64, 2,000 matches a case over three seeds).
+ *
+ * Only a change of LINE counts. A centre-back at right-back, or an
+ * attacking midfielder holding, is still marked as what he is -- moving
+ * inside a line has always been free and stays so. slotFit is untouched:
+ * this is not a second penalty, it is the first one no longer being
+ * refunded.
+ *
+ * A side with every man in his own position is unaffected, which is why
+ * the formation comparison, the tier baselines, the self test and the
+ * quality baselines all measure exactly as they did before.
+ */
+function judgedAs(player: { position: Position; plays?: Position }): Position {
+  const own = player.position
+  const played = player.plays ?? own
+  return LINE[own] === LINE[played] ? own : played
+}
+
 export function playerQuality(
   player: { position: Position; rating: number; attributes?: Partial<Attributes>; freshness?: number; plays?: Position },
   quality: Quality,
 ): number {
   const legs = onTheDay(player)
   if (!player.attributes) return player.rating * legs
-  const norm = qualityNorm(player.position, quality)
+  const norm = qualityNorm(judgedAs(player), quality)
   if (norm <= 0) return player.rating
   let total = 0
   let covered = 0
