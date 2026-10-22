@@ -12,11 +12,19 @@
  * where the page stays reachable on purpose.
  */
 
+import { Suspense } from 'react'
 import { notFound } from 'next/navigation'
 import DevMarket from './DevMarket'
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ half?: string }> }) {
+export default function Page() {
   if (process.env.VERCEL_ENV === 'production') notFound()
-  const { half } = await searchParams
-  return <DevMarket half={half === 'clubs' ? 'clubs' : 'pool'} />
+  // ?half=clubs and ?pos=DEF are read by MarketScreen itself, the same way
+  // the real market reads them, so this page exercises that handling too.
+  // MarketScreen reads ?half and ?pos, so this needs the same boundary the
+  // real market needs: a static page that calls useSearchParams must have one.
+  return (
+    <Suspense fallback={null}>
+      <DevMarket />
+    </Suspense>
+  )
 }

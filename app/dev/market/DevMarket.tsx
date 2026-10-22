@@ -96,7 +96,7 @@ const OTHERS: OtherPlayer[] = [
   other({ id: 'o7', name: 'L. Asante', position: 'CB', overall_rating: 66, age: 23, clubName: 'Durban Rovers', managed: true, worth: 54000 }),
 ]
 
-export default function DevMarket({ half }: { half?: 'pool' | 'clubs' }) {
+export default function DevMarket() {
   return (
     <>
       <p style={{
@@ -124,7 +124,6 @@ export default function DevMarket({ half }: { half?: 'pool' | 'clubs' }) {
         offers={null}
         others={OTHERS}
         othersLoading={false}
-        initialHalf={half ?? 'pool'}
         loading={false}
         error={null}
         flash={null}

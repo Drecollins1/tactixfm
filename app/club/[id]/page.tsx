@@ -53,7 +53,36 @@ export default function OtherClubPage() {
    * C. Asantes and four K. Adeyemis are in the game today -- so a name would
    * open the wrong man's negotiation.
    */
-  const wanted = useSearchParams().get('player')
+  const query = useSearchParams()
+  const wanted = query.get('player')
+
+  /**
+   * WHERE HE CAME FROM (chat 76).
+   *
+   * The link at the top of this page has always gone to the league table,
+   * which is where this page used to be reachable from. Arriving from the
+   * market's "At other clubs" list, that is the wrong way home: it loses the
+   * half he was browsing and the filter he had set.
+   *
+   * So the market puts its own query in `from` and this rebuilds the way
+   * back. REBUILDS, not follows: only `half` and `pos` are taken, and the
+   * destination is always /market. A query parameter that could be turned
+   * into any address is an open door, and there is no reason to leave one
+   * for the sake of a back link.
+   */
+  const backToMarket = (() => {
+    const from = query.get('from')
+    if (from === null) return null
+    const q = new URLSearchParams()
+    try {
+      const given = new URLSearchParams(from)
+      if (given.get('half') === 'clubs') q.set('half', 'clubs')
+      const pos = String(given.get('pos') ?? '').toUpperCase()
+      if (/^[A-Z]{2,3}$/.test(pos) && pos !== 'ALL') q.set('pos', pos)
+    } catch { /* a malformed from is simply ignored */ }
+    const s = q.toString()
+    return s ? `/market?${s}` : '/market'
+  })()
   const clubId = String(params?.id ?? '')
   const { loading: authLoading, signedIn, manager } = useManager({ requireAuth: true })
 
@@ -160,7 +189,9 @@ export default function OtherClubPage() {
       <style>{css}</style>
       <div className="ce-frame">
         <p className="ce-top">
-          <a href="/table">&larr; Back to the table</a>
+          {backToMarket
+            ? <a href={backToMarket}>&larr; Back to the market</a>
+            : <a href="/table">&larr; Back to the table</a>}
         </p>
 
         {loading ? (

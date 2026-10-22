@@ -14,7 +14,8 @@
  * back to the page, which is the only thing that talks to the server.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import OfferList from './OfferList'
 import { timeLeft as hoursLeft } from '../lib/offerDeal'
 import { profileByName } from '../lib/engine/attributes'
@@ -113,9 +114,6 @@ export interface MarketScreenProps {
   others?: OtherPlayer[] | null
   othersLoading?: boolean
   onLoadOthers?: () => void
-  /** which half of Buy to open on. Only the fixtures page sets it, so that
-   *  both halves can be photographed; the real page always starts on the pool. */
-  initialHalf?: 'pool' | 'clubs'
 }
 
 export default function MarketScreen({
@@ -123,12 +121,73 @@ export default function MarketScreen({
   pool, squad, history, stats, offersADay, offersMade,
   offers, loading, error, flash, reply, busy,
   onDeal, onOffer, onClearReply,
-  others, othersLoading, onLoadOthers, initialHalf = 'pool',
+  others, othersLoading, onLoadOthers,
 }: MarketScreenProps) {
   const [tab, setTab] = useState<'buy' | 'sell' | 'offers'>('buy')
-  const [group, setGroup] = useState('ALL')
   /** which half of Buy: the tier's pool, or the league's other squads */
-  const [half, setHalf] = useState<'pool' | 'clubs'>(initialHalf)
+  /**
+   * WHICH HALF AND WHICH FILTER LIVE IN THE URL (chat 76).
+   *
+   * They were component state, so going to a club page to make an offer and
+   * coming back dropped you on the free agents with the filter cleared --
+   * every single time, in the one flow this screen exists for: look through
+   * the league, pick somebody, come back for the next.
+   *
+   * In the URL they survive Back, a refresh, and a link sent to somebody
+   * else, and the fixtures page gets the same behaviour for free because it
+   * is a route like any other.
+   */
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useSearchParams()
+  const search = params.toString()
+
+  const half: 'pool' | 'clubs' = params.get('half') === 'clubs' ? 'clubs' : 'pool'
+  const fromUrl = String(params.get('pos') ?? 'ALL').toUpperCase()
+  const group = GROUPS.some((g) => g.key === fromUrl) ? fromUrl : 'ALL'
+
+  /** rewrite the query without touching history or jumping the page */
+  const setQuery = (next: { half?: 'pool' | 'clubs'; pos?: string }) => {
+    const q = new URLSearchParams(search)
+    const h = next.half ?? half
+    const p = next.pos ?? group
+    if (h === 'clubs') q.set('half', 'clubs'); else q.delete('half')
+    if (p !== 'ALL') q.set('pos', p); else q.delete('pos')
+    const s = q.toString()
+    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false })
+  }
+  const setHalf = (h: 'pool' | 'clubs') => setQuery({ half: h })
+  const setGroup = (p: string) => setQuery({ pos: p })
+
+  /**
+   * AND WHERE HE HAD SCROLLED TO.
+   *
+   * The list is fetched after the page mounts, so the browser's own scroll
+   * restoration fires against an empty page and gives up. The offset is put
+   * away when he follows a player through to a club, and used once the rows
+   * he was looking at are actually on screen.
+   *
+   * sessionStorage, keyed by the query, so two different filters do not
+   * inherit each other's position; wrapped, because a private window can
+   * refuse it and a lost scroll position is not worth a broken screen.
+   */
+  const scrollKey = `mk-scroll:${pathname}?${search}`
+  const rememberWhereHeWas = () => {
+    try { sessionStorage.setItem(scrollKey, String(Math.round(window.scrollY))) } catch { /* fine */ }
+  }
+
+  const restored = useRef(false)
+  const listReady = half !== 'clubs' || Boolean(others)
+  useEffect(() => {
+    if (restored.current || loading || !listReady) return
+    restored.current = true
+    let y = 0
+    try { y = Number(sessionStorage.getItem(scrollKey) ?? 0) } catch { /* fine */ }
+    if (y > 0) {
+      window.scrollTo({ top: y })
+      try { sessionStorage.removeItem(scrollKey) } catch { /* fine */ }
+    }
+  }, [loading, listReady, scrollKey])
   const [confirming, setConfirming] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
 
@@ -373,7 +432,11 @@ export default function MarketScreen({
             <small>{live.status === 'countered' ? 'they answered' : hoursLeft(live.expiresAt)}</small>
           </span>
         ) : (
-          <a className="mk-do bid" href={`/club/${p.clubId}?player=${p.id}`}>
+          <a
+            className="mk-do bid"
+            href={`/club/${p.clubId}?player=${p.id}${search ? `&from=${encodeURIComponent(search)}` : ''}`}
+            onClick={rememberWhereHeWas}
+          >
             Make an offer
             <small>at {p.clubName}</small>
           </a>

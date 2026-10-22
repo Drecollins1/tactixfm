@@ -33,7 +33,8 @@
  * or the prices.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { useOffers } from '../../lib/useOffers'
@@ -43,7 +44,20 @@ import type { Move } from '../../lib/playerHistory'
 
 const fmt = (n: number) => n.toLocaleString('en-GB')
 
+/**
+ * The boundary exists because this route is static and the screen reads
+ * ?half and ?pos. Next requires a Suspense boundary above useSearchParams in
+ * a prerendered page, or the build fails outright -- it did.
+ */
 export default function MarketPage() {
+  return (
+    <Suspense fallback={<main className="mk" />}>
+      <Market />
+    </Suspense>
+  )
+}
+
+function Market() {
   const { loading: authLoading, signedIn } = useManager({
     requireAuth: true,
     // a manager names his club and picks his eleven before he plays (chat 40)
@@ -69,6 +83,13 @@ export default function MarketPage() {
   })
 
   const offers = useOffers(!authLoading && signedIn)
+
+  /**
+   * A link straight to ?half=clubs -- Back from a club page, a refresh, or
+   * a link somebody sent -- must arrive with the other squads already on
+   * their way, not waiting for a button nobody is going to press again.
+   */
+  const wantsOthers = useSearchParams().get('half') === 'clubs'
 
   const load = useCallback(async () => {
     const { data: session } = await supabase.auth.getSession()
@@ -133,6 +154,10 @@ export default function MarketPage() {
       setOthersLoading(false)
     }
   }, [])
+
+  useEffect(() => {
+    if (!authLoading && signedIn && wantsOthers && others === null) void loadOthers()
+  }, [authLoading, signedIn, wantsOthers, others, loadOthers])
 
   async function onDeal(action: 'buy' | 'sell', id: string, expected: number, name: string) {
     setBusy(true)
