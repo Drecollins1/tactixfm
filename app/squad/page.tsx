@@ -748,6 +748,15 @@ export default function SquadPage() {
               const man = p.player as Player
               const fit = fitOf(man.position, p.plays)
               const off = fit < 1
+              /**
+               * The badge is what he is WORTH where he is standing, which is
+               * the number the match actually uses -- an 80 centre-back at
+               * striker is a 60. His own rating is struck through beside it
+               * so the cost is plain without tapping him (Ola, chat 63). The
+               * colour follows the effective figure too, so a man played out
+               * of position visibly dims.
+               */
+              const worth = Math.round(man.overall_rating * fit)
               const on = picked === man.id
               const lean = man.push ?? 0
               return (
@@ -758,13 +767,13 @@ export default function SquadPage() {
                   style={{ left: `${p.slot.x}%`, top: `${p.slot.y}%` }}
                   onClick={() => tap(man.id)}
                   aria-pressed={on}
-                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, rated ${man.overall_rating}, ${hurt(man) ? `injured for ${man.injured_for} matches` : `legs ${legs(man)} of 100`}${off ? `, out of position, worth ${fit.toFixed(2)} of himself` : ''}`}
+                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, ${off ? `worth ${worth} here of his own ${man.overall_rating}` : `rated ${man.overall_rating}`}, ${hurt(man) ? `injured for ${man.injured_for} matches` : `legs ${legs(man)} of 100`}`}
                 >
                   <span className="sq-wrapdisc">
-                    <span className={`sq-disc ${band(man.overall_rating)}${on ? ' sel' : ''}`}>
-                      {man.overall_rating}
+                    <span className={`sq-disc ${band(worth)}${on ? ' sel' : ''}`}>
+                      {worth}
                     </span>
-                    {off ? <span className="sq-dot" aria-hidden /> : null}
+                    {off ? <span className="sq-was" aria-hidden>{man.overall_rating}</span> : null}
                     {hurt(man) ? <span className="sq-hurt" aria-hidden>+</span> : null}
                   </span>
                   {/* Name, position and legs hang BELOW the badge and take no
@@ -791,10 +800,10 @@ export default function SquadPage() {
 
           <div className="sq-side">
             <p className="sq-key">
-              The tag under a man is <b>the position he will be played in</b>, not the
-              position he is. It turns amber when that is not his own, and
-              <i className="sq-dot still" aria-hidden /> a dot on his badge means the
-              engine docks him for it.
+              The number on a badge is <b>what he is worth where he is standing</b>.
+              Out of his own line it drops, and his own rating is struck through
+              beside it. The tag under him is the position he will be played in,
+              not the position he is.
             </p>
 
             {chosen && against ? (
@@ -820,7 +829,9 @@ export default function SquadPage() {
             ) : chosen ? (
               <div className="sq-detail">
                 <div className="row">
-                  <span className={`sq-disc ${band(chosen.overall_rating)}`}>{chosen.overall_rating}</span>
+                  <span className={`sq-disc ${band(chosenIn ? Math.round(chosen.overall_rating * chosenFit) : chosen.overall_rating)}`}>
+                    {chosenIn ? Math.round(chosen.overall_rating * chosenFit) : chosen.overall_rating}
+                  </span>
                   <span className="who">
                     <b>{chosen.name}</b>
                     <i>
@@ -1088,6 +1099,11 @@ const css = `
 .sq-disc.sel{box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 3px var(--lime)}
 .sq-dot{position:absolute;top:-1px;right:-1px;width:11px;height:11px;border-radius:50%;background:var(--gold);
   box-shadow:0 0 0 2px #0A1A13}
+/* What he would be worth at home, struck through, pinned to the badge so it
+   costs the block no height and cannot reach the man alongside. */
+.sq-was{position:absolute;top:-6px;right:-9px;min-width:19px;height:16px;padding:0 3px;border-radius:8px;
+  background:var(--gold);color:#2A1C04;font-size:10px;font-weight:700;line-height:16px;text-align:center;
+  text-decoration:line-through;box-shadow:0 0 0 2px #0A1A13}
 .sq-dot.still{position:static;box-shadow:none;width:9px;height:9px;flex:none}
 .sq-nm{font-size:12.5px;font-weight:600;line-height:1.15;text-align:center;max-width:66px;
   overflow-wrap:anywhere;text-shadow:0 1px 3px #000}
