@@ -630,7 +630,7 @@ const css = `
   background: #0B1411; border: 1px solid rgba(255,255,255,.1);
 }
 .mk-half button {
-  flex: 1 1 0; min-width: 0; min-height: 40px; border-radius: 9px; border: 0;
+  flex: 1 1 0; min-width: 0; min-height: 44px; border-radius: 9px; border: 0;
   background: transparent; color: #A7BCB0; font-family: inherit;
   font-size: 14.5px; font-weight: 600; cursor: pointer;
 }
@@ -657,7 +657,7 @@ const css = `
 
 .mk-filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .mk-chip {
-  flex: 1 1 auto; min-height: 36px; padding: 0 12px; border-radius: 999px;
+  flex: 1 1 auto; min-height: 44px; padding: 0 12px; border-radius: 999px;
   border: 1px solid rgba(255,255,255,.12); background: transparent; color: #A7BCB0;
   font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
 }

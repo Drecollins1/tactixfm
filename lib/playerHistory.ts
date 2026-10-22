@@ -19,11 +19,30 @@
  * man came the other way in an exchange, not that he was free. It says
  * "in exchange for" and no number, rather than inventing one.
  *
- * And a club that no longer exists has no name. transfers.from_club_id is
- * ON DELETE SET NULL and the row carries no name of its own, so when the
- * rollover drops a computer club its former players lose the link. That is
- * the Phase 1 repair; until then this says "a club since dissolved" rather
- * than pretending the move never happened.
+ * A DELETED CLUB IS NOT HANDLED HERE, AND THE `gone` FLAGS CANNOT CATCH IT.
+ *
+ * An earlier version of this comment claimed the opposite. It was wrong, and
+ * the correction is worth writing down because the mistake is easy to repeat.
+ *
+ * transfers.from_club_id and to_club_id are ON DELETE SET NULL (migration
+ * 036) and the row carries no club NAME. So when the rollover drops a
+ * computer club, the id does not dangle -- it becomes null, which is exactly
+ * what a free-agent signing looks like. `fromGone`/`toGone` test for an id
+ * whose club row has vanished, and SET NULL guarantees that state never
+ * occurs: measured on 22 October, 85 club ids were named in transfers and
+ * all 85 clubs still existed, 0 dangling.
+ *
+ * The flags are kept because they cost nothing and would be right if the
+ * constraint ever became RESTRICT, but today a club-to-club move whose club
+ * has been deleted reads as "Free agent · signed <date>". That is a silent
+ * mislabel, not a graceful degradation, and it is recorded as its own defect
+ * rather than patched over here. Its repair is the Phase 1 work: a club name
+ * stored on the row at the time of the move, the way migration 048 did it
+ * for match results.
+ *
+ * One narrow case IS provable without that repair: a `swap` row always has a
+ * club at both ends when it is written, so a null end on a swap can only
+ * mean a deleted club. There are 0 such rows today.
  */
 
 export interface Move {
