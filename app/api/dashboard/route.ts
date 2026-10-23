@@ -1118,8 +1118,19 @@ async function formerClubNews(
       .in('player_id', men.map((p) => p.id as string))
     if (!moves || moves.length === 0) return out
 
+    /**
+     * The ids go through as well as the names, because reunionsIn matches on
+     * the id: a club can be renamed, and comparing names misses the reunion
+     * (or invents one, once a freed name is handed to another club).
+     *
+     * The NAMES here stay the current ones, deliberately. The story is about
+     * the side he is about to face, and that side is called what it is
+     * called today -- not what it was called when he left.
+     */
     const resolved = moves.map((m) => ({
       playerId: m.player_id as string,
+      fromClubId: (m.from_club_id as string | null) ?? null,
+      toClubId: (m.to_club_id as string | null) ?? null,
       fromClub: m.from_club_id ? (nameOf.get(m.from_club_id as string) ?? null) : null,
       toClub: m.to_club_id ? (nameOf.get(m.to_club_id as string) ?? null) : null,
       fee: Number(m.price ?? 0),

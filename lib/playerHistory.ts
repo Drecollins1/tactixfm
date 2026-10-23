@@ -19,30 +19,37 @@
  * man came the other way in an exchange, not that he was free. It says
  * "in exchange for" and no number, rather than inventing one.
  *
- * A DELETED CLUB IS NOT HANDLED HERE, AND THE `gone` FLAGS CANNOT CATCH IT.
+ * A DELETED CLUB IS HANDLED HERE NOW, AND THE `gone` FLAGS MEAN THE OPPOSITE
+ * OF WHAT THEY USED TO.
  *
- * An earlier version of this comment claimed the opposite. It was wrong, and
- * the correction is worth writing down because the mistake is easy to repeat.
+ * This comment has been wrong twice, so the history is worth keeping.
  *
- * transfers.from_club_id and to_club_id are ON DELETE SET NULL (migration
- * 036) and the row carries no club NAME. So when the rollover drops a
- * computer club, the id does not dangle -- it becomes null, which is exactly
- * what a free-agent signing looks like. `fromGone`/`toGone` test for an id
- * whose club row has vanished, and SET NULL guarantees that state never
- * occurs: measured on 22 October, 85 club ids were named in transfers and
- * all 85 clubs still existed, 0 dangling.
+ * transfers.from_club_id and to_club_id are ON DELETE SET NULL (036). When
+ * the rollover drops a computer club the id does not dangle -- it becomes
+ * null, which is exactly what a free-agent signing looks like. So the old
+ * test, "an id whose club row has vanished", described a state SET NULL
+ * guarantees can never happen: it was dead code, and a club-to-club move
+ * whose club had been deleted read as "Free agent".
  *
- * The flags are kept because they cost nothing and would be right if the
- * constraint ever became RESTRICT, but today a club-to-club move whose club
- * has been deleted reads as "Free agent · signed <date>". That is a silent
- * mislabel, not a graceful degradation, and it is recorded as its own defect
- * rather than patched over here. Its repair is the Phase 1 work: a club name
- * stored on the row at the time of the move, the way migration 048 did it
- * for match results.
+ * Migration 071 (23 October) stores the club's name on the row, filled by a
+ * BEFORE INSERT trigger and backfilled for all 592 existing references. The
+ * test is therefore inverted: a NAME with no id is a club that has gone.
  *
- * One narrow case IS provable without that repair: a `swap` row always has a
- * club at both ends when it is written, so a null end on a swap can only
- * mean a deleted club. There are 0 such rows today.
+ *     id and name   -> the club is alive
+ *     name, no id   -> the club has been dissolved; say so
+ *     neither       -> he really was a free agent
+ *
+ * THE NAME IS THE ONE HE CARRIED THAT DAY, not the one the club carries now.
+ * A club id can be renamed -- claimClub frees it and club-setup writes a new
+ * name onto the same id -- and seven clubs in this league have been. Today's
+ * Lagos United played as Oshogbo City while a DIFFERENT club carries the name
+ * Oshogbo City now. So a name is never used as a key: see lib/formerClub,
+ * which matches a reunion on the club id.
+ *
+ * Four of the backfilled names were INFERRED from the earliest archived match
+ * after the transfer rather than one before it. Nothing in this file marks
+ * them, because the row does not carry that distinction and it cannot be
+ * recomputed once the club is deleted. See KNOWN-DEFECTS.md.
  */
 
 export interface Move {
@@ -54,6 +61,17 @@ export interface Move {
   fromClub: string | null
   /** the club he joined: null means he went back to the pool */
   toClub: string | null
+  /**
+   * The ids behind those names, where the clubs still exist.
+   *
+   * Since 071 the names are HISTORICAL, so two rows naming the same club can
+   * disagree and one row can name a club that answers to something else now.
+   * Anything deciding WHICH club a move concerns must use these; the names
+   * are for reading. Absent on a dissolved club, and on rows built by older
+   * tests, in which case the name is all there is.
+   */
+  fromClubId?: string | null
+  toClubId?: string | null
   /** what the club at the receiving end paid, already one-sided */
   fee: number
   /** the man who went the other way, by name, on a swap */
@@ -61,6 +79,67 @@ export interface Move {
   /** true when the id is set but the club row has gone */
   fromGone?: boolean
   toGone?: boolean
+}
+
+/** A `transfers` row, with the names 071 added. */
+export interface TransferRow {
+  at: string
+  kind: string
+  fromClubId: string | null
+  fromClubName: string | null
+  toClubId: string | null
+  toClubName: string | null
+  fee: number
+  swapWith: string | null
+  swapWithName: string | null
+}
+
+/**
+ * One database row, turned into one Move.
+ *
+ * This lives here rather than in the route so it can be tested without a
+ * database, because getting it wrong is how a club-to-club transfer came to
+ * read as a free-agent signing in the first place.
+ *
+ * The STORED name wins over the live one: it is the name the club carried on
+ * the day, and that is what a career should say. `liveName` is consulted
+ * only for a row written before 071's trigger existed -- the backfill left
+ * none, but a line that cannot be built must never cost us the player.
+ *
+ * `liveName` returns undefined for "I did not look", and null for "I looked
+ * and that club is not there". The two are not the same: the default says
+ * nothing was checked, so no row is called dissolved on its evidence.
+ */
+export function moveFromRow(
+  row: TransferRow,
+  liveName: (id: string) => string | null | undefined = () => undefined,
+): Move {
+  const side = (id: string | null, stored: string | null) => {
+    const live = id === null ? undefined : liveName(id)
+    const club = stored ?? live ?? null
+    // SET NULL takes the id away with the club, so a name with no id is a
+    // club that has gone -- that is the ordinary dissolved case. An id whose
+    // club row is genuinely absent cannot happen while the foreign key
+    // holds, but it would mean the same thing, so it is reported the same.
+    const gone = id === null ? stored !== null : live === null
+    return { club, gone }
+  }
+
+  const from = side(row.fromClubId, row.fromClubName)
+  const to = side(row.toClubId, row.toClubName)
+
+  return {
+    at: row.at,
+    kind: row.kind,
+    fromClub: from.club,
+    toClub: to.club,
+    fromClubId: row.fromClubId,
+    toClubId: row.toClubId,
+    fromGone: from.gone,
+    toGone: to.gone,
+    fee: Number(row.fee ?? 0),
+    swapWith: row.swapWithName ?? (row.swapWith ? (liveName(row.swapWith) ?? null) : null),
+  }
 }
 
 const fmt = (n: number) => Math.abs(n).toLocaleString('en-GB')
@@ -80,11 +159,38 @@ export function longDate(at: string): string {
   return `${d.getUTCDate()} ${month} ${d.getUTCFullYear()}`
 }
 
+/**
+ * How a club is referred to in a sentence.
+ *
+ * Before 071 a dissolved club had no name to give, so the best it could do
+ * was "a club since dissolved". Now it has one, and a man who left Oshogbo
+ * City should still read as having left Oshogbo City after Oshogbo City has
+ * ceased to exist -- with the fact of its going attached, so nobody looks
+ * for it in the league table.
+ */
 const named = (club: string | null, gone?: boolean) =>
-  club ?? (gone ? 'a club since dissolved' : null)
+  club === null
+    ? (gone ? 'a club since dissolved' : null)
+    : (gone ? `${club} (since dissolved)` : club)
 
 /** newest first */
 const byNewest = (a: Move, b: Move) => new Date(b.at).getTime() - new Date(a.at).getTime()
+
+/**
+ * Is this end of a move the club we are looking at?
+ *
+ * The id decides whenever both sides have one. That matters because the
+ * names on a row are the names of the day: F. Musa's arrival says he joined
+ * "Oshogbo City", and the club he is at is called Lagos United now. Comparing
+ * those two strings finds nothing, and he loses the line saying how he got
+ * there -- which is exactly what happened when 071's names first went in.
+ */
+const sameClub = (
+  moveId: string | null | undefined,
+  moveName: string | null,
+  clubId: string | null | undefined,
+  clubName: string | null,
+) => (moveId != null && clubId != null ? moveId === clubId : moveName === clubName)
 
 /**
  * The one line that sits under a name in a list.
@@ -92,7 +198,12 @@ const byNewest = (a: Move, b: Move) => new Date(b.at).getTime() - new Date(a.at)
  * `club` is where he is NOW, by name, or null when he is a free agent. An
  * empty string means there is nothing worth saying -- he has never moved.
  */
-export function arrivalLine(moves: Move[], club: string | null, now = new Date()): string {
+export function arrivalLine(
+  moves: Move[],
+  club: string | null,
+  now = new Date(),
+  clubId: string | null = null,
+): string {
   const sorted = [...moves].sort(byNewest)
 
   if (club === null) {
@@ -103,7 +214,7 @@ export function arrivalLine(moves: Move[], club: string | null, now = new Date()
     return `Released by ${from} · ${shortDate(left.at, now)}`
   }
 
-  const joined = sorted.find((m) => m.toClub === club)
+  const joined = sorted.find((m) => sameClub(m.toClubId, m.toClub, clubId, club))
   if (!joined) return ''
 
   const from = named(joined.fromClub, joined.fromGone)
@@ -135,34 +246,48 @@ export interface Spell {
  * before each arrival ends on that date, which is what lets the timeline show
  * a club he left even though leaving is not a row of its own.
  */
-export function spells(moves: Move[], club: string | null): Spell[] {
+export function spells(moves: Move[], club: string | null, clubId: string | null = null): Spell[] {
   const arrivals = [...moves]
     .filter((m) => m.toClub !== null || m.toGone)
     .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
 
   const out: Spell[] = []
-  const open = (name: string, from: string | null, how: string) =>
+  // the id and the undecorated name behind each spell, so two spells can be
+  // told apart by what they ARE rather than by how they happen to read
+  const ids: (string | null | undefined)[] = []
+  const raw: (string | null)[] = []
+
+  const open = (name: string, from: string | null, how: string,
+                id: string | null | undefined, rawName: string | null) => {
     out.push({ club: name, from, to: null, current: false, how })
+    ids.push(id)
+    raw.push(rawName)
+  }
   const close = (at: string) => {
     const last = out[out.length - 1]
     if (last && last.to === null) last.to = at
   }
+  const lastIsSame = (id: string | null | undefined, name: string | null) =>
+    out.length > 0 && sameClub(id, name, ids[ids.length - 1], raw[raw.length - 1])
 
   for (const m of arrivals) {
     const came = named(m.fromClub, m.fromGone)
-    const last = out[out.length - 1]
     // a club he was at but is not recorded as having joined
-    if (came && (!last || last.club !== came)) open(came, null, '')
+    if (came && !lastIsSame(m.fromClubId, m.fromClub)) {
+      open(came, null, '', m.fromClubId, m.fromClub)
+    }
     close(m.at)
-    const joined = named(m.toClub, m.toGone)
-    if (joined) open(joined, m.at, howHeCame(m))
+    // the club he is at NOW is shown by the name it carries now; every
+    // earlier one keeps the name it had at the time
+    const isCurrent = sameClub(m.toClubId, m.toClub, clubId, club)
+    const joined = isCurrent && club !== null ? club : named(m.toClub, m.toGone)
+    if (joined) open(joined, m.at, howHeCame(m), m.toClubId, m.toClub)
   }
 
   if (club !== null) {
-    const last = out[out.length - 1]
-    if (!last || last.club !== club) {
+    if (!lastIsSame(clubId, club)) {
       if (arrivals.length > 0) close(arrivals[arrivals.length - 1].at)
-      open(club, null, '')
+      open(club, null, '', clubId, club)
     }
     out[out.length - 1].current = true
   }
@@ -183,11 +308,13 @@ function howHeCame(m: Move): string {
 }
 
 /** Has he ever been at this club, other than now? Used for the reunion story. */
-export function formerClubs(moves: Move[], club: string | null): string[] {
+export function formerClubs(moves: Move[], club: string | null, clubId: string | null = null): string[] {
   const seen = new Set<string>()
   for (const m of moves) {
-    for (const c of [m.fromClub, m.toClub]) {
-      if (c && c !== club) seen.add(c)
+    // by id where there is one: the club he is at may have been renamed
+    // since the row was written, and must not be listed as a former club
+    for (const [id, c] of [[m.fromClubId, m.fromClub], [m.toClubId, m.toClub]] as const) {
+      if (c && !sameClub(id, c, clubId, club)) seen.add(c)
     }
   }
   return [...seen]

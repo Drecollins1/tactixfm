@@ -10,87 +10,107 @@ that did it.
 
 ---
 
-## 1. A transfer from a deleted club is mislabelled as a free-agent signing
+## 1. Whether a preserved club name was recorded or inferred is not stored
 
-**Found** 22 October 2026, while verifying the Market work (chat 74).
-**Repair** belongs to the Phase 1 history work, approved in principle and not
-yet scheduled. **Out of scope** for the Market and Offers release.
+**Found** 23 October 2026, while preparing migration 071 (chat 79).
+**Scope** deliberately left open: closing it needs one more column, which has
+not been approved. **Harm today:** small and bounded — see below.
 
 ### What happens
 
-`transfers.from_club_id` and `to_club_id` are `ON DELETE SET NULL`
-(`supabase/migrations/036_clubs_can_be_deleted.sql`) and the row stores no
-club **name**. When the season rollover drops a computer club it no longer
-needs (`apply_rollover`, migration 004), the ids on that club's transfer rows
-become null.
+Migration 071 backfilled the club name onto every historical transfer row. It
+could not simply copy `clubs.name`, because a club id can be **renamed**:
+`lib/claimClub.ts` frees a club and `app/api/club-setup/route.ts` writes a new
+name onto the same id. Seven clubs in this league have been renamed, and for
+**14 of 592 club references** `match_archive` proves a different name was in
+use on the day the row was written.
 
-A null `from_club_id` is exactly what a signing from the free-agent pool looks
-like. So `arrivalLine()` in `lib/playerHistory.ts` prints
+So the backfill asked the archive what the club was playing as on that date.
+For **10** of the 14 there is a match played **on or before** the transfer —
+that is a record. For the remaining **4** the earliest archived match for that
+club is **after** the transfer, so the name is carried backwards: the club was
+called that shortly afterwards, so it was probably called that then.
 
-> Free agent · signed 18 Oct
+That is an inference, and it is a good one — strictly better than today's
+name, which we *know* to be wrong for that date. But it is not verified, and
+**the row does not say which of the two it is.** `transfers` stores the name
+and nothing else, so anything reading it treats all 592 alike.
 
-for a man who in fact moved from a club. The game states he came from nowhere
-when he came from somewhere. It is a silent mislabel, not a graceful
-degradation.
+### Why it cannot simply be recomputed on read
 
-It also costs a story: `reunionsIn()` in `lib/formerClub.ts` matches a move by
-the opponent's **name**, so a reunion against a club whose row has gone is
-never spotted at all.
+It can, while the club exists: join `match_archive` on the club id and compare
+`played_at` with `created_at`. `match_archive` has **no foreign keys**
+(`supabase/migrations/048_keep_the_results.sql`), so its club ids outlive the
+clubs.
 
-### Why the existing guard cannot catch it
+The problem is the transfer row, not the archive. `from_club_id` is
+`ON DELETE SET NULL`, so once the club is deleted **the row no longer knows
+which club id it meant** — only the name. And a name cannot stand in for the
+id, because names are reused: a club called Oshogbo City exists today, and it
+is not the club that played as Oshogbo City in October.
 
-`lib/playerHistory.ts` carries `fromGone` / `toGone` flags, which test for an
-id whose club row has vanished and print "a club since dissolved". **`SET NULL`
-guarantees that state never occurs** — the id is removed, not orphaned. The
-flags are dead code. They are kept because they cost nothing and would be
-correct if the constraint ever became `RESTRICT`, and the file's header now
-says so rather than claiming a protection it does not provide.
+So a read-time derivation is correct now and silently wrong later, for exactly
+the dissolved rows the preservation exists to protect. Marking those
+conservatively would hedge the 10 recorded names as well as the 4 inferred
+ones, which trades one inaccuracy for another.
 
-### Evidence, read-only, 22 October
+### The four, and who can see them
 
-Gathered by `sim/deletion-cases.ts`:
+From `sim/inferred-rows.ts`, read-only, 23 October:
 
 ```
-transfers rows: 519
-club ids named in transfers: 85 | still existing: 85 | dangling: 0
-swap rows: 28 | with a club end nulled (a deleted club): 0
-buy rows: 111 | from a club: 32 | from_club_id NULL: 79
+2026-10-01 buy      from "Owerri Dynamos"  (club now Flaming F/C, human)
+2026-10-04 retired  from "Owerri Dynamos"  x2                 -- both retired players
+2026-10-12 buy      to   "Jos City"        (club now Kano Rovers, computer)
 ```
 
-- **0 dangling** is the proof: an id never outlives its club, so the `gone`
-  branch cannot fire.
-- **79 of 111** buy rows already have a null `from_club_id` legitimately —
-  they are pool purchases. After a club deletion the two become
-  indistinguishable, which is the heart of the defect.
-- A `swap` row always has a club at **both** ends when it is written, so a
-  null end on a swap could only mean a deleted club. There are none yet, which
-  is the one case detectable without the repair.
+Two belong to retired players, who appear nowhere a manager looks. The other
+two are **C. Mokoena** (Reserve 63, free agent — visible in the Buy pool) and
+**O. Toure** (Reserve 63, at Kano Rovers — visible under *At other clubs*).
+Both show the inferred name in the career panel, not the one-line summary.
 
-**Nothing is lost today.** All 85 clubs named in transfers still exist. The
-damage starts at the first rollover that drops a club with transfer history,
-and it is not recoverable afterwards.
-
-### Not to be confused with player deletion
-
-A different constraint with a different consequence. `transfers.player_id` is
-`ON DELETE CASCADE` (migration 068), so deleting a player removes his history
-entirely — at signup, where `replace_squad` throws away a club's generated
-squad, and at the rollover, where a dropped club's players go. That is
-deliberate: 068 made it CASCADE because 13% of free clubs had become
-unclaimable without it. It is not this defect, and the two were run together
-in an earlier report by mistake.
+Three of the four concern a club that is **human-claimed** and therefore can
+never be deleted by the rollover (`apply_rollover` raises
+`WOULD_DELETE_HUMAN_CLUB`), so their ids are permanent and their basis stays
+derivable. Only the Kano Rovers row is at risk.
 
 ### The repair
 
-Store the club name on the row at the time of the move: `from_club_name` and
-`to_club_name`, filled at insert by `recordTransfer` in
-`app/api/market/route.ts` and by `complete_offer` in the database, then
-backfilled once for the existing rows while all 85 clubs still exist. This is
-the pattern `supabase/migrations/048_keep_the_results.sql` already used for
-match results, whose header explains the reasoning: *"NAMES, NOT JUST IDS"*.
-`lib/playerHistory.ts` and `lib/formerClub.ts` would then read the name rather
-than resolve the id.
+One nullable column — `from_club_name_basis` / `to_club_name_basis`, holding
+`'recorded'`, `'inferred'` or `'live'` — set by the same trigger (always
+`'live'` for a new row, since the trigger reads the name while it is current)
+and backfilled from the same archive rule 071 used. The read side would then
+mark an inferred name wherever it is shown, and keep doing so after the club
+is deleted.
 
-Do not change the `ON DELETE` behaviour of either constraint. 068 made
-`player_id` CASCADE for a real reason, and 036 made the club columns SET NULL
-so that a club can be deleted at all.
+Until then the distinction is held where it *is* provably correct: in
+`supabase/migrations/071_history_remembers_the_name.sql` (its pre-flight
+counts the two apart, its notices report them apart, and its Part 3
+after-check prints a `basis` column per row), and in `sim/basis-split.ts`.
+Nothing in the manager-facing interface claims any club name is verified.
+
+---
+
+## Repaired
+
+### A transfer from a deleted club was mislabelled as a free-agent signing
+
+**Found** 22 October 2026. **Repaired** 23 October 2026 by
+`supabase/migrations/071_history_remembers_the_name.sql` (applied to
+production, commit `ef5b3f0`) and the read-side changes that followed it.
+
+`transfers.from_club_id` and `to_club_id` are `ON DELETE SET NULL` (036) and
+the row stored no club name, so when the rollover dropped a computer club its
+transfer rows became indistinguishable from pool signings and `arrivalLine()`
+printed *"Free agent · signed 18 Oct"* for a man who had moved from a club.
+The `fromGone` / `toGone` flags could not catch it: they tested for an id
+whose club row had vanished, and `SET NULL` guarantees that state never
+occurs, so they were dead code.
+
+071 added `from_club_name`, `to_club_name` and `swap_with_name`, filled by a
+`BEFORE INSERT` trigger and backfilled for all 592 references and all 30 swap
+partners while every club was still alive. The `gone` test is now inverted —
+a **name with no id** is a dissolved club — and `reunionsIn()` matches on the
+club **id** rather than the name, which also fixed a latent fault of its own:
+a renamed club was missed, and a club that had merely inherited a freed name
+produced a reunion that never happened.

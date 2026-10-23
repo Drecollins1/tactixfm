@@ -34,6 +34,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { generateSelectionPool, generateStar, generateVeteran, type Tier } from '../../../lib/playerGenerator'
+import { moveFromRow } from '../../../lib/playerHistory'
 
 export const maxDuration = 30
 
@@ -450,7 +451,9 @@ async function historyFor(playerIds: string[]): Promise<Record<string, unknown[]
   try {
     const { data: moves } = await supabaseAdmin
       .from('transfers')
-      .select('player_id, from_club_id, to_club_id, price, transfer_type, created_at, swap_with')
+      // one string literal, not a concatenation: supabase-js reads this at
+      // the type level, and an expression leaves every column an error type
+      .select('player_id, from_club_id, from_club_name, to_club_id, to_club_name, price, transfer_type, created_at, swap_with, swap_with_name')
       .in('player_id', playerIds)
       .order('created_at', { ascending: true })
 
@@ -473,19 +476,27 @@ async function historyFor(playerIds: string[]): Promise<Record<string, unknown[]
     const clubName = new Map((clubs ?? []).map((c) => [c.id as string, c.name as string]))
     const manName = new Map((partners ?? []).map((p) => [p.id as string, p.name as string]))
 
+    /**
+     * The row-to-Move rule lives in lib/playerHistory so it can be tested
+     * without a database. Both lookups answer null rather than undefined
+     * for a miss, which is how moveFromRow is told a club really is absent
+     * as opposed to simply not having been checked.
+     */
+    const live = (id: string) => clubName.get(id) ?? manName.get(id) ?? null
+
     for (const m of moves) {
       const key = m.player_id as string
-      ;(out[key] ??= []).push({
-        at: m.created_at,
-        kind: m.transfer_type,
-        fromClub: m.from_club_id ? (clubName.get(m.from_club_id as string) ?? null) : null,
-        toClub: m.to_club_id ? (clubName.get(m.to_club_id as string) ?? null) : null,
-        // the id survived its club: say so rather than calling it the pool
-        fromGone: Boolean(m.from_club_id) && !clubName.has(m.from_club_id as string),
-        toGone: Boolean(m.to_club_id) && !clubName.has(m.to_club_id as string),
+      ;(out[key] ??= []).push(moveFromRow({
+        at: m.created_at as string,
+        kind: m.transfer_type as string,
+        fromClubId: (m.from_club_id as string | null) ?? null,
+        fromClubName: (m.from_club_name as string | null) ?? null,
+        toClubId: (m.to_club_id as string | null) ?? null,
+        toClubName: (m.to_club_name as string | null) ?? null,
         fee: Number(m.price ?? 0),
-        swapWith: m.swap_with ? (manName.get(m.swap_with as string) ?? null) : null,
-      })
+        swapWith: (m.swap_with as string | null) ?? null,
+        swapWithName: (m.swap_with_name as string | null) ?? null,
+      }, live))
     }
   } catch {
     // a missing line under a name must never stop the market loading

@@ -48,10 +48,13 @@ const HISTORY: Record<string, Move[]> = {
   s2: [move({ at: '2026-10-15T00:00:00Z', kind: 'star', toClub: CLUB, fee: 568000 })],
   // the live reunion: swapped in from Durban Rovers, L. Asante going back
   s3: [move({ at: '2026-10-18T22:11:26Z', kind: 'swap', fromClub: 'Durban Rovers', toClub: CLUB, fee: 298600, swapWith: 'L. Asante' })],
-  // two clubs deep, and the first of them has since been dissolved
+  // Two clubs deep, and the first of them has since been dissolved. Until
+  // 071 this comment was aspirational: the row had no name to fall back on,
+  // so a deleted club read as the free-agent pool. Now the name survives the
+  // deletion and the id does not, which is what `gone` means.
   s4: [
-    move({ at: '2026-09-28T00:00:00Z', fromClub: null, toClub: 'Durban FC', fee: 64000 }),
-    move({ at: '2026-10-15T00:00:00Z', kind: 'swap', fromClub: 'Durban FC', toClub: CLUB, fee: 210500, swapWith: 'N. Keita' }),
+    move({ at: '2026-09-28T00:00:00Z', fromClub: null, toClub: 'Durban FC', toGone: true, fee: 64000 }),
+    move({ at: '2026-10-15T00:00:00Z', kind: 'swap', fromClub: 'Durban FC', fromGone: true, toClub: CLUB, fee: 210500, swapWith: 'N. Keita' }),
   ],
   s5: [move({ at: '2026-10-11T00:00:00Z', kind: 'swap', fromClub: 'Jos City', toClub: CLUB, fee: 87050, swapWith: 'J. Diallo' })],
   s6: [move({ at: '2026-09-28T00:00:00Z', kind: 'star', toClub: CLUB, fee: 202000 })],

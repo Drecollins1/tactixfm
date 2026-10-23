@@ -134,13 +134,45 @@ export function afterTheMatch(reunions: Reunion[], played: Played, now: Date): s
 /**
  * Which men in this fixture used to play for the other side.
  *
- * `moves` is every transfer row for the men on show, already resolved to
- * names. A man counts when he LEFT the opponent -- he is at one club now and
- * the row says he came from the other.
+ * `moves` is every transfer row for the men on show. A man counts when he
+ * LEFT the opponent -- he is at one club now and the row says he came from
+ * the other.
+ *
+ * MATCHED ON THE CLUB ID, NOT THE NAME. This used to compare names, which
+ * looked fine and was quietly wrong: a club id can be renamed, and seven in
+ * this league have been. Today's Kano Rovers played as Jos City in October,
+ * so a man who left it has a row saying "Jos City" while the side he is
+ * about to face is called Kano Rovers -- no match, no story. Worse, a
+ * DIFFERENT club answers to a freed name later, so a name comparison can
+ * invent a reunion that never happened.
+ *
+ * Since 071 the row stores the name it was written with, which makes name
+ * comparison worse still, so the id is the key. The name is only a fallback
+ * for a row whose club has been dissolved -- and a dissolved club cannot be
+ * one of the two sides in a fixture, so that fallback never fires here. It
+ * is kept so the function stays correct if it is ever used elsewhere.
  */
+/**
+ * Is this end of the move the given side? The id decides whenever the row
+ * still has one; the name is read only when it does not.
+ */
+const isSide = (
+  id: string | null | undefined,
+  name: string | null,
+  side: { id: string; name: string },
+) => (id != null ? id === side.id : name !== null && name === side.name)
+
 export function reunionsIn(
   players: { id: string; name: string; clubId: string; rating: number }[],
-  moves: { playerId: string; fromClub: string | null; toClub: string | null; fee: number; at: string }[],
+  moves: {
+    playerId: string
+    fromClub: string | null
+    toClub: string | null
+    fromClubId?: string | null
+    toClubId?: string | null
+    fee: number
+    at: string
+  }[],
   sides: { id: string; name: string }[],
 ): Reunion[] {
   if (sides.length !== 2) return []
@@ -154,8 +186,11 @@ export function reunionsIn(
     if (!other) continue
 
     // the most recent time he left the club he is about to play
+    const hereSide = sides.find((s) => s.id === p.clubId)!
     const leaving = moves
-      .filter((m) => m.playerId === p.id && m.fromClub === other.name && m.toClub === here)
+      .filter((m) => m.playerId === p.id
+        && isSide(m.fromClubId, m.fromClub, other)
+        && isSide(m.toClubId, m.toClub, hereSide))
       .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0]
     if (!leaving) continue
 

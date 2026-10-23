@@ -247,7 +247,14 @@ export default function MarketScreen({
     return null
   }
 
-  const past = (id: string, club: string | null) => arrivalLine(history[id] ?? [], club)
+  /**
+   * `clubId` is not decoration. Since 071 a move stores the club's name as
+   * it was on the day, so the club a man is at now may be recorded under an
+   * older name -- and matching on the string alone loses his arrival line
+   * altogether.
+   */
+  const past = (id: string, club: string | null, atId: string | null = null) =>
+    arrivalLine(history[id] ?? [], club, new Date(), atId)
 
   // --------------------------------------------------------------- the man
 
@@ -268,7 +275,7 @@ export default function MarketScreen({
       )
     }
     const at = mine ? clubName : null
-    const career = spells(history[man.id] ?? [], at)
+    const career = spells(history[man.id] ?? [], at, mine ? (offers?.clubId || null) : null)
     const s = stats[man.id]
     const blurb = man.profile ? profileByName(man.profile) : null
 
@@ -376,7 +383,7 @@ export default function MarketScreen({
   function SquadRow({ p }: { p: SquadPlayer }) {
     const block = sellBlock(p)
     const asking = confirming === p.id
-    const line = past(p.id, clubName)
+    const line = past(p.id, clubName, offers?.clubId || null)
     return (
       <li>
         <button type="button" className="mk-who" onClick={() => setPicked(p.id)}>
