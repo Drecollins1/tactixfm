@@ -390,7 +390,7 @@ export default function FixturesPage() {
   }
 
   return (
-    <main className="ce-page">
+    <main className="fx-page">
       <style>{css}</style>
 
       <div className="ce-frame">
@@ -707,7 +707,22 @@ export default function FixturesPage() {
 
 const css = `
 
-.ce-page {
+/*
+  OUT OF THE PHONE PANEL (chat 89).
+
+  app/globals.css caps body > main.ce-page at 30rem above 700px on purpose:
+  the game sits in a rounded panel of phone width on a dark backdrop. That is
+  right for most screens and wrong for a season of fixtures beside a next-match card, and the page
+  cannot widen itself out of it -- the cap is on the PARENT, so a max-width
+  here loses. At 1280px this page measured 448px wide with a media query that
+  looked like it was working.
+
+  Dashboard (tx), Squad (sq), Market (mk) and Offers (of-page) each left the
+  panel with a wrapper of their own. This is the fixtures one. Everything inside
+  is unchanged: only the root class differs, and the custom properties come
+  with it.
+*/
+.fx-page {
   --pitch:  #0B1712;
   --raised: #132019;
   --rule:   #26372D;
@@ -923,6 +938,9 @@ const css = `
   background: transparent;
   border: 0;
   border-radius: 999px;
+  /* 44px, the tap target this game holds itself to; padding alone left
+     these at 39 (chat 89) */
+  min-height: 44px;
   padding: 0.5rem 0.75rem;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 600;
@@ -1025,7 +1043,14 @@ const css = `
   font-size: 1rem;
   min-width: 0;
 }
-.ce-teams b { font-weight: 600; color: var(--muted); min-width: 0; }
+/*
+  A club name is one word as far as wrapping goes (chat 89). Two long
+  names on a 390px phone used to break mid-name -- "Da Newbreed FC v
+  Kumasi / Warriors" -- which reads as a different club. The row still
+  wraps when it must; it now wraps BETWEEN the names.
+*/
+.ce-teams { flex-wrap: wrap; }
+.ce-teams b { font-weight: 600; color: var(--muted); min-width: 0; white-space: nowrap; }
 .ce-teams b.mine { color: var(--cream); font-weight: 700; }
 .ce-teams i { font-style: normal; font-size: 0.8rem; color: var(--muted); flex: none; }
 
@@ -1084,11 +1109,15 @@ const css = `
   text-decoration: none;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.45rem;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 1.05rem;
   flex: none;
+  /* the score opens the match: 44px, like everything else you can tap
+     (chat 89 -- it was 26, which is a thumb-width miss on a phone) */
+  min-height: 44px;
 }
 
 .ce-outcome {

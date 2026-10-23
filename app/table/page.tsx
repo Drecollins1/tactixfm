@@ -1,5 +1,4 @@
 'use client'
-
 /**
  * Tactix FM — League table  (/table)
  *
@@ -322,7 +321,7 @@ export default function TablePage() {
       : `Managed clubs in the top ${PROMOTED} go up on Sunday; the bottom ${RELEGATED} go down.`
 
   return (
-    <main className="ce-page">
+    <main className="tb-page">
       <style>{css}</style>
 
       <div className="ce-frame">
@@ -540,13 +539,14 @@ export default function TablePage() {
               </p>
             )}
 
-            {/* Nobody knows a club name is tappable unless it says so, and
-                grey small print is not saying so -- Ola: "I struggled to find
-                it" (chat 42). */}
-            <p className="ce-hint">
-              <b>New</b> Tap a club to see its squad and bid for a player.
-            </p>
-
+            {/*
+              The "New -- tap a club" banner is gone (chat 89). It was put
+              here in chat 42 because nobody could find that a club name
+              opens its squad; the Market and Offers redesign has since made
+              bidding findable on its own, so the announcement had outlived
+              itself. Tapping a club still does exactly what it did -- the
+              link is on the club name in every row, a few lines below.
+            */}
             <p className="ce-worth">
               <b>{tier || 'This division'}</b> pays {fmt(prize[0])} to the champions,{' '}
               {fmt(prize[1])} for second and {fmt(prize[2])} for third. A win is worth{' '}
@@ -558,6 +558,11 @@ export default function TablePage() {
               {!anyPlayed && ' No matches played yet.'}
             </p>
 
+            {/*
+              The standings scroll inside this box on a narrow phone rather
+              than taking the whole page sideways with them (chat 88).
+            */}
+            <div className="ce-tablewrap">
             <table className="ce-table">
               <thead>
                 <tr>
@@ -648,6 +653,7 @@ export default function TablePage() {
                 })}
               </tbody>
             </table>
+            </div>
 
             {/* What the coloured edges mean (chat 42, Ola). Only managed clubs
                 that are eligible are marked: an AI club top of the league does
@@ -707,7 +713,22 @@ const css = `
 .ce-switch.small { margin-top: -0.5rem; }
 .ce-switch.small button { font-size: 0.9rem; padding: 0.4rem 0.5rem; }
 
-.ce-page {
+/*
+  OUT OF THE PHONE PANEL (chat 89).
+
+  app/globals.css caps body > main.ce-page at 30rem above 700px on purpose:
+  the game sits in a rounded panel of phone width on a dark backdrop. That is
+  right for most screens and wrong for a twenty-club table, and the page
+  cannot widen itself out of it -- the cap is on the PARENT, so a max-width
+  here loses. At 1280px this page measured 448px wide with a media query that
+  looked like it was working.
+
+  Dashboard (tx), Squad (sq), Market (mk) and Offers (of-page) each left the
+  panel with a wrapper of their own. This is the table one. Everything inside
+  is unchanged: only the root class differs, and the custom properties come
+  with it.
+*/
+.tb-page {
   --pitch:  #0B1712;
   --raised: #132019;
   --rule:   #26372D;
@@ -767,13 +788,73 @@ const css = `
 }
 
 /*
-  The form column is the first thing to go when the screen is narrow: the
-  points are what the table is for, and five boxes are what push it into a
-  sideways scroll on a small phone.
+  FORM STAYS, THE TABLE SCROLLS (chat 88, Ola: "do not hide form completely
+  below 23rem... use a horizontally scrollable table container rather than
+  making the entire page scroll sideways").
+
+  The first version dropped the column on a small phone, which is the one
+  thing a manager cannot then get at. So the table gets a box of its own to
+  scroll inside, and the two columns that say WHICH CLUB THIS IS -- the
+  position and the name -- are pinned to the left so they never leave while
+  the numbers slide under them.
 */
-@media (max-width: 23rem) {
-  .formhead, .formcell { display: none; }
+.ce-tablewrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  /* the box scrolls, not the page */
+  max-width: 100%;
 }
+
+/*
+  THE COLUMNS KEEP THEIR WIDTH AND THE BOX SCROLLS (chat 88).
+  Without a floor the table squeezed itself into the box instead of
+  scrolling: at 360px the club column came out 71px wide, "Da Newbreed FC"
+  wrapped onto three lines, and rows went from 44px to 108px -- twenty of
+  those is an 1,800px scroll to read a league table.
+*/
+.ce-table { min-width: 30rem; }
+
+/*
+  The badge and the name stay on one line. The cell used to wrap, which was
+  right when the column was being squeezed -- now that the box scrolls
+  instead, wrapping only pushed the name under its own badge and made the
+  row half as tall again.
+*/
+.ce-table .club { white-space: nowrap; flex-wrap: nowrap; }
+
+.ce-table .pos,
+.ce-table .club {
+  position: sticky;
+  z-index: 1;
+  /* opaque, or the scrolling numbers show through the pinned columns */
+  background: var(--pitch);
+}
+
+.ce-table .pos { left: 0; }
+.ce-table .club { left: 2.1rem; }
+
+.ce-table thead .num:first-child,
+.ce-table thead th:nth-child(2) {
+  position: sticky;
+  z-index: 2;
+  background: var(--pitch);
+}
+
+.ce-table thead .num:first-child { left: 0; }
+.ce-table thead th:nth-child(2) { left: 2.1rem; }
+
+/*
+  A pinned cell carries its own background, so the highlight on the
+  manager's row has to be repeated here or his name scrolls out of a gold
+  row onto a plain one.
+*/
+tr.mine .pos,
+tr.mine .club {
+  background: linear-gradient(90deg, #22301C33, var(--raised));
+}
+
+/* a hairline so the pinned pair reads as held, not as part of the numbers */
+.ce-table .club { box-shadow: 1px 0 0 #16221B; }
 
 .ce-mark {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
@@ -824,7 +905,7 @@ const css = `
 .ce-table .num { text-align: right; width: 2.1rem; }
 .ce-table th.num { text-align: right; }
 
-.ce-table .pts { font-weight: 700; font-size: 1.15rem; }
+.ce-table td.pts { font-weight: 700; font-size: 1.15rem; }
 
 .ce-table .pos { color: var(--muted); font-weight: 600; }
 
@@ -916,30 +997,7 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
 
 .ce-worth b { color: var(--lamp); }
 
-.ce-hint {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0 0 0.8rem;
-  padding: 0.5rem 0.7rem;
-  background: linear-gradient(90deg, #7A1F1433, var(--raised));
-  border: 1px solid #C43A2266;
-  border-radius: 12px;
-  font-size: 0.86rem;
-  color: var(--cream);
-}
 
-.ce-hint b {
-  flex: none;
-  background: #C43A22;
-  color: #fff;
-  border-radius: 999px;
-  padding: 0.1rem 0.5rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
 
 .ce-clublink { color: inherit; text-decoration: none; border-bottom: 1px dotted #3C4F44; }
 .ce-clublink:hover, .ce-clublink:focus-visible { color: var(--lamp); }
@@ -981,9 +1039,14 @@ tr.mine .pts { color: var(--lamp); }
 .ce-table th, .ce-table td { padding-left: 0.15rem; padding-right: 0.15rem; }
 .ce-table td { font-size: 0.95rem; }
 .ce-table .num { width: 1.6rem; }
-.ce-table .pts { width: 2rem; font-size: 1.05rem; }
+.ce-table td.pts { width: 2rem; font-size: 1.05rem; }
 .ce-table .pos { width: 1.3rem; }
-.ce-table .club { min-width: 0; flex-wrap: wrap; gap: 0.35rem; }
+/*
+  nowrap since chat 88: the badge used to drop above the club name on a
+  narrow phone, which was the right answer while the table squeezed itself
+  to fit and the wrong one now that it scrolls inside its own box.
+*/
+.ce-table .club { min-width: 9.5rem; flex-wrap: nowrap; gap: 0.35rem; }
 .dot { width: 0.85rem; height: 0.85rem; box-shadow: none; }
 .ce-tag { font-size: 0.62rem; padding: 0.05rem 0.4rem; }
 
