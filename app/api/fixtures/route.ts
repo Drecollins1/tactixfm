@@ -66,13 +66,51 @@ export async function GET(request: Request) {
 
     const list = matches ?? []
 
-    // name every opponent in one query rather than one per match
+    /**
+     * WHAT ELSE IS ON IN THIS LEAGUE RIGHT NOW (chat 86).
+     *
+     * It has to come from here. Migration 008 took `live` out of the public
+     * read policy so a match page can reveal moments as their time comes,
+     * which means the browser key cannot see a live match at all -- a strip
+     * built in the browser would have shown nothing, ever. The service key
+     * can, and this route already holds one.
+     *
+     * NO FRIENDLIES, BY DATA (054): a friendly is written with league_id
+     * null, so scoping to a league cannot return one.
+     *
+     * NO SEASON FILTER NEEDED: apply_rollover deletes the old season's
+     * matches, so a row that is live belongs to the season being played.
+     *
+     * Two reads, and the names cost nothing extra -- these clubs are folded
+     * into the opponent lookup below, which was happening anyway.
+     */
+    const { data: membership } = await supabaseAdmin
+      .from('league_clubs')
+      .select('league_id')
+      .eq('club_id', club.id)
+      .maybeSingle()
+
+    const liveRows = membership
+      ? (
+          await supabaseAdmin
+            .from('matches')
+            .select('id, round, home_club_id, away_club_id, home_score, away_score')
+            .eq('league_id', membership.league_id)
+            .eq('status', 'live')
+        ).data ?? []
+      : []
+
+    // name every opponent in one query rather than one per match -- and
+    // every club in a live match at the same time
     const opponentIds = Array.from(
-      new Set(
-        list.flatMap((m) =>
+      new Set([
+        ...list.flatMap((m) =>
           [m.home_club_id, m.away_club_id].filter((id) => id !== club.id),
         ),
-      ),
+        ...liveRows.flatMap((m) =>
+          [m.home_club_id, m.away_club_id].filter((id) => id !== club.id),
+        ),
+      ]),
     )
 
     const names = new Map<string, string>()
@@ -110,10 +148,29 @@ export async function GET(request: Request) {
       }
     })
 
+    /**
+     * `mine` marks the manager's own match so the strip can leave it out:
+     * it already has a LIVE row of its own in the fixture list, and saying
+     * it twice is noise, not news.
+     */
+    const named = (id: string) => (id === club.id ? club.name : names.get(id) ?? 'Unknown club')
+    const live = liveRows.map((m) => ({
+      id: m.id,
+      round: m.round,
+      home: named(m.home_club_id as string),
+      away: named(m.away_club_id as string),
+      homeScore: Number(m.home_score ?? 0),
+      awayScore: Number(m.away_score ?? 0),
+      mine: m.home_club_id === club.id || m.away_club_id === club.id,
+    }))
+
     return NextResponse.json({
       ok: true,
       clubName: club.name,
       fixtures,
+      // what else is being played in this league at this moment; empty when
+      // nothing is, so the strip simply is not drawn
+      live,
       // the server's own clock, so the page is not at the mercy of a phone
       // with the wrong time when deciding what has kicked off
       now: new Date().toISOString(),

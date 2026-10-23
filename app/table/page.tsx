@@ -19,6 +19,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
+import {
+  formByClub, formLabel, FORM_COLOUR, type Result, type PlayedMatch,
+} from '../../lib/leagueForm'
 
 /** One player on a leaders' list: goals, assists or clean sheets (chat 41). */
 interface Leader {
@@ -81,6 +84,14 @@ export default function TablePage() {
 
   const [loading, setLoading] = useState(true)
   const [rows, setRows] = useState<Row[]>([])
+  /**
+   * HOW EACH CLUB HAS BEEN GOING (chat 85).
+   *
+   * It cannot come from `league_clubs`, which is already added up: a club on
+   * 39 points might have won its last four or lost them. So the matches are
+   * read as well, and the run is worked out in lib/leagueForm.
+   */
+  const [form, setForm] = useState<Map<string, Result[]>>(new Map())
   const [error, setError] = useState<string | null>(null)
 
   /**
@@ -200,6 +211,46 @@ export default function TablePage() {
         setError(`Could not load the clubs: ${clubErr.message}`)
         return
       }
+
+      /**
+       * EVERY COMPLETED MATCH IN THE LEAGUE, PAGED (chat 86, Ola: "ensure
+       * the query returns sufficient data rather than relying on a fixed
+       * row limit that could omit relevant results").
+       *
+       * A fixed limit is a guess about how matches are spread across
+       * rounds, and a wrong guess silently shortens somebody's form. This
+       * pages until the rows run out instead. A twenty-club double round
+       * robin is 380 rows, so it is one request in practice -- but it stays
+       * right for a bigger league.
+       *
+       * Friendlies cannot appear: 054 gives them a null league_id, so a
+       * query scoped to this league has already excluded them. Unplayed
+       * matches cannot either: the status filter is completed.
+       */
+      const played: PlayedMatch[] = []
+      for (let page = 0; ; page++) {
+        const { data: chunk, error: chunkErr } = await supabase
+          .from('matches')
+          .select('home_club_id, away_club_id, home_score, away_score, match_date')
+          .eq('league_id', leagueId)
+          .eq('status', 'completed')
+          .order('match_date', { ascending: false })
+          .range(page * 1000, page * 1000 + 999)
+
+        // form is a decoration: if it cannot be read, the table still stands
+        if (chunkErr || !chunk || chunk.length === 0) break
+        for (const m of chunk) {
+          played.push({
+            homeClubId: m.home_club_id as string,
+            awayClubId: m.away_club_id as string,
+            homeScore: m.home_score as number | null,
+            awayScore: m.away_score as number | null,
+            at: m.match_date as string,
+          })
+        }
+        if (chunk.length < 1000) break
+      }
+      setForm(formByClub(played))
 
       const firstKickoff = first?.match_date ? new Date(first.match_date).getTime() : Infinity
       const byId = new Map(clubs?.map((c) => [c.id, c]) ?? [])
@@ -518,6 +569,8 @@ export default function TablePage() {
                   <th className="num">L</th>
                   <th className="num">GD</th>
                   <th className="num pts">Pts</th>
+                  {/* last five, newest on the right (chat 85) */}
+                  <th className="formhead">Form</th>
                 </tr>
               </thead>
               <tbody>
@@ -572,6 +625,24 @@ export default function TablePage() {
                         {gd}
                       </td>
                       <td className="num pts">{r.points}</td>
+                      {/*
+                        A club with fewer than five shows what it has; one
+                        with none shows nothing at all rather than five
+                        empty boxes pretending to be a record.
+                      */}
+                      <td className="formcell">
+                        <span className="ce-form" aria-label={formLabel(form.get(r.clubId) ?? [])}>
+                          {(form.get(r.clubId) ?? []).map((g, k) => (
+                            <i
+                              key={k}
+                              aria-hidden="true"
+                              style={{ background: FORM_COLOUR[g].bg, color: FORM_COLOUR[g].fg }}
+                            >
+                              {g}
+                            </i>
+                          ))}
+                        </span>
+                      </td>
                     </tr>
                   )
                 })}
@@ -656,6 +727,53 @@ const css = `
 }
 
 .ce-frame { width: 100%; max-width: 34rem; }
+
+/*
+  ROOM FOR TWENTY CLUBS ON A DESKTOP (chat 85). The same cap Market, Squad
+  and Offers each lifted in turn; on a phone it stays, because that is where
+  the measure comes from.
+*/
+@media (min-width: 60rem) {
+  .ce-frame { max-width: 64rem; }
+  .ce-title { font-size: 2.6rem; }
+}
+
+/* ---- form: the last five, newest on the right (chat 85) -------------- */
+
+.formhead {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  text-align: left;
+  padding-left: 0.6rem;
+}
+
+.formcell { padding-left: 0.6rem; white-space: nowrap; }
+
+.ce-form { display: inline-flex; gap: 2px; }
+
+.ce-form i {
+  display: inline-block;
+  width: 0.95rem;
+  height: 0.95rem;
+  line-height: 0.95rem;
+  text-align: center;
+  font-style: normal;
+  font-size: 0.6rem;
+  font-weight: 600;
+  border-radius: 2px;
+}
+
+/*
+  The form column is the first thing to go when the screen is narrow: the
+  points are what the table is for, and five boxes are what push it into a
+  sideways scroll on a small phone.
+*/
+@media (max-width: 23rem) {
+  .formhead, .formcell { display: none; }
+}
 
 .ce-mark {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
