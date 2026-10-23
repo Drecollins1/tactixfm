@@ -91,6 +91,61 @@ Nothing in the manager-facing interface claims any club name is verified.
 
 ---
 
+## 2. A side that kicks off with ten keeps a substituted player on `Used`
+
+**Found** 23 October 2026, while building the substitution planner (chat 81).
+**Kept out of that change** deliberately: it is a pre-existing fault in
+`restore_lineups`, not something the planner introduced, and repairing it
+touches full-time behaviour for every match.
+
+### What happens
+
+`make_sub` moves the man coming off to `squad_role = 'Used'`, and
+`restore_lineups` puts both squads back at full time from
+`matches.lineup_before`. But it only restores a side whose recorded eleven is
+exactly eleven:
+
+```sql
+if array_length(v_xi, 1) = 11 then
+  update players set squad_role = ...
+```
+
+A club that kicked off with ten — a squad short of players, or a lineup saved
+mid-edit — therefore has its restoration skipped entirely. Any man
+substituted in that match stays `Used` afterwards. `Used` is not `Bench` and
+not `Starting XI`, so he is in neither list on the squad page and cannot be
+picked again until something else moves him.
+
+The guard is not wrong to exist: restoring from a partial record would be
+worse, since the `else 'Reserve'` branch would demote everyone missing from a
+short list. The fault is that it fails silently.
+
+### Evidence
+
+Reproduced against the real function body in `sim/make-sub.ts`, running
+`restore_lineups` from migration 009 on PostgreSQL in-process:
+
+```
+THE TEN-MAN CASE, WHICH IS A KNOWN DEFECT
+      players left marked Used after full time: 1
+   PASS  restore_lineups skips a side that did not start eleven, so a man stays Used
+```
+
+No production match is currently affected: every club that has made a
+substitution started eleven. The planner makes substitutions easier, so the
+chance of meeting this rises.
+
+### The repair
+
+Restore from the recorded eleven when there is one, and otherwise put anyone
+left on `Used` back to `Bench` without touching the rest of the squad — the
+`else 'Reserve'` branch is what makes a partial restore dangerous, and a
+narrow "undo the substitutions" pass does not need it. A row in the return
+value saying a side was skipped would also have made this visible years
+earlier than a test looking for it.
+
+---
+
 ## Repaired
 
 ### A transfer from a deleted club was mislabelled as a free-agent signing
