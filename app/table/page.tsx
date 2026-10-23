@@ -571,6 +571,17 @@ export default function TablePage() {
             */}
             <div className="tb-split">
             <div className="tb-main">
+            {/*
+              SAY THAT IT SWIPES (chat 91). The standings are 480px wide
+              and a phone shows about 328 of them, so goal difference and
+              form sit off the right edge with nothing to suggest they are
+              there. Ola found the same thing on the leaderboard and had to
+              zoom out to read it.
+
+              Only below 60rem, where the box actually overflows: above
+              that the whole table fits and the line would be a lie.
+            */}
+            <p className="tb-swipe" aria-hidden="true">Swipe the table for goal difference and form &rarr;</p>
             <div className="ce-tablewrap">
             <table className="ce-table">
               <thead>
@@ -890,7 +901,15 @@ const css = `
   wrapped onto three lines, and rows went from 44px to 108px -- twenty of
   those is an 1,800px scroll to read a league table.
 */
-.ce-table { min-width: 30rem; }
+/*
+  THE STANDINGS ONLY (chat 91). This floor was added so twenty clubs keep
+  their column widths and the BOX scrolls instead of the table squeezing.
+  Unscoped it also hit .ce-table.board, which forced the leaderboard to
+  480px on a 360px phone -- the player column simply absorbed the slack
+  (480 less 46, 46 and 58 is the 330px cell Ola had to zoom out to read)
+  and the whole page scrolled sideways with it.
+*/
+.ce-table:not(.board) { min-width: 30rem; }
 
 /*
   The badge and the name stay on one line. The cell used to wrap, which was
@@ -898,18 +917,18 @@ const css = `
   instead, wrapping only pushed the name under its own badge and made the
   row half as tall again.
 */
-.ce-table .club { white-space: nowrap; flex-wrap: nowrap; }
+.ce-table:not(.board) .club { white-space: nowrap; flex-wrap: nowrap; }
 
-.ce-table .pos,
-.ce-table .club {
+.ce-table:not(.board) .pos,
+.ce-table:not(.board) .club {
   position: sticky;
   z-index: 1;
   /* opaque, or the scrolling numbers show through the pinned columns */
   background: var(--pitch);
 }
 
-.ce-table .pos { left: 0; }
-.ce-table .club { left: 2.1rem; }
+.ce-table:not(.board) .pos { left: 0; }
+.ce-table:not(.board) .club { left: 2.1rem; }
 
 .ce-table thead .num:first-child,
 .ce-table thead th:nth-child(2) {
@@ -932,7 +951,7 @@ tr.mine .club {
 }
 
 /* a hairline so the pinned pair reads as held, not as part of the numbers */
-.ce-table .club { box-shadow: 1px 0 0 #16221B; }
+.ce-table:not(.board) .club { box-shadow: 1px 0 0 #16221B; }
 
 .ce-mark {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
@@ -1026,6 +1045,17 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
   /* the prize line moves into the rail, so it is not said twice */
   .ce-worth { display: none; }
 }
+
+/* the swipe hint: only where the table really is wider than the screen */
+.tb-swipe {
+  margin: 0 0 0.4rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.75rem;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+@media (min-width: 60rem) { .tb-swipe { display: none; } }
 
 .tb-card {
   border: 1px solid var(--rule);
@@ -1196,7 +1226,7 @@ tr.mine .pts { color: var(--lamp); }
   narrow phone, which was the right answer while the table squeezed itself
   to fit and the wrong one now that it scrolls inside its own box.
 */
-.ce-table .club { min-width: 9.5rem; flex-wrap: nowrap; gap: 0.35rem; }
+.ce-table:not(.board) .club { min-width: 9.5rem; flex-wrap: nowrap; gap: 0.35rem; }
 .dot { width: 0.85rem; height: 0.85rem; box-shadow: none; }
 .ce-tag { font-size: 0.62rem; padding: 0.05rem 0.4rem; }
 
