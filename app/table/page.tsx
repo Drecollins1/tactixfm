@@ -559,9 +559,18 @@ export default function TablePage() {
             </p>
 
             {/*
-              The standings scroll inside this box on a narrow phone rather
-              than taking the whole page sideways with them (chat 88).
+              THE DESKTOP RAIL (chat 90). Two columns once there is room:
+              the standings on the left, and on the right the things a
+              manager reads the table FOR -- where he is, and what the
+              season pays. Everything in it is already on this page; no new
+              statistic, query or rule.
+
+              It is desktop only. On a phone the rule and the prize line
+              already sit above the table, and the mobile layout was signed
+              off as it stands.
             */}
+            <div className="tb-split">
+            <div className="tb-main">
             <div className="ce-tablewrap">
             <table className="ce-table">
               <thead>
@@ -654,6 +663,75 @@ export default function TablePage() {
               </tbody>
             </table>
             </div>
+            </div>{/* end of tb-main */}
+
+            <aside className="tb-rail" aria-label="Your league at a glance">
+              {(() => {
+                const at = rows.findIndex((r) => r.clubId === club?.id)
+                if (at < 0 || !anyPlayed) return null
+                const me = rows[at]
+                const gd = me.goalsFor - me.goalsAgainst
+                const run = form.get(me.clubId) ?? []
+                const above = at > 0 ? rows[at - 1] : null
+                const drop = rows[rows.length - RELEGATED]
+                return (
+                  <>
+                    <div className="tb-card lamp">
+                      <p className="tb-cardh">YOUR POSITION</p>
+                      <p className="tb-pos">
+                        {at + 1}
+                        <small>of {rows.length}</small>
+                      </p>
+                      <p className="tb-line">
+                        {me.points} points &middot; {gd > 0 ? '+' : ''}{gd} goal difference
+                      </p>
+                      {above && (
+                        <p className="tb-sub">
+                          {above.points - me.points === 0
+                            ? `Level with ${above.name} above you.`
+                            : `${above.points - me.points} ${
+                                above.points - me.points === 1 ? 'point' : 'points'
+                              } off ${above.name}.`}
+                        </p>
+                      )}
+                      {canGoDown && drop && me.points > drop.points && (
+                        <p className="tb-sub">
+                          {me.points - drop.points} clear of the drop.
+                        </p>
+                      )}
+                      {run.length > 0 && (
+                        <p className="tb-form" aria-label={formLabel(run)}>
+                          {run.map((g, k) => (
+                            <i
+                              key={k}
+                              aria-hidden="true"
+                              style={{ background: FORM_COLOUR[g].bg, color: FORM_COLOUR[g].fg }}
+                            >
+                              {g}
+                            </i>
+                          ))}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="tb-card">
+                      <p className="tb-cardh">WHAT THE SEASON PAYS</p>
+                      <ul className="tb-pays">
+                        <li><span>Champions</span><b className="gold">{fmt(prize[0])}</b></li>
+                        <li><span>Second</span><b>{fmt(prize[1])}</b></li>
+                        <li><span>Third</span><b>{fmt(prize[2])}</b></li>
+                        <li className="rule"><span>A win</span><b>{fmt(Math.round(3000 * scale))}</b></li>
+                        <li><span>A draw</span><b>{fmt(Math.round(1000 * scale))}</b></li>
+                      </ul>
+                      <p className="tb-sub">
+                        The top three in every division are paid at the end of each season.
+                      </p>
+                    </div>
+                  </>
+                )
+              })()}
+            </aside>
+            </div>{/* end of tb-split */}
 
             {/* What the coloured edges mean (chat 42, Ola). Only managed clubs
                 that are eligible are marked: an AI club top of the league does
@@ -932,6 +1010,78 @@ tr.mine {
 }
 
 tr.mine .club { color: var(--lamp); font-weight: 700; }
+
+/* ---- the desktop rail (chat 90) ---------------------------------- */
+
+/*
+  Below 60rem there is no rail: the phone layout was signed off as it is,
+  and the rule and the prize line already sit above the table there.
+*/
+.tb-rail { display: none; }
+
+@media (min-width: 60rem) {
+  .tb-split { display: flex; align-items: flex-start; gap: 1.5rem; }
+  .tb-main { flex: 999 1 38rem; min-width: 0; }
+  .tb-rail { display: flex; flex: 1 1 17rem; min-width: 16rem; flex-direction: column; gap: 0.85rem; position: sticky; top: 1.5rem; }
+  /* the prize line moves into the rail, so it is not said twice */
+  .ce-worth { display: none; }
+}
+
+.tb-card {
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--raised);
+  padding: 1rem 1.1rem;
+}
+
+.tb-card.lamp { border-color: var(--lamp); }
+
+.tb-cardh {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 0 0 0.6rem;
+}
+
+.tb-card.lamp .tb-cardh { color: var(--lamp); }
+
+.tb-pos {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 2.6rem;
+  line-height: 1;
+  color: var(--lamp);
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.tb-pos small { font-size: 0.8rem; font-weight: 400; color: var(--muted); }
+
+.tb-line { margin: 0.55rem 0 0; font-size: 0.92rem; }
+
+.tb-sub { margin: 0.4rem 0 0; font-size: 0.82rem; line-height: 1.45; color: var(--muted); }
+
+.tb-form { display: flex; gap: 3px; margin: 0.75rem 0 0; padding-top: 0.7rem; border-top: 1px solid var(--rule); }
+
+.tb-form i {
+  width: 1.15rem; height: 1.15rem; line-height: 1.15rem;
+  text-align: center; font-style: normal;
+  font-size: 0.68rem; font-weight: 600; border-radius: 2px;
+}
+
+.tb-pays { list-style: none; margin: 0; padding: 0; font-size: 0.9rem; }
+
+.tb-pays li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; }
+
+.tb-pays li.rule { border-top: 1px solid var(--rule); margin-top: 0.35rem; padding-top: 0.6rem; }
+
+.tb-pays span { color: var(--muted); }
+
+.tb-pays b.gold { color: var(--lamp); }
 
 .ce-note {
   margin: 1.25rem 0 0;

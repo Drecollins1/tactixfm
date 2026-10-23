@@ -32,6 +32,8 @@ interface Fixture {
   us: number | null
   them: number | null
   outcome: 'W' | 'D' | 'L' | null
+  /** a friendly: no round, no league (054) */
+  friendly?: boolean
 }
 
 const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', {
@@ -642,7 +644,11 @@ export default function FixturesPage() {
                   {day.games.map((f) => (
                     <li key={f.id} className={f.outcome ? 'played' : ''}>
                       <span className="ce-when">
-                        <b>R{f.round}</b>
+                        {f.friendly ? (
+                          <b className="fr">F</b>
+                        ) : (
+                          <b>R{f.round}</b>
+                        )}
                       </span>
 
                       <span className="ce-tie">
@@ -1031,6 +1037,15 @@ const css = `
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
 }
 .ce-when b { font-weight: 700; font-size: 0.9rem; color: var(--lamp); }
+
+/* a friendly instead of a round number: no league, no points, said so */
+.ce-when b.fr {
+  color: var(--lamp);
+  border: 1px solid var(--lamp);
+  border-radius: 3px;
+  padding: 0 0.25rem;
+  font-size: 0.72rem;
+}
 
 .ce-tie { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
 

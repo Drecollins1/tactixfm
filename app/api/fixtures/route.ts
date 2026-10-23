@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     const { data: matches, error: matchErr } = await supabaseAdmin
       .from('matches')
       .select(
-        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score',
+        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, is_friendly',
       )
       .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
       .order('match_date', { ascending: true })
@@ -145,6 +145,13 @@ export async function GET(request: Request) {
         us: m.status === 'completed' ? us ?? null : null,
         them: m.status === 'completed' ? them ?? null : null,
         outcome,
+        /**
+         * A friendly carries no round and no league (054), so the row used
+         * to print a bare "R" where the round goes. The fixture list is the
+         * manager's own matches, friendlies included -- that is right, he
+         * played them -- but it has to say which is which.
+         */
+        friendly: Boolean(m.is_friendly),
       }
     })
 
