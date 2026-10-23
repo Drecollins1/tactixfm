@@ -32,6 +32,8 @@ interface Fixture {
   us: number | null
   them: number | null
   outcome: 'W' | 'D' | 'L' | null
+  /** a friendly: no round, no league (054) */
+  friendly?: boolean
 }
 
 const DAY_FORMAT = new Intl.DateTimeFormat('en-GB', {
@@ -71,6 +73,29 @@ function timeUntil(kickoff: string, now: number): string {
 
 type Tab = 'all' | 'upcoming' | 'results' | 'league'
 
+/**
+ * A match being played elsewhere in the league RIGHT NOW (chat 86).
+ *
+ * It arrives on /api/fixtures rather than from the browser's own key,
+ * because migration 008 took `live` out of the public read policy: the
+ * browser cannot see a live match at all, so a strip built there would
+ * have shown nothing for ever.
+ */
+interface LiveNow {
+  id: string
+  round: number | null
+  home: string
+  away: string
+  homeScore: number
+  awayScore: number
+  /** the manager's own match, which the fixture list already shows */
+  mine: boolean
+}
+
+/** While something is live, ask again this often; otherwise the slow one. */
+const POLL_LIVE_MS = 30_000
+const POLL_IDLE_MS = 60_000
+
 /** One of today's matches somewhere else in the league (chat 42). */
 interface LeagueMatch {
   id: string
@@ -108,6 +133,8 @@ export default function FixturesPage() {
 
   const [loading, setLoading] = useState(true)
   const [fixtures, setFixtures] = useState<Fixture[]>([])
+  /** what else is being played in the league this minute (chat 86) */
+  const [live, setLive] = useState<LiveNow[]>([])
   const [clubName, setClubName] = useState('')
   const [now, setNow] = useState<number>(Date.now())
   const [playing, setPlaying] = useState<string | null>(null)
@@ -199,6 +226,7 @@ export default function FixturesPage() {
 
       setClubName(body.clubName)
       setFixtures((body.fixtures ?? []) as Fixture[])
+      setLive((body.live ?? []) as LiveNow[])
       if (body.now) setNow(new Date(body.now).getTime())
     } catch {
       setError('Could not reach the server. Check your connection.')
@@ -210,6 +238,53 @@ export default function FixturesPage() {
   useEffect(() => {
     if (!authLoading && signedIn) load()
   }, [authLoading, signedIn, load])
+
+  /**
+   * KEEPING UP WITHOUT HAMMERING THE SERVER (chat 86, Ola's rule).
+   *
+   * Thirty seconds while anything in the league is live, sixty when nothing
+   * is, and only while the page is actually on screen. Coming back to the
+   * tab asks at once rather than waiting out the rest of an interval --
+   * which is the moment a manager most wants the truth, having just
+   * remembered a match was on.
+   *
+   * Everything stops when the page is hidden or unmounted. A phone in a
+   * pocket asks for nothing.
+   */
+  useEffect(() => {
+    if (authLoading || !signedIn) return
+
+    let timer: ReturnType<typeof setInterval> | null = null
+
+    const stop = () => {
+      if (timer !== null) {
+        clearInterval(timer)
+        timer = null
+      }
+    }
+
+    const start = () => {
+      stop()
+      timer = setInterval(() => void load(), live.length > 0 ? POLL_LIVE_MS : POLL_IDLE_MS)
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void load()
+        start()
+      } else {
+        stop()
+      }
+    }
+
+    if (document.visibilityState === 'visible') start()
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [authLoading, signedIn, load, live.length])
 
   async function play(matchId: string) {
     setPlaying(matchId)
@@ -276,6 +351,23 @@ export default function FixturesPage() {
   const played = fixtures.filter((f) => f.status === 'completed').sort((a, b) => when(a) - when(b))
   const toCome = fixtures.filter((f) => f.status !== 'completed').sort((a, b) => when(a) - when(b))
 
+  /**
+   * THE NEXT MATCH, AT THE TOP (chat 85).
+   *
+   * The page answers "when do I play next" and used to make you find it in
+   * a list of thirty-eight. It is the soonest match not yet played -- a
+   * live one included, because a match in progress IS the next thing that
+   * matters, and the card then says so and links straight to it.
+   */
+  const next = toCome[0] ?? null
+  /** the last time these two met, for the line under the opponent */
+  const lastMeeting = next
+    ? [...played].reverse().find((f) => f.opponent === next.opponent) ?? null
+    : null
+
+  /** matches elsewhere in the league; the manager's own is already listed */
+  const liveElsewhere = live.filter((m) => !m.mine)
+
   let shown: Fixture[]
   if (tab === 'results') {
     shown = [...played].reverse()
@@ -300,7 +392,7 @@ export default function FixturesPage() {
   }
 
   return (
-    <main className="ce-page">
+    <main className="fx-page">
       <style>{css}</style>
 
       <div className="ce-frame">
@@ -328,6 +420,89 @@ export default function FixturesPage() {
             </p>
 
             {/*
+              TWO COLUMNS ONCE THERE IS ROOM (chat 85). The rail comes
+              FIRST in the markup so a phone, which has no columns, still
+              reads next match, then live, then friendlies, then the list --
+              the order the page already had. On a desktop CSS order puts
+              the rail on the right.
+            */}
+            <div className="ce-split">
+            <div className="ce-rail">
+            {/*
+              THE NEXT MATCH (chat 85). The one question this page exists to
+              answer, answered before anything is scrolled.
+            */}
+            {next && (
+              <div className="ce-next">
+                <div className="ce-nexttop">
+                  <span className="ce-nextmark">
+                    {next.status === 'live' ? 'PLAYING NOW' : 'NEXT MATCH'}
+                  </span>
+                  <span>
+                    Round {next.round} &middot; {next.atHome ? 'home' : 'away'}
+                  </span>
+                </div>
+                <div className="ce-nextbody">
+                  <div className="ce-nextwho">
+                    <p className="ce-nextopp">{next.opponent}</p>
+                    {lastMeeting && (
+                      <p className="ce-nextlast">
+                        Last time:{' '}
+                        {lastMeeting.outcome === 'W'
+                          ? 'you won'
+                          : lastMeeting.outcome === 'L'
+                            ? 'you lost'
+                            : 'drew'}{' '}
+                        {lastMeeting.us}&ndash;{lastMeeting.them}{' '}
+                        {lastMeeting.atHome ? 'at home' : 'away'}
+                      </p>
+                    )}
+                  </div>
+                  <div className="ce-nextwhen">
+                    {next.status === 'live' ? (
+                      <a className="ce-watch" href={`/match/${next.id}`}>
+                        Watch &rarr;
+                      </a>
+                    ) : (
+                      <>
+                        <p className="ce-nexttime">
+                          {next.kickoff ? TIME_FORMAT.format(new Date(next.kickoff)) : '--:--'}
+                        </p>
+                        <p className="ce-nextin">
+                          {next.kickoff ? timeUntil(next.kickoff, now) : 'To be confirmed'}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/*
+              WHAT ELSE IS ON (chat 86). Drawn only when something actually
+              is: an empty strip saying "no live matches" is the mistake the
+              old league tab made every morning.
+            */}
+            {liveElsewhere.length > 0 && (
+              <section className="ce-livenow">
+                <h2 className="ce-liveh">Live in {leagueName ?? 'your league'}</h2>
+                <ul>
+                  {liveElsewhere.map((m) => (
+                    <li key={m.id}>
+                      <a href={`/match/${m.id}`}>
+                        <span className="ce-livetag">LIVE</span>
+                        <span className="ce-livetie">
+                          {m.home} {m.homeScore}&ndash;{m.awayScore} {m.away}
+                        </span>
+                        <span className="ce-livego">Watch &rarr;</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {/*
               FRIENDLIES LIVE HERE TOO (chat 44).
               Clearing the dashboard's top row left the inbox as the only way
               to reach them, and an inbox is for things that have happened --
@@ -338,6 +513,10 @@ export default function FixturesPage() {
             <a className="ce-elsewhere" href="/friendlies">
               Friendlies &mdash; arrange a match against another manager &rarr;
             </a>
+
+            </div>{/* end of the rail */}
+
+            <div className="ce-season">
 
             <div className="ce-tabs" role="tablist">
               {([
@@ -465,7 +644,11 @@ export default function FixturesPage() {
                   {day.games.map((f) => (
                     <li key={f.id} className={f.outcome ? 'played' : ''}>
                       <span className="ce-when">
-                        <b>R{f.round}</b>
+                        {f.friendly ? (
+                          <b className="fr">F</b>
+                        ) : (
+                          <b>R{f.round}</b>
+                        )}
                       </span>
 
                       <span className="ce-tie">
@@ -518,6 +701,9 @@ export default function FixturesPage() {
                 </ul>
               </section>
             ))}
+
+            </div>{/* end of the season column */}
+            </div>{/* end of the split */}
           </>
         )}
       </div>
@@ -527,7 +713,22 @@ export default function FixturesPage() {
 
 const css = `
 
-.ce-page {
+/*
+  OUT OF THE PHONE PANEL (chat 89).
+
+  app/globals.css caps body > main.ce-page at 30rem above 700px on purpose:
+  the game sits in a rounded panel of phone width on a dark backdrop. That is
+  right for most screens and wrong for a season of fixtures beside a next-match card, and the page
+  cannot widen itself out of it -- the cap is on the PARENT, so a max-width
+  here loses. At 1280px this page measured 448px wide with a media query that
+  looked like it was working.
+
+  Dashboard (tx), Squad (sq), Market (mk) and Offers (of-page) each left the
+  panel with a wrapper of their own. This is the fixtures one. Everything inside
+  is unchanged: only the root class differs, and the custom properties come
+  with it.
+*/
+.fx-page {
   --pitch:  #0B1712;
   --raised: #132019;
   --rule:   #26372D;
@@ -544,7 +745,135 @@ const css = `
   padding: 2rem 1.25rem 3rem;
 }
 
+/*
+  THE COLUMN COMES OFF ON A DESKTOP (chat 85).
+
+  This page was 30rem wide on a 27-inch monitor, which is what Market,
+  Squad and Offers each stopped doing in turn. The cap is still the right
+  thing on a phone -- it is where the measure comes from -- so it only
+  lifts once there is room, and the two-column layout only above that.
+*/
 .ce-frame { width: 100%; max-width: 30rem; }
+
+@media (min-width: 60rem) {
+  .ce-frame { max-width: 72rem; }
+  .ce-split { display: flex; align-items: flex-start; gap: 1.75rem; flex-wrap: wrap; }
+  .ce-season { flex: 999 1 34rem; min-width: 0; order: 1; }
+  .ce-rail { flex: 1 1 20rem; min-width: 18rem; order: 2; position: sticky; top: 2rem; }
+  .ce-title { font-size: 2.6rem; }
+}
+
+/* ---- the next match ------------------------------------------------- */
+
+.ce-next {
+  border: 1px solid var(--lamp);
+  border-radius: 4px;
+  background: var(--raised);
+  padding: 0.9rem 1rem;
+  margin: 0 0 0.9rem;
+}
+
+.ce-nexttop {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.ce-nextmark {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  color: var(--lamp);
+}
+
+.ce-nextbody { display: flex; align-items: center; gap: 0.75rem; }
+
+.ce-nextwho { flex: 1; min-width: 0; }
+
+.ce-nextopp {
+  margin: 0;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.5rem;
+  line-height: 1.1;
+}
+
+.ce-nextlast { margin: 0.25rem 0 0; font-size: 0.8rem; color: var(--muted); }
+
+.ce-nextwhen { flex: 0 0 auto; text-align: right; }
+
+.ce-nexttime {
+  margin: 0;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 1.35rem;
+  color: var(--lamp);
+}
+
+.ce-nextin { margin: 0.1rem 0 0; font-size: 0.78rem; color: var(--muted); }
+
+.ce-watch {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border-radius: 3px;
+  background: var(--lamp);
+  color: var(--pitch);
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  text-decoration: none;
+}
+
+/* ---- live elsewhere in the league ----------------------------------- */
+
+.ce-livenow { margin: 0 0 1.1rem; }
+
+.ce-liveh {
+  margin: 0 0 0.45rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.8rem;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.ce-livenow ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+
+.ce-livenow a {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  padding: 0.5rem 0.7rem;
+  background: var(--raised);
+  border-left: 2px solid #C0563E;
+  border-radius: 3px;
+  color: var(--cream);
+  text-decoration: none;
+}
+
+.ce-livetie { flex: 1; min-width: 0; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ce-livego { flex: 0 0 auto; font-size: 0.82rem; color: var(--lamp); }
+
+.ce-livetag {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  color: var(--pitch);
+  background: #C0563E;
+  padding: 0.15rem 0.4rem;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
 
 .ce-mark {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
@@ -615,6 +944,9 @@ const css = `
   background: transparent;
   border: 0;
   border-radius: 999px;
+  /* 44px, the tap target this game holds itself to; padding alone left
+     these at 39 (chat 89) */
+  min-height: 44px;
   padding: 0.5rem 0.75rem;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 600;
@@ -706,6 +1038,15 @@ const css = `
 }
 .ce-when b { font-weight: 700; font-size: 0.9rem; color: var(--lamp); }
 
+/* a friendly instead of a round number: no league, no points, said so */
+.ce-when b.fr {
+  color: var(--lamp);
+  border: 1px solid var(--lamp);
+  border-radius: 3px;
+  padding: 0 0.25rem;
+  font-size: 0.72rem;
+}
+
 .ce-tie { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
 
 .ce-teams {
@@ -717,7 +1058,14 @@ const css = `
   font-size: 1rem;
   min-width: 0;
 }
-.ce-teams b { font-weight: 600; color: var(--muted); min-width: 0; }
+/*
+  A club name is one word as far as wrapping goes (chat 89). Two long
+  names on a 390px phone used to break mid-name -- "Da Newbreed FC v
+  Kumasi / Warriors" -- which reads as a different club. The row still
+  wraps when it must; it now wraps BETWEEN the names.
+*/
+.ce-teams { flex-wrap: wrap; }
+.ce-teams b { font-weight: 600; color: var(--muted); min-width: 0; white-space: nowrap; }
 .ce-teams b.mine { color: var(--cream); font-weight: 700; }
 .ce-teams i { font-style: normal; font-size: 0.8rem; color: var(--muted); flex: none; }
 
@@ -776,11 +1124,15 @@ const css = `
   text-decoration: none;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.45rem;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 1.05rem;
   flex: none;
+  /* the score opens the match: 44px, like everything else you can tap
+     (chat 89 -- it was 26, which is a thumb-width miss on a phone) */
+  min-height: 44px;
 }
 
 .ce-outcome {
