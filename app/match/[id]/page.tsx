@@ -54,6 +54,9 @@ import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
 import EnableAlerts from '../../../components/EnableAlerts'
 import type { Sequence } from '../../../lib/engine/narrative'
+import { mayAdd, describe, revalidate, type Planned, type Outcome } from '../../../lib/subQueue'
+import { SubPicker, SwapBox, SubPlanner, PlanOutcome } from '../../../components/SubPlanner'
+import { css } from './matchCss'
 
 const TICK_MS = 5000
 
@@ -301,6 +304,27 @@ export default function MatchPage() {
   const [pickedOn, setPickedOn] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+
+  /**
+   * CHANGES DECIDED EARLY, MADE AT THE WHISTLE (chat 81).
+   *
+   * The break is thirty seconds and a substitution costs three taps and a
+   * round trip, so in 505 matches with a manager only 27 ever contained one
+   * and nobody has made more than two of a possible five. The thinking moves
+   * to the first half, where there is time for it; the doing stays exactly
+   * where it was.
+   *
+   * The plan lives HERE, in the page, and nowhere else. That is the whole
+   * reason this needed no migration and cannot affect a match nobody is
+   * watching -- and it is also its one real limitation, which the screen
+   * says out loud: close this page and the plan goes with it.
+   */
+  const [plan, setPlan] = useState<Planned[]>([])
+  const [planNote, setPlanNote] = useState<string | null>(null)
+  const [planResults, setPlanResults] = useState<Outcome[] | null>(null)
+  const [firing, setFiring] = useState(false)
+  /** the pause a plan has already been fired into, so it fires once */
+  const firedFor = useRef<string | null>(null)
 
   /**
    * A MESSAGE BELONGS TO ITS MOMENT (chat 42, Ola, watching his club play his
@@ -586,6 +610,107 @@ export default function MatchPage() {
       setWorking(false)
     }
   }
+
+  /**
+   * One substitution, on its own, reporting back rather than shouting.
+   *
+   * act() owns the shared `working` flag and the one `notice` line, which is
+   * right for a tap but wrong for a plan: five changes going through together
+   * need five answers, and a refusal on the third must not erase the two that
+   * worked. So this returns its outcome and says nothing.
+   */
+  async function postSub(q: Planned): Promise<Outcome> {
+    const names = describe(squad, q)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) return { ...q, ...names, ok: false, why: 'Your session has expired.' }
+      const res = await fetch('/api/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ id: matchId, action: 'sub', playerOff: q.offId, playerOn: q.onId }),
+      })
+      const body = await res.json()
+      return body.ok
+        ? { ...q, ...names, ok: true }
+        : { ...q, ...names, ok: false, why: String(body.error ?? 'That did not work.') }
+    } catch {
+      return { ...q, ...names, ok: false, why: 'Could not reach the server.' }
+    }
+  }
+
+  /**
+   * The whistle has gone and the break is open: make the changes he decided
+   * on earlier.
+   *
+   * ONE AT A TIME, ON PURPOSE. make_sub takes a row lock on the match and
+   * counts the substitutions already made, so the fifth has to see the
+   * fourth. Sent together they would serialise anyway, but in no fixed
+   * order -- and a manager who planned a keeper change would not know which
+   * of two swaps the database had refused.
+   *
+   * A refusal stops nothing. Each is reported on its own, because the
+   * database is the only thing entitled to decide and it may have learnt
+   * something the plan could not know: a man injured during the first half
+   * is still on the bench and still planned for.
+   */
+  async function firePlan(queued: Planned[]) {
+    setFiring(true)
+
+    /**
+     * READ THE PLAN AGAIN BEFORE SENDING ANY OF IT (Ola, chat 82).
+     *
+     * A plan made at the 25th minute can be stale by the whistle, and the
+     * usual reason is the manager himself: an ordinary pause at the 30th, a
+     * change made by hand, and two of his planned men are no longer where he
+     * left them -- while his allowance has gone down by one.
+     *
+     * make_sub would refuse those anyway, so nothing unsafe could happen.
+     * But he would get database words for changes that stopped making sense
+     * half an hour ago. So they are judged here first, against the side as
+     * it stands and the substitutions he has left, and only what can still
+     * be done is sent.
+     */
+    const { send, skipped } = revalidate(squad, queued, control?.subsLeft ?? 0)
+
+    /**
+     * The break is thirty seconds and these go one at a time, so the window
+     * is checked before each one rather than assumed. Five round trips take
+     * about a second, but a slow connection is exactly when a manager most
+     * needs to be told the truth: make_sub would refuse a late change with
+     * NOT_PAUSED anyway, and this says the same thing without the wait.
+     */
+    const deadline = control?.pausedUntil ?? 0
+
+    const results: Outcome[] = []
+    try {
+      for (const q of send) {
+        if (deadline > 0 && Date.now() >= deadline) {
+          results.push({
+            ...q, ...describe(squad, q), ok: false,
+            why: 'Play restarted before this change could be made.',
+          })
+          continue
+        }
+        results.push(await postSub(q))
+      }
+    } finally {
+      // reported in the order he planned them, whatever order they were
+      // decided in, so the list on screen is the list he wrote
+      const byPair = new Map<string, Outcome>()
+      for (const r of [...results, ...skipped]) byPair.set(`${r.offId}:${r.onId}`, r)
+      const ordered = queued
+        .map((q) => byPair.get(`${q.offId}:${q.onId}`))
+        .filter((r): r is Outcome => Boolean(r))
+
+      setPlanResults(ordered)
+      // half time has gone, so there is nothing left for a plan to do
+      setPlan([])
+      setFiring(false)
+      await load()
+    }
+  }
+
 
   /**
    * THE HALF-TIME TALK (chat 42). Given once, and the side's answer kept so
@@ -1014,6 +1139,26 @@ export default function MatchPage() {
   const halfTimeGone = Boolean(halfTimeAt)
 
   /**
+   * Fire once, when the half-time break opens for this side.
+   *
+   * Keyed on the pause itself so a re-render, a poll or a second viewer
+   * cannot send the plan twice. Only at half time: an ordinary pause taken
+   * in the first half is for something the manager is doing by hand, and
+   * emptying his plan into it would take the changes he was saving.
+   */
+  useEffect(() => {
+    if (!control?.paused || !control.mine) return
+    if (!control.pausedSides?.[control.mine]) return
+    if (!halfTimeGone || plan.length === 0 || firing) return
+    const key = `${control.pausedUntil ?? ''}:${control.pauseMinute ?? ''}`
+    if (firedFor.current === key) return
+    firedFor.current = key
+    void firePlan(plan)
+    // plan and firing are read, not depended on: the key guards re-entry
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [control?.paused, control?.pausedUntil, control?.pauseMinute, control?.mine, halfTimeGone])
+
+  /**
    * TEN MEN ON THE PITCH (chat 41). A side shown a red card is drawn with one
    * dot fewer from that moment on. Ola: "when Newbreed FC got a red card, I
    * still had 11 players on the pitch" -- the dots came from the formation
@@ -1248,6 +1393,27 @@ export default function MatchPage() {
   const offPlayer = squad.find((p) => p.id === pickedOff) ?? null
   const onPlayer = squad.find((p) => p.id === pickedOn) ?? null
   const otherName = control?.mine === 'home' ? awayName : homeName
+
+  const plannedOff = new Set(plan.map((q) => q.offId))
+  const plannedOn = new Set(plan.map((q) => q.onId))
+
+  /** How many more he may still plan: the five, less those already made. */
+  const planLeft = Math.max(0, (control?.subsLeft ?? 0) - plan.length)
+
+  /** Add the chosen pair to the plan, or say why it cannot be added. */
+  function addToPlan() {
+    if (!pickedOff || !pickedOn) return
+    const used = control ? Math.max(0, 5 - control.subsLeft) : 0
+    const verdict = mayAdd(squad, plan, pickedOff, pickedOn, used)
+    if (!verdict.ok) {
+      setPlanNote(verdict.why)
+      return
+    }
+    setPlan([...plan, { offId: pickedOff, onId: pickedOn }])
+    setPlanNote(null)
+    setPickedOff(null)
+    setPickedOn(null)
+  }
 
   return (
     <main className="ce-page">
@@ -1500,6 +1666,16 @@ export default function MatchPage() {
                         {control.pausedSides[control.mine] ? (
                           <>
                             {/*
+                              WHAT BECAME OF THE PLAN (chat 81). Shown first,
+                              because it is the one thing on this screen he
+                              did not just do: the changes went in while the
+                              whistle was still in his ears. Each is named,
+                              and a refusal says why -- he may have thirty
+                              seconds left to do it another way.
+                            */}
+                            <PlanOutcome results={planResults} firing={firing} />
+
+                            {/*
                               THE HALF-TIME TALK (chat 42). The screen has said
                               one was booked since chat 41 and then handed over
                               a pause for substitutions; Ola watched a match and
@@ -1573,103 +1749,42 @@ export default function MatchPage() {
                                 : 'Tap a player on the pitch, then a substitute, then Swap.'}
                             </p>
 
-                            {offPlayer && onPlayer && (
-                              <div className="ce-swapbox">
-                                <div className="ce-swaprow">
-                                  <span className="ce-arrow off">&darr;</span>
-                                  <span className="ce-p-pos">{offPlayer.position}</span>
-                                  <span className="ce-p-name">{offPlayer.name}</span>
-                                  <span className="ce-p-rate">{offPlayer.overall_rating}</span>
-                                </div>
-                                <div className="ce-swaprow">
-                                  <span className="ce-arrow on">&uarr;</span>
-                                  <span className="ce-p-pos">{onPlayer.position}</span>
-                                  <span className="ce-p-name">{onPlayer.name}</span>
-                                  <span className="ce-p-rate">{onPlayer.overall_rating}</span>
-                                </div>
-                                <div className="ce-swapactions">
-                                  <button
-                                    className="ce-pill"
-                                    disabled={working}
-                                    onClick={() => {
-                                      setPickedOff(null)
-                                      setPickedOn(null)
-                                    }}
-                                  >
-                                    Cancel
-                                  </button>
-                                  <button
-                                    className="ce-pill on"
-                                    disabled={working}
-                                    onClick={() =>
-                                      act({ action: 'sub', playerOff: pickedOff, playerOn: pickedOn }).then(
-                                        () => {
-                                          setPickedOff(null)
-                                          setPickedOn(null)
-                                        },
-                                      )
-                                    }
-                                  >
-                                    {working ? 'Making the change' : 'Swap'}
-                                  </button>
-                                </div>
-                              </div>
-                            )}
+                            <SwapBox
+                              off={offPlayer}
+                              on={onPlayer}
+                              label={working ? 'Making the change' : 'Swap'}
+                              disabled={working}
+                              onCancel={() => {
+                                setPickedOff(null)
+                                setPickedOn(null)
+                              }}
+                              onConfirm={() =>
+                                void act({ action: 'sub', playerOff: pickedOff, playerOn: pickedOn }).then(
+                                  () => {
+                                    setPickedOff(null)
+                                    setPickedOn(null)
+                                  },
+                                )
+                              }
+                            />
 
                             {/*
                               Grouped by line, with every man's legs under his
                               name (chat 41, from Dare's test): at a stoppage the
                               two questions are who is where and who is spent,
                               and neither could be answered from the old list.
+                              The same two lists serve the planner in the first
+                              half, so the two cannot drift apart.
                             */}
-                            <h3 className="ce-sub">On the pitch</h3>
-                            {LINES.map((line) => {
-                              const men = onPitch.filter((p) => line.positions.includes(p.position))
-                              if (men.length === 0) return null
-                              return (
-                                <div key={line.label}>
-                                  <p className="ce-line">{line.label}</p>
-                                  <ul className="ce-players">
-                                    {men.map((p) => (
-                                      <li key={p.id}>
-                                        <button
-                                          className={pickedOff === p.id ? 'ce-p on' : 'ce-p'}
-                                          disabled={working || control.subsLeft <= 0}
-                                          onClick={() => setPickedOff(pickedOff === p.id ? null : p.id)}
-                                        >
-                                          <span className="ce-p-pos">{p.position}</span>
-                                          <span className="ce-p-name">
-                                            <span>{p.name}</span>
-                                            {legsOf(p)}
-                                          </span>
-                                          <span className="ce-p-rate">{p.overall_rating}</span>
-                                        </button>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </div>
-                              )
-                            })}
-
-                            <h3 className="ce-sub">Substitutes</h3>
-                            <ul className="ce-players">
-                              {onBench.map((p) => (
-                                <li key={p.id}>
-                                  <button
-                                    className={pickedOn === p.id ? 'ce-p on' : 'ce-p'}
-                                    disabled={working || control.subsLeft <= 0}
-                                    onClick={() => setPickedOn(pickedOn === p.id ? null : p.id)}
-                                  >
-                                    <span className="ce-p-pos">{p.position}</span>
-                                    <span className="ce-p-name">
-                                      <span>{p.name}</span>
-                                      {legsOf(p)}
-                                    </span>
-                                    <span className="ce-p-rate">{p.overall_rating}</span>
-                                  </button>
-                                </li>
-                              ))}
-                            </ul>
+                            <SubPicker
+                              squad={squad}
+                              pickedOff={pickedOff}
+                              pickedOn={pickedOn}
+                              setPickedOff={setPickedOff}
+                              setPickedOn={setPickedOn}
+                              disabled={working || control.subsLeft <= 0}
+                              legs={legsOf}
+                            />
 
                             <div className="ce-donebar">
                               <button
@@ -1714,6 +1829,32 @@ export default function MatchPage() {
                           costs none of the three pauses (chat 41).
                         */}
                       </>
+                    )}
+
+                    {/*
+                      PLANNING, WHILE THERE IS TIME TO THINK (chat 81).
+                      Shown whenever play is running and the whistle is still
+                      to come -- including while a pause is being waited for,
+                      which is exactly when a manager is sitting watching.
+                    */}
+                    {!control.paused && !halfTimeGone && control.subsLeft > 0 && (
+                      <SubPlanner
+                        squad={squad}
+                        plan={plan}
+                        subsLeft={control.subsLeft}
+                        note={planNote}
+                        working={working}
+                        pickedOff={pickedOff}
+                        pickedOn={pickedOn}
+                        setPickedOff={setPickedOff}
+                        setPickedOn={setPickedOn}
+                        onAdd={addToPlan}
+                        onRemove={(i) => {
+                          setPlan(plan.filter((_, k) => k !== i))
+                          setPlanNote(null)
+                        }}
+                        legs={legsOf}
+                      />
                     )}
 
                     {notice && (
@@ -1940,769 +2081,3 @@ function roar(ctx: AudioContext) {
   noise.start(t)
   noise.stop(t + seconds)
 }
-
-
-const css = `
-
-.ce-page {
-  --pitch:  #0B1712;
-  --raised: #132019;
-  --rule:   #26372D;
-  --cream:  #EDE7D9;
-  --muted:  #869A8D;
-  --lamp:   #E9A13B;
-
-  min-height: 100dvh;
-  background: var(--pitch);
-  color: var(--cream);
-  font-family: 'Barlow', system-ui, sans-serif;
-  display: flex;
-  justify-content: center;
-  padding: 2rem 1.25rem 3rem;
-}
-
-.ce-frame { width: 100%; max-width: 30rem; }
-
-.ce-mark {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  color: var(--muted);
-  margin: 0 0 2rem;
-}
-
-.ce-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-}
-.ce-top .ce-mark { margin-bottom: 2rem; }
-
-.ce-back {
-  background: none;
-  border: 0;
-  padding: 0.2rem 0;
-  color: var(--lamp);
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.95rem;
-  cursor: pointer;
-}
-.ce-back:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
-
-/* his legs at a stoppage, and the line he stands in (chat 41) */
-.ce-line {
-  margin: 0.9rem 0 0.35rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.ce-legs {
-  display: block;
-  height: 0.22rem;
-  margin-top: 0.3rem;
-  background: var(--rule);
-  border-radius: 2px;
-  overflow: hidden;
-  max-width: 7rem;
-}
-.ce-legs i { display: block; height: 100%; border-radius: 2px; }
-.ce-legs.fresh i  { background: #2E7D52; }
-.ce-legs.tiring i { background: var(--lamp); }
-.ce-legs.spent i  { background: #C0563E; }
-.ce-legs.hurtbar i { background: #7A3B2E; }
-
-/* positions and instructions during a match (chat 41) */
-.ce-orders { margin: 0.9rem 0 0.4rem; }
-.ce-orderlist { list-style: none; margin: 0; padding: 0; }
-.ce-orderlist li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0;
-  border-bottom: 1px solid var(--rule);
-}
-.ce-oname {
-  flex: 1;
-  min-width: 0;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ce-orderlist select {
-  background: var(--raised);
-  color: var(--cream);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  padding: 0.3rem 0.35rem;
-  font: inherit;
-  font-size: 0.9rem;
-}
-.ce-pushpick { display: inline-flex; gap: 0.25rem; }
-.ce-pushpick button {
-  width: 2.1rem;
-  height: 2.1rem;
-  background: var(--raised);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  color: var(--cream);
-  font-size: 1rem;
-  cursor: pointer;
-}
-.ce-pushpick button.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
-.ce-pushpick button:disabled:not(.on) { opacity: 0.5; cursor: default; }
-
-.ce-frame.live { padding-top: 0.25rem; }
-.ce-frame.live .ce-meta { margin-top: 0; }
-.ce-frame.live .ce-score { padding-bottom: 0.85rem; margin-bottom: 0.85rem; }
-
-.ce-meta {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.9rem;
-  color: var(--muted);
-  margin: 0 0 0.75rem;
-}
-
-.ce-score {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding-bottom: 1.25rem;
-  border-bottom: 1px solid var(--rule);
-  margin-bottom: 1.25rem;
-}
-
-.ce-side {
-  flex: 1;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.3rem;
-  line-height: 1.1;
-}
-
-.ce-side:last-child { text-align: right; }
-
-.ce-side.mine { color: var(--lamp); }
-
-.ce-nums {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 2.4rem;
-  line-height: 1;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-}
-
-.ce-nums em { font-style: normal; color: var(--muted); }
-
-.ce-vs { font-size: 1.4rem; }
-
-.ce-controls { margin-bottom: 1.75rem; }
-
-.ce-ghost {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1rem;
-  background: transparent;
-  color: var(--lamp);
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  padding: 0.55rem 1rem;
-  cursor: pointer;
-}
-
-.ce-ghost:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
-
-.ce-h2 {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1rem;
-  color: var(--lamp);
-  margin: 0 0 0.5rem;
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid var(--rule);
-}
-
-.ce-feed { list-style: none; margin: 0 0 2rem; padding: 0; }
-
-.ce-feed li {
-  display: flex;
-  gap: 0.75rem;
-  padding: 0.6rem 0;
-  border-bottom: 1px solid var(--rule);
-  line-height: 1.5;
-}
-
-.ce-min {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  color: var(--muted);
-  width: 2.2rem;
-  flex: none;
-}
-
-.ce-text { flex: 1; font-size: 0.95rem; }
-
-.ce-feed li.t-goal,
-.ce-feed li.t-own_goal,
-.ce-feed li.t-penalty_goal { background: var(--raised); }
-
-.ce-feed li.t-goal .ce-min,
-.ce-feed li.t-own_goal .ce-min,
-.ce-feed li.t-penalty_goal .ce-min { color: var(--lamp); }
-
-.ce-feed li.t-goal .ce-text,
-.ce-feed li.t-own_goal .ce-text,
-.ce-feed li.t-penalty_goal .ce-text { font-weight: 500; }
-
-.ce-feed li.t-kickoff .ce-text,
-.ce-feed li.t-half_time .ce-text,
-.ce-feed li.t-full_time .ce-text { color: var(--muted); }
-
-.ce-stats { width: 100%; border-collapse: collapse; margin-bottom: 2rem; }
-
-.ce-stats td, .ce-stats th {
-  padding: 0.5rem 0.3rem;
-  border-bottom: 1px solid var(--rule);
-}
-
-.ce-stats th {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.9rem;
-  color: var(--muted);
-  text-align: center;
-}
-
-.ce-stats .num {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.2rem;
-  width: 3rem;
-}
-
-.ce-stats td.num:first-child { text-align: left; }
-.ce-stats td.num:last-child { text-align: right; }
-
-.ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 1.5rem; }
-
-.ce-note { margin: 1rem 0 0; font-size: 0.9rem; }
-
-.ce-note a { color: var(--lamp); }
-.ce-livebar {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin-bottom: 1rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.1rem;
-}
-
-.ce-livetag {
-  background: #C0392B;
-  color: #fff;
-  font-size: 0.8rem;
-  letter-spacing: 0.06em;
-  padding: 0.15rem 0.45rem;
-  border-radius: 2px;
-}
-
-.ce-latest {
-  background: var(--raised);
-  border-left: 2px solid var(--lamp);
-  padding: 0.7rem 0.85rem;
-  margin: 0 0 1.75rem;
-  font-size: 0.95rem;
-  line-height: 1.5;
-}
-.ce-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-
-.ce-speed {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  background: transparent;
-  color: var(--muted);
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  padding: 0.5rem 0.7rem;
-  cursor: pointer;
-}
-
-.ce-speed.on { color: var(--lamp); border-color: var(--lamp); }
-
-.ce-club {
-  display: inline-block;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.75rem;
-  color: var(--muted);
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  padding: 0 0.35rem;
-  margin-right: 0.45rem;
-  vertical-align: 0.1em;
-}
-
-.ce-club.ours { color: var(--lamp); border-color: var(--lamp); }
-
-.ce-feed li.ours { border-left: 2px solid var(--lamp); padding-left: 0.5rem; }
-
-.ce-card {
-  display: inline-block;
-  width: 0.6rem;
-  height: 0.85rem;
-  border-radius: 1px;
-  margin-right: 0.45rem;
-  vertical-align: -0.05em;
-}
-
-.ce-card.yellow { background: #F2C12E; }
-.ce-card.red { background: #D93A2B; }
-
-/* translateX only: the banner is anchored by its bottom edge now, and a
-   -50% on Y would lift it back over the pitch it was moved off (chat 44) */
-@keyframes ce-goal-in {
-  0% { transform: translateX(-50%) scale(0.6); opacity: 0; }
-  15% { transform: translateX(-50%) scale(1.08); opacity: 1; }
-  25% { transform: translateX(-50%) scale(1); }
-  85% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-/**
- * THE CELEBRATION DOES NOT COVER THE GOAL (chat 44), AND IS NOT IN THE
- * COMMENTARY EITHER (chat 45).
- *
- * This was pinned at the middle of the viewport, which is exactly where the
- * pitch is: the one moment a manager most wants to watch -- the ball
- * crossing the line -- was hidden behind the word GOAL. Ola, after the
- * Arsenal match: "let managers see the actual goal before showing the
- * celebration." So it moved to the bottom of the screen -- which on a phone
- * is where the commentary is, and that is where he found it and said it had
- * gone missing.
- *
- * Both asks hold, so the celebration waits rather than moves: PitchStage
- * draws it over the middle of the PITCH, 700 ms after the ball is in the
- * net. This element is no longer that celebration. It stays because it
- * carries role="status" and is what a screen reader reads out, and a canvas
- * reads out nothing. One line, out of the way of the football.
- */
-.ce-goal {
-  position: fixed;
-  left: 50%;
-  bottom: 5.5rem;
-  z-index: 50;
-  transform: translateX(-50%);
-  max-width: 90vw;
-  text-align: center;
-  padding: 0.35rem 0.8rem;
-  border-radius: 4px;
-  background: rgba(30, 142, 78, 0.92);
-  color: #fff;
-  font-size: 0.9rem;
-  animation: ce-goal-in 3.5s ease-out forwards;
-  pointer-events: none;
-}
-
-.ce-goal strong {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1rem;
-  letter-spacing: 0.04em;
-}
-
-.ce-goal span { font-size: 0.9rem; }
-
-@media (prefers-reduced-motion: reduce) {
-  .ce-goal { animation: none; }
-}
-.ce-pitch {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 4px;
-  margin: 0 0 1rem;
-}
-
-.ce-all { margin: 0 0 1.25rem; }
-.ce-recent { margin: 0 0 1rem; }
-
-.ce-recent li:first-child { background: var(--raised); }
-.ce-sound {
-  margin-left: auto;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.85rem;
-  background: transparent;
-  color: var(--muted);
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  padding: 0.3rem 0.6rem;
-  cursor: pointer;
-}
-
-.ce-sound.on { color: var(--lamp); border-color: var(--lamp); }
-
-.ce-after { margin: 0 0 1.5rem; }
-
-.ce-places { display: flex; flex-direction: column; gap: 0.35rem; margin: 0 0 0.75rem; }
-
-.ce-place {
-  display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-}
-
-.ce-place.ours { border-color: var(--lamp); }
-
-.ce-place-name { flex: 1; font-weight: 700; }
-
-.ce-place b { font-size: 1.2rem; }
-
-.ce-place-pts { color: var(--muted); font-weight: 600; min-width: 3.5rem; text-align: right; }
-
-.ce-earned {
-  margin: 0;
-  padding: 0.6rem 0.8rem;
-  background: var(--raised);
-  border-left: 2px solid #2E7D52;
-  font-weight: 500;
-}
-.ce-bench { margin: 0 0 1.5rem; }
-
-/* the half-time talk, inside the stoppage panel (chat 42) */
-.ce-htalk {
-  margin: 0 0 0.7rem;
-  padding-bottom: 0.7rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.ce-htalkread {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  margin: 0 0 0.45rem;
-}
-
-.ce-htalkread b { font-size: 0.9rem; }
-.ce-htalkread span { font-size: 0.74rem; opacity: 0.65; }
-
-.ce-pausebar {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  padding: 0.6rem 0.8rem;
-  margin-bottom: 0.75rem;
-  background: var(--raised);
-  border-left: 2px solid var(--lamp);
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-size: 1.1rem;
-}
-
-.ce-pausebar span { color: var(--lamp); font-weight: 700; }
-
-.ce-tacticrow { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 1rem; }
-@keyframes ce-net-flash {
-  0%, 100% { opacity: 0; }
-  20%, 60% { opacity: 0.6; }
-}
-
-@keyframes ce-ripple {
-  0% { transform: scale(0.2); opacity: 0.9; }
-  100% { transform: scale(1.8); opacity: 0; }
-}
-
-.ce-net rect { animation: ce-net-flash 0.45s ease-in-out 5; }
-
-.ce-ripple { transform-box: fill-box; transform-origin: center; animation: ce-ripple 1.2s ease-out 2; }
-
-@keyframes ce-tick-left {
-  0% { transform: translateX(-110%); opacity: 0; }
-  12%, 80% { transform: translateX(0); opacity: 1; }
-  100% { transform: translateX(-110%); opacity: 0; }
-}
-
-@keyframes ce-tick-right {
-  0% { transform: translateX(110%); opacity: 0; }
-  12%, 80% { transform: translateX(0); opacity: 1; }
-  100% { transform: translateX(110%); opacity: 0; }
-}
-
-.ce-tick.from-left { animation: ce-tick-left 5s ease-in-out forwards; }
-.ce-tick.from-right { animation: ce-tick-right 5s ease-in-out forwards; }
-
-@media (prefers-reduced-motion: reduce) {
-  .ce-net rect, .ce-ripple, .ce-tick { animation: none; }
-}
-.ce-donebar {
-  position: sticky;
-  bottom: 0;
-  padding: 0.75rem 0 0.25rem;
-  background: linear-gradient(to bottom, rgba(11,23,18,0), var(--pitch) 45%);
-}
-
-.ce-donebar .ce-go { margin: 0; }
-.ce-choices {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.6rem;
-  margin: 0 0 1.25rem;
-}
-
-.ce-choice {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.05rem;
-  text-transform: capitalize;
-  padding: 0.85rem 0.6rem;
-  background: var(--raised);
-  color: var(--cream);
-  border: 1px solid var(--rule);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.ce-choice.on {
-  background: var(--lamp);
-  color: #14100A;
-  border-color: var(--lamp);
-}
-
-.ce-choice:disabled:not(.on) { opacity: 0.45; cursor: default; }
-
-.ce-choice.wide { grid-column: 1 / -1; width: 100%; }
-
-.ce-choice.done {
-  width: 100%;
-  background: var(--lamp);
-  color: #14100A;
-  border-color: var(--lamp);
-  font-size: 1.15rem;
-  padding: 1rem;
-}
-
-.ce-choice.done:disabled { opacity: 0.55; }
-.ce-dugout { margin: 0 0 0.75rem; }
-
-.ce-tactics4 {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0.4rem;
-  margin: 0 0 0.6rem;
-}
-
-.ce-pill {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  text-transform: capitalize;
-  padding: 0.55rem 0.3rem;
-  background: var(--raised);
-  color: var(--cream);
-  border: 1px solid var(--rule);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.ce-pill.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
-
-.ce-pill:disabled:not(.on) { opacity: 0.45; cursor: default; }
-
-.ce-pill.wide { width: 100%; margin: 0 0 0.75rem; font-size: 0.9rem; }
-/* the pitch: short enough that the action and the controls fit one screen */
-.ce-pitch { max-height: 40vh; }
-
-.ce-sub {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  color: var(--muted);
-  margin: 1rem 0 0.4rem;
-}
-
-.ce-players { list-style: none; margin: 0; padding: 0; }
-
-.ce-p {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.55rem 0.5rem;
-  background: transparent;
-  color: var(--cream);
-  border: 0;
-  border-bottom: 1px solid var(--rule);
-  border-left: 2px solid transparent;
-  text-align: left;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.ce-p.on { background: var(--raised); border-left-color: var(--lamp); }
-
-.ce-p:disabled { opacity: 0.4; cursor: default; }
-
-.ce-p-pos {
-  flex: none;
-  width: 2.6rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.85rem;
-  color: var(--muted);
-  border: 1px solid var(--rule);
-  border-radius: 2px;
-  padding: 0.1rem 0;
-  text-align: center;
-}
-
-.ce-p.on .ce-p-pos { color: var(--lamp); border-color: var(--lamp); }
-
-.ce-p-name {
-  flex: 1;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.05rem;
-  /* the name sits above his legs now (chat 41) */
-  display: block;
-  min-width: 0;
-}
-
-.ce-p-rate {
-  flex: none;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.2rem;
-}
-
-.ce-swapbox {
-  background: var(--raised);
-  border: 1px solid var(--lamp);
-  border-radius: 3px;
-  padding: 0.7rem;
-  margin: 0 0 1rem;
-}
-
-.ce-swaprow {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0.3rem 0;
-}
-
-.ce-arrow {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.2rem;
-  width: 1rem;
-  text-align: center;
-}
-
-.ce-arrow.off { color: #D4674A; }
-.ce-arrow.on { color: #2E7D52; }
-
-.ce-swapactions { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
-
-.ce-swapactions .ce-pill { flex: 1; }
-
-/*
-  THE SWAP COMES TO THE THUMB (chat 42, Ola: "during the live match and you try
-  to make subs, you still have to scroll up to click Swap"). Picking the man
-  coming on means scrolling down to the substitutes, and the box with both
-  names and the button stayed at the top of the panel -- during a 30-second
-  pause, with the match waiting. Same fix as the squad page, different screen.
-
-  Three things share the foot of the screen while a pause is running, so they
-  stack: the menu, then "Done -- restart play", then the swap box.
-*/
-.ce-donebar {
-  bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px));
-}
-
-.ce-swapbox {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(8.6rem + env(safe-area-inset-bottom, 0px));
-  z-index: 9;
-  width: min(100% - 2.5rem, 27.5rem);
-  margin: 0;
-  border-radius: 16px;
-  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.6);
-}
-
-/* so the last substitute can be scrolled clear of all of it */
-.ce-bench { padding-bottom: 8rem; }
-/* a tighter live screen, so the pitch, the action and the controls all fit */
-.ce-frame { padding-bottom: 0.5rem; }
-
-.ce-livebar { margin-bottom: 0.6rem; }
-
-.ce-recent { margin: 0.5rem 0 0.75rem; }
-
-.ce-recent li { padding: 0.5rem 0; }
-
-.ce-bench { margin-bottom: 1rem; }
-
-.ce-bench .ce-note { margin-bottom: 0.6rem; }
-.ce-tactics4.six { grid-template-columns: repeat(3, 1fr); }
-.ce-shapepick {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin: 0 0 0.6rem;
-}
-
-.ce-shapepick span {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.9rem;
-  color: var(--muted);
-}
-
-.ce-shapepick select {
-  flex: 1;
-  background: var(--raised);
-  color: var(--cream);
-  border: 1px solid var(--rule);
-  border-radius: 3px;
-  padding: 0.5rem 0.6rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1rem;
-}
-/* the page must never be wider than the screen: a long <option> used to
-   stretch the select, which pushed the whole match page sideways */
-.ce-page { overflow-x: hidden; }
-
-.ce-shapepick { min-width: 0; }
-
-.ce-shapepick select { width: 100%; min-width: 0; max-width: 100%; }
-
-.ce-warn {
-  margin: 0 0 0.75rem;
-  padding: 0.55rem 0.7rem;
-  background: var(--raised);
-  border-left: 2px solid var(--lamp);
-  font-size: 0.88rem;
-  line-height: 1.45;
-  color: var(--cream);
-}
-`
