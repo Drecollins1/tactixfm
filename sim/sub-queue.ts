@@ -8,7 +8,7 @@
  * two changes can each be legal alone and illegal together.
  */
 
-import { mayAdd, squadAfter, describe, summarise, MAX_SUBS, type Man, type Planned } from '../lib/subQueue'
+import { mayAdd, squadAfter, describe, summarise, revalidate, MAX_SUBS, type Man, type Planned } from '../lib/subQueue'
 
 let fail = 0
 const say = (s = '') => console.log(s)
@@ -106,12 +106,18 @@ const why = (r: ReturnType<typeof mayAdd>) => (r.ok ? '' : r.why)
   ok('a second keeper onto the pitch is refused', !twoKeepers.ok, why(twoKeepers))
   ok('and says you would have two', String(why(twoKeepers)).includes('two goalkeepers'), why(twoKeepers))
 
-  // the one a single swap cannot catch: both halves legal, the pair is not
-  const sneaky = add([{ offId: 'st1', onId: 'gk2' }], 'gk1', 'st3')
-  say(`      planning "gk2 on for st1" then "st3 on for gk1" -> ${sneaky.ok ? 'ALLOWED' : 'refused'}`)
-  ok('two changes that would swap the keeper out sideways are judged together',
-    // gk2 comes on, gk1 goes off: that leaves exactly one keeper, so it IS legal
-    sneaky.ok, why(sneaky))
+  /*
+    The keeper rule bites on EVERY change, not on the plan as a whole --
+    make_sub counts the keepers after each one. So a manager cannot bring his
+    reserve keeper on for a striker meaning to take the first keeper off
+    next: the state in between has two keepers, and the first change is
+    refused on its own. Keeper for keeper, in one move, is the way.
+  */
+  const sideways = add([], 'st1', 'gk2')
+  say(`      "gk2 on for st1", meaning to take gk1 off next -> ${sideways.ok ? 'ALLOWED' : 'refused'}`)
+  ok('the first half of a sideways keeper swap is refused on its own', !sideways.ok, why(sideways))
+  ok('so such a plan can never be queued in the first place',
+    String(why(sideways)).includes('two goalkeepers'), why(sideways))
 
   const bothKeepersOff = add([{ offId: 'gk1', onId: 'gk2' }], 'gk2', 'st3')
   ok('taking off the keeper who has just come on is refused', !bothKeepersOff.ok, why(bothKeepersOff))
@@ -177,6 +183,111 @@ const why = (r: ReturnType<typeof mayAdd>) => (r.ok ? '' : r.why)
   say(`      "${noneMade}"`)
   ok('a single failure gives the reason', noneMade.includes('injured'), noneMade)
   ok('nothing planned says nothing', summarise([]) === '')
+
+  // ---------------------------------------------------------------- 8
+  rule('THE PLAN READ AGAIN AT THE WHISTLE')
+  {
+    // he planned three at the 25th minute
+    const planned: Planned[] = [
+      { offId: 'st1', onId: 'st3' },
+      { offId: 'cm1', onId: 'cm3' },
+      { offId: 'lb1', onId: 'rb2' },
+    ]
+
+    // nothing has happened since: all three still stand
+    const quiet = revalidate(SQUAD, planned, 5)
+    ok('an untouched plan is sent whole', quiet.send.length === 3 && quiet.skipped.length === 0,
+      `${quiet.send.length} sent, ${quiet.skipped.length} skipped`)
+
+    /*
+      Now the manager takes an ordinary pause at the 30th and makes a change
+      by hand: N. Mensah comes on for C. Chukwu. That is one of the pairs in
+      his plan, done early -- and it costs him one of the five.
+    */
+    const afterManual: Man[] = SQUAD.map((p) =>
+      p.id === 'cm1' ? { ...p, squad_role: 'Used' }
+        : p.id === 'cm3' ? { ...p, squad_role: 'Starting XI' }
+        : { ...p })
+
+    const r = revalidate(afterManual, planned, 4)
+    say(`      sent: ${r.send.length}, skipped: ${r.skipped.length}`)
+    for (const s of r.skipped) say(`        skipped "${s.on} for ${s.off}" — ${s.why}`)
+
+    ok('the change he already made by hand is not sent again',
+      !r.send.some((q) => q.offId === 'cm1'), JSON.stringify(r.send))
+    ok('it is reported rather than silently dropped',
+      r.skipped.some((s) => s.offId === 'cm1'), String(r.skipped.length))
+    ok('the two that still stand are sent', r.send.length === 2, String(r.send.length))
+    ok('nothing is lost: every planned change is accounted for',
+      r.send.length + r.skipped.length === planned.length)
+
+    /*
+      And the allowance. He has made four by hand; one left. A plan of three
+      must send exactly one, and say so about the other two.
+    */
+    const tight = revalidate(SQUAD, planned, 1)
+    say(`      with one substitution left: ${tight.send.length} sent, ${tight.skipped.length} skipped`)
+    ok('the remaining allowance is respected', tight.send.length === 1, String(tight.send.length))
+    ok('and the rest are explained', tight.skipped.length === 2
+      && tight.skipped.every((s) => Boolean(s.why)), JSON.stringify(tight.skipped.map((s) => s.why)))
+
+    const none = revalidate(SQUAD, planned, 0)
+    ok('with none left, nothing is sent', none.send.length === 0 && none.skipped.length === 3)
+
+    /*
+      A man injured during the first half is still on the bench and still in
+      the plan. The plan cannot know; reading it again does.
+    */
+    const hurtNow: Man[] = SQUAD.map((p) =>
+      p.id === 'st3' ? { ...p, injured_for: 2 } : { ...p })
+    const h = revalidate(hurtNow, planned, 5)
+    ok('a substitute injured since the plan was made is not sent',
+      !h.send.some((q) => q.onId === 'st3'), JSON.stringify(h.send))
+    ok('and the reason names him',
+      h.skipped.some((s) => String(s.why).includes('W. Diallo')),
+      JSON.stringify(h.skipped.map((s) => s.why)))
+
+    /*
+      Order is kept, and a change that depended on a dropped one goes with it.
+
+      W. Diallo comes on for G. Khumalo, and is then taken off himself for N.
+      Mensah -- odd football, but legal, and it is the clearest case of a
+      second change that only works because the first did. With room for
+      only one, the second has to go too: W. Diallo is not on the pitch to
+      be taken off.
+    */
+    const chained: Planned[] = [
+      { offId: 'st1', onId: 'st3' },  // W. Diallo on
+      { offId: 'st3', onId: 'cm3' },  // and straight off again
+    ]
+    const whole = revalidate(SQUAD, chained, 5)
+    ok('a chained plan is sent whole when there is room', whole.send.length === 2,
+      `${whole.send.length} sent`)
+
+    const half = revalidate(SQUAD, chained, 1)
+    say(`      the same pair with one substitution left: ${half.send.length} sent`)
+    for (const s of half.skipped) say(`        skipped "${s.on} for ${s.off}" — ${s.why}`)
+    ok('with room for only the first, the second is dropped with it',
+      half.send.length === 1 && half.skipped.length === 1, `${half.send.length}/${half.skipped.length}`)
+    ok('and the allowance is given as the reason, which is what stopped it',
+      String(half.skipped[0]?.why).includes('5 substitutions'), String(half.skipped[0]?.why))
+
+    /*
+      The same dependency, with the allowance out of the way: G. Khumalo has
+      already been taken off by hand, so W. Diallo never comes on -- and the
+      change that would have taken HIM off cannot stand either.
+    */
+    const alreadyGone: Man[] = SQUAD.map((p) =>
+      p.id === 'st1' ? { ...p, squad_role: 'Used' }
+        : p.id === 'sst' ? { ...p, squad_role: 'Starting XI' }
+        : { ...p })
+    const broken = revalidate(alreadyGone, chained, 4)
+    say(`      first change impossible, plenty of allowance: ${broken.send.length} sent`)
+    for (const s of broken.skipped) say(`        skipped "${s.on} for ${s.off}" — ${s.why}`)
+    ok('neither change is sent', broken.send.length === 0, String(broken.send.length))
+    ok('and the second is refused on the lineup, not the allowance',
+      !String(broken.skipped[1]?.why).includes('substitutions'), String(broken.skipped[1]?.why))
+  }
 
   say('')
   say(fail === 0 ? 'Every check passed.' : `${fail} check(s) failed.`)

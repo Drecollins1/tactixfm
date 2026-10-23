@@ -143,7 +143,8 @@ export function SwapBox({
         <span className="ce-p-rate">{on.overall_rating}</span>
       </div>
       <div className="ce-swapactions">
-        <button className="ce-pill" disabled={false} onClick={onCancel}>
+        {/* both buttons wait while a change is in flight, as they always did */}
+        <button className="ce-pill" disabled={disabled} onClick={onCancel}>
           Cancel
         </button>
         <button className="ce-pill on" disabled={disabled} onClick={onConfirm}>
@@ -270,9 +271,17 @@ export function SubPlanner({
         </>
       )}
 
-      {/* Said plainly rather than in a tooltip: the plan lives in this page. */}
+      {/*
+        Said plainly rather than in a tooltip, and careful not to promise
+        (Ola, chat 82). The plan lives in this page: it is not held anywhere
+        on the server, nothing happens if the page is shut, and a change is
+        attempted at the whistle rather than guaranteed -- the match is the
+        only thing entitled to decide, and it may have moved on.
+      */}
       <p className="ce-note ce-planwarn">
-        Keep this page open. Closing or refreshing it loses the plan.
+        Kept on this page only. Close it, refresh it or lose your connection
+        and the plan goes with it. At the whistle each change is attempted in
+        turn; any the match no longer allows are reported, not forced.
       </p>
     </div>
   )

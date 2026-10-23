@@ -147,6 +147,45 @@ export function mayAdd(
   return { ok: true }
 }
 
+/**
+ * The plan, read again against the side as it stands NOW.
+ *
+ * A plan made at the 25th minute can be out of date by the whistle, and the
+ * usual reason is the manager himself: he takes an ordinary pause at the
+ * 30th, makes a change by hand, and two of the men in his plan are no longer
+ * where he left them. His allowance has moved too -- five is five, whether
+ * spent by hand or by plan.
+ *
+ * Sending the plan anyway is SAFE, because make_sub refuses what it should.
+ * It is not clean: the manager gets a row of refusals in database words for
+ * changes that stopped making sense half an hour ago. So the plan is read
+ * again here first, in order, against the current squad and the current
+ * allowance. What can still be done is sent; what cannot is reported in the
+ * same list, in the same words the planner would have used.
+ *
+ * Order is kept. A later change that only works because an earlier one did
+ * still works; a later change that depended on a dropped one is dropped in
+ * its turn, and says so.
+ */
+export function revalidate(
+  squad: Man[],
+  queue: Planned[],
+  subsLeft: number,
+): { send: Planned[]; skipped: Outcome[] } {
+  const send: Planned[] = []
+  const skipped: Outcome[] = []
+  const used = Math.max(0, MAX_SUBS - subsLeft)
+
+  for (const q of queue) {
+    const names = describe(squad, q)
+    const verdict = mayAdd(squad, send, q.offId, q.onId, used)
+    if (verdict.ok) send.push(q)
+    else skipped.push({ ...q, ...names, ok: false, why: verdict.why })
+  }
+
+  return { send, skipped }
+}
+
 /** A planned change, in the words the screen shows. */
 export function describe(squad: Man[], q: Planned): { off: string; on: string } {
   const name = (id: string) => squad.find((p) => p.id === id)?.name ?? 'Someone'

@@ -54,7 +54,7 @@ import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
 import EnableAlerts from '../../../components/EnableAlerts'
 import type { Sequence } from '../../../lib/engine/narrative'
-import { mayAdd, describe, type Planned, type Outcome } from '../../../lib/subQueue'
+import { mayAdd, describe, revalidate, type Planned, type Outcome } from '../../../lib/subQueue'
 import { SubPicker, SwapBox, SubPlanner, PlanOutcome } from '../../../components/SubPlanner'
 import { css } from './matchCss'
 
@@ -656,14 +656,56 @@ export default function MatchPage() {
    */
   async function firePlan(queued: Planned[]) {
     setFiring(true)
+
+    /**
+     * READ THE PLAN AGAIN BEFORE SENDING ANY OF IT (Ola, chat 82).
+     *
+     * A plan made at the 25th minute can be stale by the whistle, and the
+     * usual reason is the manager himself: an ordinary pause at the 30th, a
+     * change made by hand, and two of his planned men are no longer where he
+     * left them -- while his allowance has gone down by one.
+     *
+     * make_sub would refuse those anyway, so nothing unsafe could happen.
+     * But he would get database words for changes that stopped making sense
+     * half an hour ago. So they are judged here first, against the side as
+     * it stands and the substitutions he has left, and only what can still
+     * be done is sent.
+     */
+    const { send, skipped } = revalidate(squad, queued, control?.subsLeft ?? 0)
+
+    /**
+     * The break is thirty seconds and these go one at a time, so the window
+     * is checked before each one rather than assumed. Five round trips take
+     * about a second, but a slow connection is exactly when a manager most
+     * needs to be told the truth: make_sub would refuse a late change with
+     * NOT_PAUSED anyway, and this says the same thing without the wait.
+     */
+    const deadline = control?.pausedUntil ?? 0
+
     const results: Outcome[] = []
     try {
-      for (const q of queued) {
+      for (const q of send) {
+        if (deadline > 0 && Date.now() >= deadline) {
+          results.push({
+            ...q, ...describe(squad, q), ok: false,
+            why: 'Play restarted before this change could be made.',
+          })
+          continue
+        }
         results.push(await postSub(q))
       }
     } finally {
-      setPlanResults(results)
-      setPlan(results.filter((r) => !r.ok).map((r) => ({ offId: r.offId, onId: r.onId })))
+      // reported in the order he planned them, whatever order they were
+      // decided in, so the list on screen is the list he wrote
+      const byPair = new Map<string, Outcome>()
+      for (const r of [...results, ...skipped]) byPair.set(`${r.offId}:${r.onId}`, r)
+      const ordered = queued
+        .map((q) => byPair.get(`${q.offId}:${q.onId}`))
+        .filter((r): r is Outcome => Boolean(r))
+
+      setPlanResults(ordered)
+      // half time has gone, so there is nothing left for a plan to do
+      setPlan([])
       setFiring(false)
       await load()
     }
