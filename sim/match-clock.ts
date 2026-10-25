@@ -14,6 +14,7 @@
 
 import {
   WAT_ZONE, watTime, watWhen, clocksFor, kickoffText, showsTwoClocks, offsetNote,
+  sharedOffsetNote,
 } from '../lib/matchClock'
 
 let fail = 0
@@ -199,6 +200,62 @@ rule('9. AN INSTANT IS AN INSTANT, HOWEVER THE CALLER HOLDS IT')
     kickoffText(R38, 'Europe/London') === kickoffText(ms, 'Europe/London') &&
     kickoffText(ms, 'Europe/London') === kickoffText(new Date(ms), 'Europe/London'))
   eq('and a nonsense number is still safe', kickoffText(Number.NaN, 'Europe/London'), '')
+}
+
+// ------------------------------------------------------------------ 10
+rule('10. A HISTORICAL FIXTURE IS CONVERTED AT ITS OWN DATE')
+{
+  const LON = 'Europe/London'
+  say('      Ola, chat 88: "make sure the offset shown for historical')
+  say('      fixtures is based on the fixture\'s actual date, not today\'s."')
+  say('      His Season 10 list holds both: BST until round 36, GMT after.')
+
+  // the same WAT hour, a day apart, either side of the change
+  eq('round 35, 18:00 WAT on BST Saturday', kickoffText('2026-10-24T17:00:00Z', LON), '18:00 WAT')
+  eq('round 38, 14:00 WAT on GMT Sunday',
+    kickoffText('2026-10-25T13:00:00Z', LON), '14:00 WAT · 13:00 your time')
+  ok('an October fixture is NOT given November\'s offset',
+    offsetNote('2026-10-20T09:00:00Z', LON) === null, String(offsetNote('2026-10-20T09:00:00Z', LON)))
+  ok('and a November one IS given its own',
+    offsetNote('2026-11-20T09:00:00Z', LON) === '1 hour behind')
+
+  // a whole season's worth, converted one by one
+  const season = Array.from({ length: 7 }, (_, d) =>
+    new Date(Date.UTC(2026, 9, 19 + d, 13, 0, 0)).toISOString())
+  const notes = season.map((iso) => offsetNote(iso, LON))
+  say(`      19-25 Oct, 14:00 WAT each day: ${notes.map((n) => n ?? 'level').join(' | ')}`)
+  ok('the first six are level with WAT', notes.slice(0, 6).every((n) => n === null))
+  ok('and only the 25th is an hour behind', notes[6] === '1 hour behind')
+}
+
+// ------------------------------------------------------------------ 11
+rule('11. A HEADING OVER MIXED ROWS MUST NOT CLAIM ONE CONVERSION')
+{
+  const LON = 'Europe/London'
+  const bst = ['2026-10-24T09:00:00Z', '2026-10-24T11:00:00Z', '2026-10-24T13:00:00Z']
+  const gmt = ['2026-10-25T07:00:00Z', '2026-10-25T13:00:00Z']
+
+  eq('a round wholly on BST says nothing (it is level)',
+    String(sharedOffsetNote(bst, LON)), 'null')
+  eq('a round wholly on GMT gives the one true answer',
+    String(sharedOffsetNote(gmt, LON)), '1 hour behind')
+  eq('a list straddling the change refuses to pick one',
+    String(sharedOffsetNote([...bst, ...gmt], LON)), 'null')
+  say('      -> the heading prints "Times WAT" alone, and each row still')
+  say('         carries its own correctly converted time')
+
+  eq('a Nigerian manager is never given a conversion',
+    String(sharedOffsetNote([...bst, ...gmt], WAT_ZONE)), 'null')
+  eq('nor is one whose zone is not known yet',
+    String(sharedOffsetNote(gmt, null)), 'null')
+  eq('an empty list says nothing', String(sharedOffsetNote([], LON)), 'null')
+  eq('a single-match list is still answered',
+    String(sharedOffsetNote(['2026-10-25T13:00:00Z'], LON)), '1 hour behind')
+
+  // a zone with no change at all agrees across any span
+  eq('Kolkata never changes, so a mixed span still agrees',
+    String(sharedOffsetNote([...bst, ...gmt], 'Asia/Kolkata')), '4 hours 30 minutes ahead')
+  say('      ...so refusing is about the ROWS disagreeing, not the dates')
 }
 
 say()

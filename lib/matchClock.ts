@@ -257,3 +257,29 @@ export function offsetNote(iso: Instant, zone: string | null): string | null {
   if (m) bits.push(`${m} minute${m === 1 ? '' : 's'}`)
   return `${bits.join(' ')} ${way}`
 }
+
+/**
+ * ONE CONVERSION FOR A WHOLE LIST, BUT ONLY IF THERE IS ONE (chat 88, Ola).
+ *
+ * offsetNote answers for a single instant, which is right: an offset is not
+ * a constant, and Ola's own Season 10 list holds two of them -- rounds 1 to
+ * 36 level with WAT on BST, rounds 37 and 38 an hour behind on GMT. Every
+ * ROW is converted at its own kick-off and is correct.
+ *
+ * A HEADING over several rows is the trap. Taking the first match's offset
+ * and printing it above the lot would be a single confident sentence that is
+ * false for some of them -- and worse on a list that straddles a change,
+ * where it would be false for exactly the rows a manager is about to get
+ * wrong.
+ *
+ * So: the note only when every instant in the list agrees. Otherwise null,
+ * and the caller says nothing numeric and lets the rows speak.
+ */
+export function sharedOffsetNote(instants: Instant[], zone: string | null): string | null {
+  if (!zone || zone === WAT_ZONE || instants.length === 0) return null
+  const first = offsetNote(instants[0], zone)
+  for (let i = 1; i < instants.length; i++) {
+    if (offsetNote(instants[i], zone) !== first) return null
+  }
+  return first
+}

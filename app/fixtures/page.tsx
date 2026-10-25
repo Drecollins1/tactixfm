@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
-import { kickoffText, clocksFor, showsTwoClocks, offsetNote } from '../../lib/matchClock'
+import { kickoffText, clocksFor, showsTwoClocks, sharedOffsetNote } from '../../lib/matchClock'
 import { useDeviceZone } from '../../lib/useDeviceZone'
 
 interface Fixture {
@@ -641,8 +641,18 @@ export default function FixturesPage() {
                       <p className="ce-todaynote">
                         Times WAT
                         {(() => {
-                          const first = (today ?? []).find((m) => m.kickoff)?.kickoff
-                          const note = first ? offsetNote(first, zone) : null
+                          /*
+                            Every match in the list, not just the first: a
+                            single conversion printed over rows that do not
+                            share one would be confidently wrong for some of
+                            them. sharedOffsetNote returns null when they
+                            disagree, and then the heading says nothing
+                            numeric and the rows speak for themselves.
+                          */
+                          const note = sharedOffsetNote(
+                            (today ?? []).map((m) => m.kickoff).filter(Boolean) as string[],
+                            zone,
+                          )
                           return note ? ` · your clock is ${note}` : ''
                         })()}
                       </p>
