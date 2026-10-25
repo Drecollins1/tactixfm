@@ -140,6 +140,7 @@ export default function FixturesPage() {
   /** what else is being played in the league this minute (chat 86) */
   const [live, setLive] = useState<LiveNow[]>([])
   const [clubName, setClubName] = useState('')
+  const [rolloverAt, setRolloverAt] = useState<string | null>(null)
   const [now, setNow] = useState<number>(Date.now())
   const [playing, setPlaying] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('all')
@@ -231,6 +232,7 @@ export default function FixturesPage() {
       setClubName(body.clubName)
       setFixtures((body.fixtures ?? []) as Fixture[])
       setLive((body.live ?? []) as LiveNow[])
+      setRolloverAt((body.rolloverAt as string | null) ?? null)
       if (body.now) setNow(new Date(body.now).getTime())
     } catch {
       setError('Could not reach the server. Check your connection.')
@@ -431,6 +433,28 @@ export default function FixturesPage() {
                 ? 'Kick-offs are WAT, with your own clock beside them.'
                 : 'All times WAT.'}
             </p>
+
+            {/*
+              WHEN THE SEASON TURNS (chat 88, Ola).
+
+              It appeared on no screen in the game. A manager could not find
+              out when his season ended, and this week the answer moved for
+              anyone in Britain -- 22:00 WAT has been 21:00 their time since
+              the clocks went back this morning, having been 22:00 a week
+              ago. The same line that labels a kick-off labels this.
+
+              The moment comes from the server, which takes it from
+              rolloverGate() -- the function /api/rollover actually gates on
+              -- so the screen cannot drift from the scheduler.
+            */}
+            {rolloverAt ? (
+              <p className="ce-rollover">
+                Season rollover: {kickoffText(rolloverAt, zone, { withDay: true })}
+                <small>
+                  The new season starts once every match of this one has been played.
+                </small>
+              </p>
+            ) : null}
 
             {/*
               TWO COLUMNS ONCE THERE IS ROOM (chat 85). The rail comes
@@ -1042,6 +1066,12 @@ const css = `
 .ce-roundpick select:disabled { opacity: 0.55; }
 
 /* the league's results, round by round (chat 42, then 43) */
+.ce-rollover {
+  margin: -1.25rem 0 2rem; padding: .6rem .75rem;
+  border: 1px solid var(--rule); border-radius: .5rem;
+  background: var(--raised); font-size: .9rem;
+}
+.ce-rollover small { display: block; margin-top: .15rem; font-size: .75rem; color: var(--muted); }
 .ce-todaynote { margin: 0 0 .5rem; font-size: .75rem; color: var(--muted); }
 .ce-nextlocal { margin: .15rem 0 0; font-size: .8rem; opacity: .8; }
 .ce-todaylist { list-style: none; margin: 0 0 1.5rem; padding: 0; }

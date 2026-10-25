@@ -16,6 +16,7 @@ import {
   WAT_ZONE, watTime, watWhen, clocksFor, kickoffText, showsTwoClocks, offsetNote,
   sharedOffsetNote,
 } from '../lib/matchClock'
+import { rolloverGate } from '../lib/seasonGate'
 
 let fail = 0
 const say = (s = '') => console.log(s)
@@ -256,6 +257,64 @@ rule('11. A HEADING OVER MIXED ROWS MUST NOT CLAIM ONE CONVERSION')
   eq('Kolkata never changes, so a mixed span still agrees',
     String(sharedOffsetNote([...bst, ...gmt], 'Asia/Kolkata')), '4 hours 30 minutes ahead')
   say('      ...so refusing is about the ROWS disagreeing, not the dates')
+}
+
+// ------------------------------------------------------------------ 12
+rule('12. THE SEASON ROLLOVER, IN WHATEVER CLOCK THE MANAGER KEEPS')
+{
+  say('      Ola, chat 88: "a UK manager should see: Season rollover:')
+  say('      Sunday, 22:00 WAT · 21:00 your time."')
+  say('      The moment comes from rolloverGate() -- the SAME function')
+  say('      /api/rollover gates on -- so the screen cannot drift from the')
+  say('      scheduler. Nothing here restates the rule.')
+
+  // Season 10 ends 23:59 UTC on Sunday 25 October 2026
+  const s10 = new Date(rolloverGate('2026-10-25T23:59:00+00:00')).toISOString()
+  eq('the gate instant', s10, '2026-10-25T21:00:00.000Z')
+  eq('in Nigeria it is 22:00, as the rule says',
+    kickoffText(s10, WAT_ZONE, { withDay: true }), 'Sun 25 Oct, 22:00 WAT')
+  eq('and for Ola today, on GMT',
+    kickoffText(s10, 'Europe/London', { withDay: true }),
+    'Sun 25 Oct, 22:00 WAT · 21:00 your time')
+  ok('which is the 9pm he asked about',
+    clocksFor(s10, 'Europe/London').localTime === '21:00')
+
+  say('      the week before, while Britain was still on BST:')
+  const s9 = new Date(rolloverGate('2026-10-18T23:59:00+00:00')).toISOString()
+  eq('the gate instant', s9, '2026-10-18T21:00:00.000Z')
+  eq('22:00 on both clocks, so only one is shown',
+    kickoffText(s9, 'Europe/London', { withDay: true }), 'Sun 18 Oct, 22:00 WAT')
+  say('      -> the line corrects itself across the change with no edit')
+
+  say('      and a season ending in high summer:')
+  const jul = new Date(rolloverGate('2027-07-04T23:59:00+00:00')).toISOString()
+  eq('still 22:00 WAT', kickoffText(jul, WAT_ZONE, { withDay: true }), 'Sun 4 Jul, 22:00 WAT')
+  eq('and 22:00 in Britain too, on BST',
+    kickoffText(jul, 'Europe/London', { withDay: true }), 'Sun 4 Jul, 22:00 WAT')
+
+  say('      where 22:00 WAT is already tomorrow:')
+  eq('Auckland', kickoffText(s10, 'Pacific/Auckland', { withDay: true }),
+    'Sun 25 Oct, 22:00 WAT · Mon 26 Oct, 10:00 your time')
+  eq('Kolkata', kickoffText(s10, 'Asia/Kolkata', { withDay: true }),
+    'Sun 25 Oct, 22:00 WAT · Mon 26 Oct, 02:30 your time')
+  say('      -> the local DATE is carried, or "10:00 your time" would read')
+  say('         as Sunday morning and be a day out')
+
+  say('      and where it is still the same day, earlier:')
+  eq('New York', kickoffText(s10, 'America/New_York', { withDay: true }),
+    'Sun 25 Oct, 22:00 WAT · 17:00 your time')
+  eq('Honolulu', kickoffText(s10, 'Pacific/Honolulu', { withDay: true }),
+    'Sun 25 Oct, 22:00 WAT · 11:00 your time')
+
+  ok('the gate is always 21:00 UTC, whatever the season',
+    ['2026-10-25', '2026-10-18', '2027-03-28', '2027-07-04', '2026-12-27'].every(
+      (d) => new Date(rolloverGate(`${d}T23:59:00+00:00`)).toISOString().endsWith('T21:00:00.000Z')))
+  say('      (WAT has no daylight saving, so 22:00 WAT is one fixed instant;')
+  say('       it is the OTHER clock that moves, which is the whole point)')
+
+  eq('before the zone is read, WAT alone',
+    kickoffText(s10, null, { withDay: true }), 'Sun 25 Oct, 22:00 WAT')
+  eq('no active season means no line at all', kickoffText('', 'Europe/London'), '')
 }
 
 say()
