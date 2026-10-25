@@ -47,14 +47,25 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { pushConfigured, pushToManagers, type PushMessage } from '../../../lib/push'
+import { watTime } from '../../../lib/matchClock'
 
 export const maxDuration = 60
 
-const WAT = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Africa/Lagos',
-  hour: '2-digit',
-  minute: '2-digit',
-})
+/**
+ * ALWAYS "14:00 WAT", NEVER BARE "14:00" (chat 88).
+ *
+ * A push is the one place that cannot show a manager his own clock. The
+ * server knows the instant and the Nigerian time; it does not know what zone
+ * the handset is in, and push_subscriptions does not record one. So it names
+ * the clock it is speaking and leaves the arithmetic to a reader who now has
+ * something to do it with.
+ *
+ * The TIMING of these was never in doubt and is untouched: the window is
+ * chosen on match_date as an instant, so a reminder fires at the right moment
+ * in every country. It was only the wording that was silent about which clock
+ * it meant -- and that silence is what made a British manager read 14:00 as
+ * his own two o'clock.
+ */
 
 interface Club {
   id: string
@@ -226,7 +237,7 @@ async function runJob(job: Job): Promise<{ sent: number; skipped: number; matche
 
       const result = await pushToManagers(
         [String(club.claimed_by)],
-        job.message(club, opponent, WAT.format(new Date(match.match_date as string))),
+        job.message(club, opponent, watTime(match.match_date as string) + ' WAT'),
       )
       out.sent += result.sent
 

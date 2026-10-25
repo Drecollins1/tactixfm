@@ -21,6 +21,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
+import { kickoffText, clocksFor, showsTwoClocks, offsetNote } from '../../lib/matchClock'
+import { useDeviceZone } from '../../lib/useDeviceZone'
 
 interface Fixture {
   id: string
@@ -131,6 +133,8 @@ export default function FixturesPage() {
     requireSquad: true,
   })
 
+  /** the manager's own clock, once the page is alive; null on the server (chat 88) */
+  const zone = useDeviceZone()
   const [loading, setLoading] = useState(true)
   const [fixtures, setFixtures] = useState<Fixture[]>([])
   /** what else is being played in the league this minute (chat 86) */
@@ -416,7 +420,16 @@ export default function FixturesPage() {
           <>
             <h1 className="ce-title">Fixtures</h1>
             <p className="ce-lede">
-              {clubName} &middot; {fixtures.length} matches. All times WAT.
+              {clubName} &middot; {fixtures.length} matches.{' '}
+              {/*
+                The schedule is Nigerian and says so. A manager reading it on
+                a clock that disagrees is told which is which, rather than
+                left to find out when his match kicks off an hour early
+                (chat 88, Ola's round 37).
+              */}
+              {fixtures.some((f) => f.kickoff && showsTwoClocks(f.kickoff, zone))
+                ? 'Kick-offs are WAT, with your own clock beside them.'
+                : 'All times WAT.'}
             </p>
 
             {/*
@@ -466,8 +479,22 @@ export default function FixturesPage() {
                     ) : (
                       <>
                         <p className="ce-nexttime">
-                          {next.kickoff ? TIME_FORMAT.format(new Date(next.kickoff)) : '--:--'}
+                          {next.kickoff ? `${TIME_FORMAT.format(new Date(next.kickoff))} WAT` : '--:--'}
                         </p>
+                        {/*
+                          The hero figure stays the Nigerian one, big, because
+                          that is the fixture's real time. A manager whose own
+                          clock reads differently gets it underneath rather
+                          than squeezed onto the same line (chat 88).
+                        */}
+                        {next.kickoff && clocksFor(next.kickoff, zone).localTime ? (
+                          <p className="ce-nextlocal">
+                            {clocksFor(next.kickoff, zone).localDay
+                              ? `${clocksFor(next.kickoff, zone).localDay}, `
+                              : ''}
+                            {clocksFor(next.kickoff, zone).localTime} your time
+                          </p>
+                        ) : null}
                         <p className="ce-nextin">
                           {next.kickoff ? timeUntil(next.kickoff, now) : 'To be confirmed'}
                         </p>
@@ -604,6 +631,22 @@ export default function FixturesPage() {
                         ))}
                       </select>
                     </label>
+                    {/*
+                      Ten rows of time, round, two clubs and a score: there
+                      is no room for a second clock on each one. So the
+                      column is labelled once, and a manager on another clock
+                      is told the difference once (chat 88).
+                    */}
+                    {(today ?? []).length > 0 ? (
+                      <p className="ce-todaynote">
+                        Times WAT
+                        {(() => {
+                          const first = (today ?? []).find((m) => m.kickoff)?.kickoff
+                          const note = first ? offsetNote(first, zone) : null
+                          return note ? ` · your clock is ${note}` : ''
+                        })()}
+                      </p>
+                    ) : null}
                     <ul className="ce-todaylist">
                       {(today ?? []).map((m) => (
                         <li key={m.id} className={m.mine ? 'mine' : undefined}>
@@ -663,7 +706,7 @@ export default function FixturesPage() {
                         </span>
                         <small>
                           {f.atHome ? 'Home' : 'Away'}
-                          {f.kickoff && ` · ${TIME_FORMAT.format(new Date(f.kickoff))} WAT`}
+                          {f.kickoff && ` · ${kickoffText(f.kickoff, zone)}`}
                         </small>
                       </span>
 
@@ -989,6 +1032,8 @@ const css = `
 .ce-roundpick select:disabled { opacity: 0.55; }
 
 /* the league's results, round by round (chat 42, then 43) */
+.ce-todaynote { margin: 0 0 .5rem; font-size: .75rem; color: var(--muted); }
+.ce-nextlocal { margin: .15rem 0 0; font-size: .8rem; opacity: .8; }
 .ce-todaylist { list-style: none; margin: 0 0 1.5rem; padding: 0; }
 
 .ce-todaylist li {
