@@ -451,7 +451,8 @@ export default function FixturesPage() {
               <p className="ce-rollover">
                 Season rollover: {kickoffText(rolloverAt, zone, { withDay: true })}
                 <small>
-                  The new season starts once every match of this one has been played.
+                  The new season starts at or after this time, once all matches have
+                  been completed.
                 </small>
               </p>
             ) : null}
