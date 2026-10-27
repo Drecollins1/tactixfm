@@ -28,8 +28,15 @@
  * changes, the final invariant checks. apply_rollover is unchanged and is
  * still all-or-nothing. Only the deleting is spread out, because a finished
  * season missing some of its old fixtures costs nothing -- the results are
- * in match_archive, the standings are in league_clubs, the replays are in
- * match_replay -- while a league with no table would cost everything.
+ * in match_archive and the standings are in league_clubs, and both
+ * /api/fixtures and /api/league-results read the archive alongside the
+ * matches, so neither page is even briefly short -- while a league with no
+ * table would cost everything.
+ *
+ * What a drained match DOES lose is its Stage 2 replay, exactly as it does
+ * today when the rollover deletes it: engine_state goes with the row. That
+ * is what migration 072 and the handover change, and they are deliberately
+ * not part of this release.
  *
  * WHAT THIS DOES ON A SMALL SEASON. One drain batch, then apply, inside the
  * first tick: the same outcome as today for one extra round trip. It only
