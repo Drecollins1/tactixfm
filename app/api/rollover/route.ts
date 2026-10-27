@@ -23,6 +23,7 @@ import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { alertOwner } from '../../../lib/alert'
 import { buildRolloverPlan } from '../../../lib/rollover'
+import { runRollover } from '../../../lib/rolloverRun'
 import { buildAgeingPlan, seasonToAge } from '../../../lib/ageing'
 
 /**
@@ -116,38 +117,48 @@ async function apply() {
     })
   }
 
-  const build = await buildRolloverPlan(supabaseAdmin, { requireReady: true })
+  /**
+   * FREEZE, DRAIN, APPLY (073). The season used to turn inside one
+   * PostgREST request, and that request is cancelled at 8 seconds while the
+   * delete alone measured 12,436 ms on production -- which is why the last
+   * two seasons did not turn on time.
+   *
+   * runRollover freezes the plan before deleting anything (eligibility is
+   * derived from the matches being deleted, so the order is not optional),
+   * drains the old matches in batches within its own time budget, and then
+   * calls the same all-or-nothing apply_rollover as before. Anything left
+   * undrained is picked up by the next tick five minutes later.
+   *
+   * On a season small enough for today's code to cope, this is one batch
+   * and then the apply, inside this tick: the same outcome for one extra
+   * round trip. It behaves differently only where the old path failed.
+   */
+  const run = await runRollover(supabaseAdmin)
 
-  if (!build.ready || !build.plan) {
+  if (!run.rolled) {
     const aged = await ageIfDue()
     return NextResponse.json({
       ok: true,
       rolled: false,
       aged,
-      reason: `Season not finished: ${build.remainingMatches} matches left.`,
+      drained: run.drained,
+      remaining: run.remaining,
+      batches: run.batches,
+      reason: run.reason,
     })
   }
 
-  const { data, error } = await supabaseAdmin.rpc('apply_rollover', {
-    p_plan: build.plan,
-  })
-
-  if (error) {
-    if (error.message.includes('ALREADY_ROLLED')) {
-      const aged = await ageIfDue()
-      return NextResponse.json({ ok: true, rolled: false, aged, reason: 'Already rolled over.' })
-    }
-    throw new Error(`Rollover failed and nothing was changed: ${error.message}`)
-  }
-
-  // the evidence: what every eligibility call compared (chat 41)
-  await supabaseAdmin
-    .from('rollover_log')
-    .insert({ season_id: build.plan.old_season_id, summary: build.summary })
-
   const aged = await ageIfDue()
 
-  return NextResponse.json({ ok: true, rolled: true, result: data, summary: build.summary, aged })
+  return NextResponse.json({
+    ok: true,
+    rolled: true,
+    result: run.result,
+    summary: run.summary,
+    drained: run.drained,
+    batches: run.batches,
+    aged,
+  })
 }
 
 async function fail(err: unknown) {

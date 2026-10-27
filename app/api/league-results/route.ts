@@ -133,6 +133,51 @@ export async function GET(request: Request) {
         .limit(1200)
       if (matchErr) throw new Error(`Could not read the results: ${matchErr.message}`)
       all = (data ?? []) as Row[]
+
+      /**
+       * AND WHATEVER HAS ALREADY BEEN ARCHIVED (073).
+       *
+       * The rollover no longer deletes the old season's matches in one
+       * statement -- it drains them in batches, over as many cron ticks as
+       * it takes, because doing it in one took 12,436 ms against an
+       * 8-second ceiling and failed in each of the last two seasons.
+       *
+       * Which means that for the length of the drain, a season that is
+       * still the current one has some of its results in `matches` and the
+       * rest in `match_archive`. The archive row is written by a BEFORE
+       * DELETE trigger, so the hand-over is atomic per match: at every
+       * single instant, every played match is in exactly one of the two.
+       * Reading both and merging therefore makes this page complete at
+       * every instant of the drain rather than merely at the end of it.
+       *
+       * Outside a rollover this finds nothing -- the archive holds no row
+       * for a season whose matches are still there -- so it is one small
+       * query and no change in what anybody sees.
+       */
+      const aq = supabaseAdmin
+        .from('match_archive')
+        .select('id, round, played_at, home_club_id, home_name, home_score, away_club_id, away_name, away_score')
+        .eq('season_id', season.season_id)
+      if (season.league_id) aq.eq('league_id', season.league_id)
+      const { data: alsoArchived } = await aq.order('played_at', { ascending: false }).limit(1200)
+
+      if (alsoArchived && alsoArchived.length > 0) {
+        const have = new Set(all.map((m) => m.id))
+        for (const m of alsoArchived as Record<string, unknown>[]) {
+          if (have.has(m.id as string)) continue
+          all.push({
+            id: m.id as string,
+            round: m.round as number | null,
+            match_date: (m.played_at as string) ?? null,
+            home_club_id: (m.home_club_id as string) ?? null,
+            away_club_id: (m.away_club_id as string) ?? null,
+            home_score: m.home_score as number | null,
+            away_score: m.away_score as number | null,
+            home_name: (m.home_name as string) ?? null,
+            away_name: (m.away_name as string) ?? null,
+          })
+        }
+      }
     } else {
       const q = supabaseAdmin
         .from('match_archive')

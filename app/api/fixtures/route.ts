@@ -67,6 +67,86 @@ export async function GET(request: Request) {
     const list = matches ?? []
 
     /**
+     * AND WHATEVER THE ROLLOVER HAS ALREADY TAKEN (073).
+     *
+     * The rollover no longer deletes the old season's matches in one
+     * statement -- it drains them a hundred at a time, over as many cron
+     * ticks as it takes, because one statement took 12,436 ms against an
+     * 8-second ceiling and failed in each of the last two seasons.
+     *
+     * This page lists a club's matches with NO season filter, so while that
+     * drain is running the list simply gets shorter: a manager watched it
+     * go from 38 to 19 in the test harness. Nothing is lost -- the archive
+     * trigger writes every result on the way out -- but a fixture history
+     * that shrinks while you look at it is not something to ship.
+     *
+     * So the missing ones are read back out of match_archive. The trigger
+     * is BEFORE DELETE, so each match is in exactly one of the two tables
+     * at any instant: merging them makes this page complete at every
+     * moment of the drain rather than only at the end of it.
+     *
+     * SCOPED TO THE SEASON BEING DRAINED, which is the whole risk. The
+     * archive holds EVERY season ever played, and this page has never shown
+     * more than the current one. Merging it unfiltered would silently turn
+     * a fixture list into a career history. Hence: the season id comes from
+     * rollover_plan, which holds a row only while a rollover is in
+     * progress, and it is checked against seasons.is_active before a single
+     * archived row is admitted.
+     *
+     * WHAT IT COSTS WHEN NOTHING IS ROLLING OVER: one indexed read of a
+     * table with no rows in it. The other two queries never run.
+     */
+    const { data: inFlight } = await supabaseAdmin
+      .from('rollover_plan')
+      .select('season_id')
+      .limit(1)
+
+    const drainingSeason = inFlight?.[0]?.season_id as string | undefined
+
+    if (drainingSeason) {
+      // a plan for a season that is no longer active is the leftover of a
+      // rollover that finished; its matches are history, not fixtures
+      const { data: active } = await supabaseAdmin
+        .from('seasons')
+        .select('id')
+        .eq('is_active', true)
+        .maybeSingle()
+
+      if (active?.id === drainingSeason) {
+        const { data: archived } = await supabaseAdmin
+          .from('match_archive')
+          .select('id, round, played_at, home_club_id, away_club_id, home_score, away_score, league_id')
+          .eq('season_id', drainingSeason)
+          .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
+
+        const have = new Set(list.map((m) => m.id as string))
+        for (const a of (archived ?? []) as Record<string, unknown>[]) {
+          if (have.has(a.id as string)) continue
+          have.add(a.id as string)
+          list.push({
+            id: a.id as string,
+            round: a.round as number | null,
+            match_date: (a.played_at as string) ?? null,
+            // the archive only ever holds completed matches: its trigger
+            // fires `when (old.status = 'completed')`
+            status: 'completed',
+            home_club_id: (a.home_club_id as string) ?? null,
+            away_club_id: (a.away_club_id as string) ?? null,
+            home_score: a.home_score as number | null,
+            away_score: a.away_score as number | null,
+            // a friendly is written with league_id null (054), and the
+            // archive keeps that, so it is still exactly recoverable
+            is_friendly: a.league_id === null,
+          } as typeof list[number])
+        }
+
+        // back into kickoff order, which everything below assumes
+        list.sort((x, y) =>
+          String(x.match_date ?? '').localeCompare(String(y.match_date ?? '')))
+      }
+    }
+
+    /**
      * WHAT ELSE IS ON IN THIS LEAGUE RIGHT NOW (chat 86).
      *
      * It has to come from here. Migration 008 took `live` out of the public
