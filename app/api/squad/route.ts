@@ -190,8 +190,31 @@ export async function GET(request: Request) {
 
     if (playerErr) throw new Error(`Could not read your squad: ${playerErr.message}`)
 
+    /**
+     * THE HUB'S PRICE, FOR THE TRAINING PAGE.
+     *
+     * Two additive fields, read only. /training shows the hub's level
+     * beside what the next one costs and whether the manager can afford
+     * it, and nothing here could tell it either: this route returned
+     * trainingSlots and no coins at all.
+     *
+     * training_cost() is IMMUTABLE and returns NULL above level 5 --
+     * which is how upgrade_training() knows to raise CAPPED. A null here
+     * means the hub is finished, and the page says so instead of
+     * offering a purchase that cannot succeed.
+     *
+     * Neither field changes anything the squad page already reads.
+     */
+    const level = Number(club.training_facilities_level ?? 1)
+    const [{ data: manager }, { data: nextCost }] = await Promise.all([
+      supabaseAdmin.from('managers').select('coins').eq('id', who.managerId).maybeSingle(),
+      supabaseAdmin.rpc('training_cost', { p_level: level + 1 }),
+    ])
+
     return NextResponse.json({
       ok: true,
+      coins: Number((manager as { coins?: number } | null)?.coins ?? 0),
+      hubNextCost: nextCost === null || nextCost === undefined ? null : Number(nextCost),
       club: {
         id: club.id,
         name: club.name,

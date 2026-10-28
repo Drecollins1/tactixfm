@@ -651,6 +651,13 @@ export default function SquadPage() {
               <b className="sq-shape">{actual}</b>
             </p>
           </div>
+          {/*
+            TRAINING HAS ITS OWN PAGE NOW (Ola, 28 October). The focus
+            button below still works and is deliberately left alone, but it
+            is three taps in and shares its tap with the swap gesture, so
+            the way to it is signposted from the top instead of found.
+          */}
+          <a href="/training" className="sq-togo">Training&nbsp;&rarr;</a>
         </header>
 
         {!squadPicked ? (
@@ -1066,6 +1073,11 @@ const css = `
 .sq-head h1{margin:0;font-size:19px;font-weight:700;line-height:1.1}
 .sq-head p{margin:2px 0 0;font-size:12px;color:var(--dim);overflow-wrap:anywhere}
 .sq-head p b{color:var(--lime)}
+/* the way to /training, kept to one line so it cannot squeeze the club name */
+.sq-togo{flex:none;align-self:center;padding:7px 11px;border:1px solid var(--line2);
+  border-radius:9px;color:var(--bright);text-decoration:none;font-size:13px;font-weight:600;
+  white-space:nowrap}
+.sq-togo:hover{border-color:var(--bright)}
 .sq-shape{white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
 
 .sq-note{margin:0;font-size:12px;color:var(--dim);background:rgba(255,255,255,.03);

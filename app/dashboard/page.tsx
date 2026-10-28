@@ -591,6 +591,11 @@ export default function DashboardPage() {
             <span>{club.selected_tactic ?? 'balanced'}</span>
             <i />
             <span>{data?.squadSize ?? 0} players</span>
+            {/* Training sits beside the squad, not with the transfers: it is
+                about the men you have. Nine of fifteen clubs had never put
+                anybody on focus, and the control was three taps inside the
+                squad page with nothing pointing at it (Ola, 28 October). */}
+            <Link href="/training">Training</Link>
             <Link href="/squad">Change</Link>
           </section>
 
@@ -1237,7 +1242,10 @@ const css = `
   background:var(--card);border:1px solid var(--line);font-size:13.5px;font-weight:600;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.045);flex-wrap:wrap}
 .tx-setup i{width:3px;height:3px;border-radius:50%;background:var(--dim);opacity:.6;display:block}
-.tx-setup a{margin-left:auto;color:var(--bright);text-decoration:none;font-weight:600}
+.tx-setup a{color:var(--bright);text-decoration:none;font-weight:600}
+/* only the first link takes the free space, so the pair stays together on
+   the right rather than being pushed apart by two auto margins */
+.tx-setup a:first-of-type{margin-left:auto}
 .tx-warn{margin:0;padding:12px 15px;border-radius:14px;font-size:13.5px;line-height:1.4;
   background:rgba(214,88,70,.12);border:1px solid rgba(214,88,70,.3);color:#E79585}
 .tx-warn b{color:#fff}
