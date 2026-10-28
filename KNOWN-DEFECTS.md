@@ -146,6 +146,65 @@ earlier than a test looking for it.
 
 ---
 
+## 3. A stoppage scrolls you past the countdown and the tactic pills
+
+**Found** 28 October 2026, while measuring the pinned live head (chat 90).
+**Scope** deliberately left open: Ola has asked that the minimal pinning
+release change nothing else. **Harm today:** modest, and recoverable by
+scrolling up.
+
+### What happens
+
+When a pause begins, `app/match/[id]/page.tsx` brings the dugout into view:
+
+```js
+dugout.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+```
+
+`block: 'center'` centres the **whole** `.ce-bench`, and the bench is not a
+control panel -- it is the panel plus every player in the squad. At 360x640
+it is 1586px tall, so centring it puts its middle on the screen and leaves
+the manager somewhere among the substitutes, below everything the pause
+exists for.
+
+### Evidence
+
+Measured in `/dev/match` at 360x640, 28 October. Relative to the dugout top
+the three things a manager needs first sit at:
+
+| | top | bottom |
+|---|---|---|
+| countdown bar | 0 | 46 |
+| the four tactic pills | 58 | 100 |
+| `Substitutions N left` | 109 | 139 |
+
+After the auto-scroll the page is at `scrollY` 1221 on `main` and all three
+are above the fold. The manager lands on the substitutes list with the clock
+he is racing out of sight.
+
+This is **present on `main`** and is not caused or worsened by pinning the
+head: the landing position is the same, except that the score, the pitch and
+the Done button are now visible there.
+
+### The repair
+
+`block: 'start'`, plus a `scroll-margin-top` on `.ce-bench` large enough to
+clear the pinned head. The head height is arithmetic rather than a guess --
+the pitch is the frame width over its fixed 820:505 aspect, and the score
+block, live bar and the gaps around them come to a constant 145px (measured
+342-197, 351-206, 360-215 at the three phone widths):
+
+```css
+scroll-margin-top: calc(min(100vw - 2.5rem, 30rem) / 1.6238 + 9.1rem);
+```
+
+`scroll-margin-top` **on its own does nothing**, because it is ignored by
+`block: 'center'`. This was written on `live-match-minimal`, measured to be
+inert, and reverted rather than left in the diff looking like a fix. Both
+halves have to land together.
+
+---
+
 ## Repaired
 
 ### A transfer from a deleted club was mislabelled as a free-agent signing
