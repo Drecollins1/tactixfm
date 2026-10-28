@@ -32,11 +32,27 @@ export interface NewsItem {
  * must match transfer_window_open() in the database -- if one changes, change
  * both.
  *
- *   Sunday from 09:15, all Monday, all Tuesday
+ *   Sunday from 09:15 to the end of Monday
  *   Thursday 18:00 to 22:00
+ *
+ * CHANGED IN 076: the first window now ends with Monday rather than with
+ * Tuesday. Thursday is untouched.
+ *
+ * This table was RIGHT before that change, and worth saying so. Migration
+ * 035 in the repository describes a window with no Thursday in it, which
+ * led me to report that this component was advertising something the
+ * server refused. It was not: the live transfer_window_open() has had
+ * Thursday 18:00-22:00 for at least a month -- 83 offers on four
+ * consecutive Thursdays, all from exactly 18:00 -- and the stale thing
+ * was the migration file, not this table. Production had been edited by
+ * hand and the folder never caught up.
+ *
+ * Which makes the warning above sharper, not softer: when these two
+ * disagree, the database wins, and the only way to know what the database
+ * says is to ask it rather than to read a migration.
  */
 const WINDOWS: [number, number][] = [
-  [0 * 1440 + 555, 3 * 1440], // Sun 09:15 -> Wed 00:00
+  [0 * 1440 + 555, 2 * 1440], // Sun 09:15 -> Tue 00:00, i.e. the end of Monday
   [4 * 1440 + 1080, 4 * 1440 + 1320], // Thu 18:00 -> 22:00
 ]
 const WEEK = 7 * 1440

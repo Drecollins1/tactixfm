@@ -89,6 +89,9 @@ export interface MarketScreenProps {
   tier: string
   squadPicked: boolean
   windowOpen: boolean
+  /** ISO instants from the database (076); null if it could not say */
+  windowOpensAt?: string | null
+  windowClosesAt?: string | null
   coins: number
   squadMin: number
   squadMax: number
@@ -117,12 +120,32 @@ export interface MarketScreenProps {
 }
 
 export default function MarketScreen({
-  clubName, tier, squadPicked, windowOpen, coins, squadMin, squadMax,
+  clubName, tier, squadPicked, windowOpen, windowOpensAt, windowClosesAt, coins, squadMin, squadMax,
   pool, squad, history, stats, offersADay, offersMade,
   offers, loading, error, flash, reply, busy,
   onDeal, onOffer, onClearReply,
   others, othersLoading, onLoadOthers,
 }: MarketScreenProps) {
+  /**
+   * WHEN THE WINDOW OPENS OR SHUTS, in the manager's own clock.
+   *
+   * The schedule is WAT and stays WAT -- the database decides, and WAT is
+   * UTC+1 all year with no daylight saving, so the instants it returns do
+   * not shift in March or October. This only renders one of those instants
+   * where the manager is, which is what a countdown is for: a manager in
+   * London should read 22:59 on a Monday, not be told 23:59 and miss it.
+   */
+  const windowSays = (() => {
+    const iso = windowOpen ? windowClosesAt : windowOpensAt
+    if (!iso) return ''
+    const at = new Date(iso)
+    if (Number.isNaN(at.getTime())) return ''
+    const when = new Intl.DateTimeFormat(undefined, {
+      weekday: 'short', hour: '2-digit', minute: '2-digit',
+    }).format(at)
+    return windowOpen ? `closes ${when}` : `opens ${when}`
+  })()
+
   const [tab, setTab] = useState<'buy' | 'sell' | 'offers'>('buy')
   /** which half of Buy: the tier's pool, or the league's other squads */
   /**
@@ -480,6 +503,15 @@ export default function MarketScreen({
                 <span className={windowOpen ? 'mk-win open' : 'mk-win shut'}>
                   {windowOpen ? 'Window open' : 'Window closed'}
                 </span>
+                {/*
+                  WHEN, not just whether (076). The badge used to say only
+                  open or closed, and the error behind it said "It opens
+                  again on Sunday morning" -- a hard-coded day that is
+                  wrong half the week now there is a Thursday window too.
+                  Both instants come from the database, so this cannot
+                  drift from the rule the way the countdown bar did.
+                */}
+                {windowSays && <span className="mk-winwhen">{windowSays}</span>}
               </p>
             </div>
             <div className="mk-bank">

@@ -75,7 +75,15 @@ const SQUAD_MAX = 28
 
 const MESSAGES: Record<string, string> = {
   ONE_FREE_A_SEASON: 'You have already signed your free veteran this season.',
-  WINDOW_CLOSED: 'The transfer window is closed. It opens again on Sunday morning.',
+  /**
+   * No day of the week here any more (076). It said "It opens again on
+   * Sunday morning", which was true while there was one window and is
+   * wrong half the time now there are two -- on a Tuesday the next
+   * opening is Thursday evening. The page is given windowOpensAt and
+   * counts down to it; this sentence stops claiming to know.
+   */
+  WINDOW_CLOSED: 'The transfer window is closed.',
+  WINDOW_SHUT: 'The transfer window is closed.',
   NO_CLUB: 'You have not claimed a club yet.',
   SQUAD_NOT_PICKED: 'Pick your squad before using the market.',
   NOT_AVAILABLE: 'That player has just been signed by someone else.',
@@ -115,6 +123,28 @@ async function windowOpen(): Promise<boolean> {
     return false
   }
   return data === true
+}
+
+/**
+ * WHEN IT OPENS AND WHEN IT SHUTS, from the database too (076).
+ *
+ * The page used to be told only open-or-shut, and the closed message was
+ * the sentence "It opens again on Sunday morning" -- which was hard-coded,
+ * and with a second window on Thursday is wrong half the week. On a
+ * Tuesday the next opening is Thursday evening, not Sunday.
+ *
+ * Both instants come back as ISO strings so the page can count down to
+ * them in the manager's own clock while the schedule stays WAT.
+ */
+async function windowTimes(): Promise<{ opensAt: string | null; closesAt: string | null }> {
+  const [opens, closes] = await Promise.all([
+    supabaseAdmin.rpc('transfer_window_opens_at'),
+    supabaseAdmin.rpc('transfer_window_closes_at'),
+  ])
+  return {
+    opensAt: opens.error ? null : (opens.data as string | null),
+    closesAt: closes.error ? null : (closes.data as string | null),
+  }
 }
 
 async function managerFrom(request: Request) {
@@ -332,6 +362,9 @@ export async function GET(request: Request) {
       stats,
       squadPicked: Boolean(club.squad_selected_at),
       windowOpen: await windowOpen(),
+      // when the next one opens, and when the current or next one shuts
+      // (076) -- so the page never has to guess at a day of the week
+      ...(await windowTimes()),
       coins: manager?.coins ?? 0,
       squadMin: SQUAD_MIN,
       squadMax: SQUAD_MAX,

@@ -75,7 +75,8 @@ function Market() {
   const [othersLoading, setOthersLoading] = useState(false)
 
   const [data, setData] = useState({
-    clubName: '', tier: '', squadPicked: true, windowOpen: false, coins: 0,
+    clubName: '', tier: '', squadPicked: true, windowOpen: false,
+    windowOpensAt: null as string | null, windowClosesAt: null as string | null, coins: 0,
     squadMin: 18, squadMax: 28, offersADay: 3,
     pool: [] as PoolPlayer[], squad: [] as SquadPlayer[],
     history: {} as Record<string, Move[]>, stats: {} as Record<string, Stat>,
@@ -108,6 +109,9 @@ function Market() {
         tier: body.tier ?? '',
         squadPicked: Boolean(body.squadPicked),
         windowOpen: Boolean(body.windowOpen),
+        // the two instants the database works out (076)
+        windowOpensAt: (body.windowOpensAt as string | null) ?? null,
+        windowClosesAt: (body.windowClosesAt as string | null) ?? null,
         coins: Number(body.coins ?? 0),
         squadMin: Number(body.squadMin ?? 18),
         squadMax: Number(body.squadMax ?? 28),
