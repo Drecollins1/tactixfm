@@ -707,7 +707,21 @@ export const css = `
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(8.6rem + env(safe-area-inset-bottom, 0px));
+  /*
+    CLEARING THE DONE BAR.
+
+    8.6rem was enough while the Done bar sat in the flow at the foot of
+    the bench and never pinned. Now that it pins, its 77px box stands
+    between 4.6rem and 9.41rem above the bottom edge, and the swap box
+    sat 13px into it. 9.75rem is the first round figure that clears it,
+    with about 5px of air: 4.6rem for the bottom navigation, 4.81rem
+    for the Done bar, the rest a gap.
+
+    It lifts the swap box 18px in ordinary play too, where nothing is
+    beneath it. That is the price of one number instead of a rule that
+    has to know whether a stoppage is open.
+  */
+  bottom: calc(9.75rem + env(safe-area-inset-bottom, 0px));
   z-index: 9;
   width: min(100% - 2.5rem, 27.5rem);
   margin: 0;

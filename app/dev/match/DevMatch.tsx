@@ -151,7 +151,7 @@ export default function DevMatch() {
   const [shape, setShape] = useState('4-4-2')
   const [tactic, setTactic] = useState<string>('balanced')
   /** the allowances the server would send; nothing here enforces them */
-  const [subsLeft] = useState(3)
+  const [subsLeft, setSubsLeft] = useState(3)
   const [pausesLeft, setPausesLeft] = useState(2)
   /** a countdown that actually runs, so "pinned" can be judged while it does */
   const [left, setLeft] = useState(30)
@@ -349,13 +349,19 @@ export default function DevMatch() {
                 off={SQUAD.find((p) => p.id === pickedOff) ?? null}
                 on={SQUAD.find((p) => p.id === pickedOn) ?? null}
                 label="Swap"
-                onConfirm={() => { setPickedOff(null); setPickedOn(null) }}
+                /* what the live page ends up with once its POST returns: one
+                   fewer substitution, and both picks cleared */
+                onConfirm={() => { setSubsLeft((n) => Math.max(0, n - 1)); setPickedOff(null); setPickedOn(null) }}
                 onCancel={() => { setPickedOff(null); setPickedOn(null) }}
                 disabled={false}
               />
 
               <div className="ce-donebar">
-                <button className="ce-choice done">Done — restart play ({left}s)</button>
+                {/* the live page resumes the match here; the fixture goes back
+                    to ordinary play, which is what the manager sees */}
+                <button className="ce-choice done" onClick={() => setPhase('first')}>
+                  Done — restart play ({left}s)
+                </button>
               </div>
             </>
           ) : phase === 'whistle' ? (
