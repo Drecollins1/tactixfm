@@ -196,6 +196,23 @@ export default function TrainingScreen({
         )}
       </section>
 
+      {/*
+        SAID ONCE, HERE (Ola, 28 October: "avoid repeating 'Hub full --
+        take someone off first' underneath every player. Show that
+        explanation once prominently near the Training Hub").
+
+        It was on every unfocused row, which is up to twenty-four
+        copies of one sentence, and it had pushed out the line saying
+        what focus would actually buy that player -- the thing he needs
+        in order to choose who to take off.
+      */}
+      {full ? (
+        <p className="tr-hubfull" role="status">
+          <b>Your hub is full.</b> Take someone off focus to make room
+          {maxed ? '' : ', or build the hub up'}.
+        </p>
+      ) : null}
+
       <p className="tr-coins">
         <span className="tr-lbl">COINS</span> <strong>{fmt(coins)}</strong>
         {!maxed && !affordable ? (
@@ -313,7 +330,11 @@ export default function TrainingScreen({
             // not succeed, and says which it is.
             const blocked = !on && full
             return (
-              <li key={p.id} className={`tr-row${on ? ' on' : ''}${blocked ? ' blocked' : ''}`}>
+              // The ROW is never dimmed. Only the switch is: a man who
+              // cannot be focused right now is still a man whose name,
+              // rating and ceiling the manager is reading in order to
+              // decide who to take off (Ola, 28 October).
+              <li key={p.id} className={`tr-row${on ? ' on' : ''}`}>
                 <div className="tr-rowtop">
                   <span className={`tr-pos${on ? ' on' : ''}`}>{p.position}</span>
                   <span className="tr-who">
@@ -350,13 +371,9 @@ export default function TrainingScreen({
                     <i />
                   </button>
                 </div>
-                <p className={`tr-band ${blocked ? 'dim' : band.worth ? (on ? 'good' : '') : 'warn'}`}>
-                  {savingThis
-                    ? 'Saving…'
-                    : blocked
-                      ? 'Hub full — take someone off first'
-                      : band.says}
-                  {!savingThis && !blocked && growsWithoutPlaying(band, p.squad_role)
+                <p className={`tr-band ${band.worth ? (on ? 'good' : '') : 'warn'}`}>
+                  {savingThis ? 'Saving…' : band.says}
+                  {!savingThis && growsWithoutPlaying(band, p.squad_role)
                     ? ' · even without playing'
                     : ''}
                 </p>
@@ -417,6 +434,12 @@ const css = `
 .tr-maxed{flex:none;padding:9px 13px;border:1px solid rgba(75,208,122,.4);border-radius:10px;
   color:var(--lime);font-size:13px;font-weight:700;text-align:center;line-height:1.25}
 
+/* the hub-full explanation, said once, directly under the hub card */
+.tr-hubfull{margin:9px 0 0;padding:10px 13px;background:rgba(233,180,76,.09);
+  border:1px solid rgba(233,180,76,.34);border-radius:11px;font-size:13.5px;
+  line-height:1.45;color:#F2CB85}
+.tr-hubfull b{color:var(--gold);font-weight:700}
+
 .tr-coins{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:9px 2px 0}
 .tr-coins strong{font-size:16px;font-weight:700;color:var(--amber)}
 .tr-short{font-size:12.5px;color:var(--dim)}
@@ -476,9 +499,12 @@ const css = `
 .tr-chips button.on{background:var(--bright);border-color:var(--bright);color:#04140B;font-weight:700}
 
 .tr-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+/* NO ROW DIMMING. A blocked row used to carry opacity:.58, which faded
+   the name, the rating and the ceiling along with the switch -- exactly
+   the three things a manager reads to decide who to drop. The switch
+   alone says it is unavailable; see .tr-sw:disabled below. */
 .tr-row{padding:9px 12px;background:var(--card);border:1px solid var(--line);border-radius:12px}
 .tr-row.on{background:#0A1A13;border-color:rgba(75,208,122,.3)}
-.tr-row.blocked{opacity:.58}
 .tr-rowtop{display:flex;align-items:center;gap:10px}
 /* rating and potential, each under its own label, so neither is a guess */
 .tr-rate{flex:none;display:flex;gap:8px;align-items:flex-start}
@@ -491,7 +517,6 @@ const css = `
 .tr-band{margin:6px 0 0;font-size:12.5px;line-height:1.4;color:#9FBCAD}
 .tr-band.good{color:var(--lime)}
 .tr-band.warn{color:var(--amber)}
-.tr-band.dim{color:var(--dim)}
 
 /* 44px of reachable switch, even though the track is drawn smaller */
 .tr-sw{flex:none;position:relative;width:48px;height:44px;padding:0;background:transparent;
@@ -502,7 +527,12 @@ const css = `
 .tr-sw i{position:absolute;top:13px;left:5px;width:18px;height:18px;border-radius:50%;
   background:#6E7A64;transition:transform .15s,background .15s}
 .tr-sw.on i{transform:translateX(20px);background:#04140B}
+/* the ONLY thing that looks unavailable: a flatter track and a dimmer
+   knob, on the switch itself. :not(.on) so a focused man's switch stays
+   green while a save elsewhere has every switch briefly disabled. */
 .tr-sw:disabled{cursor:not-allowed}
+.tr-sw:disabled:not(.on)::before{background:rgba(255,255,255,.035);border-color:rgba(255,255,255,.08)}
+.tr-sw:disabled:not(.on) i{background:#39433F}
 .tr-sw.saving{cursor:progress}
 .tr-sw.saving i{animation:tr-pulse .8s ease-in-out infinite}
 @keyframes tr-pulse{0%,100%{opacity:1}50%{opacity:.35}}
