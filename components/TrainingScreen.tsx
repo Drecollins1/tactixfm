@@ -322,9 +322,21 @@ export default function TrainingScreen({
                       {p.age ?? '—'} yrs &middot; {p.squad_role ?? 'Reserve'}
                     </small>
                   </span>
+                  {/*
+                    TWO NUMBERS THAT SAY WHICH IS WHICH (Ola, 28 October:
+                    "74 OVR · 86 POT, rather than two unexplained
+                    numbers"). They were a big figure and a small one,
+                    which only reads as rating-and-potential if you
+                    already know that it does.
+
+                    Stacked rather than written along the row: "74 OVR ·
+                    86 POT" on one line measures far wider than the two
+                    bare numbers did, and at 360px that width comes
+                    straight out of the player's name.
+                  */}
                   <span className="tr-rate">
-                    {p.overall_rating}
-                    <small>{p.potential_rating ?? p.overall_rating}</small>
+                    <b>{p.overall_rating}<i>OVR</i></b>
+                    <b className="pot">{p.potential_rating ?? p.overall_rating}<i>POT</i></b>
                   </span>
                   <button
                     type="button"
@@ -468,8 +480,13 @@ const css = `
 .tr-row.on{background:#0A1A13;border-color:rgba(75,208,122,.3)}
 .tr-row.blocked{opacity:.58}
 .tr-rowtop{display:flex;align-items:center;gap:10px}
-.tr-rate{flex:none;font-size:16px;font-weight:700}
-.tr-rate small{font-size:11px;color:var(--dim);margin-left:2px}
+/* rating and potential, each under its own label, so neither is a guess */
+.tr-rate{flex:none;display:flex;gap:8px;align-items:flex-start}
+.tr-rate b{display:flex;flex-direction:column;align-items:center;line-height:1;
+  font-size:16px;font-weight:700;color:var(--text)}
+.tr-rate b.pot{color:#9FBCAD}
+.tr-rate i{font-style:normal;font-size:8.5px;font-weight:700;letter-spacing:.08em;
+  color:var(--dim);margin-top:3px}
 
 .tr-band{margin:6px 0 0;font-size:12.5px;line-height:1.4;color:#9FBCAD}
 .tr-band.good{color:var(--lime)}
