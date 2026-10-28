@@ -657,7 +657,7 @@ export default function SquadPage() {
             is three taps in and shares its tap with the swap gesture, so
             the way to it is signposted from the top instead of found.
           */}
-          <a href="/training" className="sq-togo">Training&nbsp;&rarr;</a>
+          <a href="/training" className="sq-togo">Training</a>
         </header>
 
         {!squadPicked ? (
@@ -1073,10 +1073,16 @@ const css = `
 .sq-head h1{margin:0;font-size:19px;font-weight:700;line-height:1.1}
 .sq-head p{margin:2px 0 0;font-size:12px;color:var(--dim);overflow-wrap:anywhere}
 .sq-head p b{color:var(--lime)}
-/* the way to /training, kept to one line so it cannot squeeze the club name */
-.sq-togo{flex:none;align-self:center;padding:7px 11px;border:1px solid var(--line2);
-  border-radius:9px;color:var(--bright);text-decoration:none;font-size:13px;font-weight:600;
-  white-space:nowrap}
+/* THE WAY TO /training, AND WHY IT IS ONE WORD.
+   The header is flex-wrap:nowrap, so whatever sits here is taken straight
+   out of the club line's width. That line is 251px at its natural size and
+   the row is 338px at 360px wide: "Training →" measures 81px and pushed it
+   onto two lines, "Training" measures 63px and leaves 265px, so it stays on
+   one. The arrow cost a word's worth of nothing and a line of the manager's
+   club name. 44px tall, like every other target on these pages. */
+.sq-togo{flex:none;align-self:center;min-height:44px;display:flex;align-items:center;
+  padding:7px 10px;border:1px solid var(--line2);border-radius:9px;color:var(--bright);
+  text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
 .sq-togo:hover{border-color:var(--bright)}
 .sq-shape{white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
 

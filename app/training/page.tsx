@@ -94,39 +94,80 @@ export default function TrainingPage() {
     return session.session?.access_token ?? null
   }, [])
 
-  const load = useCallback(async () => {
+  /**
+   * READING AND APPLYING ARE SEPARATE, which is not tidiness for its own
+   * sake: react-hooks/set-state-in-effect fires on an effect that calls a
+   * function which sets state, because the rule cannot see that every
+   * setState here happens after an await. Splitting it means the effect
+   * body touches no state at all -- it starts a read and hands the result
+   * to a callback -- so the rule is satisfied by the shape rather than
+   * silenced by a comment.
+   *
+   * It pays for itself twice over: `alive` now cancels the apply if the
+   * manager leaves the page mid-request, which the old version did not do
+   * and which would have set state on an unmounted screen.
+   */
+  type Loaded =
+    | { kind: 'ok'; data: Data }
+    | { kind: 'error'; message: string }
+    | { kind: 'no-session' }
+
+  const readSquad = useCallback(async (): Promise<Loaded> => {
     const t = await token()
-    if (!t) return
+    if (!t) return { kind: 'no-session' }
     try {
       const res = await fetch('/api/squad', { headers: { Authorization: `Bearer ${t}` } })
       const body = await res.json()
       if (!body.ok) {
-        setError(body.error ?? 'Could not load your squad.')
-        return
+        return { kind: 'error', message: body.error ?? 'Could not load your squad.' }
       }
-      setData({
-        clubName: String(body.club?.name ?? ''),
-        // trainingSlots IS the level: one slot per level, 1 to 5 (033).
-        hubLevel: Number(body.club?.trainingSlots ?? 1),
-        slots: Number(body.club?.trainingSlots ?? 1),
-        coins: Number(body.coins ?? 0),
-        hubNextCost:
-          body.hubNextCost === null || body.hubNextCost === undefined
-            ? null
-            : Number(body.hubNextCost),
-        players: (body.players ?? []) as TrainingPlayer[],
-      })
-      setError(null)
+      return {
+        kind: 'ok',
+        data: {
+          clubName: String(body.club?.name ?? ''),
+          // trainingSlots IS the level: one slot per level, 1 to 5 (033).
+          hubLevel: Number(body.club?.trainingSlots ?? 1),
+          slots: Number(body.club?.trainingSlots ?? 1),
+          coins: Number(body.coins ?? 0),
+          hubNextCost:
+            body.hubNextCost === null || body.hubNextCost === undefined
+              ? null
+              : Number(body.hubNextCost),
+          players: (body.players ?? []) as TrainingPlayer[],
+        },
+      }
     } catch {
-      setError('Could not reach the server.')
-    } finally {
-      setLoading(false)
+      return { kind: 'error', message: 'Could not reach the server.' }
     }
   }, [token])
 
+  const apply = useCallback((r: Loaded) => {
+    // no session: useManager is already sending him to the sign-in page
+    if (r.kind === 'no-session') return
+    if (r.kind === 'error') {
+      setError(r.message)
+    } else {
+      setData(r.data)
+      setError(null)
+    }
+    setLoading(false)
+  }, [])
+
   useEffect(() => {
-    if (!authLoading && signedIn) void load()
-  }, [authLoading, signedIn, load])
+    if (authLoading || !signedIn) return
+    let alive = true
+    void readSquad().then((r) => {
+      if (alive) apply(r)
+    })
+    return () => {
+      alive = false
+    }
+  }, [authLoading, signedIn, readSquad, apply])
+
+  /** Re-read after a hub upgrade, where coins and the level have both moved. */
+  const load = useCallback(async () => {
+    apply(await readSquad())
+  }, [readSquad, apply])
 
   async function onFocus(id: string, on: boolean) {
     if (inFlight.current) return
