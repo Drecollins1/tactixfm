@@ -1415,6 +1415,28 @@ export default function MatchPage() {
     setPickedOn(null)
   }
 
+  /* The production score block, lifted out word for word so it can be
+     rendered in one of two places -- loose on the page before kickoff and
+     after full time, inside the pinned head while the match is live. Not a
+     single class, element or value is different from what is on main. */
+  const scoreBlock = (
+    <div className="ce-score">
+      <span className={mine === 'home' ? 'ce-side mine' : 'ce-side'}>{homeName}</span>
+      <span className="ce-nums">
+        {isLive || isOver ? (
+          <>
+            {showHome}
+            <em>&ndash;</em>
+            {showAway}
+          </>
+        ) : (
+          <em className="ce-vs">v</em>
+        )}
+      </span>
+      <span className={mine === 'away' ? 'ce-side mine' : 'ce-side'}>{awayName}</span>
+    </div>
+  )
+
   return (
     <main className="ce-page">
       <style>{css}</style>
@@ -1465,28 +1487,23 @@ export default function MatchPage() {
               {kickoff ? `${KICKOFF_FORMAT.format(new Date(kickoff))} WAT` : 'Date to be confirmed'}
             </p>
 
-            <div className="ce-score">
-              <span className={mine === 'home' ? 'ce-side mine' : 'ce-side'}>
-                {homeName}
-              </span>
-              <span className="ce-nums">
-                {isLive || isOver ? (
-                  <>
-                    {showHome}
-                    <em>&ndash;</em>
-                    {showAway}
-                  </>
-                ) : (
-                  <em className="ce-vs">v</em>
-                )}
-              </span>
-              <span className={mine === 'away' ? 'ce-side mine' : 'ce-side'}>
-                {awayName}
-              </span>
-            </div>
+            {!isLive && scoreBlock}
 
             {isLive ? (
               <>
+                {/*
+                  THE ONLY STRUCTURAL CHANGE: one wrapper, so the score,
+                  the live bar and the pitch can be pinned together
+                  (Ola: "pin the existing club names, scoreboard and
+                  animated pitch"). Nothing inside it is altered -- the
+                  same score block, the same live bar, the same
+                  PitchStage with the same props. It is sticky only
+                  while the match is live; before kickoff and after full
+                  time the page is exactly as it was.
+                */}
+                <div className="ce-livehead">
+                {scoreBlock}
+
                 <div className="ce-livebar">
                   <span className="ce-livetag">LIVE</span>
                   <span>{clockOf(liveMinute, added, halfTimeGone)}&rsquo;</span>
@@ -1520,6 +1537,7 @@ export default function MatchPage() {
                   homeTactic={homeTactic}
                   awayTactic={awayTactic}
                 />
+                </div>
 
                 {recent.length > 0 && <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>}
 

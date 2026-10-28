@@ -757,7 +757,49 @@ export const css = `
 }
 /* the page must never be wider than the screen: a long <option> used to
    stretch the select, which pushed the whole match page sideways */
-.ce-page { overflow-x: hidden; }
+/*
+  CLIP, NOT HIDDEN -- one word, and it is the whole unlock.
+
+  overflow-x: hidden makes overflow-y compute as auto, which turns
+  .ce-page into a scroll container; position: sticky inside it then
+  resolves against that box rather than the viewport and silently does
+  nothing. That is why .ce-donebar below has been written sticky since
+  chat 42 and has never once pinned.
+
+  overflow-x: clip leaves overflow-y visible, so sticky works, and it
+  still contains a child wider than the screen -- which is the job this
+  rule was added for (a long <option> stretching the select). The
+  hidden line stays in front as the fallback for anything older than
+  Safari 16 / Chrome 90, where behaviour is exactly today's.
+
+  Only the match page and /dev/match load matchCss, and both inject it
+  inline, so no other page sees this.
+*/
+.ce-page { overflow-x: hidden; overflow-x: clip; }
+/*
+  THE SECOND HALF OF THE UNLOCK -- pin the head.
+
+  One wrapper, one rule. .ce-livehead holds exactly what was already
+  there: the score block, the live bar, the pitch. Nothing inside it is
+  restyled. It exists only while the match is live, so the page before
+  kickoff and after full time is untouched.
+
+  The padding is cancelled by an equal negative margin, so at rest the
+  layout is pixel-for-pixel what main renders; the space only shows
+  itself once the head is pinned against the top of the screen.
+
+  z-index 6 keeps it under the fixed swap box (9) and the goal banner
+  (50), and over the commentary sliding beneath it.
+*/
+.ce-livehead {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--pitch);
+  padding: 0.5rem 0 0.4rem;
+  margin: -0.5rem 0 -0.4rem;
+}
+
 
 .ce-shapepick { min-width: 0; }
 

@@ -36,9 +36,14 @@
 
 import { useEffect, useRef, useState } from 'react'
 import PitchStage from '../../match/[id]/PitchStage'
-import { SubPlanner, PlanOutcome, type Man } from '../../../components/SubPlanner'
+import { SubPlanner, SubPicker, SwapBox, PlanOutcome, type Man } from '../../../components/SubPlanner'
 import { mayAdd, revalidate, describe, type Planned, type Outcome } from '../../../lib/subQueue'
 import { css } from '../../match/[id]/matchCss'
+import { FORMATIONS } from '../../../lib/engine/match-engine'
+
+/** The four the live page offers, mirroring app/match/[id]/page.tsx. The
+ *  SHAPE list is imported above, never typed here. */
+const TACTICS = ['attacking', 'balanced', 'defensive', 'counter'] as const
 
 const HOME = 'Da Newbreed FC'
 const AWAY = 'Maiduguri FC'
@@ -125,8 +130,46 @@ const RESULTS: Outcome[] = [
 ]
 
 export default function DevMatch() {
-  /** 'first' = planning during the first half, 'whistle' = the break */
-  const [phase, setPhase] = useState<'first' | 'whistle'>('first')
+  /**
+   * 'first'   planning during the first half
+   * 'whistle' the half-time break
+   * 'paused'  a 30-second stoppage in play
+   *
+   * The stoppage is new here. The harness could stand in front of the
+   * planner and the break but not the state the Done button exists for,
+   * which is the one state worth testing when the question is whether
+   * that button can be reached.
+   *
+   * EVERYTHING IN IT IS THE REAL THING. The tactic control is the four
+   * pills the live page renders, from the same list; the shape select
+   * takes its options from the engine's own FORMATIONS; the picker and
+   * the swap box are the real components. Nothing about the tactical
+   * interface is invented here -- an earlier harness did invent it, and
+   * a screenshot of that was read as the game.
+   */
+  const [phase, setPhase] = useState<'first' | 'whistle' | 'paused'>('first')
+  const [shape, setShape] = useState('4-4-2')
+  const [tactic, setTactic] = useState<string>('balanced')
+  /** the allowances the server would send; nothing here enforces them */
+  const [subsLeft] = useState(3)
+  const [pausesLeft, setPausesLeft] = useState(2)
+  /** a countdown that actually runs, so "pinned" can be judged while it does */
+  const [left, setLeft] = useState(30)
+  useEffect(() => {
+    const t = setInterval(() => setLeft((s) => (s > 0 ? s - 1 : 0)), 1000)
+    return () => clearInterval(t)
+  }, [])
+
+  /**
+   * The live page scrolls the dugout into view when a stoppage begins
+   * (page.tsx, on control.pausedUntil). Mirrored, so what is measured
+   * here is where a manager actually lands.
+   */
+  const dugout = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (phase !== 'paused') return
+    dugout.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [phase])
   const [plan, setPlan] = useState<Planned[]>([{ offId: 'st1', onId: 'st3' }])
   const [note, setNote] = useState<string | null>(null)
   const [pickedOff, setPickedOff] = useState<string | null>(null)
@@ -191,8 +234,14 @@ export default function DevMatch() {
             disabled={phase === 'whistle'}>
             Half time
           </button>
+          <button className="ce-ghost" onClick={() => setPhase('paused')}
+            disabled={phase === 'paused'}>
+            Stoppage
+          </button>
         </div>
 
+        {/* ---- the branch wrapper, exactly as app/match/[id]/page.tsx has it ---- */}
+        <div className="ce-livehead">
         {/* ---- copied from the live page for layout: score bar ---- */}
         <div className="ce-score">
           <span className="ce-side mine">{HOME}</span>
@@ -230,6 +279,7 @@ export default function DevMatch() {
           homeTactic="balanced"
           awayTactic="counter"
         />
+        </div>
 
         {/* ---- copied for layout: the recent commentary ---- */}
         <ul className="ce-feed ce-recent">
@@ -248,8 +298,67 @@ export default function DevMatch() {
         </ul>
 
         {/* ---- the dugout: the real planner, and the real result panel ---- */}
-        <section className="ce-bench">
-          {phase === 'whistle' ? (
+        <section className="ce-bench" ref={dugout}>
+          {/*
+            A STOPPAGE IN PLAY, mirroring app/match/[id]/page.tsx: the
+            pause bar, the four tactic pills (no shape select -- the live
+            page keeps that inside {!control.paused}), the allowance, and
+            the real SubPicker, with the real SwapBox and the Done bar
+            after it.
+          */}
+          {phase === 'paused' ? (
+            <>
+              <div className="ce-pausebar">
+                <strong>Stoppage &middot; 67&rsquo;</strong>
+                <span>{left}s</span>
+              </div>
+
+              <div className="ce-tactics4">
+                {TACTICS.map((t) => (
+                  <button
+                    key={t}
+                    className={t === tactic ? 'ce-pill on' : 'ce-pill'}
+                    disabled={t === tactic}
+                    onClick={() => setTactic(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+
+              <h2 className="ce-h2">
+                Substitutions <span>{subsLeft} left</span>
+              </h2>
+              <p className="ce-note">
+                {subsLeft <= 0
+                  ? 'You have used all five.'
+                  : 'Tap a player on the pitch, then a substitute, then Swap.'}
+              </p>
+
+              <SubPicker
+                squad={SQUAD}
+                pickedOff={pickedOff}
+                pickedOn={pickedOn}
+                setPickedOff={setPickedOff}
+                setPickedOn={setPickedOn}
+                disabled={subsLeft <= 0}
+                legs={legs}
+              />
+
+              <SwapBox
+                off={SQUAD.find((p) => p.id === pickedOff) ?? null}
+                on={SQUAD.find((p) => p.id === pickedOn) ?? null}
+                label="Swap"
+                onConfirm={() => { setPickedOff(null); setPickedOn(null) }}
+                onCancel={() => { setPickedOff(null); setPickedOn(null) }}
+                disabled={false}
+              />
+
+              <div className="ce-donebar">
+                <button className="ce-choice done">Done — restart play ({left}s)</button>
+              </div>
+            </>
+          ) : phase === 'whistle' ? (
             <>
               <div className="ce-pausebar">
                 <strong>Half time &middot; 47&rsquo;</strong>
@@ -286,6 +395,41 @@ export default function DevMatch() {
               </div>
             </>
           ) : (
+            <>
+            {/* normal play: the real dugout, shape select and pills */}
+            <div className="ce-dugout">
+              <label className="ce-shapepick">
+                <span>Shape</span>
+                <select value={shape} onChange={(e) => setShape(e.target.value)}>
+                  {Object.keys(FORMATIONS).map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="ce-tactics4">
+                {TACTICS.map((t) => (
+                  <button
+                    key={t}
+                    className={t === tactic ? 'ce-pill on' : 'ce-pill'}
+                    disabled={t === tactic}
+                    onClick={() => setTactic(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              className="ce-pill wide"
+              disabled={pausesLeft <= 0 || subsLeft <= 0}
+              onClick={() => { setPausesLeft((p) => Math.max(0, p - 1)); setPhase('paused') }}
+            >
+              {pausesLeft > 0
+                ? `Substitutions · ${subsLeft} left · ${pausesLeft} pause${pausesLeft === 1 ? '' : 's'}`
+                : 'No pauses left'}
+            </button>
+
             <SubPlanner
               squad={SQUAD}
               plan={plan}
@@ -303,6 +447,7 @@ export default function DevMatch() {
               }}
               legs={legs}
             />
+            </>
           )}
         </section>
       </div>
