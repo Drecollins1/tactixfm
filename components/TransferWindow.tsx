@@ -239,7 +239,12 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
             ? noticeLine
             : showNews
               ? newsLine
-              : `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} \u00b7 ${away(soonest)} TO GO`,
+              : // WAT, AND NOW IT SAYS SO. day/hh/mm come from the WAT week
+                // table above, so this line has always been WAT -- it just
+                // never admitted it, and the market badge beside it used to
+                // print the same moment in the viewer's own clock. Labelling
+                // the zone is what makes the two agree out loud.
+                `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} WAT \u00b7 ${away(soonest)} TO GO`,
       )}
     </div>
   )

@@ -140,10 +140,25 @@ export default function MarketScreen({
     if (!iso) return ''
     const at = new Date(iso)
     if (Number.isNaN(at.getTime())) return ''
-    const when = new Intl.DateTimeFormat(undefined, {
+    // WAT, AND IT SAYS SO. This first rendered in the viewer's own clock,
+    // on the argument that a manager in London should read 21:00 rather
+    // than be told 22:00 and miss it. The argument was wrong in company:
+    // the countdown bar two inches above prints the same moment in WAT
+    // from its own table, so a manager outside Nigeria saw "THURSDAY
+    // 22:00" and "closes Thu 21:00" on one screen, neither labelled.
+    //
+    // One labelled time beats two unlabelled ones that disagree, and the
+    // whole game already speaks WAT -- kickoffs, the 22:00 rollover gate,
+    // and the window rule itself. So the zone is fixed and named.
+    //
+    // hourCycle 'h23' rather than hour12 false: the Sunday-Monday window
+    // shuts at Tuesday 00:00 WAT, and hour12 false renders midnight as
+    // "24:00" in some locales. h23 renders it "00:00" in all of them.
+    const when = new Intl.DateTimeFormat('en-GB', {
       weekday: 'short', hour: '2-digit', minute: '2-digit',
+      timeZone: 'Africa/Lagos', hourCycle: 'h23',
     }).format(at)
-    return windowOpen ? `closes ${when}` : `opens ${when}`
+    return windowOpen ? `closes ${when} WAT` : `opens ${when} WAT`
   })()
 
   const [tab, setTab] = useState<'buy' | 'sell' | 'offers'>('buy')

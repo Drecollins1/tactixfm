@@ -99,6 +99,21 @@ const OTHERS: OtherPlayer[] = [
   other({ id: 'o7', name: 'L. Asante', position: 'CB', overall_rating: 66, age: 23, clubName: 'Durban Rovers', managed: true, worth: 54000 }),
 ]
 
+/**
+ * THE TWO INSTANTS 076 ADDED, so this page exercises the window badge
+ * rather than leaving the one new piece of MarketScreen untested.
+ *
+ * Fixed rather than live: a fixture page that moves with the clock
+ * cannot be compared against itself tomorrow. These are Thursday 5
+ * November 2026, 18:00 and 22:00 WAT, written as UTC+1 offsets because
+ * WAT is UTC+1 all year with no daylight saving.
+ *
+ * windowOpen is true below, so the badge renders the CLOSING one --
+ * "closes Thu 22:00", in whatever locale the viewer's browser uses.
+ */
+const WINDOW_OPENS_AT = '2026-11-05T18:00:00+01:00'
+const WINDOW_CLOSES_AT = '2026-11-05T22:00:00+01:00'
+
 export default function DevMarket() {
   return (
     <>
@@ -115,6 +130,8 @@ export default function DevMarket() {
         tier="Elite"
         squadPicked
         windowOpen
+        windowOpensAt={WINDOW_OPENS_AT}
+        windowClosesAt={WINDOW_CLOSES_AT}
         coins={410177}
         squadMin={18}
         squadMax={28}
