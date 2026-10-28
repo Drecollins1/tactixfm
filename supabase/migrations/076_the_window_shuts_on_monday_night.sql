@@ -1,5 +1,20 @@
 -- 076_the_window_shuts_on_monday_night.sql
 --
+-- APPLIED TO PRODUCTION 28 October 2026, by Ola, in the Club Empire SQL
+-- editor (project wsqkmdopnqsipteswngx). Verified immediately after by
+-- reading the rule back out of the live database one day at a time:
+-- Sunday open from 09:15 and shut at 09:14, Monday open through 23:59,
+-- Tuesday and Wednesday shut all day, Thursday open at 18:00 and 21:59
+-- and shut at 17:59 and 22:00, Friday and Saturday shut. closes_at
+-- answered Thursday 22:00 rather than the next Wednesday, which is the
+-- 063 cap working again. Offers 453, transfers 709 and coins 4,533,444
+-- were unchanged across the change, and the rollover was untouched.
+--
+-- Written down because 035 was not. Production had been hand-edited and
+-- the folder never caught up, and reading the stale file is what sent
+-- the first version of this work wrong. A migration sitting in this
+-- folder is not evidence that production runs it. This line is.
+--
 -- THE TRANSFER WINDOW, CORRECTED -- AND THE TWO HALVES OF THE GAME MADE
 -- TO AGREE ABOUT IT.
 --
