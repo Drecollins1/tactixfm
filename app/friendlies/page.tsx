@@ -19,7 +19,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
-import { WAT_CLOCK, kickoffSlots } from '../../lib/kickoffSlots'
+import { kickoffSlots } from '../../lib/kickoffSlots'
+import { kickoffText } from '../../lib/matchClock'
+import { useDeviceZone } from '../../lib/useDeviceZone'
 
 type Friendly = {
   id: string
@@ -34,10 +36,21 @@ type Friendly = {
 
 type Club = { id: string; name: string; league_tier: string; badge_color: string | null }
 
-const WHEN = WAT_CLOCK
+/**
+ * Every time on this screen now comes from lib/matchClock.ts (chat 88): the
+ * same Lagos clock kickoffSlots always used, labelled WAT, with the
+ * manager's own beside it when his device disagrees.
+ *
+ * The deadline and the slot list are built from one source, which is what
+ * lib/kickoffSlots.ts set out to guarantee. Its own header records the fault
+ * it was written to prevent: two clocks on one screen, neither labelled. A
+ * British manager in winter had exactly that again -- so now both are named.
+ */
 
 export default function FriendliesPage() {
   const { loading: authLoading, signedIn } = useManager({ requireAuth: true })
+  /** the manager's own clock, once the page is alive; null on the server (chat 88) */
+  const zone = useDeviceZone()
   const [list, setList] = useState<Friendly[]>([])
   const [clubs, setClubs] = useState<Club[]>([])
   const [until, setUntil] = useState<string | null>(null)
@@ -161,13 +174,13 @@ export default function FriendliesPage() {
             {opensAt ? (
               <>
                 {' '}
-                They open again at <b>{WHEN.format(new Date(opensAt))}</b>.
+                They open again at <b>{kickoffText(opensAt, zone, { withDay: true })}</b>.
               </>
             ) : null}
           </p>
         ) : until ? (
           <p className="ce-note">
-            Last kick-off before the season turns: <b>{WHEN.format(new Date(until))}</b>. A
+            Last kick-off before the season turns: <b>{kickoffText(until, zone, { withDay: true })}</b>. A
             match takes about ten minutes, and it has to be finished before the new season is
             built.
           </p>
@@ -198,7 +211,7 @@ export default function FriendliesPage() {
             <select value={when} onChange={(e) => setWhen(e.target.value)} aria-label="Kick-off">
               {slots.map((s) => (
                 <option key={s.value} value={s.value}>
-                  {s.label}
+                  {kickoffText(s.value, zone, { withDay: true })}
                 </option>
               ))}
             </select>
@@ -227,7 +240,7 @@ export default function FriendliesPage() {
                     {f.mine ? 'You challenged ' : 'Challenged by '}
                     <b>{f.them}</b>
                   </p>
-                  <p className="ce-when">{WHEN.format(new Date(f.kickoff))}</p>
+                  <p className="ce-when">{kickoffText(f.kickoff, zone, { withDay: true })}</p>
                   <div className="ce-actions">
                     {f.mine ? (
                       <button
@@ -271,7 +284,7 @@ export default function FriendliesPage() {
                   <p className="ce-what">
                     <b>{f.them}</b> {f.atHome ? 'at home' : 'away'}
                   </p>
-                  <p className="ce-when">{WHEN.format(new Date(f.kickoff))}</p>
+                  <p className="ce-when">{kickoffText(f.kickoff, zone, { withDay: true })}</p>
                   {f.matchId && (
                     <div className="ce-actions">
                       <a className="ce-pill" href={`/match/${f.matchId}`}>
@@ -304,7 +317,7 @@ export default function FriendliesPage() {
                           ? 'Never happened'
                           : 'Played'}
                     {' · '}
-                    {WHEN.format(new Date(f.kickoff))}
+                    {kickoffText(f.kickoff, zone, { withDay: true })}
                   </p>
                   {f.matchId && score(f) && (
                     <div className="ce-actions">

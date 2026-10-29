@@ -58,6 +58,8 @@ import TeamTalk from '../../components/TeamTalk'
 import EnableAlerts from '../../components/EnableAlerts'
 import TransferWindowBar from '../../components/TransferWindow'
 import type { Tally } from '../../lib/formSplit'
+import { kickoffText, clocksFor } from '../../lib/matchClock'
+import { useDeviceZone } from '../../lib/useDeviceZone'
 
 interface Fixture {
   id: string
@@ -146,10 +148,15 @@ interface Dash {
   } | null
 }
 
-const WHEN = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short',
-  hour: '2-digit', minute: '2-digit', hour12: false,
-})
+/**
+ * The kick-off line is built by lib/matchClock.ts now (chat 88). It prints
+ * the same Lagos time this formatter did, labels it WAT, and adds the
+ * manager's own clock beside it when his device reads differently -- which
+ * for a British manager it does, from 25 October until 28 March.
+ *
+ * DAY stays: it dates a result that has already been played, where there is
+ * no kick-off to be late for and no time on screen to mislabel.
+ */
 const DAY = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Lagos', day: 'numeric', month: 'short',
 })
@@ -372,6 +379,9 @@ export default function DashboardPage() {
     return [...all].sort((a, b) => Number(b.mine) - Number(a.mine))
   }, [data])
 
+  /** the manager's own clock, once the page is alive; null on the server (chat 88) */
+  const zone = useDeviceZone()
+
   /** minutes until kick-off, so the pre-match things open themselves */
   const toKickoff = next?.kickoff ? (new Date(next.kickoff).getTime() - now) / 60000 : null
   const nearly = live !== null || (toKickoff !== null && toKickoff <= 120 && toKickoff > -5)
@@ -449,6 +459,9 @@ export default function DashboardPage() {
         : { href: '/fixtures', label: 'See Fixtures', live: false }
 
   const match = live ?? next
+  /** the two readings of this one kick-off; localTime is null in Nigeria,
+   *  and null until the device has been read (chat 91) */
+  const clocks = match?.kickoff ? clocksFor(match.kickoff, zone) : null
   const shown = allNews ? news.slice(0, 8) : news.slice(0, 2)
 
   return (
@@ -615,10 +628,40 @@ export default function DashboardPage() {
               <em>
                 {match?.round ? `Round ${match.round}` : null}
                 {match?.round && match?.kickoff ? ' · ' : null}
-                {!live && match?.kickoff ? WHEN.format(new Date(match.kickoff)) : null}
+                {/*
+                  THE NIGERIAN TIME STAYS ON THIS LINE, ALONE (chat 91).
+
+                  Passing a null zone is how matchClock is asked for the
+                  canonical half by itself -- the same call the server makes
+                  on the first paint -- so there is no second format string
+                  here to drift from the one every other screen uses.
+
+                  Both clocks on one line came to 2 lines at 360px and took
+                  "Next match" down with them, stacked as NEXT / MATCH, and
+                  the head grew 37px to 51. The manager's own clock is now
+                  the line below.
+                */}
+                {!live && match?.kickoff ? kickoffText(match.kickoff, null, { withDay: true }) : null}
                 {live ? 'In play' : null}
               </em>
             </div>
+
+            {/*
+              HIS OWN CLOCK, WHEN IT READS DIFFERENTLY (chat 91, Ola's
+              option 2). Nothing for a manager in Nigeria, nothing before
+              the device has been read, and nothing once the match is in
+              play -- there is no kick-off left to be late for.
+
+              The date comes with it only when the conversion moves it: a
+              12:00 WAT kick-off is already tomorrow in Auckland, and
+              "00:00 your time" without the day is a trap.
+            */}
+            {!live && clocks?.localTime ? (
+              <p className="tx-yourtime">
+                {clocks.localDay ? `${clocks.localDay}, ` : ''}
+                {clocks.localTime} your time
+              </p>
+            ) : null}
 
             {match ? (
               <>
@@ -1128,6 +1171,22 @@ const css = `
   box-shadow:0 0 0 3px rgba(75,208,122,.22);animation:txblink 1.6s ease-in-out infinite}
 @keyframes txblink{0%,100%{opacity:1}50%{opacity:.35}}
 .tx-matchhead em{font-style:normal;text-transform:none;letter-spacing:.2px;font-weight:500}
+/* the manager's own clock, under the head rather than beside the Nigerian
+   one: both on that line wrapped at 360px and stacked NEXT / MATCH with it
+   (chat 91). Reads as a continuation of the head, so it borrows its
+   letter-spacing and colour and sits tight under the rule. */
+/* position:relative is not decoration -- the card's first child is the
+   floodlit <Stadium>, whose .tx-stand is position:absolute over y 108-283
+   with a gradient that is SOLID #030C09 for its top 58%. Positioned
+   elements paint above in-flow ones, so a static line at 261-286 was drawn
+   and then buried: in the DOM, correct, and invisible (Ola, 29 October).
+   .tx-matchhead and .tx-versus each carry position:relative for exactly
+   this reason; this line now does too. */
+/* right-aligned, because it belongs to the kick-off on the right of the
+   head and not to the NEXT MATCH label on the left. Same 15px right
+   padding as the head, so the two sit on one edge (Ola, 29 October). */
+.tx-yourtime{position:relative;margin:0;padding:7px 15px 0;font-size:11.5px;
+  letter-spacing:.2px;font-weight:500;color:var(--dim);text-align:right}
 .tx-versus{position:relative;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;
   align-items:start;padding:22px 12px 6px}
 .tx-ring{position:absolute;left:50%;top:48%;width:188px;height:188px;margin:-94px 0 0 -94px;

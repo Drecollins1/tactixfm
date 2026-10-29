@@ -40,6 +40,8 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { kickoffText } from '../lib/matchClock'
+import { useDeviceZone } from '../lib/useDeviceZone'
 
 /**
  * The VAPID public key arrives base64url and the browser wants bytes.
@@ -137,6 +139,10 @@ export default function EnableAlerts({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [putAway, setPutAway] = useState(false)
+  /** the manager's own clock, once the page is alive; null on the server.
+   *  Up here with the rest, because the kick-off line it feeds sits after
+   *  three early returns and a hook cannot. */
+  const zone = useDeviceZone()
 
   const look = useCallback(async () => {
     try {
@@ -290,13 +296,19 @@ export default function EnableAlerts({
     return null
   }
 
-  const when = nextMatch?.kickoff
-    ? new Date(nextMatch.kickoff).toLocaleTimeString('en-GB', {
-        timeZone: 'Africa/Lagos',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : null
+  /**
+   * THE ONE THE SWEEP MISSED (chat 91).
+   *
+   * This line reads "Maiduguri FC away, 12:00" in the prompt that exists to
+   * get a manager to kick-off on time -- and it was the last bare Lagos
+   * time left in anything a manager sees. It is the worst possible place
+   * for one: the whole point of the panel is the hour.
+   *
+   * Same instant, same formatter as every other kick-off now, so it says
+   * "12:00 WAT · 11:00 your time" to a British manager in winter and
+   * "12:00 WAT" to one in Lagos.
+   */
+  const when = nextMatch?.kickoff ? kickoffText(nextMatch.kickoff, zone) : null
 
   /** the reason to say yes, in the manager's own terms */
   const heading = why === 'after-talk' ? 'Catch the next one' : 'Be there for kick-off'
