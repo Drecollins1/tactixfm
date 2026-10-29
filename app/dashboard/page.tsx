@@ -1175,8 +1175,15 @@ const css = `
    one: both on that line wrapped at 360px and stacked NEXT / MATCH with it
    (chat 91). Reads as a continuation of the head, so it borrows its
    letter-spacing and colour and sits tight under the rule. */
-.tx-yourtime{margin:0;padding:7px 15px 0;font-size:11.5px;letter-spacing:.2px;
-  font-weight:500;color:var(--dim)}
+/* position:relative is not decoration -- the card's first child is the
+   floodlit <Stadium>, whose .tx-stand is position:absolute over y 108-283
+   with a gradient that is SOLID #030C09 for its top 58%. Positioned
+   elements paint above in-flow ones, so a static line at 261-286 was drawn
+   and then buried: in the DOM, correct, and invisible (Ola, 29 October).
+   .tx-matchhead and .tx-versus each carry position:relative for exactly
+   this reason; this line now does too. */
+.tx-yourtime{position:relative;margin:0;padding:7px 15px 0;font-size:11.5px;
+  letter-spacing:.2px;font-weight:500;color:var(--dim)}
 .tx-versus{position:relative;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;
   align-items:start;padding:22px 12px 6px}
 .tx-ring{position:absolute;left:50%;top:48%;width:188px;height:188px;margin:-94px 0 0 -94px;
