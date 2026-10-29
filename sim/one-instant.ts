@@ -117,10 +117,15 @@ function timeUntilShape(kickoff: string, now: number): string {
 
   // ---------------------------------------------------------------- 3
   rule('3. THE SAME INSTANT THROUGH EVERY SURFACE')
+  const c0 = clocksFor(ISO, LON)
   say('   Each line is the one string that surface now prints, built from')
   say('   the ISO above and nothing else.')
   say()
-  say(`   Club Home        ${kickoffText(ISO, LON, { withDay: true })}`)
+  // Club Home keeps the Nigerian line in the card head and puts his own
+  // clock underneath, because both on one line wrapped at 360px and took
+  // "Next match" down with them (chat 91, Ola's option 2).
+  say(`   Club Home        ${kickoffText(ISO, null, { withDay: true })}`)
+  say(`                    ${c0.localDay ? c0.localDay + ", " : ""}${c0.localTime} your time`)
   say(`   Fixtures row     ${kickoffText(ISO, LON)}`)
   const c = clocksFor(ISO, LON)
   say(`   Fixtures hero    ${c.watTime} WAT`)
@@ -133,9 +138,9 @@ function timeUntilShape(kickoff: string, now: number): string {
   ok('every surface names the Nigerian clock',
     [kickoffText(ISO, LON), kickoffText(ISO, LON, { withDay: true }), `${watTime(ISO)} WAT`]
       .every((s) => s.includes('12:00 WAT')))
-  ok('and each of the five screens carries his own beside it',
-    [kickoffText(ISO, LON), kickoffText(ISO, LON, { withDay: true })]
-      .every((s) => s.includes('11:00 your time')))
+  ok('and each of the five screens carries his own with it',
+    [kickoffText(ISO, LON), kickoffText(ISO, LON, { withDay: true }),
+      `${c0.localTime} your time`].every((s) => s.includes('11:00 your time')))
   say('   (the push is the exception, and deliberately: the server knows the')
   say('    instant but not the handset’s zone, so it names WAT and stops)')
 
