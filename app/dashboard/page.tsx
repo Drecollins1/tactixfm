@@ -58,6 +58,8 @@ import TeamTalk from '../../components/TeamTalk'
 import EnableAlerts from '../../components/EnableAlerts'
 import TransferWindowBar from '../../components/TransferWindow'
 import type { Tally } from '../../lib/formSplit'
+import { kickoffText } from '../../lib/matchClock'
+import { useDeviceZone } from '../../lib/useDeviceZone'
 
 interface Fixture {
   id: string
@@ -146,10 +148,15 @@ interface Dash {
   } | null
 }
 
-const WHEN = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short',
-  hour: '2-digit', minute: '2-digit', hour12: false,
-})
+/**
+ * The kick-off line is built by lib/matchClock.ts now (chat 88). It prints
+ * the same Lagos time this formatter did, labels it WAT, and adds the
+ * manager's own clock beside it when his device reads differently -- which
+ * for a British manager it does, from 25 October until 28 March.
+ *
+ * DAY stays: it dates a result that has already been played, where there is
+ * no kick-off to be late for and no time on screen to mislabel.
+ */
 const DAY = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Africa/Lagos', day: 'numeric', month: 'short',
 })
@@ -371,6 +378,9 @@ export default function DashboardPage() {
     const all = data?.news ?? []
     return [...all].sort((a, b) => Number(b.mine) - Number(a.mine))
   }, [data])
+
+  /** the manager's own clock, once the page is alive; null on the server (chat 88) */
+  const zone = useDeviceZone()
 
   /** minutes until kick-off, so the pre-match things open themselves */
   const toKickoff = next?.kickoff ? (new Date(next.kickoff).getTime() - now) / 60000 : null
@@ -615,7 +625,7 @@ export default function DashboardPage() {
               <em>
                 {match?.round ? `Round ${match.round}` : null}
                 {match?.round && match?.kickoff ? ' · ' : null}
-                {!live && match?.kickoff ? WHEN.format(new Date(match.kickoff)) : null}
+                {!live && match?.kickoff ? kickoffText(match.kickoff, zone, { withDay: true }) : null}
                 {live ? 'In play' : null}
               </em>
             </div>
