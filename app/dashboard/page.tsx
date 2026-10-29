@@ -1182,8 +1182,11 @@ const css = `
    and then buried: in the DOM, correct, and invisible (Ola, 29 October).
    .tx-matchhead and .tx-versus each carry position:relative for exactly
    this reason; this line now does too. */
+/* right-aligned, because it belongs to the kick-off on the right of the
+   head and not to the NEXT MATCH label on the left. Same 15px right
+   padding as the head, so the two sit on one edge (Ola, 29 October). */
 .tx-yourtime{position:relative;margin:0;padding:7px 15px 0;font-size:11.5px;
-  letter-spacing:.2px;font-weight:500;color:var(--dim)}
+  letter-spacing:.2px;font-weight:500;color:var(--dim);text-align:right}
 .tx-versus{position:relative;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;
   align-items:start;padding:22px 12px 6px}
 .tx-ring{position:absolute;left:50%;top:48%;width:188px;height:188px;margin:-94px 0 0 -94px;
