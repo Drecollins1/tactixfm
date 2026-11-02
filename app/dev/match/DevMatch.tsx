@@ -178,7 +178,18 @@ export default function DevMatch() {
 
   /** the clock the pitch animates against */
   const [now, setNow] = useState(() => Date.now())
-  const start = useRef(Date.now())
+  /**
+   * The moment the harness mounted, fixed for its lifetime.
+   *
+   * This was a `useRef(Date.now())`, which React's purity rule objects to
+   * twice over: the argument is evaluated on every render even though only
+   * the first is kept, and `start.current` was then read during render to
+   * place the two commentary lines. A lazy `useState` initialiser is the
+   * same value by the same clock -- taken once, at mount -- and is read as
+   * an ordinary value, which is what the two lines below actually want.
+   * There is no setter: nothing is meant to move it.
+   */
+  const [start] = useState(() => Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 250)
     return () => clearInterval(t)
@@ -187,8 +198,8 @@ export default function DevMatch() {
   const minute = phase === 'first' ? 30 : 47
   const prev = FEED[FEED.length - 1]
   const next = FEED[0]
-  const prevAt = start.current - 2000
-  const nextAt = start.current + 6000
+  const prevAt = start - 2000
+  const nextAt = start + 6000
 
   function addToPlan() {
     if (!pickedOff || !pickedOn) return
