@@ -105,8 +105,13 @@ export const spotOf = (m: Man) => String(m.plays ?? m.position)
  */
 function cost(man: Man, slot: string): number {
   if (slot === 'GK' || man.position === 'GK') {
-    // a keeper belongs in goal and nobody else does: never swap him out
-    return man.position === 'GK' && slot === 'GK' ? 0 : 10_000
+    // A keeper belongs in goal and nobody else may stand there. With two
+    // keepers in the eleven one of them has to go outfield -- there is only
+    // one GK slot -- so that is dear rather than forbidden, and the one
+    // already in goal keeps it.
+    if (man.position === 'GK' && slot === 'GK') return spotOf(man) === 'GK' ? -1 : 0
+    if (slot === 'GK') return 10_000           // an outfielder in goal: never
+    return 5_000                                // a surplus keeper outfield: last resort
   }
   const gap = Math.abs(indexOf(man.position) - indexOf(slot))
   let c: number
@@ -318,15 +323,24 @@ export function checkArrangement(
     }
   }
 
-  // the keeper, and only the keeper, stands in goal
-  for (const m of xi) {
-    const inGoal = assignment[m.id] === 'GK'
-    if (inGoal && m.position !== 'GK') {
-      return { ok: false, why: `${m.name} is not a goalkeeper.` }
-    }
-    if (!inGoal && m.position === 'GK') {
-      return { ok: false, why: `${m.name} is your goalkeeper and must stand in goal.` }
-    }
+  /**
+   * Exactly one man in goal, and he is a goalkeeper.
+   *
+   * NOT "every goalkeeper is in goal". A side may hold two keepers in its
+   * eleven -- the lineup rule asks for one, not at most one -- and there is
+   * only ever one GK slot, so the second has to stand somewhere outfield.
+   * Demanding otherwise made the arranger produce arrangements its own
+   * checker refused, which is how a club with two keepers in the test
+   * project found this. The engine already charges the surplus keeper for
+   * where he ends up: slotFit is 0.5 for a keeper out of goal, the harshest
+   * penalty in the game, which is penalty enough.
+   */
+  const inGoal = xi.filter((m) => assignment[m.id] === 'GK')
+  if (inGoal.length !== 1) {
+    return { ok: false, why: 'Exactly one man must stand in goal.' }
+  }
+  if (inGoal[0].position !== 'GK') {
+    return { ok: false, why: `${inGoal[0].name} is not a goalkeeper.` }
   }
 
   // and, as a last guard, the lines must count to the engine's own shape

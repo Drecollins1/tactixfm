@@ -903,4 +903,166 @@ export const css = `
   color: #C0563E;
   margin-top: 0.15rem;
 }
+
+/*
+  THE TACTICAL PITCH (chat 92, phase 3).
+
+  A second view of the side, under the animated one, which is untouched.
+  Everything here is sized for 360px first: the bands wrap, a man's card is
+  a flexible column rather than a fixed width, and nothing is positioned
+  absolutely, so three shapes in a row cannot push anything off screen.
+*/
+.ce-tacticpitch { margin: 0 0 0.75rem; }
+
+.ce-tp {
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.65rem;
+  margin: 0 0 0.75rem;
+}
+
+.ce-tphead {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+.ce-tphead strong { display: block; font-size: 1.05rem; line-height: 1.1; }
+.ce-tpprop strong { color: var(--lamp); }
+.ce-tpprop, .ce-tpsaved { text-align: right; }
+.ce-tpsaved strong { color: var(--muted); font-weight: 600; font-size: 0.95rem; }
+
+.ce-tplabel {
+  display: block;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.ce-tpgrass {
+  background: linear-gradient(#17301F, #112418);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.4rem 0.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.ce-tpband {
+  display: flex;
+  justify-content: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+/*
+  A man. A real <button> because it is one: tapping him starts or finishes
+  a swap. 44px of height even at 360px, where three in a row leaves about
+  110px each.
+*/
+.ce-tpman {
+  flex: 1 1 5.5rem;
+  max-width: 8rem;
+  min-height: 44px;
+  background: var(--pitch);
+  border: 1px solid #3C5244;
+  border-radius: 4px;
+  padding: 0.3rem 0.2rem;
+  color: var(--cream);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.ce-tpman:disabled { cursor: default; }
+.ce-tpman.moved { border-color: var(--lamp); }
+.ce-tpman.outpos { border-style: dashed; }
+.ce-tpman.picked { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
+.ce-tpman.picked .ce-tpslot, .ce-tpman.picked .ce-tpnums { color: #14100A; }
+
+.ce-tpslot {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.65rem;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 700;
+}
+.ce-tpname {
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.ce-tpnums { font-size: 0.72rem; color: var(--muted); }
+.ce-tpnums em { font-style: normal; color: #C0563E; font-weight: 700; }
+
+.ce-tphint {
+  margin: 0.5rem 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.ce-tpnotes { margin: 0.55rem 0 0; padding: 0; list-style: none; }
+.ce-tpnotes li {
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--muted);
+  padding: 0.3rem 0 0.3rem 0.5rem;
+  border-left: 2px solid var(--rule);
+  margin-bottom: 0.25rem;
+}
+.ce-tpnotes li.hard { border-left-color: var(--lamp); color: #C9BFA8; }
+.ce-tpnotes strong { color: var(--cream); }
+
+.ce-tpbench { margin-top: 0.6rem; }
+.ce-tpbenchrow {
+  display: flex;
+  gap: 0.3rem;
+  overflow-x: auto;
+  padding-bottom: 0.2rem;
+  margin-top: 0.3rem;
+}
+.ce-tpsub {
+  flex: 0 0 auto;
+  min-width: 4.6rem;
+  background: var(--pitch);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.3rem 0.35rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.ce-tpshapes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.6rem;
+}
+.ce-tpshapes .ce-pill { flex: 1 1 4.2rem; min-height: 44px; }
+.ce-pill.now { border-color: #3C5244; color: var(--cream); }
+
+.ce-tpdo { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
+.ce-tpdo .ce-pill { flex: 1; min-height: 46px; }
+.ce-pill.go { background: var(--lamp); color: #14100A; border-color: var(--lamp); font-weight: 700; }
+
+.ce-tpwhen {
+  margin: 0.45rem 0 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--muted);
+  text-align: center;
+}
 `

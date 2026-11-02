@@ -199,6 +199,14 @@ export async function GET(request: Request) {
           (mine === 'home'
             ? m.home_formation ?? home?.selected_formation
             : m.away_formation ?? away?.selected_formation) ?? DEFAULT_FORMATION,
+        /**
+         * The club's STANDING choice, sent beside the match's one so the
+         * screen can say which is which (chat 92). A shape picked during a
+         * match lives on the match and is gone at full time; this is the
+         * one the squad page holds, and it does not move.
+         */
+        savedFormation:
+          (mine === 'home' ? home?.selected_formation : away?.selected_formation) ?? null,
         formations: Object.keys(SHAPES),
         shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
         ready: m.ready ?? {},
@@ -288,6 +296,27 @@ export async function GET(request: Request) {
           push: o && typeof o.push === 'number' ? o.push : p.push ?? 0,
         }
       })
+    }
+
+    /**
+     * WHAT THE ENGINE IS ACTUALLY PLAYING (chat 92).
+     *
+     * `control.formation` is the stored pick. This is shapeFor's answer for
+     * the eleven as it stands, which is what teamFor hands the engine --
+     * and before phase 1 those two could differ without anything saying so,
+     * which is the whole complaint. They should agree now; sending both is
+     * what stops the screen ever again asserting one and meaning the other.
+     *
+     * It is set here rather than in the control block above because the
+     * squad is read after it, and the men are the whole input.
+     */
+    if (control && mine) {
+      const xi = (squad as { position: string; plays: string | null; squad_role: string }[])
+        .filter((p) => p.squad_role === 'Starting XI')
+      control.playingNow = shapeFor(
+        xi.map((p) => ({ position: p.position, plays: p.plays })),
+        (control.formation as string) ?? null,
+      )
     }
 
     /**
