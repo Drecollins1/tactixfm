@@ -1048,6 +1048,40 @@ export const css = `
 .ce-tpnotes li.hard { border-left-color: var(--lamp); color: #C9BFA8; }
 .ce-tpnotes strong { color: var(--cream); }
 
+.ce-tpcount {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.ce-tpcount b { color: var(--cream); font-size: 0.9rem; }
+.ce-tpcount em { font-style: normal; color: var(--lamp); }
+
+.ce-tpsubs {
+  margin-top: 0.6rem;
+  padding: 0.5rem 0.6rem;
+  background: rgba(233, 161, 59, 0.07);
+  border: 1px solid rgba(233, 161, 59, 0.3);
+  border-radius: 4px;
+}
+.ce-tpswap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 0.78rem;
+}
+.ce-tpswap:last-of-type { border-bottom: 0; }
+.ce-tpswap .off { color: #C0563E; }
+.ce-tpswap .on { color: #7FB97A; }
+.ce-tpswap i { font-style: normal; color: var(--muted); }
+
+.ce-tpmode { display: flex; gap: 0.35rem; margin-top: 0.7rem; }
+.ce-tpmode .ce-pill { flex: 1; min-height: 44px; font-size: 0.8rem; }
+
 .ce-tpbench { margin-top: 0.6rem; }
 .ce-tpbenchrow {
   display: flex;

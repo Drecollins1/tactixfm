@@ -30,8 +30,13 @@
 
 import { useState } from 'react'
 import { css } from '../../match/[id]/matchCss'
-import TacticalPitch, { type Placing, type Proposal } from '../../match/[id]/TacticalPitch'
-import { arrange, checkArrangement, ordersFor, effectiveRating, type Man } from '../../../lib/arrangeXi'
+import TacticalPitch, {
+  type Placing, type Proposal, type SubOffOn, type ArrangeMode,
+} from '../../match/[id]/TacticalPitch'
+import {
+  arrange, bestFit, checkArrangement, ordersFor, effectiveRating,
+  type Man, type Candidate,
+} from '../../../lib/arrangeXi'
 import { shapeFor } from '../../../lib/lineup'
 
 interface Player {
@@ -87,10 +92,22 @@ export default function DevTactics() {
   const [confirmed, setConfirmed] = useState<string | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   const [log, setLog] = useState<string[]>([])
+  const [mode, setMode] = useState<ArrangeMode>('auto')
+  /** the five, less those already queued here */
+  const [queue, setQueue] = useState<SubOffOn[]>([])
 
   const men: Man[] = xi.map((p) => ({
     id: p.id, name: p.name, position: p.position, plays: p.plays,
   }))
+
+  const asCandidate = (p: Player, onBench: boolean): Candidate => ({
+    id: p.id, name: p.name, position: p.position, plays: p.plays,
+    rating: p.overall_rating, freshness: p.freshness,
+    injured: p.injured_for > 0, onBench,
+  })
+
+  const SUBS_TOTAL = 5
+  const subsLeft = SUBS_TOTAL - queue.length
 
   /** What the ENGINE would play, from the men as they stand. */
   const playingNow = shapeFor(
@@ -109,22 +126,75 @@ export default function DevTactics() {
     setConfirmed(null)
     setRefused(null)
     setLog([])
+    setQueue([])
   }
 
-  function propose(formation: string) {
+  /**
+   * The two ways, both real.
+   *
+   * MANUAL arranges the eleven already out there -- lib/arrangeXi arrange().
+   * AUTO-PICK reaches the bench as well -- bestFit() -- and may come back
+   * wanting changes, which are shown and then QUEUED, never made.
+   */
+  function propose(formation: string, how: ArrangeMode = mode) {
     setRefused(null)
     setAdjust(null)
-    const a = arrange(men, formation)
-    const rating = new Map(xi.map((p) => [p.id, p.overall_rating]))
-    const fresh = new Map(xi.map((p) => [p.id, p.freshness]))
+    const rating = new Map([...xi, ...BENCH].map((p) => [p.id, p.overall_rating]))
+    const fresh = new Map([...xi, ...BENCH].map((p) => [p.id, p.freshness]))
+    const named = new Map([...xi, ...BENCH].map((p) => [p.id, p]))
+
+    if (how === 'manual') {
+      const a = arrange(men, formation)
+      setProposal({
+        formation,
+        playingNow,
+        mode: 'manual',
+        subs: [],
+        placings: a.placings.map((p): Placing => ({
+          ...p,
+          rating: rating.get(p.id) ?? 0,
+          effective: effectiveRating(rating.get(p.id) ?? 0, p.position, p.to),
+          freshness: fresh.get(p.id) ?? 100,
+        })),
+      })
+      return
+    }
+
+    const fit = bestFit(
+      xi.map((p) => asCandidate(p, false)),
+      BENCH.map((p) => asCandidate(p, true)),
+      formation,
+      subsLeft,
+    )
+    const placings: Placing[] = fit.chosen.map((c) => {
+      const was = named.get(c.id)!
+      const from = c.onBench ? 'bench' : (was.plays ?? was.position)
+      return {
+        id: c.id,
+        name: c.name,
+        position: c.position,
+        from,
+        to: c.slot,
+        moved: from !== c.slot,
+        lineGap: 0,
+        fit: c.rating === 0 ? 1 : c.effective / c.rating,
+        note: c.position === c.slot ? null
+          : `A ${c.position} playing ${c.slot}.`
+            + (c.effective !== c.rating ? ` He gives about ${Math.round((1 - c.effective / c.rating) * 100)}% less there.` : ''),
+        rating: c.rating,
+        effective: c.effective,
+        freshness: fresh.get(c.id) ?? 100,
+      }
+    })
     setProposal({
       formation,
       playingNow,
-      placings: a.placings.map((p): Placing => ({
-        ...p,
-        rating: rating.get(p.id) ?? 0,
-        effective: effectiveRating(rating.get(p.id) ?? 0, p.position, p.to),
-        freshness: fresh.get(p.id) ?? 100,
+      mode: 'auto',
+      placings,
+      subs: fit.subs.map((s): SubOffOn => ({
+        offId: s.offId, offName: s.offName, offRating: rating.get(s.offId) ?? 0,
+        onId: s.onId, onName: s.onName, onRating: rating.get(s.onId) ?? 0,
+        slot: s.slot,
       })),
     })
   }
@@ -136,7 +206,7 @@ export default function DevTactics() {
     const a = proposal.placings.find((p) => p.id === adjust)
     const b = proposal.placings.find((p) => p.id === id)
     if (!a || !b) { setAdjust(null); return }
-    const rating = new Map(xi.map((p) => [p.id, p.overall_rating]))
+    const rating = new Map([...xi, ...BENCH].map((p) => [p.id, p.overall_rating]))
     const redo = (p: Placing, to: string): Placing => ({
       ...p,
       to,
@@ -151,9 +221,39 @@ export default function DevTactics() {
     setAdjust(null)
   }
 
-  /** The real check, and then the real decision about what gets stored. */
+  /**
+   * The real check, and then the real decision about what gets stored.
+   *
+   * A proposal that wants changes is TWO things, and they happen at
+   * different times. The shape goes on now, for the men who are out there;
+   * the substitutions go into the queue for the next break. So the
+   * arrangement confirmed here is always one the CURRENT eleven can stand
+   * in -- the side is never left counting to a shape it has not got.
+   */
   function confirm() {
     if (!proposal) return
+
+    if (proposal.subs.length > 0) {
+      const assignNow = Object.fromEntries(
+        arrange(men, proposal.formation).placings.map((p) => [p.id, p.to]),
+      )
+      const verdictNow = checkArrangement(men, proposal.formation, assignNow)
+      if (!verdictNow.ok) { setRefused(verdictNow.why); return }
+      const slotsNow = ordersFor(assignNow, men)
+      setXi(xi.map((p) => ({ ...p, plays: slotsNow[p.id] ?? null })))
+      setQueue([...queue, ...proposal.subs])
+      setConfirmed(proposal.formation)
+      setRefused(null)
+      setLog((l) => [
+        `${proposal.formation} confirmed · ${proposal.subs.length} change(s) queued, `
+        + `${SUBS_TOTAL - queue.length - proposal.subs.length} substitutions left`,
+        ...l,
+      ].slice(0, 6))
+      setProposal(null)
+      setAdjust(null)
+      return
+    }
+
     const assignment = Object.fromEntries(proposal.placings.map((p) => [p.id, p.to]))
     const verdict = checkArrangement(men, proposal.formation, assignment)
     if (!verdict.ok) {
@@ -215,9 +315,17 @@ export default function DevTactics() {
           formations={SHAPES}
           proposal={proposal}
           adjust={adjust}
+          mode={mode}
+          onMode={(m) => {
+            setMode(m)
+            if (proposal) propose(proposal.formation, m)
+          }}
+          subsLeft={subsLeft}
+          pausesLeft={3}
+          queued={queue.length}
           onPitch={xi}
           onBench={BENCH}
-          onPropose={propose}
+          onPropose={(f) => propose(f)}
           onSwap={swap}
           onConfirm={confirm}
           onCancel={() => { setProposal(null); setAdjust(null); setRefused(null) }}

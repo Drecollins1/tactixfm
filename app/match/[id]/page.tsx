@@ -50,8 +50,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import TacticalPitch, {
-  legsClass, type Placing, type Proposal,
+  legsClass, type Placing, type Proposal, type SubOffOn, type ArrangeMode,
 } from './TacticalPitch'
+import { bestFit, effectiveRating, type Candidate } from '../../../lib/arrangeXi'
 import { supabase } from '../../../lib/supabase'
 import { kickoffText } from '../../../lib/matchClock'
 import { useDeviceZone } from '../../../lib/useDeviceZone'
@@ -59,7 +60,9 @@ import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
 import EnableAlerts from '../../../components/EnableAlerts'
 import type { Sequence } from '../../../lib/engine/narrative'
-import { mayAdd, describe, revalidate, type Planned, type Outcome } from '../../../lib/subQueue'
+import {
+  mayAdd, describe, revalidate, MAX_SUBS, type Planned, type Outcome,
+} from '../../../lib/subQueue'
 import { SubPicker, SwapBox, SubPlanner, PlanOutcome } from '../../../components/SubPlanner'
 import { css } from './matchCss'
 
@@ -315,6 +318,8 @@ export default function MatchPage() {
   const [proposal, setProposal] = useState<Proposal | null>(null)
   /** the first man of a swap, while the manager adjusts the proposal */
   const [adjust, setAdjust] = useState<string | null>(null)
+  /** which way the next proposal is arrived at (chat 92) */
+  const [mode, setMode] = useState<ArrangeMode>('auto')
   const [pickedOff, setPickedOff] = useState<string | null>(null)
   const [pickedOn, setPickedOn] = useState<string | null>(null)
   const [working, setWorking] = useState(false)
@@ -657,6 +662,8 @@ export default function MatchPage() {
       setProposal({
         formation: body.formation as string,
         playingNow: body.playingNow as string,
+        mode: 'manual',
+        subs: [],
         placings: (body.placings ?? []) as Placing[],
       })
     } catch {
@@ -692,15 +699,103 @@ export default function MatchPage() {
     setAdjust(null)
   }
 
-  /** Confirm the proposal: the shape and every man's place, in one call. */
+  /**
+   * AUTO-PICK BEST FIT (chat 92), worked out here rather than asked for.
+   *
+   * It needs the bench, every man's rating and every man's legs, and the
+   * page already holds all three in `squad`. lib/arrangeXi is pure, so the
+   * proposal is the same answer the server would give -- and the server
+   * still checks the arrangement when it is confirmed, which is the only
+   * place a decision actually counts.
+   */
+  function proposeAuto(formation: string) {
+    setNotice(null)
+    setAdjust(null)
+    const asCandidate = (p: Squad, onBench: boolean): Candidate => ({
+      id: p.id, name: p.name, position: p.position, plays: p.plays ?? null,
+      rating: p.overall_rating,
+      freshness: typeof p.freshness === 'number' ? p.freshness : 100,
+      injured: (p.injured_for ?? 0) > 0,
+      onBench,
+    })
+    const left = Math.max(0, (control?.subsLeft ?? 0) - plan.length)
+    const fit = bestFit(
+      onPitch.map((p) => asCandidate(p, false)),
+      onBench.map((p) => asCandidate(p, true)),
+      formation,
+      left,
+    )
+    const named = new Map(squad.map((p) => [p.id, p]))
+    setProposal({
+      formation,
+      playingNow: control?.playingNow ?? control?.formation ?? formation,
+      mode: 'auto',
+      placings: fit.chosen.map((c): Placing => {
+        const was = named.get(c.id)
+        const from = c.onBench ? 'bench' : (was?.plays ?? c.position)
+        return {
+          id: c.id, name: c.name, position: c.position, from, to: c.slot,
+          moved: from !== c.slot,
+          lineGap: 0,
+          fit: c.rating === 0 ? 1 : c.effective / c.rating,
+          note: c.position === c.slot ? null
+            : `A ${c.position} playing ${c.slot}.`
+              + (c.effective !== c.rating
+                ? ` He gives about ${Math.round((1 - c.effective / c.rating) * 100)}% less there.`
+                : ''),
+          rating: c.rating,
+          effective: c.effective,
+          freshness: typeof named.get(c.id)?.freshness === 'number'
+            ? (named.get(c.id)!.freshness as number) : 100,
+        }
+      }),
+      subs: fit.subs.map((x): SubOffOn => ({
+        offId: x.offId, offName: x.offName,
+        offRating: named.get(x.offId)?.overall_rating ?? 0,
+        onId: x.onId, onName: x.onName,
+        onRating: named.get(x.onId)?.overall_rating ?? 0,
+        slot: x.slot,
+      })),
+    })
+  }
+
+  /**
+   * Confirm the proposal.
+   *
+   * A proposal that wants changes is TWO things happening at different
+   * times. The SHAPE goes on now, for the men who are out there, through
+   * the route that already checks it. The SUBSTITUTIONS go into the plan
+   * that already exists and are made at the break -- Ola: "never silently
+   * use a substitution", and "prepare them for the future queued-
+   * substitution workflow rather than executing them immediately".
+   *
+   * So what is sent to the server is always an arrangement the CURRENT
+   * eleven can stand in, and the side is never left counting to a shape
+   * it has not got yet.
+   */
   async function confirmProposal() {
     if (!proposal) return
+
+    if (proposal.subs.length > 0) {
+      const used = Math.max(0, MAX_SUBS - (control?.subsLeft ?? 0))
+      const added: Planned[] = []
+      for (const s of proposal.subs) {
+        const verdict = mayAdd(squad, [...plan, ...added], s.offId, s.onId, used)
+        if (!verdict.ok) { setNotice(verdict.why); break }
+        added.push({ offId: s.offId, onId: s.onId })
+      }
+      if (added.length > 0) setPlan([...plan, ...added])
+      await act({ action: 'formation', formation: proposal.formation })
+      setProposal(null)
+      setAdjust(null)
+      return
+    }
+
     const assignments = Object.fromEntries(proposal.placings.map((p) => [p.id, p.to]))
     await act({ action: 'formation', formation: proposal.formation, assignments })
     setProposal(null)
     setAdjust(null)
   }
-
   /**
    * One substitution, on its own, reporting back rather than shouting.
    *
@@ -1709,9 +1804,23 @@ export default function MatchPage() {
                       formations={control.formations}
                       proposal={proposal}
                       adjust={adjust}
+                      mode={mode}
+                      onMode={(m) => {
+                        setMode(m)
+                        if (proposal) {
+                          if (m === 'auto') proposeAuto(proposal.formation)
+                          else void propose(proposal.formation)
+                        }
+                      }}
+                      subsLeft={Math.max(0, (control.subsLeft ?? 0) - plan.length)}
+                      pausesLeft={control.pausesLeft ?? 0}
+                      queued={plan.length}
                       onPitch={onPitch}
                       onBench={onBench}
-                      onPropose={(f) => void propose(f)}
+                      onPropose={(f) => {
+                        if (mode === 'auto') proposeAuto(f)
+                        else void propose(f)
+                      }}
                       onSwap={swapInProposal}
                       onConfirm={() => void confirmProposal()}
                       onCancel={() => { setProposal(null); setAdjust(null) }}

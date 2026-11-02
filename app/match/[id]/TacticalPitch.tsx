@@ -85,11 +85,34 @@ export interface Placing {
   freshness: number
 }
 
+/**
+ * A change the proposal needs. It is QUEUED on confirmation and made at
+ * the break by the machinery that already exists -- never here, and never
+ * without the manager saying so.
+ */
+export interface SubOffOn {
+  offId: string
+  offName: string
+  offRating: number
+  onId: string
+  onName: string
+  onRating: number
+  /** the slot the man coming on is wanted in */
+  slot: string
+}
+
+/** The two ways a side can be arranged (chat 92). */
+export type ArrangeMode = 'auto' | 'manual'
+
 export interface Proposal {
   formation: string
   /** the shape the side is counted as RIGHT NOW, which is what is being played */
   playingNow: string
   placings: Placing[]
+  /** how it was arrived at */
+  mode: ArrangeMode
+  /** the changes it wants, if any. Auto-pick may want some; manual never does. */
+  subs: SubOffOn[]
 }
 
 /** As much of a player as this screen needs; `Squad` satisfies it. */
@@ -117,6 +140,15 @@ export interface TacticalPitchProps {
   proposal: Proposal | null
   /** the first man of a swap, while the proposal is being adjusted */
   adjust: string | null
+  /** which way the next proposal is arrived at */
+  mode: ArrangeMode
+  onMode: (mode: ArrangeMode) => void
+  /** of the five, how many are left */
+  subsLeft: number
+  /** of the three, how many are left */
+  pausesLeft: number
+  /** how many changes are already waiting in the queue */
+  queued: number
   onPitch: PitchMan[]
   onBench: PitchMan[]
   onPropose: (formation: string) => void
@@ -128,7 +160,8 @@ export interface TacticalPitchProps {
 export default function TacticalPitch(props: TacticalPitchProps) {
   const {
     open, onToggle, working, playingNow, savedFormation, formations,
-    proposal, adjust, onPitch, onBench, onPropose, onSwap, onConfirm, onCancel,
+    proposal, adjust, mode, onMode, subsLeft, pausesLeft, queued,
+    onPitch, onBench, onPropose, onSwap, onConfirm, onCancel,
   } = props
 
   /** A man as he stands now, in the same shape a Placing has. */
@@ -175,6 +208,18 @@ export default function TacticalPitch(props: TacticalPitchProps) {
                 <strong>{savedFormation ?? '—'}</strong>
               </div>
             )}
+          </div>
+
+          {/*
+            WHAT IS LEFT, where a manager can see it while he decides.
+            He had to hold both of these in his head before.
+          */}
+          <div className="ce-tpcount">
+            <span>
+              <b>{subsLeft}</b> of 5 substitutions
+              {queued > 0 ? <em> · {queued} waiting</em> : null}
+            </span>
+            <span><b>{pausesLeft}</b> of 3 stoppages</span>
           </div>
 
           {/* the eleven, in the lines they stand in */}
@@ -284,6 +329,56 @@ export default function TacticalPitch(props: TacticalPitchProps) {
               ))}
             </ul>
           )}
+
+          {/*
+            THE CHANGES IT WANTS (chat 92). Auto-pick may reach the bench;
+            manual never does. Either way these are QUEUED on confirmation
+            and made at the break by the machinery that already exists --
+            Ola: "Never silently use a substitution."
+          */}
+          {proposal && proposal.subs.length > 0 && (
+            <div className="ce-tpsubs">
+              <span className="ce-tplabel">
+                {proposal.subs.length === 1 ? 'One change' : `${proposal.subs.length} changes`}
+                {' '}· queued, not made
+              </span>
+              {proposal.subs.map((s) => (
+                <div className="ce-tpswap" key={s.onId}>
+                  <span className="off">↓ {s.offName} <i>{s.offRating}</i></span>
+                  <span className="on">↑ {s.onName} <i>{s.onRating}</i> at {s.slot}</span>
+                </div>
+              ))}
+              <p className="ce-tpwhen" style={{ textAlign: 'left', marginTop: '0.35rem' }}>
+                These go into your plan for the next break. The shape itself
+                takes effect from the next minute.
+              </p>
+            </div>
+          )}
+
+          {/* THE TWO WAYS TO ARRANGE (chat 92) */}
+          <div className="ce-tpmode">
+            <button
+              type="button"
+              className={mode === 'auto' ? 'ce-pill on' : 'ce-pill'}
+              disabled={working}
+              onClick={() => onMode('auto')}
+            >
+              Auto-pick best fit
+            </button>
+            <button
+              type="button"
+              className={mode === 'manual' ? 'ce-pill on' : 'ce-pill'}
+              disabled={working}
+              onClick={() => onMode('manual')}
+            >
+              Manual
+            </button>
+          </div>
+          <p className="ce-tpwhen" style={{ margin: '0 0 0.5rem' }}>
+            {mode === 'auto'
+              ? 'Picks the strongest side it can, bench included, and may ask for changes.'
+              : 'Arranges the eleven already on the pitch. No substitutions.'}
+          </p>
 
           {/* the seven shapes */}
           <div className="ce-tpshapes">

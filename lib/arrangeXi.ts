@@ -33,7 +33,7 @@
  */
 
 import { LINE_OF, TEMPLATES } from './lineup'
-import { slotFit } from './engine/attributes'
+import { slotFit, onTheDay } from './engine/attributes'
 import { FORMATIONS } from './engine/match-engine'
 import type { Position } from './engine/types'
 
@@ -150,25 +150,24 @@ function cost(man: Man, slot: string): number {
 }
 
 /**
- * Shapes that no line count can tell apart, so the arrangement has to.
+ * EVERY SHAPE IS ITS TEMPLATE (chat 92, Ola: "All seven formations must
+ * follow their proper positional templates by default").
  *
- * Only 4-5-1 and 4-2-3-1 are in this set, and that is the whole reason it
- * exists. For every other shape the counts are unique, so WHICH midfield
- * slot a man stands in does not change what the engine plays -- and moving
- * a settled side's men between equivalent slots is churn that changes the
- * archetype each is judged against for no gain. For these two it is not
- * churn: it is the difference between the shapes.
+ * This used to be true only of 4-5-1 and 4-2-3-1 -- the two that share a
+ * line count and cannot be told apart any other way -- while the rest left
+ * a man in whatever slot he was already standing in. The reasoning was that
+ * slotFit charges nothing within a line, so moving a CAM to CM was churn.
+ *
+ * It is not quite nothing: judgedAs marks a man against the archetype of
+ * the slot he is given, so a CAM asked to play CM is measured as a central
+ * midfielder and gives up a little of what makes him a CAM. Ola has asked
+ * for the templates twice and knows that cost; a 3-5-2 that reads
+ * LM-CM-CM-CAM-RM is not the 3-5-2 he picked, and a shape a manager cannot
+ * recognise is worth more than the fraction it saves.
+ *
+ * So the template is followed everywhere now, and checkArrangement asks for
+ * it everywhere. Manual adjustment is how a manager puts his CAM back.
  */
-const AMBIGUOUS: ReadonlySet<string> = (() => {
-  const seen = new Map<string, string[]>()
-  for (const [name, f] of Object.entries(FORMATIONS)) {
-    const key = `${f.shape.def}-${f.shape.mid}-${f.shape.fwd}`
-    seen.set(key, [...(seen.get(key) ?? []), name])
-  }
-  const out = new Set<string>()
-  for (const names of seen.values()) if (names.length > 1) for (const n of names) out.add(n)
-  return out
-})()
 
 /**
  * Stand this eleven in that shape.
@@ -201,10 +200,9 @@ export function arrange(xi: Man[], formation: string): Arrangement {
   }
 
   const men = [...xi].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  const strict = AMBIGUOUS.has(formation)
   const taken = new Array<string | null>(men.length).fill(null)
 
-  // ---- pass one: give every man a slot from the template, cheapest first
+  // give every man a slot from the template, cheapest first
   const open = slots.map((s) => s)
   const left = new Set(men.map((_, i) => i))
   while (open.length > 0) {
@@ -235,17 +233,6 @@ export function arrange(xi: Man[], formation: string): Arrangement {
       }
     }
     if (!moved) break
-  }
-
-  // ---- pass two: inside a line, leave a settled man where he stands
-  if (!strict) {
-    for (let i = 0; i < men.length; i++) {
-      const here = spotOf(men[i])
-      const given = taken[i]!
-      if (here !== given && lineOf(here) === lineOf(given) && here in LINE_OF) {
-        taken[i] = here
-      }
-    }
   }
 
   const placings: Placing[] = men.map((m, i) => {
@@ -342,12 +329,12 @@ export function checkArrangement(
   }
 
   /**
-   * For the two shapes that share a line count, the slot pattern IS the
-   * shape, so it must be the template exactly or 4-5-1 and 4-2-3-1 become
-   * the same side again. For every other shape the counts are unique and
-   * the slots inside a line are the manager's business -- checked below.
+   * The slot pattern IS the shape now, for all seven, so a confirmation
+   * has to be the template exactly. Without it 4-5-1 and 4-2-3-1 become
+   * the same side, and the other five stop looking like what was picked.
+   * A manager who wants his CAM back moves him by hand.
    */
-  if (AMBIGUOUS.has(formation)) {
+  {
     const want = [...slots].sort()
     const got = ids.map((id) => assignment[id]).sort()
     for (let i = 0; i < want.length; i++) {
@@ -410,4 +397,205 @@ export function ordersFor(
     out[m.id] = slot === m.position ? null : slot
   }
   return out
+}
+
+// --------------------------------------------------------------- best fit
+
+/**
+ * A man as the picker needs to weigh him: not just who he is, but what he
+ * would actually give today.
+ */
+export interface Candidate extends Man {
+  rating: number
+  freshness: number
+  injured: boolean
+  /** true if he is a substitute, so using him costs one of the five */
+  onBench: boolean
+}
+
+/** One change the arrangement needs. QUEUED, never made here. */
+export interface SubPlan {
+  offId: string
+  offName: string
+  onId: string
+  onName: string
+  /** the slot the man coming on is wanted in */
+  slot: string
+}
+
+export interface BestFit {
+  formation: string
+  /** the eleven it would field, in their slots */
+  assignment: Record<string, string>
+  /** every man it would field, with what he gives in that slot */
+  chosen: { id: string; name: string; position: string; slot: string; rating: number; effective: number; onBench: boolean }[]
+  /** the changes it needs, for the queue */
+  subs: SubPlan[]
+  /** what the side is worth, on the day, in rating points */
+  worth: number
+}
+
+/**
+ * What a man is actually worth standing in that slot today.
+ *
+ * The engine's own reading: his rating, less what the slot costs him
+ * (slotFit) and less what his legs cost him (freshnessFactor), which is
+ * exactly `onTheDay`. Using anything else here would recommend sides the
+ * engine then disagrees with.
+ */
+export function worthAt(c: Candidate, slot: string): number {
+  return c.rating * onTheDay({
+    position: c.position as Position,
+    plays: slot as Position,
+    freshness: c.freshness,
+  })
+}
+
+/**
+ * AUTO-PICK BEST FIT (chat 92).
+ *
+ * Ola: "Automatically propose the strongest suitable XI and positional
+ * arrangement using the current players and eligible substitutes. Consider
+ * effective ratings, natural positions, positional penalties and fitness."
+ *
+ * So it picks from the pitch AND the bench, and it may want changes. It
+ * does NOT make them: the substitutions come back as a plan, for the queue
+ * that already exists, because a substitution a manager did not ask for is
+ * the one thing this must never spend. `subsLeft` caps how many it may
+ * propose and an injured man is never proposed at all.
+ *
+ * Deterministic: candidates are sorted by id, every tie breaks on id, and
+ * the improvement passes only move on a strict gain. The same squad and
+ * shape give the same answer every time, which is what makes a proposal
+ * something a manager can learn to trust.
+ */
+export function bestFit(
+  pitch: Candidate[],
+  bench: Candidate[],
+  formation: string,
+  subsLeft = 0,
+): BestFit {
+  const slots = TEMPLATES[formation]
+  if (!slots) throw new Error(`No template for formation ${formation}`)
+
+  const eligible = [...pitch, ...bench.filter((b) => !b.injured)]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const onPitch = new Set(pitch.map((p) => p.id))
+  const byId = new Map(eligible.map((c) => [c.id, c]))
+
+  const benchUsed = (ids: (string | null)[]) =>
+    ids.filter((id) => id && !onPitch.has(id)).length
+
+  /** slot index -> player id */
+  const take: (string | null)[] = slots.map(() => null)
+  const used = new Set<string>()
+
+  // the goal first, and only a goalkeeper in it
+  const keepers = eligible.filter((c) => c.position === 'GK')
+  const gkSlot = slots.indexOf('GK')
+  if (keepers.length > 0 && gkSlot >= 0) {
+    const best = keepers
+      .filter((k) => onPitch.has(k.id) || subsLeft > 0)
+      .sort((a, b) => worthAt(b, 'GK') - worthAt(a, 'GK')
+        || (onPitch.has(b.id) ? 1 : 0) - (onPitch.has(a.id) ? 1 : 0))[0]
+      ?? keepers[0]
+    take[gkSlot] = best.id
+    used.add(best.id)
+  }
+
+  // then the outfield, best man for each slot, cheapest slots contested first
+  const order = slots.map((s, i) => ({ s, i })).filter((x) => x.i !== gkSlot)
+  for (const { s, i } of order) {
+    let pick: Candidate | null = null
+    let best = -Infinity
+    for (const c of eligible) {
+      if (used.has(c.id)) continue
+      if (c.position === 'GK') continue           // keepers stay in goal if they can
+      const next = [...take]
+      next[i] = c.id
+      if (benchUsed(next) > subsLeft) continue
+      const v = worthAt(c, s)
+      if (v > best) { best = v; pick = c }
+    }
+    if (!pick) {
+      // nobody left but a keeper, or the bench budget is spent
+      for (const c of eligible) {
+        if (used.has(c.id)) continue
+        const next = [...take]
+        next[i] = c.id
+        if (benchUsed(next) > subsLeft) continue
+        const v = worthAt(c, s)
+        if (v > best) { best = v; pick = c }
+      }
+    }
+    if (pick) { take[i] = pick.id; used.add(pick.id) }
+  }
+
+  // improvement: swap two slots, or bring an unused man in, on a strict gain
+  const total = (t: (string | null)[]) =>
+    t.reduce((sum, id, i) => sum + (id ? worthAt(byId.get(id)!, slots[i]) : 0), 0)
+
+  for (let pass = 0; pass < 6; pass++) {
+    let moved = false
+    for (let a = 0; a < slots.length; a++) {
+      for (let b = a + 1; b < slots.length; b++) {
+        if (slots[a] === 'GK' || slots[b] === 'GK') continue
+        const t = [...take]
+        const tmp = t[a]; t[a] = t[b]; t[b] = tmp
+        if (total(t) > total(take) + 1e-9) { take[a] = t[a]; take[b] = t[b]; moved = true }
+      }
+    }
+    for (let i = 0; i < slots.length; i++) {
+      if (slots[i] === 'GK') continue
+      for (const c of eligible) {
+        if (take.includes(c.id)) continue
+        if (c.position === 'GK') continue
+        const t = [...take]
+        t[i] = c.id
+        if (benchUsed(t) > subsLeft) continue
+        if (total(t) > total(take) + 1e-9) { take[i] = c.id; moved = true }
+      }
+    }
+    if (!moved) break
+  }
+
+  const assignment: Record<string, string> = {}
+  const chosen: BestFit['chosen'] = []
+  take.forEach((id, i) => {
+    if (!id) return
+    const c = byId.get(id)!
+    assignment[id] = slots[i]
+    chosen.push({
+      id: c.id,
+      name: c.name,
+      position: c.position,
+      slot: slots[i],
+      rating: c.rating,
+      effective: effectiveRating(c.rating, c.position, slots[i]),
+      onBench: !onPitch.has(c.id),
+    })
+  })
+
+  /**
+   * Who makes way. The men coming on are paired with the men dropped, line
+   * for line where that is possible, so a manager reading the list sees a
+   * midfielder replacing a midfielder rather than an arbitrary pairing.
+   */
+  const comingOn = chosen.filter((c) => c.onBench)
+  const dropped = pitch
+    .filter((p) => !take.includes(p.id))
+    .sort((a, b) => (a.id < b.id ? -1 : 1))
+  const subs: SubPlan[] = []
+  const spare = [...dropped]
+  for (const on of comingOn) {
+    const sameLine = spare.findIndex((d) => lineOf(spotOf(d)) === lineOf(on.slot))
+    const at = sameLine >= 0 ? sameLine : 0
+    const off = spare.splice(at, 1)[0]
+    if (!off) break
+    subs.push({
+      offId: off.id, offName: off.name, onId: on.id, onName: on.name, slot: on.slot,
+    })
+  }
+
+  return { formation, assignment, chosen, subs, worth: Math.round(total(take)) }
 }
