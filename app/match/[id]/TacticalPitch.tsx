@@ -39,6 +39,30 @@ export const BAND_OF: Record<string, 'GK' | 'DEF' | 'MID' | 'FWD'> = {
 }
 
 /**
+ * AND WHERE ACROSS THE BAND (chat 92).
+ *
+ * A line that is in one row still reads as nonsense if the men are in the
+ * order the arranger happened to place them: Ola's 3-5-2 put the converted
+ * right back on the far left, and 4-2-3-1 split its two holding midfielders
+ * either side of the attacking one. Left-sided men go left, right-sided men
+ * go right, everyone else keeps the middle in the order they came.
+ *
+ * This is the drawing only. Nothing here reaches the engine, which counts
+ * the line and does not care who stands where in it.
+ */
+const ACROSS: Record<string, number> = {
+  LWB: 0, LB: 0, LM: 0, LW: 0,
+  CB: 1, CDM: 1, CM: 1, CAM: 1, ST: 1, CF: 1, GK: 1,
+  RWB: 2, RB: 2, RM: 2, RW: 2,
+}
+
+const leftToRight = <T extends { to: string }>(men: T[]): T[] =>
+  men
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => (ACROSS[a.m.to] ?? 1) - (ACROSS[b.m.to] ?? 1) || a.i - b.i)
+    .map((x) => x.m)
+
+/**
  * WHERE EVERYONE WOULD STAND IN A SHAPE.
  *
  * What the `arrange` action answers, before anything is written. One entry
@@ -156,11 +180,29 @@ export default function TacticalPitch(props: TacticalPitchProps) {
           {/* the eleven, in the lines they stand in */}
           <div className="ce-tpgrass">
             {(['FWD', 'MID', 'DEF', 'GK'] as const).map((band) => {
-              const men = (proposal ? proposal.placings : onPitch.map(asPlacing))
-                .filter((p) => BAND_OF[p.to] === band)
+              const men = leftToRight(
+                (proposal ? proposal.placings : onPitch.map(asPlacing))
+                  .filter((p) => BAND_OF[p.to] === band),
+              )
               if (men.length === 0) return null
+              /**
+               * ONE ROW PER LINE, HOWEVER MANY ARE IN IT (chat 92).
+               *
+               * This was a flex row and every band of five wrapped to four
+               * and one -- Ola saw it on 3-5-2 and it was true of 5-3-2,
+               * 4-5-1, 4-2-3-1 and 5-4-1 as well. A line of football is a
+               * line; it does not fold. So the band is a grid of exactly as
+               * many columns as it has men, and they share the width.
+               *
+               * `crowd` tightens the type for the fives, which get about
+               * 62px each at 360px.
+               */
               return (
-                <div className="ce-tpband" key={band}>
+                <div
+                  className={`ce-tpband${men.length >= 5 ? ' crowd' : ''}`}
+                  key={band}
+                  style={{ gridTemplateColumns: `repeat(${men.length}, minmax(0, 1fr))` }}
+                >
                   {men.map((p) => {
                     const hurt = hurtOf(p.id)
                     return (

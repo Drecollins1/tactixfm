@@ -955,11 +955,16 @@ export const css = `
   gap: 0.35rem;
 }
 
+/*
+  A LINE OF FOOTBALL IS A LINE. It was a wrapping flex row, and every band
+  of five folded to four and one: 3-5-2's midfield, 5-3-2's and 5-4-1's
+  defence, 4-5-1's and 4-2-3-1's midfield. A grid with one column per man,
+  set inline from the count, keeps them across however many there are.
+*/
 .ce-tpband {
-  display: flex;
-  justify-content: center;
-  gap: 0.3rem;
-  flex-wrap: wrap;
+  display: grid;
+  gap: 0.25rem;
+  align-items: stretch;
 }
 
 /*
@@ -968,8 +973,7 @@ export const css = `
   110px each.
 */
 .ce-tpman {
-  flex: 1 1 5.5rem;
-  max-width: 8rem;
+  min-width: 0;
   min-height: 44px;
   background: var(--pitch);
   border: 1px solid #3C5244;
@@ -996,6 +1000,26 @@ export const css = `
   color: var(--muted);
   font-weight: 700;
 }
+
+/*
+  Five across a 360px screen is about 62px each. The type comes down and
+  the padding with it, rather than the line breaking -- a five-man midfield
+  that reads as four and a spare is worse than one in small letters.
+*/
+.ce-tpband.crowd .ce-tpman { padding: 0.28rem 0.1rem; }
+.ce-tpband.crowd .ce-tpslot { font-size: 0.56rem; letter-spacing: 0; }
+/*
+  break-word, not anywhere: at 54px "A. Babatunde" was splitting inside the
+  surname and coming out as three lines, one of which was the letter e.
+  Breaking at the space gives two, and the smaller size fits most surnames
+  on one of them.
+*/
+.ce-tpband.crowd .ce-tpname {
+  font-size: 0.62rem;
+  line-height: 1.12;
+  overflow-wrap: break-word;
+}
+.ce-tpband.crowd .ce-tpnums { font-size: 0.64rem; }
 .ce-tpname {
   font-size: 0.78rem;
   font-weight: 600;
