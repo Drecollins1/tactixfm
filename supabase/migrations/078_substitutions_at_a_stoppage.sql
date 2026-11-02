@@ -1,8 +1,9 @@
 -- Tactix FM — substitutions that wait for the whistle, not for a pause
 --
--- NOT APPLIED TO PRODUCTION. This has been run against rollover-bench only
--- (project zmbyehqbmvbooxrhxhkw). Ola's word is needed before it goes near
--- wsqkmdopnqsipteswngx, and the rollback is at the foot of this file.
+-- APPLIED TO PRODUCTION 2 November 2026, on Ola's word, with no match live and
+-- the next kick-off eleven hours off. Project wsqkmdopnqsipteswngx; verified
+-- two columns and two functions in place. It was run against rollover-bench
+-- (zmbyehqbmvbooxrhxhkw) first. The rollback is at the foot of this file.
 --
 -- WHY IT EXISTS. A manager could already PLAN substitutions at any moment --
 -- lib/subQueue has done that since chat 81 -- but making them still cost a
