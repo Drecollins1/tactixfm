@@ -136,10 +136,26 @@ export interface MatchRow {
    */
   home_orders?: Orders | null
   away_orders?: Orders | null
+  /** changes confirmed and not yet made, emptied at a stoppage (chat 92) */
+  home_queue?: SubQueue | null
+  away_queue?: SubQueue | null
 }
 
 /** A manager's in-match orders for his players (chat 41). */
 export type Orders = Record<string, { plays?: string | null; push?: number }>
+
+/**
+ * CHANGES CONFIRMED AND NOT YET MADE (chat 92).
+ *
+ * It lives on the match row rather than in the page, which is what lets it
+ * survive a refresh, a second device and a reconnection -- and what lets the
+ * SERVER make the changes at a stoppage nobody is watching for.
+ */
+export type SubQueue = {
+  subs?: { off: string; on: string; slot?: string | null }[]
+  /** a shape that depends on those men arriving: whole or not at all */
+  formation?: string | null
+}
 
 export const isStoppage = (e: MatchEvent) => STOPPAGES.includes(e.type)
 
@@ -413,7 +429,8 @@ export const LIVE_FIELDS =
   'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, ' +
   'commentary, match_stats, full_time_at, started_at, league_id, engine_state, ' +
   'paused_until, pause_started_at, pause_minute, pause_requests, subs_used, ready, lineup_before, ' +
-  'home_formation, away_formation, home_tactic, away_tactic, home_orders, away_orders'
+  'home_formation, away_formation, home_tactic, away_tactic, home_orders, away_orders, ' +
+  'home_queue, away_queue'
 
 export async function readLive(id: string) {
   const { data, error } = await supabaseAdmin.from('matches').select(LIVE_FIELDS).eq('id', id).maybeSingle()
@@ -533,7 +550,50 @@ export async function advanceLive(m: MatchRow): Promise<boolean> {
     p_pause_seconds: PAUSE_SECONDS,
   })
   if (error) throw new Error(`Could not play on: ${error.message}`)
-  return Boolean(data)
+  const wrote = Boolean(data)
+
+  /**
+   * THE WHISTLE EMPTIES THE QUEUE (chat 92).
+   *
+   * Only the caller who actually wrote the minutes does this. save_advance
+   * refuses a second writer -- that is its whole job -- so two watching
+   * browsers and the scheduler racing each other produce one flush between
+   * them, and flush_sub_queue locks the row and clears it besides.
+   *
+   * AFTER the minutes, never during: the men who came on affect the minutes
+   * still to be played, exactly as a substitution at a real break does.
+   * teamFor re-reads the eleven on the next advance, so nothing has to be
+   * replayed and no minute already shown changes under anyone.
+   *
+   * The LAST stoppage in the minutes just played is the one used. A poll
+   * that covers several minutes may contain more than one, and the latest
+   * is the one a manager would have seen go by.
+   */
+  if (wrote && hasQueue(m)) {
+    const fresh = result.events.slice(state.events.length)
+    const stop = [...fresh].reverse().find((e) => STOPPAGES.includes(String(e.type)))
+    if (stop) {
+      const { error: flushErr } = await supabaseAdmin.rpc('flush_sub_queue', {
+        p_match: m.id,
+        p_minute: Number(stop.minute),
+      })
+      /**
+       * A flush that fails must not take the minutes with it. They are
+       * already saved and correct; the changes simply wait for the next
+       * stoppage, which is the same thing that happens when a stoppage
+       * does not come for a while.
+       */
+      if (flushErr) console.error(`Could not make the queued changes: ${flushErr.message}`)
+    }
+  }
+
+  return wrote
+}
+
+/** Has either side confirmed changes that have not been made yet? */
+export function hasQueue(m: MatchRow): boolean {
+  const one = (q: SubQueue | null | undefined) => (q?.subs?.length ?? 0) > 0
+  return one(m.home_queue) || one(m.away_queue)
 }
 
 /**

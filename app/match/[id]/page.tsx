@@ -49,6 +49,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
+import PendingChanges from './PendingChanges'
 import TacticalPitch, {
   legsClass, type Placing, type Proposal, type SubOffOn, type ArrangeMode,
 } from './TacticalPitch'
@@ -171,6 +172,8 @@ interface Control {
   stopAt: number | null
   tactic: string
   formation: string
+  /** changes confirmed and not yet made, from the match row (chat 92) */
+  queue?: { subs?: { off: string; on: string; slot?: string | null }[]; formation?: string | null }
   /** the club's standing choice, which a mid-match shape never changes */
   savedFormation?: string | null
   /** what the engine is actually playing, derived from the men on the pitch */
@@ -776,21 +779,29 @@ export default function MatchPage() {
   async function confirmProposal() {
     if (!proposal) return
 
+    /**
+     * A PROPOSAL THAT NEEDS MEN OFF THE BENCH GOES TO THE SERVER'S QUEUE
+     * (chat 92, phase 5), shape and all.
+     *
+     * Both land together at the next stoppage the engine writes, which is
+     * Ola's sixth condition: a shape built around a man who has not come
+     * on yet is not the shape that was confirmed, so it waits for him.
+     * Nothing is applied now and no window is spent.
+     *
+     * It is stored on the match row rather than in this page, so it
+     * survives a refresh, a second device and a reconnection -- and so the
+     * engine can make the changes for a manager who has closed the tab.
+     */
     if (proposal.subs.length > 0) {
-      const used = Math.max(0, MAX_SUBS - (control?.subsLeft ?? 0))
-      const added: Planned[] = []
-      for (const s of proposal.subs) {
-        const verdict = mayAdd(squad, [...plan, ...added], s.offId, s.onId, used)
-        if (!verdict.ok) { setNotice(verdict.why); break }
-        added.push({ offId: s.offId, onId: s.onId })
-      }
-      if (added.length > 0) setPlan([...plan, ...added])
-      await act({ action: 'formation', formation: proposal.formation })
+      await act({
+        action: 'queue',
+        formation: proposal.formation,
+        subs: proposal.subs.map((s) => ({ off: s.offId, on: s.onId, slot: s.slot })),
+      })
       setProposal(null)
       setAdjust(null)
       return
     }
-
     const assignments = Object.fromEntries(proposal.placings.map((p) => [p.id, p.to]))
     await act({ action: 'formation', formation: proposal.formation, assignments })
     setProposal(null)
@@ -1826,6 +1837,49 @@ export default function MatchPage() {
                       onConfirm={() => void confirmProposal()}
                       onCancel={() => { setProposal(null); setAdjust(null) }}
                     />
+                    {/*
+                      WHAT IS WAITING (chat 92, phase 4), read from the match
+                      row so it is the same list on every device.
+                    */}
+                    {((control.queue?.subs?.length ?? 0) > 0
+                      || (control.savedFormation && control.savedFormation !== (control.playingNow ?? control.formation))) && (
+                      <PendingChanges
+                        playingNow={control.playingNow ?? control.formation}
+                        savedFormation={control.savedFormation ?? null}
+                        made={MAX_SUBS - (control.subsLeft ?? MAX_SUBS)}
+                        total={MAX_SUBS}
+                        pausesLeft={control.pausesLeft ?? 0}
+                        working={working}
+                        queue={(control.queue?.subs ?? []).map((q) => {
+                          const off = squad.find((x) => x.id === q.off)
+                          const on = squad.find((x) => x.id === q.on)
+                          return {
+                            offId: q.off, offName: off?.name ?? 'a player',
+                            offRating: off?.overall_rating ?? 0,
+                            onId: q.on, onName: on?.name ?? 'a substitute',
+                            onRating: on?.overall_rating ?? 0,
+                            slot: q.slot ?? on?.position ?? '',
+                            problem: (on?.injured_for ?? 0) > 0
+                              ? 'He is injured now, so this one will be dropped.' : null,
+                          }
+                        })}
+                        onEditShape={() => {
+                          setShowPitch(true)
+                          if (mode === 'auto') proposeAuto(control.playingNow ?? control.formation)
+                          else void propose(control.playingNow ?? control.formation)
+                        }}
+                        onRevertShape={control.savedFormation
+                          && control.savedFormation !== (control.playingNow ?? control.formation)
+                          ? () => { setShowPitch(true); void propose(control.savedFormation as string) }
+                          : null}
+                        onCancelSub={(onId) => void act({
+                          action: 'queue',
+                          formation: control.queue?.formation ?? null,
+                          subs: (control.queue?.subs ?? []).filter((q) => q.on !== onId),
+                        })}
+                        onClear={() => void act({ action: 'queue', subs: [] })}
+                      />
+                    )}
                     <div className="ce-orders">
                       <button
                         className="ce-pill wide"

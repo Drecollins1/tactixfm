@@ -87,7 +87,10 @@ const FIELDS =
   'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, ' +
   'commentary, match_stats, full_time_at, started_at, league_id, engine_state, ' +
   'paused_until, pause_started_at, pause_minute, pause_requests, subs_used, ready, lineup_before, ' +
-  'home_formation, away_formation, home_tactic, away_tactic, home_orders, away_orders'
+  'home_formation, away_formation, home_tactic, away_tactic, home_orders, away_orders, ' +
+  // the changes confirmed and not yet made: advanceLive needs them to know
+  // there is anything to empty at a stoppage (chat 92)
+  'home_queue, away_queue'
 
 async function readMatch(id: string) {
   const { data, error } = await supabaseAdmin.from('matches').select(FIELDS).eq('id', id).maybeSingle()
@@ -207,6 +210,12 @@ export async function GET(request: Request) {
          */
         savedFormation:
           (mine === 'home' ? home?.selected_formation : away?.selected_formation) ?? null,
+        /**
+         * CHANGES CONFIRMED AND NOT YET MADE (chat 92). It comes from the
+         * match row, so a refresh, a second device or a reconnection all
+         * see the same list -- which a plan living in the page never did.
+         */
+        queue: ((mine === 'home' ? m.home_queue : m.away_queue) ?? {}) as unknown,
         formations: Object.keys(SHAPES),
         shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
         ready: m.ready ?? {},
@@ -578,7 +587,7 @@ export async function POST(request: Request) {
     }
 
     if (action === 'sub' || action === 'tactic' || action === 'formation'
-      || action === 'orders' || action === 'arrange') {
+      || action === 'orders' || action === 'arrange' || action === 'queue') {
       // A tactic change needs no pause: it is allowed at any moment and takes
       // effect at the next stoppage. Only substitutions need the ball out of
       // play. (chat 39, after Ola's test)
@@ -674,6 +683,56 @@ export async function POST(request: Request) {
         })
       }
 
+      /**
+       * PREPARE CHANGES WHILE PLAY GOES ON (chat 92, phase 5).
+       *
+       * body: { action: 'queue', subs: [{ off, on, slot? }], formation? }
+       *
+       * It writes a list and nothing else: no player moves, no counter
+       * changes, no window is spent. The engine empties it at the next
+       * stoppage it writes. Sending it again replaces it, which is how
+       * editing and cancelling work -- an empty list is a cancellation.
+       *
+       * No announcement either. What a manager is THINKING of doing is his
+       * own business; the other side finds out when it happens.
+       */
+      if (action === 'queue') {
+        const subs = Array.isArray(body?.subs) ? body.subs : []
+        const clean = subs.map((x: Record<string, unknown>) => ({
+          off: String(x?.off ?? ''),
+          on: String(x?.on ?? ''),
+          slot: x?.slot ? String(x.slot) : null,
+        })).filter((x: { off: string; on: string }) => x.off && x.on)
+        /**
+         * Refused, not trimmed. Taking the first five of six and saying
+         * nothing would leave a manager with a plan he did not make, and
+         * the counter would still read true -- which is the worst kind of
+         * wrong. set_sub_queue checks this against what he has already
+         * made as well; this is the earlier, clearer refusal.
+         */
+        if (clean.length > MAX_SUBS) {
+          return NextResponse.json(
+            { ok: false, error: MESSAGES.NO_SUBS_LEFT },
+            { status: 400 },
+          )
+        }
+        const formation = body?.formation ? String(body.formation) : null
+        if (formation && !SHAPES[formation]) {
+          return NextResponse.json(
+            { ok: false, error: 'That is not a formation you can play.' },
+            { status: 400 },
+          )
+        }
+        const { data, error } = await supabaseAdmin.rpc('set_sub_queue', {
+          p_manager: who.managerId,
+          p_match: id,
+          p_queue: { subs: clean, formation },
+        })
+        if (error) {
+          return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+        }
+        return NextResponse.json({ ok: true, result: data, queued: clean.length })
+      }
       let line: string
       if (action === 'formation') {
         const formation = String(body?.formation ?? '')
