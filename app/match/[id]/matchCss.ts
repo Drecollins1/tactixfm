@@ -1133,4 +1133,77 @@ export const css = `
   margin: 0.45rem 0 0;
   font-size: 0.74rem; line-height: 1.35; color: var(--muted);
 }
+
+/*
+  PENDING CHANGES (chat 92, phase 4). A list of things that have not
+  happened yet, which is why every row carries a way out of it.
+*/
+.ce-pend {
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.6rem;
+  margin: 0 0 0.75rem;
+}
+
+.ce-pendrow {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ce-pendrow:last-of-type { border-bottom: 0; }
+.ce-pendrow.broken { background: rgba(192, 86, 62, 0.08); }
+
+.ce-pendwhat { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.12rem; }
+.ce-pendkind {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.64rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 700;
+}
+.ce-pendwhat strong { font-size: 0.95rem; }
+.ce-pendoff, .ce-pendon { font-size: 0.8rem; }
+.ce-pendoff b, .ce-pendon b {
+  display: inline-block;
+  min-width: 7.6rem;
+  font-size: 0.64rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.ce-pendoff b { color: #C0563E; }
+.ce-pendon b { color: #7FB97A; }
+.ce-pendoff i, .ce-pendon i { font-style: normal; color: var(--muted); }
+.ce-pendwhen { font-size: 0.72rem; color: var(--muted); line-height: 1.3; }
+
+.ce-pendacts { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0.2rem; }
+.ce-link {
+  background: none;
+  border: 0;
+  color: var(--lamp);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0 0.3rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+.ce-link.warn { color: #C0563E; }
+.ce-link:disabled { opacity: 0.45; cursor: default; }
+
+.ce-pendsums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.ce-pendsums b { color: var(--cream); font-size: 0.9rem; }
 `

@@ -91,8 +91,9 @@ function optimum(slots: string[], cands: Candidate[]) {
   const n = slots.length
   const BIG = 1e6
   const cost: number[][] = slots.map((s) => cands.map((c) => {
-    // a keeper only in goal, and only a keeper in goal
-    if ((s === 'GK') !== (c.position === 'GK')) return BIG
+    // the same rule the picker uses: only a keeper in goal, and a surplus
+    // keeper outfield is dear rather than forbidden
+    if (s === 'GK' && c.position !== 'GK') return BIG
     return -worthAt(c, s)
   }))
   const pick = hungarian(cost)

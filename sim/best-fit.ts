@@ -216,3 +216,63 @@ const asCandidate = (p: Row, onBench: boolean): Candidate => ({
   say('Nothing was changed. No substitution was made.')
   if (fail) process.exit(1)
 })().catch((e) => { console.error(e); process.exit(1) })
+
+/**
+ * TWO KEEPERS IN THE ELEVEN (chat 92).
+ *
+ * This used to be a switch on /dev/tactics. It is not a thing a manager
+ * needs on his screen -- Ola: "Remove the One Keeper and Two Keepers
+ * buttons from the manager-facing experience. Keep those scenarios
+ * available in development tests" -- but it is very much a thing the
+ * arranger has to survive, because it is what found the bug where the
+ * picker proposed an eleven its own checker then refused.
+ */
+;(async () => {
+  const say2 = (s = '') => console.log(s)
+  say2()
+  say2('TWO KEEPERS, THE CASE THAT USED TO BREAK IT')
+  say2('-------------------------------------------')
+  const mk = (id: string, name: string, position: string, rating: number, onBench: boolean): Candidate =>
+    ({ id, name, position, plays: null, rating, freshness: 100, injured: false, onBench })
+  const xi: Candidate[] = [
+    mk('k1', 'First Keeper', 'GK', 82, false),
+    mk('k2', 'Second Keeper', 'GK', 70, false),
+    mk('d1', 'Back One', 'CB', 80, false), mk('d2', 'Back Two', 'CB', 79, false),
+    mk('d3', 'Back Three', 'LB', 78, false), mk('d4', 'Back Four', 'RB', 77, false),
+    mk('m1', 'Mid One', 'CM', 76, false), mk('m2', 'Mid Two', 'CM', 75, false),
+    mk('m3', 'Mid Three', 'LM', 74, false),
+    mk('f1', 'Front One', 'ST', 73, false), mk('f2', 'Front Two', 'ST', 72, false),
+  ]
+  const bench: Candidate[] = [mk('b1', 'Spare Mid', 'CM', 81, true)]
+
+  let bad = 0
+  for (const f of ARRANGEABLE) {
+    for (const left of [0, 1, 3]) {
+      const r = bestFit(xi, bench, f, left)
+      const inGoal = r.chosen.filter((c) => c.slot === 'GK')
+      if (inGoal.length !== 1 || inGoal[0].position !== 'GK') {
+        console.log(`   FAIL  ${f}/${left}: ${inGoal.length} in goal`)
+        bad++
+      }
+      // and the side it picks must be one the route would accept
+      const asMen = r.chosen.map((c) => ({
+        id: c.id, name: c.name, position: c.position, plays: null,
+      }))
+      const asg = Object.fromEntries(r.chosen.map((c) => [c.id, c.slot]))
+      const verdict = checkArrangement(asMen, f, asg)
+      if (!verdict.ok) {
+        console.log(`   FAIL  ${f}/${left}: the picker proposed what the checker refuses -- ${verdict.why}`)
+        bad++
+      }
+    }
+  }
+  const one = bestFit(xi, bench, '4-4-2', 0)
+  const surplus = one.chosen.find((c) => c.position === 'GK' && c.slot !== 'GK')
+  console.log(`   the better keeper keeps the goal: `
+    + `${one.chosen.find((c) => c.slot === 'GK')!.name}`)
+  console.log(`   the other one stands at ${surplus ? surplus.slot : '(nowhere -- he was dropped)'}`)
+  console.log(bad === 0
+    ? '   PASS  one keeper in goal, and the arrangement is always acceptable'
+    : `   ${bad} FAILED`)
+  if (bad > 0) process.exit(1)
+})()

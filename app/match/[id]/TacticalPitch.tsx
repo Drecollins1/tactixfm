@@ -42,6 +42,14 @@ export function legsClass(freshness: number): string {
   return 'spent'
 }
 
+/** Which line of the pitch a position belongs to, for seating the men. */
+export const BAND_OF: Record<string, 'GK' | 'DEF' | 'MID' | 'FWD'> = {
+  GK: 'GK',
+  CB: 'DEF', LB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
+  CDM: 'MID', CM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
+  ST: 'FWD', CF: 'FWD', LW: 'FWD', RW: 'FWD',
+}
+
 /** The disc colour follows what he is WORTH there, as on the squad page. */
 function band(worth: number): string {
   if (worth >= 80) return 'w1'
@@ -122,9 +130,13 @@ export interface TacticalPitchProps {
   adjust: string | null
   mode: ArrangeMode
   onMode: (mode: ArrangeMode) => void
-  subsLeft: number
+  /** substitutions actually MADE -- the only count that has happened */
+  subsMade: number
+  /** the five */
+  subsTotal: number
+  /** waiting for a stoppage: never added to made, never taken from it */
+  subsQueued: number
   pausesLeft: number
-  queued: number
   onPitch: PitchMan[]
   onBench: PitchMan[]
   onPropose: (formation: string) => void
@@ -159,23 +171,73 @@ const asPlacing = (p: PitchMan): Placing => ({
  * which is what keeps a left back on the left.
  */
 function placeOnPitch(men: Placing[], slots: Slot[]): { man: Placing; slot: Slot }[] {
-  const left = [...men]
+  /**
+   * BY LINE FIRST, THEN BY POSITION.
+   *
+   * This paired a man to a slot of exactly his position and dropped anyone
+   * it could not match onto a heap at the bottom of the pitch. With a
+   * proposal that was fine -- every man holds a template position. With NO
+   * proposal it was not: a side standing LM, CAM, ST reads as a 4-3-3, and
+   * a 4-3-3 has no LM, no CAM and only one ST, so three men were left over
+   * and drawn on top of the goalkeeper. Ola saw it before a formation was
+   * picked, which is the first thing the screen ever shows.
+   *
+   * The lines always agree -- the shape being drawn is the one derived
+   * from these very men -- so the line is what seats them, and the exact
+   * position only decides who gets which place within it. Left-sided men
+   * go to left-sided slots, and nobody is left over.
+   */
+  const lineOf = (pos: string) => BAND_OF[pos] ?? 'MID'
+  const side = (pos: string) =>
+    pos.startsWith('L') ? 0 : pos.startsWith('R') ? 2 : 1
+
   const out: { man: Placing; slot: Slot }[] = []
-  const byX = [...slots].sort((a, b) => a.x - b.x)
-  for (const slot of byX) {
-    const at = left.findIndex((m) => m.to === slot.pos)
-    if (at < 0) continue
-    out.push({ man: left.splice(at, 1)[0], slot })
+  const spare: Slot[] = []
+
+  for (const band of ['GK', 'DEF', 'MID', 'FWD'] as const) {
+    const here = slots.filter((s) => lineOf(s.pos) === band).sort((a, b) => a.x - b.x)
+    const theirs = men.filter((m) => lineOf(m.to) === band)
+
+    // exact position first, so a left back takes the left-back place
+    const free = [...here]
+    const unplaced: Placing[] = []
+    for (const m of theirs) {
+      const at = free.findIndex((s) => s.pos === m.to)
+      if (at >= 0) out.push({ man: m, slot: free.splice(at, 1)[0] })
+      else unplaced.push(m)
+    }
+    // then by which side of the pitch he belongs on, left to right
+    unplaced.sort((a, b) => side(a.to) - side(b.to))
+    for (const m of unplaced) {
+      if (free.length === 0) break
+      let best = 0
+      for (let i = 1; i < free.length; i++) {
+        if (Math.abs(side(free[i].pos) - side(m.to)) < Math.abs(side(free[best].pos) - side(m.to))) best = i
+      }
+      out.push({ man: m, slot: free.splice(best, 1)[0] })
+    }
+    spare.push(...free)
   }
-  // anyone the shape could not seat (it should not happen) goes on the bench row
-  for (const m of left) out.push({ man: m, slot: { pos: m.to, x: 50, y: 95 } })
+
+  /**
+   * Only reachable if the lines genuinely disagree with the shape, which
+   * the templates rule out -- but a man drawn in the wrong place is better
+   * than a man drawn on top of the keeper, so leftovers take leftover
+   * slots rather than a heap.
+   */
+  const seated = new Set(out.map((x) => x.man.id))
+  for (const m of men) {
+    if (seated.has(m.id)) continue
+    const slot = spare.shift()
+    if (slot) out.push({ man: m, slot })
+  }
   return out
 }
 
 export default function TacticalPitch(props: TacticalPitchProps) {
   const {
     open, onToggle, working, playingNow, savedFormation, formations,
-    proposal, adjust, mode, onMode, subsLeft, pausesLeft, queued,
+    proposal, adjust, mode, onMode, subsMade, subsTotal, subsQueued, pausesLeft,
     onPitch, onBench, onPropose, onSwap, onConfirm, onCancel,
   } = props
 
@@ -240,13 +302,11 @@ export default function TacticalPitch(props: TacticalPitchProps) {
           </div>
 
           <div className="ce-tpcount">
-            <span>
-              <b>{subsLeft}</b> of 5 substitutions
-              {queued > 0 ? <em> · {queued} waiting</em> : null}
-            </span>
-            <span><b>{pausesLeft}</b> of 3 stoppages</span>
+            <span><b>{subsMade}</b> made</span>
+            <span><b>{subsQueued}</b> waiting</span>
+            <span><b>{Math.max(0, subsTotal - subsMade - subsQueued)}</b> left of {subsTotal}</span>
+            <span><b>{pausesLeft}</b> stoppages</span>
           </div>
-
           {/* THE PITCH */}
           <div
             className="ce-tpitch"

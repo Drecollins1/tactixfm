@@ -501,8 +501,16 @@ export function bestFit(
   const solve = (toll: number): (string | null)[] => {
     const BIG = 1e7
     const cost = slots.map((slot) => eligible.map((c) => {
-      // a keeper in goal and nobody else, as make_sub has always insisted
-      if ((slot === 'GK') !== (c.position === 'GK')) return BIG
+      /**
+       * NOBODY BUT A KEEPER IN GOAL -- and that is the only forbidden
+       * thing. A SURPLUS keeper standing outfield is legal and merely
+       * dear: slotFit already charges him 0.5 for it. Treating that as
+       * forbidden too was a real fault, because the toll below could
+       * then never outweigh it, so a side with two keepers kept reaching
+       * the bench however few substitutions it had left. The two-keeper
+       * case in sim/best-fit.ts is what caught it.
+       */
+      if (slot === 'GK' && c.position !== 'GK') return BIG
       return -worthAt(c, slot) + (onPitch.has(c.id) ? 0 : toll)
     }))
     const pick = assign(cost)

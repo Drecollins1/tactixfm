@@ -30,6 +30,7 @@
 
 import { useState } from 'react'
 import { css } from '../../match/[id]/matchCss'
+import PendingChanges from '../../match/[id]/PendingChanges'
 import TacticalPitch, {
   type Placing, type Proposal, type SubOffOn, type ArrangeMode,
 } from '../../match/[id]/TacticalPitch'
@@ -66,11 +67,6 @@ const XI: Player[] = [
   { id: 'p11', name: 'K. Toure', position: 'ST', overall_rating: 72, freshness: 95, injured_for: 0, plays: null },
 ]
 
-/** The man who makes the keeper question real: swap him in for K. Toure. */
-const SECOND_KEEPER: Player = {
-  id: 'p12', name: 'S. Owusu', position: 'GK', overall_rating: 70, freshness: 100, injured_for: 0, plays: null,
-}
-
 const BENCH: Player[] = [
   { id: 'b1', name: 'U. Diallo', position: 'CAM', overall_rating: 84, freshness: 100, injured_for: 0, plays: null },
   { id: 'b2', name: 'K. Okonkwo', position: 'CM', overall_rating: 79, freshness: 100, injured_for: 0, plays: null },
@@ -85,7 +81,6 @@ const SHAPES = ['4-4-2', '4-3-3', '3-5-2', '5-3-2', '4-2-3-1', '4-5-1', '5-4-1']
 const SAVED = '4-3-3'
 
 export default function DevTactics() {
-  const [twoKeepers, setTwoKeepers] = useState(false)
   const [xi, setXi] = useState<Player[]>(XI)
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [adjust, setAdjust] = useState<string | null>(null)
@@ -107,27 +102,15 @@ export default function DevTactics() {
   })
 
   const SUBS_TOTAL = 5
-  const subsLeft = SUBS_TOTAL - queue.length
+  /** nothing is MADE in the fixture: there is no engine to make it */
+  const made = 0
+  const subsLeft = SUBS_TOTAL - made - queue.length
 
   /** What the ENGINE would play, from the men as they stand. */
   const playingNow = shapeFor(
     xi.map((p) => ({ position: p.position, plays: p.plays })),
     confirmed ?? SAVED,
   )
-
-  function reset(withKeeper: boolean) {
-    const base = withKeeper
-      ? [...XI.filter((p) => p.id !== 'p11'), SECOND_KEEPER]
-      : XI
-    setXi(base)
-    setTwoKeepers(withKeeper)
-    setProposal(null)
-    setAdjust(null)
-    setConfirmed(null)
-    setRefused(null)
-    setLog([])
-    setQueue([])
-  }
 
   /**
    * The two ways, both real.
@@ -289,23 +272,6 @@ export default function DevTactics() {
           live match uses.
         </p>
 
-        <div className="ce-tpshapes" style={{ marginBottom: '0.75rem' }}>
-          <button
-            type="button"
-            className={twoKeepers ? 'ce-pill' : 'ce-pill on'}
-            onClick={() => reset(false)}
-          >
-            One keeper
-          </button>
-          <button
-            type="button"
-            className={twoKeepers ? 'ce-pill on' : 'ce-pill'}
-            onClick={() => reset(true)}
-          >
-            Two keepers
-          </button>
-        </div>
-
         <TacticalPitch
           open
           onToggle={() => { setProposal(null); setAdjust(null) }}
@@ -320,15 +286,33 @@ export default function DevTactics() {
             setMode(m)
             if (proposal) propose(proposal.formation, m)
           }}
-          subsLeft={subsLeft}
+          subsMade={made}
+          subsTotal={SUBS_TOTAL}
+          subsQueued={queue.length}
           pausesLeft={3}
-          queued={queue.length}
           onPitch={xi}
           onBench={BENCH}
           onPropose={(f) => propose(f)}
           onSwap={swap}
           onConfirm={confirm}
           onCancel={() => { setProposal(null); setAdjust(null); setRefused(null) }}
+        />
+
+        <PendingChanges
+          playingNow={playingNow}
+          savedFormation={SAVED}
+          made={made}
+          total={SUBS_TOTAL}
+          pausesLeft={3}
+          queue={queue.map((q) => ({
+            offId: q.offId, offName: q.offName, offRating: q.offRating,
+            onId: q.onId, onName: q.onName, onRating: q.onRating, slot: q.slot,
+          }))}
+          working={false}
+          onEditShape={() => propose(playingNow)}
+          onRevertShape={playingNow === SAVED ? null : () => propose(SAVED)}
+          onCancelSub={(onId) => setQueue(queue.filter((q) => q.onId !== onId))}
+          onClear={() => setQueue([])}
         />
 
         {refused && (

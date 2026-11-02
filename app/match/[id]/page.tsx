@@ -1812,9 +1812,10 @@ export default function MatchPage() {
                           else void propose(proposal.formation)
                         }
                       }}
-                      subsLeft={Math.max(0, (control.subsLeft ?? 0) - plan.length)}
+                      subsMade={MAX_SUBS - (control.subsLeft ?? MAX_SUBS)}
+                      subsTotal={MAX_SUBS}
+                      subsQueued={plan.length}
                       pausesLeft={control.pausesLeft ?? 0}
-                      queued={plan.length}
                       onPitch={onPitch}
                       onBench={onBench}
                       onPropose={(f) => {
