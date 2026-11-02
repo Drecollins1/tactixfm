@@ -111,7 +111,32 @@ function cost(man: Man, slot: string): number {
     // already in goal keeps it.
     if (man.position === 'GK' && slot === 'GK') return spotOf(man) === 'GK' ? -1 : 0
     if (slot === 'GK') return 10_000           // an outfielder in goal: never
-    return 5_000                                // a surplus keeper outfield: last resort
+
+    /**
+     * A SURPLUS KEEPER (chat 92, Ola: "ensure the auto-arranger doesn't
+     * unnecessarily put a goalkeeper outfield when a sensible alternative
+     * exists").
+     *
+     * There is no alternative to SOMEBODY going outfield: two keepers,
+     * one goal. The question is where, and the honest answer is that the
+     * engine does not care. slotFit charges a keeper 0.5 the moment he
+     * leaves his line -- `if (own === 'GK' || slot === 'GK') return 0.5`
+     * -- with no further penalty for distance. Centre back and right wing
+     * cost him exactly the same.
+     *
+     * So sending him to defence instead buys nothing for him, and costs
+     * the defender he displaces: that man goes forward at 0.75, where he
+     * was at 1.0. The side is worse off by the engine's own arithmetic.
+     * This was tried -- a term pulling the keeper towards the back line --
+     * and it is wrong, so it is not here.
+     *
+     * A flat, very dear figure, then: he is placed last, into whatever
+     * the outfielders did not want, and the better keeper keeps the goal
+     * because the one already standing in it is the only man with a
+     * negative cost for it. The real answer is to substitute him, which
+     * is phase 5, and the note on screen says what he costs either way.
+     */
+    return 5_000
   }
   const gap = Math.abs(indexOf(man.position) - indexOf(slot))
   let c: number
@@ -259,6 +284,15 @@ export function arrange(xi: Man[], formation: string): Arrangement {
 function noteFor(position: string, slot: string, gap: number, fit: number): string | null {
   if (position === slot) return null
   const pct = Math.round((1 - fit) * 100)
+  /**
+   * A keeper outfield is its own case, and worth saying plainly: he gives
+   * half of himself wherever he is put, so there is no better slot to move
+   * him to -- only a substitution.
+   */
+  if (position === 'GK') {
+    return `${slot} is not a goalkeeper's job. He gives about ${pct}% less there, `
+      + 'and would anywhere outfield. Substituting him is the only real fix.'
+  }
   if (gap === 0) {
     return `A ${position} playing ${slot}. Same line, so he loses nothing for the distance, `
       + 'but he is judged as a ' + slot + ' rather than a ' + position + '.'

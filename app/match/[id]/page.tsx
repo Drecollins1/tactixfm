@@ -49,6 +49,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
+import TacticalPitch, {
+  legsClass, type Placing, type Proposal,
+} from './TacticalPitch'
 import { supabase } from '../../../lib/supabase'
 import { kickoffText } from '../../../lib/matchClock'
 import { useDeviceZone } from '../../../lib/useDeviceZone'
@@ -192,44 +195,6 @@ interface Squad {
   push?: number
 }
 
-/**
- * WHERE EVERYONE WOULD STAND IN A SHAPE (chat 92, phase 3).
- *
- * What the `arrange` action answers, before anything is written. One entry
- * per man: where he is now, where the shape would put him, and what that
- * costs. The screen shows this as a PROPOSAL -- a manager may swap two of
- * them or back out entirely, and nothing has changed until he confirms.
- */
-interface Placing {
-  id: string
-  name: string
-  position: string
-  from: string
-  to: string
-  moved: boolean
-  lineGap: number
-  fit: number
-  note: string | null
-  rating: number
-  effective: number
-  freshness: number
-}
-
-interface Proposal {
-  formation: string
-  /** the shape the side is counted as RIGHT NOW, which is what is being played */
-  playingNow: string
-  placings: Placing[]
-}
-
-/** Which band a slot belongs to, for drawing the pitch top to bottom. */
-const BAND_OF: Record<string, 'GK' | 'DEF' | 'MID' | 'FWD'> = {
-  GK: 'GK',
-  CB: 'DEF', LB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
-  CDM: 'MID', CM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
-  ST: 'FWD', CF: 'FWD', LW: 'FWD', RW: 'FWD',
-}
-
 /** The slots of each line, left to right, for moving a man during a match (chat 41). */
 const LINE_SLOTS: Record<string, string[]> = {
   Defence: ['LWB', 'LB', 'CB', 'RB', 'RWB'],
@@ -237,12 +202,6 @@ const LINE_SLOTS: Record<string, string[]> = {
   Attack: ['LW', 'ST', 'CF', 'RW'],
 }
 
-/** The same three bands the squad page uses, so a bar means the same thing. */
-function legsClass(freshness: number): string {
-  if (freshness >= 75) return 'fresh'
-  if (freshness >= 45) return 'tiring'
-  return 'spent'
-}
 
 /**
  * The lines of a side, in the order they stand. Dare could read "CB" and "LW"
@@ -1734,197 +1693,29 @@ export default function MatchPage() {
                       from the next minute (chat 42, Ola: "A").
                     */}
                     {/*
-                      THE TACTICAL PITCH (chat 92, phase 3).
-
-                      Ola picked 4-5-1 and the engine went on playing 4-3-3,
-                      because the label was written and nobody moved. Phases 1
-                      and 2 made a confirmed shape true; this is the screen
-                      that lets him see it and say yes to it. The animated
-                      pitch above is untouched -- that one shows the football,
-                      this one shows the side.
+                      THE TACTICAL PITCH (chat 92, phase 3), lifted whole
+                      into its own file so the dev route at /dev/tactics can
+                      mount THIS component rather than a copy of it.
                     */}
-                    <div className="ce-tacticpitch">
-                      <button
-                        className="ce-pill wide"
-                        disabled={working}
-                        onClick={() => {
-                          setShowPitch(!showPitch)
-                          if (showPitch) { setProposal(null); setAdjust(null) }
-                        }}
-                      >
-                        {showPitch ? 'Hide tactical pitch' : 'Tactical pitch'}
-                      </button>
-
-                      {showPitch && (
-                        <div className="ce-tp">
-                          {/* CURRENT against PROPOSED, never one word for both */}
-                          <div className="ce-tphead">
-                            <div>
-                              <span className="ce-tplabel">On the pitch now</span>
-                              <strong>{proposal?.playingNow ?? control.playingNow ?? control.formation}</strong>
-                            </div>
-                            {proposal ? (
-                              <div className="ce-tpprop">
-                                <span className="ce-tplabel">Proposed</span>
-                                <strong>{proposal.formation}</strong>
-                              </div>
-                            ) : (
-                              <div className="ce-tpsaved">
-                                <span className="ce-tplabel">Saved in squad</span>
-                                <strong>{control.savedFormation ?? '—'}</strong>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* the eleven, in the lines they stand in */}
-                          <div className="ce-tpgrass">
-                            {(['FWD', 'MID', 'DEF', 'GK'] as const).map((band) => {
-                              const men = (proposal
-                                ? proposal.placings.filter((p) => BAND_OF[p.to] === band)
-                                : onPitch
-                                  .map((p) => ({
-                                    id: p.id, name: p.name, position: p.position,
-                                    from: p.plays ?? p.position, to: p.plays ?? p.position,
-                                    moved: false, lineGap: 0, fit: 1, note: null,
-                                    rating: p.overall_rating,
-                                    effective: p.overall_rating,
-                                    freshness: typeof p.freshness === 'number' ? p.freshness : 100,
-                                  }))
-                                  .filter((p) => BAND_OF[p.to] === band))
-                              if (men.length === 0) return null
-                              return (
-                                <div className="ce-tpband" key={band}>
-                                  {men.map((p) => {
-                                    const hurt = (squad.find((s) => s.id === p.id)?.injured_for ?? 0) > 0
-                                    return (
-                                      <button
-                                        key={p.id}
-                                        type="button"
-                                        className={
-                                          'ce-tpman'
-                                          + (adjust === p.id ? ' picked' : '')
-                                          + (p.moved ? ' moved' : '')
-                                          + (p.position !== p.to ? ' outpos' : '')
-                                        }
-                                        disabled={!proposal || working}
-                                        aria-label={`${p.name}, ${p.to}`}
-                                        onClick={() => swapInProposal(p.id)}
-                                      >
-                                        <span className="ce-tpslot">
-                                          {p.position === p.to ? p.to : `${p.position}→${p.to}`}
-                                        </span>
-                                        <span className="ce-tpname">{p.name}</span>
-                                        <span className="ce-tpnums">
-                                          {p.effective !== p.rating
-                                            ? <>{p.rating}<em>→{p.effective}</em></>
-                                            : p.rating}
-                                        </span>
-                                        <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(p.freshness)}`}>
-                                          <i style={{ width: `${hurt ? 100 : p.freshness}%` }} />
-                                        </span>
-                                      </button>
-                                    )
-                                  })}
-                                </div>
-                              )
-                            })}
-                          </div>
-
-                          {/*
-                            THE BENCH, so a manager can tell who is there
-                            without opening the substitution panel. Reading
-                            only: making the change is phase 5, and nothing
-                            here pretends otherwise.
-                          */}
-                          {onBench.length > 0 && (
-                            <div className="ce-tpbench">
-                              <span className="ce-tplabel">Bench · {onBench.length}</span>
-                              <div className="ce-tpbenchrow">
-                                {onBench.map((p) => {
-                                  const hurt = (p.injured_for ?? 0) > 0
-                                  const left = typeof p.freshness === 'number' ? p.freshness : 100
-                                  return (
-                                    <div className="ce-tpsub" key={p.id}>
-                                      <span className="ce-tpslot">{p.plays ?? p.position}</span>
-                                      <span className="ce-tpname">{p.name}</span>
-                                      <span className="ce-tpnums">{p.overall_rating}</span>
-                                      <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(left)}`}>
-                                        <i style={{ width: `${hurt ? 100 : left}%` }} />
-                                      </span>
-                                    </div>
-                                  )
-                                })}
-                              </div>
-                            </div>
-                          )}
-
-                          {proposal && (
-                            <p className="ce-tphint">
-                              {adjust
-                                ? 'Now tap the man he should change places with.'
-                                : 'Tap two men to swap their places.'}
-                            </p>
-                          )}
-
-                          {/* what it costs, before he says yes */}
-                          {proposal && proposal.placings.some((p) => p.note) && (
-                            <ul className="ce-tpnotes">
-                              {proposal.placings.filter((p) => p.note).map((p) => (
-                                <li key={p.id} className={p.lineGap > 0 ? 'hard' : ''}>
-                                  <strong>{p.name}</strong> {p.note}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-
-                          {/* the seven shapes */}
-                          <div className="ce-tpshapes">
-                            {control.formations.map((f) => (
-                              <button
-                                key={f}
-                                type="button"
-                                className={
-                                  'ce-pill'
-                                  + (proposal?.formation === f ? ' on' : '')
-                                  + (!proposal && f === control.formation ? ' now' : '')
-                                }
-                                disabled={working}
-                                onClick={() => propose(f)}
-                              >
-                                {f}
-                              </button>
-                            ))}
-                          </div>
-
-                          {proposal && (
-                            <div className="ce-tpdo">
-                              <button
-                                className="ce-pill"
-                                disabled={working}
-                                onClick={() => { setProposal(null); setAdjust(null) }}
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                className="ce-pill go"
-                                disabled={working}
-                                onClick={() => void confirmProposal()}
-                              >
-                                Confirm {proposal.formation}
-                              </button>
-                            </div>
-                          )}
-
-                          {proposal && (
-                            <p className="ce-tpwhen">
-                              Takes effect from the next minute. Your saved squad
-                              formation does not change.
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
+                    <TacticalPitch
+                      open={showPitch}
+                      onToggle={() => {
+                        setShowPitch(!showPitch)
+                        if (showPitch) { setProposal(null); setAdjust(null) }
+                      }}
+                      working={working}
+                      playingNow={control.playingNow ?? control.formation}
+                      savedFormation={control.savedFormation ?? null}
+                      formations={control.formations}
+                      proposal={proposal}
+                      adjust={adjust}
+                      onPitch={onPitch}
+                      onBench={onBench}
+                      onPropose={(f) => void propose(f)}
+                      onSwap={swapInProposal}
+                      onConfirm={() => void confirmProposal()}
+                      onCancel={() => { setProposal(null); setAdjust(null) }}
+                    />
                     <div className="ce-orders">
                       <button
                         className="ce-pill wide"
