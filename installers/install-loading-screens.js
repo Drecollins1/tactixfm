@@ -1,168 +1,50 @@
 /**
  * install-loading-screens.js  —  Tactix FM
  *
- * WHY THIS EXISTS
+ * SUPERSEDED. THIS SCRIPT NO LONGER WRITES ANYTHING. Running it does nothing
+ * but print this explanation and stop.
+ *
+ * WHAT IT USED TO DO
  *
  * Dare, chat 41: "loading state to be added to all pages, instead of rendering
- * all pages on each toggle." Tapping Club, Squad, Fixtures, Table or Market
- * left the OLD page on screen, apparently dead, until the new one had fetched
- * everything. On a phone on mobile data that is long enough to wonder whether
- * the tap registered, and to tap again.
+ * all pages on each toggle." It added components/PageLoading.tsx and a
+ * loading.tsx for eight routes -- dashboard, squad, squad/select, fixtures,
+ * table, market, match/[id], account -- so that tapping a tab showed the
+ * wordmark and a few bars straight away instead of leaving the old page on
+ * screen.
  *
- * Next.js renders a route's loading.tsx the instant the tab is tapped. So every
- * page gets one, all showing the same thing: the wordmark and a few bars where
- * the content will be.
+ * WHY IT WAS TAKEN OUT
  *
- * Deliberately plain -- no spinner, no percentage. It is on screen for well
- * under a second, and anything moving fast there is just noise. A phone set to
- * reduce motion gets no movement at all.
+ * Those eight loading.tsx files were the cause of a hang Ola caught in his own
+ * gameplay recording: opening a match URL directly -- a bookmark, a refresh, a
+ * link from outside the app -- stopped on the wordmark-and-bars screen and
+ * stayed there. Reaching the same page from inside the app was fine.
  *
- * WHAT IS ADDED
+ * A loading.tsx wraps its page in a Suspense boundary. On five of the eight
+ * routes React answered that by sending a PENDING boundary (<!--$?-->): the
+ * loading screen visible, the real page parked in a hidden container, and an
+ * $RC() call to swap them over. When that call did not fire the manager was
+ * left looking at the loading screen for good. Measured on a production build,
+ * the five routes whose HTML carried an $RC call -- dashboard, fixtures, squad,
+ * table, match/[id] -- were exactly the five that hung, and the four without it
+ * -- login, account, market, squad/select -- were exactly the four that did not.
  *
- * - components/PageLoading.tsx  the screen itself, one copy
- * - a loading.tsx for: dashboard, squad, squad/select, fixtures, table, market,
- *   match/[id], account
+ * Every one of those pages already draws its own loading state off
+ * `authLoading || loading`, so with no loading.tsx above it that state lands
+ * directly in the body and there is no reveal left to wait on.
  *
- * Nothing existing is touched: these are new files only, so there is nothing to
- * overwrite and nothing to undo.
+ * The payload is gone from this file deliberately: restoring those files would
+ * put the hang back. If the instant-tab-feedback idea is ever wanted again it
+ * has to be built some other way -- not with a route-level loading.tsx.
  *
- * SAFE TO RUN TWICE.
+ * See commit "A loading screen a manager cannot leave" and
+ * components/PageLoading.tsx, which is kept but is no longer referenced.
  */
 
-const fs = require('fs');
-const path = require('path');
-
-const FILES = [
-  {
-    target: 'components/PageLoading.tsx',
-    b64:
-    'LyoqCiAqIFRhY3RpeCBGTSDigJQgd2hhdCBhIHBhZ2Ugc2hvd3Mgd2hpbGUgaXQgaXMgYXJyaXZpbmcgIChjb21wb25lbnRzL1Bh' +
-    'Z2VMb2FkaW5nLnRzeCkKICoKICogRGFyZSwgY2hhdCA0MTogImxvYWRpbmcgc3RhdGUgdG8gYmUgYWRkZWQgdG8gYWxsIHBhZ2Vz' +
-    'LCBpbnN0ZWFkIG9mIHJlbmRlcmluZwogKiBhbGwgcGFnZXMgb24gZWFjaCB0b2dnbGUuIiBUYXBwaW5nIENsdWIsIFNxdWFkLCBG' +
-    'aXh0dXJlcywgVGFibGUgb3IgTWFya2V0CiAqIGxlZnQgdGhlIHNjcmVlbiBvbiB0aGUgb2xkIHBhZ2UsIGFwcGFyZW50bHkgZGVh' +
-    'ZCwgdW50aWwgdGhlIG5ldyBvbmUgaGFkCiAqIGZldGNoZWQgZXZlcnl0aGluZyAtLSBvbiBhIHBob25lIG9uIE5pZ2VyaWFuIG1v' +
-    'YmlsZSBkYXRhIHRoYXQgaXMgYSBsb25nIHRpbWUKICogdG8gd29uZGVyIHdoZXRoZXIgdGhlIHRhcCByZWdpc3RlcmVkLgogKgog' +
-    'KiBOZXh0LmpzIHNob3dzIGEgcm91dGUncyBsb2FkaW5nLnRzeCB0aGUgaW5zdGFudCBhIHRhYiBpcyB0YXBwZWQsIHNvIHRoZQog' +
-    'KiBhbnN3ZXIgaXMgdGhlIHNhbWUgc2hhcGUgZm9yIGV2ZXJ5IHBhZ2U6IHRoZSB3b3JkbWFyaywgdGhlbiBhIGZldyBiYXJzIHdo' +
-    'ZXJlCiAqIHRoZSBjb250ZW50IHdpbGwgYmUuIEl0IHNheXMgInlvdXIgdGFwIHdvcmtlZCwgaXQgaXMgY29taW5nIiBhbmQgbm90' +
-    'aGluZwogKiBtb3JlLCB3aGljaCBpcyBhbGwgaXQgbmVlZHMgdG8gc2F5LgogKgogKiBEZWxpYmVyYXRlbHkgcGxhaW46IG5vIHNw' +
-    'aW5uZXIsIG5vIHBlcmNlbnRhZ2UsIG5vIGNsZXZlcm5lc3MuIEl0IGlzIG9uCiAqIHNjcmVlbiBmb3Igd2VsbCB1bmRlciBhIHNl' +
-    'Y29uZCBhbmQgYW55dGhpbmcgbW92aW5nIGZhc3QgaXMganVzdCBub2lzZS4KICovCgpjb25zdCBCQVJTID0gWwogIHsgdzogJzYy' +
-    'JScsIGg6ICcyLjRyZW0nLCBnYXA6ICcxLjI1cmVtJyB9LAogIHsgdzogJzg4JScsIGg6ICcxcmVtJywgZ2FwOiAnMC42cmVtJyB9' +
-    'LAogIHsgdzogJzc0JScsIGg6ICcxcmVtJywgZ2FwOiAnMnJlbScgfSwKICB7IHc6ICcxMDAlJywgaDogJzQuNXJlbScsIGdhcDog' +
-    'JzAuODVyZW0nIH0sCiAgeyB3OiAnMTAwJScsIGg6ICc0LjVyZW0nLCBnYXA6ICcwLjg1cmVtJyB9LAogIHsgdzogJzEwMCUnLCBo' +
-    'OiAnNC41cmVtJywgZ2FwOiAnMCcgfSwKXQoKZXhwb3J0IGRlZmF1bHQgZnVuY3Rpb24gUGFnZUxvYWRpbmcoKSB7CiAgcmV0dXJu' +
-    'ICgKICAgIDxtYWluIGNsYXNzTmFtZT0iY2UtbG9hZCI+CiAgICAgIDxzdHlsZT57Y3NzfTwvc3R5bGU+CiAgICAgIDxkaXYgY2xh' +
-    'c3NOYW1lPSJjZS1sb2FkZnJhbWUiPgogICAgICAgIDxwIGNsYXNzTmFtZT0iY2UtbG9hZG1hcmsiPlRhY3RpeCBGTTwvcD4KICAg' +
-    'ICAgICB7QkFSUy5tYXAoKGIsIGkpID0+ICgKICAgICAgICAgIDxzcGFuCiAgICAgICAgICAgIGtleT17aX0KICAgICAgICAgICAg' +
-    'Y2xhc3NOYW1lPSJjZS1iYXIiCiAgICAgICAgICAgIHN0eWxlPXt7IHdpZHRoOiBiLncsIGhlaWdodDogYi5oLCBtYXJnaW5Cb3R0' +
-    'b206IGIuZ2FwIH19CiAgICAgICAgICAvPgogICAgICAgICkpfQogICAgICA8L2Rpdj4KICAgIDwvbWFpbj4KICApCn0KCmNvbnN0' +
-    'IGNzcyA9IGAKLmNlLWxvYWQgewogIC0tcGl0Y2g6ICAjMEIxNzEyOwogIC0tcmFpc2VkOiAjMTMyMDE5OwogIC0tbXV0ZWQ6ICAj' +
-    'ODY5QThEOwoKICBtaW4taGVpZ2h0OiAxMDBkdmg7CiAgYmFja2dyb3VuZDogdmFyKC0tcGl0Y2gpOwogIGNvbG9yOiB2YXIoLS1t' +
-    'dXRlZCk7CiAgZm9udC1mYW1pbHk6ICdCYXJsb3cnLCBzeXN0ZW0tdWksIHNhbnMtc2VyaWY7CiAgZGlzcGxheTogZmxleDsKICBq' +
-    'dXN0aWZ5LWNvbnRlbnQ6IGNlbnRlcjsKICBwYWRkaW5nOiAycmVtIDEuMjVyZW0gM3JlbTsKfQoKLmNlLWxvYWRmcmFtZSB7IHdp' +
-    'ZHRoOiAxMDAlOyBtYXgtd2lkdGg6IDMwcmVtOyB9CgouY2UtbG9hZG1hcmsgewogIGZvbnQtZmFtaWx5OiAnQmFybG93IFNlbWkg' +
-    'Q29uZGVuc2VkJywgc3lzdGVtLXVpLCBzYW5zLXNlcmlmOwogIGZvbnQtd2VpZ2h0OiA3MDA7CiAgZm9udC1zaXplOiAwLjk1cmVt' +
-    'OwogIGNvbG9yOiB2YXIoLS1tdXRlZCk7CiAgbWFyZ2luOiAwIDAgMnJlbTsKfQoKLmNlLWJhciB7CiAgZGlzcGxheTogYmxvY2s7' +
-    'CiAgYmFja2dyb3VuZDogdmFyKC0tcmFpc2VkKTsKICBib3JkZXItcmFkaXVzOiAzcHg7CiAgYW5pbWF0aW9uOiBjZS1icmVhdGhl' +
-    'IDEuNHMgZWFzZS1pbi1vdXQgaW5maW5pdGU7Cn0KCkBrZXlmcmFtZXMgY2UtYnJlYXRoZSB7CiAgMCUsIDEwMCUgeyBvcGFjaXR5' +
-    'OiAxOyB9CiAgNTAlICAgICAgeyBvcGFjaXR5OiAwLjQ1OyB9Cn0KCi8qIGEgcGhvbmUgdGhhdCBhc2tzIGZvciBsZXNzIG1vdmVt' +
-    'ZW50IGdldHMgbm9uZSAqLwpAbWVkaWEgKHByZWZlcnMtcmVkdWNlZC1tb3Rpb246IHJlZHVjZSkgewogIC5jZS1iYXIgeyBhbmlt' +
-    'YXRpb246IG5vbmU7IH0KfQpgCg==',
-  },
-  {
-    target: 'app/dashboard/loading.tsx',
-    b64:
-    'LyoqCiAqIFNob3duIHRoZSBpbnN0YW50IHRoaXMgdGFiIGlzIHRhcHBlZCwgdW50aWwgdGhlIHBhZ2UgaGFzIHdoYXQgaXQgbmVl' +
-    'ZHMKICogKGNoYXQgNDEsIGZyb20gRGFyZSkuIFNhbWUgc2NyZWVuIGV2ZXJ5d2hlcmUgLS0gc2VlIGNvbXBvbmVudHMvUGFnZUxv' +
-    'YWRpbmcuCiAqLwppbXBvcnQgUGFnZUxvYWRpbmcgZnJvbSAnLi4vLi4vY29tcG9uZW50cy9QYWdlTG9hZGluZycKCmV4cG9ydCBk' +
-    'ZWZhdWx0IGZ1bmN0aW9uIExvYWRpbmcoKSB7CiAgcmV0dXJuIDxQYWdlTG9hZGluZyAvPgp9Cg==',
-  },
-  {
-    target: 'app/squad/loading.tsx',
-    b64:
-    'LyoqCiAqIFNob3duIHRoZSBpbnN0YW50IHRoaXMgdGFiIGlzIHRhcHBlZCwgdW50aWwgdGhlIHBhZ2UgaGFzIHdoYXQgaXQgbmVl' +
-    'ZHMKICogKGNoYXQgNDEsIGZyb20gRGFyZSkuIFNhbWUgc2NyZWVuIGV2ZXJ5d2hlcmUgLS0gc2VlIGNvbXBvbmVudHMvUGFnZUxv' +
-    'YWRpbmcuCiAqLwppbXBvcnQgUGFnZUxvYWRpbmcgZnJvbSAnLi4vLi4vY29tcG9uZW50cy9QYWdlTG9hZGluZycKCmV4cG9ydCBk' +
-    'ZWZhdWx0IGZ1bmN0aW9uIExvYWRpbmcoKSB7CiAgcmV0dXJuIDxQYWdlTG9hZGluZyAvPgp9Cg==',
-  },
-  {
-    target: 'app/squad/select/loading.tsx',
-    b64:
-    'LyoqCiAqIFNob3duIHRoZSBpbnN0YW50IHRoaXMgdGFiIGlzIHRhcHBlZCwgdW50aWwgdGhlIHBhZ2UgaGFzIHdoYXQgaXQgbmVl' +
-    'ZHMKICogKGNoYXQgNDEsIGZyb20gRGFyZSkuIFNhbWUgc2NyZWVuIGV2ZXJ5d2hlcmUgLS0gc2VlIGNvbXBvbmVudHMvUGFnZUxv' +
-    'YWRpbmcuCiAqLwppbXBvcnQgUGFnZUxvYWRpbmcgZnJvbSAnLi4vLi4vLi4vY29tcG9uZW50cy9QYWdlTG9hZGluZycKCmV4cG9y' +
-    'dCBkZWZhdWx0IGZ1bmN0aW9uIExvYWRpbmcoKSB7CiAgcmV0dXJuIDxQYWdlTG9hZGluZyAvPgp9Cg==',
-  },
-  {
-    target: 'app/fixtures/loading.tsx',
-    b64:
-    'LyoqCiAqIFNob3duIHRoZSBpbnN0YW50IHRoaXMgdGFiIGlzIHRhcHBlZCwgdW50aWwgdGhlIHBhZ2UgaGFzIHdoYXQgaXQgbmVl' +
-    'ZHMKICogKGNoYXQgNDEsIGZyb20gRGFyZSkuIFNhbWUgc2NyZWVuIGV2ZXJ5d2hlcmUgLS0gc2VlIGNvbXBvbmVudHMvUGFnZUxv' +
-    'YWRpbmcuCiAqLwppbXBvcnQgUGFnZUxvYWRpbmcgZnJvbSAnLi4vLi4vY29tcG9uZW50cy9QYWdlTG9hZGluZycKCmV4cG9ydCBk' +
-    'ZWZhdWx0IGZ1bmN0aW9uIExvYWRpbmcoKSB7CiAgcmV0dXJuIDxQYWdlTG9hZGluZyAvPgp9Cg==',
-  },
-  {
-    target: 'app/table/loading.tsx',
-    b64:
-    'LyoqCiAqIFNob3duIHRoZSBpbnN0YW50IHRoaXMgdGFiIGlzIHRhcHBlZCwgdW50aWwgdGhlIHBhZ2UgaGFzIHdoYXQgaXQgbmVl' +
-    'ZHMKICogKGNoYXQgNDEsIGZyb20gRGFyZSkuIFNhbWUgc2NyZWVuIGV2ZXJ5d2hlcmUgLS0gc2VlIGNvbXBvbmVudHMvUGFnZUxv' +
-    'YWRpbmcuCiAqLwppbXBvcnQgUGFnZUxvYWRpbmcgZnJvbSAnLi4vLi4vY29tcG9uZW50cy9QYWdlTG9hZGluZycKCmV4cG9ydCBk' +
-    'ZWZhdWx0IGZ1bmN0aW9uIExvYWRpbmcoKSB7CiAgcmV0dXJuIDxQYWdlTG9hZGluZyAvPgp9Cg==',
-  },
-  {
-    target: 'app/market/loading.tsx',
-    b64:
-    'LyoqCiAqIFNob3duIHRoZSBpbnN0YW50IHRoaXMgdGFiIGlzIHRhcHBlZCwgdW50aWwgdGhlIHBhZ2UgaGFzIHdoYXQgaXQgbmVl' +
-    'ZHMKICogKGNoYXQgNDEsIGZyb20gRGFyZSkuIFNhbWUgc2NyZWVuIGV2ZXJ5d2hlcmUgLS0gc2VlIGNvbXBvbmVudHMvUGFnZUxv' +
-    'YWRpbmcuCiAqLwppbXBvcnQgUGFnZUxvYWRpbmcgZnJvbSAnLi4vLi4vY29tcG9uZW50cy9QYWdlTG9hZGluZycKCmV4cG9ydCBk' +
-    'ZWZhdWx0IGZ1bmN0aW9uIExvYWRpbmcoKSB7CiAgcmV0dXJuIDxQYWdlTG9hZGluZyAvPgp9Cg==',
-  },
-  {
-    target: 'app/match/[id]/loading.tsx',
-    b64:
-    'LyoqCiAqIFNob3duIHRoZSBpbnN0YW50IHRoaXMgdGFiIGlzIHRhcHBlZCwgdW50aWwgdGhlIHBhZ2UgaGFzIHdoYXQgaXQgbmVl' +
-    'ZHMKICogKGNoYXQgNDEsIGZyb20gRGFyZSkuIFNhbWUgc2NyZWVuIGV2ZXJ5d2hlcmUgLS0gc2VlIGNvbXBvbmVudHMvUGFnZUxv' +
-    'YWRpbmcuCiAqLwppbXBvcnQgUGFnZUxvYWRpbmcgZnJvbSAnLi4vLi4vLi4vY29tcG9uZW50cy9QYWdlTG9hZGluZycKCmV4cG9y' +
-    'dCBkZWZhdWx0IGZ1bmN0aW9uIExvYWRpbmcoKSB7CiAgcmV0dXJuIDxQYWdlTG9hZGluZyAvPgp9Cg==',
-  },
-  {
-    target: 'app/account/loading.tsx',
-    b64:
-    'LyoqCiAqIFNob3duIHRoZSBpbnN0YW50IHRoaXMgdGFiIGlzIHRhcHBlZCwgdW50aWwgdGhlIHBhZ2UgaGFzIHdoYXQgaXQgbmVl' +
-    'ZHMKICogKGNoYXQgNDEsIGZyb20gRGFyZSkuIFNhbWUgc2NyZWVuIGV2ZXJ5d2hlcmUgLS0gc2VlIGNvbXBvbmVudHMvUGFnZUxv' +
-    'YWRpbmcuCiAqLwppbXBvcnQgUGFnZUxvYWRpbmcgZnJvbSAnLi4vLi4vY29tcG9uZW50cy9QYWdlTG9hZGluZycKCmV4cG9ydCBk' +
-    'ZWZhdWx0IGZ1bmN0aW9uIExvYWRpbmcoKSB7CiAgcmV0dXJuIDxQYWdlTG9hZGluZyAvPgp9Cg==',
-  },
-];
-
-if (!fs.existsSync('app')) {
-  console.log('No app folder here. Run this from the club-empire folder.');
-  console.log('STOPPED. Nothing was changed.');
-  process.exit(1);
-}
-
-let written = 0;
-let left = 0;
-
-for (const f of FILES) {
-  const p = path.join(...f.target.split('/'));
-  const body = Buffer.from(f.b64, 'base64').toString('utf8');
-
-  if (fs.existsSync(p) && fs.readFileSync(p, 'utf8') === body) {
-    left++;
-    continue;
-  }
-
-  fs.mkdirSync(path.dirname(p), { recursive: true });
-  fs.writeFileSync(p, body);
-  console.log('Wrote ' + f.target);
-  written++;
-}
-
-if (written === 0) {
-  console.log('This change is already in place.');
-  console.log('Nothing was changed.');
-} else {
-  console.log('Done. ' + written + ' written, ' + left + ' already there.');
-}
+console.log('install-loading-screens: SUPERSEDED. Nothing was written.')
+console.log()
+console.log('The eight loading.tsx files this script used to add were removed on')
+console.log('purpose: they hung /dashboard, /fixtures, /squad, /table and')
+console.log('/match/[id] on direct navigation. Putting them back would put the')
+console.log('hang back. Read the comment at the top of this file.')
+process.exit(1)
