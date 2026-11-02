@@ -798,6 +798,17 @@ export default function MatchPage() {
         formation: proposal.formation,
         subs: proposal.subs.map((s) => ({ off: s.offId, on: s.onId, slot: s.slot })),
       })
+      /**
+       * NOBODY IN TWO QUEUES AT ONCE (chat 92).
+       *
+       * The half-time planner is still here and still fires at the whistle.
+       * A man waiting in both would be attempted twice -- the second
+       * attempt refused ALREADY_USED, which is harmless but reads to a
+       * manager like a change that failed. So confirming here takes those
+       * men out of the planner, and the server queue owns them.
+       */
+      const claimed = new Set(proposal.subs.flatMap((s) => [s.offId, s.onId]))
+      setPlan(plan.filter((q) => !claimed.has(q.offId) && !claimed.has(q.onId)))
       setProposal(null)
       setAdjust(null)
       return
@@ -1825,7 +1836,8 @@ export default function MatchPage() {
                       }}
                       subsMade={MAX_SUBS - (control.subsLeft ?? MAX_SUBS)}
                       subsTotal={MAX_SUBS}
-                      subsQueued={plan.length}
+                      // both queues: the server's and the half-time planner's
+                      subsQueued={(control.queue?.subs?.length ?? 0) + plan.length}
                       pausesLeft={control.pausesLeft ?? 0}
                       onPitch={onPitch}
                       onBench={onBench}

@@ -295,6 +295,20 @@ grant execute on function public.flush_sub_queue(uuid, integer) to service_role;
 
 -- ------------------------------------------------------------------ the way back
 --
+-- NOT A BARE DROP. Run sim/queue-rollback-check.ts first -- it lists every
+-- change a manager has confirmed and the engine has not yet made, and exits
+-- non-zero while any are waiting. Or ask the same question here:
+--
+--   select id, home_queue, away_queue from matches
+--    where status = 'live'
+--      and (jsonb_array_length(coalesce(home_queue -> 'subs', '[]'::jsonb)) > 0
+--        or jsonb_array_length(coalesce(away_queue -> 'subs', '[]'::jsonb)) > 0);
+--
+-- No rows, and the drop below costs nobody anything. Rows, and those
+-- managers are waiting for changes that will never happen and will never be
+-- told why -- so wait for those matches to finish, which takes minutes, or
+-- tell them.
+--
 --   drop function if exists public.flush_sub_queue(uuid, integer);
 --   drop function if exists public.set_sub_queue(uuid, uuid, jsonb);
 --   alter table public.matches drop column if exists home_queue;
