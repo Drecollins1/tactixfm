@@ -14,6 +14,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { rolloverGate } from '../../../lib/seasonGate'
 
 export async function GET(request: Request) {
   try {
@@ -203,6 +204,20 @@ export async function GET(request: Request) {
       for (const o of others ?? []) names.set(o.id, o.name)
     }
 
+    /**
+     * One row, two columns, folded in beside the reads already happening
+     * here. The rule itself is not restated -- rolloverGate() owns it.
+     */
+    const { data: season } = await supabaseAdmin
+      .from('seasons')
+      .select('end_date')
+      .eq('is_active', true)
+      .maybeSingle()
+
+    const rolloverAt = season?.end_date
+      ? new Date(rolloverGate(season.end_date as string)).toISOString()
+      : null
+
     const fixtures = list.map((m) => {
       const atHome = m.home_club_id === club.id
       const opponentId = atHome ? m.away_club_id : m.home_club_id
@@ -261,6 +276,22 @@ export async function GET(request: Request) {
       // the server's own clock, so the page is not at the mercy of a phone
       // with the wrong time when deciding what has kicked off
       now: new Date().toISOString(),
+      /**
+       * WHEN THE SEASON TURNS (chat 88).
+       *
+       * 22:00 WAT on the season's last Sunday -- which is 21:00 in Britain
+       * now that the clocks have gone back, and was 22:00 a week ago. A
+       * manager had no way of knowing it from anywhere in the game: the time
+       * appeared on no screen at all.
+       *
+       * Taken from rolloverGate() in lib/seasonGate.ts, the SAME function
+       * /api/rollover gates on, so there is one definition of the moment and
+       * the screen cannot drift from the scheduler. That file exists because
+       * two callers once disagreed by fifteen minutes about a deadline.
+       *
+       * Null when no season is active, and the page then says nothing.
+       */
+      rolloverAt,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not load your fixtures.'

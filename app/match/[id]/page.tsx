@@ -50,6 +50,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
+import { kickoffText } from '../../../lib/matchClock'
+import { useDeviceZone } from '../../../lib/useDeviceZone'
 import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
 import EnableAlerts from '../../../components/EnableAlerts'
@@ -223,15 +225,11 @@ interface SideStats {
   corners: number
 }
 
-const KICKOFF_FORMAT = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Africa/Lagos',
-  weekday: 'short',
-  day: 'numeric',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-})
+/**
+ * The kick-off line comes from lib/matchClock.ts now (chat 88): the same
+ * Lagos time, labelled WAT, with the manager's own clock beside it when his
+ * device reads differently.
+ */
 
 const STAT_ROWS: { key: keyof SideStats; label: string }[] = [
   { key: 'possession', label: 'Possession %' },
@@ -246,6 +244,8 @@ const STAT_ROWS: { key: keyof SideStats; label: string }[] = [
 
 export default function MatchPage() {
   const params = useParams<{ id: string }>()
+  /** the manager's own clock, once the page is alive; null on the server (chat 88) */
+  const zone = useDeviceZone()
   const matchId = params?.id
   const { loading: authLoading, signedIn, club } = useManager({ requireAuth: true })
 
@@ -1484,7 +1484,7 @@ export default function MatchPage() {
           <>
             <p className="ce-meta">
               Round {round} &middot;{' '}
-              {kickoff ? `${KICKOFF_FORMAT.format(new Date(kickoff))} WAT` : 'Date to be confirmed'}
+              {kickoff ? kickoffText(kickoff, zone, { withDay: true }) : 'Date to be confirmed'}
             </p>
 
             {!isLive && scoreBlock}
