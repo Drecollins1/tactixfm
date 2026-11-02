@@ -7,21 +7,33 @@
  * Match screen, which is untouched: that one shows what is happening, this
  * one shows who is where and lets a manager change it.
  *
- * WHY IT IS ITS OWN FILE. Ola, chat 92: "give me a safe interactive Preview
- * where I can personally test formation changes... Use the actual tactical
- * components and confirmation logic, not fictional controls." A copy of
- * this markup in a harness would be a different thing that looked the same,
- * and this project has been bitten by exactly that before -- a hand-built
- * copy of Club Home hid a paint-order bug for a whole review. So the
- * component is lifted out whole and BOTH screens mount this same file:
+ * IT IS THE SQUAD PITCH (chat 92). Ola: "it resembles a grid of rectangular
+ * cards, not a professional football tactics screen. Redesign it using the
+ * existing Squad pitch as a visual reference." So it is the same picture: a
+ * marked pitch with stripes, a circle and two boxes, and men standing on it
+ * as discs with their names under them -- and it stands them with
+ * `slotsFor()` from lib/squadShape, which is the geometry the squad page
+ * itself uses. Not a copy of those coordinates: the function.
+ *
+ * That also settled a question. lib/lineup's TEMPLATES, written for this
+ * work, turn out to hold exactly the positions slotsFor lays out, for all
+ * seven shapes -- sim/slot-geometry.ts asserts it so the two cannot drift.
+ * The engine's idea of a formation and the picture of one are the same
+ * eleven places.
+ *
+ * WHY IT IS ITS OWN FILE. A copy of this markup in a harness would be a
+ * different thing that looked the same, and this project has been bitten by
+ * exactly that. So BOTH screens mount this file:
  *
  *   app/match/[id]/page.tsx   the real match, talking to the real route
  *   app/dev/tactics           invented players, the real arranger, no server
  *
- * It holds no state and fetches nothing. Everything it shows is a prop and
- * everything it does is a callback, which is what lets the dev route drive
- * it with lib/arrangeXi directly while the match page goes through the API.
+ * It holds no state and fetches nothing: everything it shows is a prop and
+ * everything it does is a callback.
  */
+
+import { slotsFor, type Slot } from '../../../lib/squadShape'
+import { FORMATIONS } from '../../../lib/engine/match-engine'
 
 /** The three bands the squad page uses, so a bar means the same thing. */
 export function legsClass(freshness: number): string {
@@ -30,45 +42,20 @@ export function legsClass(freshness: number): string {
   return 'spent'
 }
 
-/** Which band a slot belongs to, for drawing the pitch top to bottom. */
-export const BAND_OF: Record<string, 'GK' | 'DEF' | 'MID' | 'FWD'> = {
-  GK: 'GK',
-  CB: 'DEF', LB: 'DEF', RB: 'DEF', LWB: 'DEF', RWB: 'DEF',
-  CDM: 'MID', CM: 'MID', CAM: 'MID', LM: 'MID', RM: 'MID',
-  ST: 'FWD', CF: 'FWD', LW: 'FWD', RW: 'FWD',
+/** The disc colour follows what he is WORTH there, as on the squad page. */
+function band(worth: number): string {
+  if (worth >= 80) return 'w1'
+  if (worth >= 65) return 'w2'
+  return 'w3'
 }
-
-/**
- * AND WHERE ACROSS THE BAND (chat 92).
- *
- * A line that is in one row still reads as nonsense if the men are in the
- * order the arranger happened to place them: Ola's 3-5-2 put the converted
- * right back on the far left, and 4-2-3-1 split its two holding midfielders
- * either side of the attacking one. Left-sided men go left, right-sided men
- * go right, everyone else keeps the middle in the order they came.
- *
- * This is the drawing only. Nothing here reaches the engine, which counts
- * the line and does not care who stands where in it.
- */
-const ACROSS: Record<string, number> = {
-  LWB: 0, LB: 0, LM: 0, LW: 0,
-  CB: 1, CDM: 1, CM: 1, CAM: 1, ST: 1, CF: 1, GK: 1,
-  RWB: 2, RB: 2, RM: 2, RW: 2,
-}
-
-const leftToRight = <T extends { to: string }>(men: T[]): T[] =>
-  men
-    .map((m, i) => ({ m, i }))
-    .sort((a, b) => (ACROSS[a.m.to] ?? 1) - (ACROSS[b.m.to] ?? 1) || a.i - b.i)
-    .map((x) => x.m)
 
 /**
  * WHERE EVERYONE WOULD STAND IN A SHAPE.
  *
- * What the `arrange` action answers, before anything is written. One entry
- * per man: where he is now, where the shape would put him, and what that
- * costs. The screen shows this as a PROPOSAL -- a manager may swap two of
- * them or back out entirely, and nothing has changed until he confirms.
+ * One entry per man: where he is now, where the shape would put him, and
+ * what that costs. The screen shows this as a PROPOSAL -- a manager may
+ * swap two of them or back out entirely, and nothing has changed until he
+ * confirms.
  */
 export interface Placing {
   id: string
@@ -97,11 +84,10 @@ export interface SubOffOn {
   onId: string
   onName: string
   onRating: number
-  /** the slot the man coming on is wanted in */
   slot: string
 }
 
-/** The two ways a side can be arranged (chat 92). */
+/** The two ways a side can be arranged. */
 export type ArrangeMode = 'auto' | 'manual'
 
 export interface Proposal {
@@ -109,9 +95,8 @@ export interface Proposal {
   /** the shape the side is counted as RIGHT NOW, which is what is being played */
   playingNow: string
   placings: Placing[]
-  /** how it was arrived at */
   mode: ArrangeMode
-  /** the changes it wants, if any. Auto-pick may want some; manual never does. */
+  /** the changes it wants. Auto-pick may want some; manual never does. */
   subs: SubOffOn[]
 }
 
@@ -130,24 +115,15 @@ export interface TacticalPitchProps {
   open: boolean
   onToggle: () => void
   working: boolean
-  /** the shape the engine is actually playing, derived from the men */
   playingNow: string
-  /** the club's standing choice, which a mid-match shape never changes */
   savedFormation: string | null
-  /** the seven a manager may pick */
   formations: string[]
-  /** the one being considered, if any */
   proposal: Proposal | null
-  /** the first man of a swap, while the proposal is being adjusted */
   adjust: string | null
-  /** which way the next proposal is arrived at */
   mode: ArrangeMode
   onMode: (mode: ArrangeMode) => void
-  /** of the five, how many are left */
   subsLeft: number
-  /** of the three, how many are left */
   pausesLeft: number
-  /** how many changes are already waiting in the queue */
   queued: number
   onPitch: PitchMan[]
   onBench: PitchMan[]
@@ -157,6 +133,45 @@ export interface TacticalPitchProps {
   onCancel: () => void
 }
 
+/** A man as he stands now, in the same shape a Placing has. */
+const asPlacing = (p: PitchMan): Placing => ({
+  id: p.id,
+  name: p.name,
+  position: p.position,
+  from: p.plays ?? p.position,
+  to: p.plays ?? p.position,
+  moved: false,
+  lineGap: 0,
+  fit: 1,
+  note: null,
+  rating: p.overall_rating,
+  effective: p.overall_rating,
+  freshness: typeof p.freshness === 'number' ? p.freshness : 100,
+})
+
+/**
+ * Stand the men on the pitch.
+ *
+ * `slotsFor` gives eleven places with the position each one wants. The
+ * arrangement gives eleven men with the position each one is taking. They
+ * hold the same positions -- that is what the templates guarantee -- so
+ * this pairs them off, left to right where a shape wants two of the same,
+ * which is what keeps a left back on the left.
+ */
+function placeOnPitch(men: Placing[], slots: Slot[]): { man: Placing; slot: Slot }[] {
+  const left = [...men]
+  const out: { man: Placing; slot: Slot }[] = []
+  const byX = [...slots].sort((a, b) => a.x - b.x)
+  for (const slot of byX) {
+    const at = left.findIndex((m) => m.to === slot.pos)
+    if (at < 0) continue
+    out.push({ man: left.splice(at, 1)[0], slot })
+  }
+  // anyone the shape could not seat (it should not happen) goes on the bench row
+  for (const m of left) out.push({ man: m, slot: { pos: m.to, x: 50, y: 95 } })
+  return out
+}
+
 export default function TacticalPitch(props: TacticalPitchProps) {
   const {
     open, onToggle, working, playingNow, savedFormation, formations,
@@ -164,21 +179,15 @@ export default function TacticalPitch(props: TacticalPitchProps) {
     onPitch, onBench, onPropose, onSwap, onConfirm, onCancel,
   } = props
 
-  /** A man as he stands now, in the same shape a Placing has. */
-  const asPlacing = (p: PitchMan): Placing => ({
-    id: p.id,
-    name: p.name,
-    position: p.position,
-    from: p.plays ?? p.position,
-    to: p.plays ?? p.position,
-    moved: false,
-    lineGap: 0,
-    fit: 1,
-    note: null,
-    rating: p.overall_rating,
-    effective: p.overall_rating,
-    freshness: typeof p.freshness === 'number' ? p.freshness : 100,
-  })
+  const shown = proposal ? proposal.formation : playingNow
+  const shape = FORMATIONS[shown]?.shape ?? FORMATIONS['4-4-2'].shape
+  const slots = slotsFor(shown, shape)
+  const men = proposal ? proposal.placings : onPitch.map(asPlacing)
+  const placed = placeOnPitch(men, slots)
+  /** 4-2-3-1 stands in five rows and needs the extra height, as on the squad page. */
+  const rows = new Set(slots.map((s) => Math.round(s.y))).size
+  const comingOn = new Set((proposal?.subs ?? []).map((s) => s.onId))
+  const goingOff = new Set((proposal?.subs ?? []).map((s) => s.offId))
 
   const hurtOf = (id: string) =>
     ((onPitch.find((m) => m.id === id)?.injured_for ?? 0) > 0)
@@ -210,152 +219,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
             )}
           </div>
 
-          {/*
-            WHAT IS LEFT, where a manager can see it while he decides.
-            He had to hold both of these in his head before.
-          */}
-          <div className="ce-tpcount">
-            <span>
-              <b>{subsLeft}</b> of 5 substitutions
-              {queued > 0 ? <em> · {queued} waiting</em> : null}
-            </span>
-            <span><b>{pausesLeft}</b> of 3 stoppages</span>
-          </div>
-
-          {/* the eleven, in the lines they stand in */}
-          <div className="ce-tpgrass">
-            {(['FWD', 'MID', 'DEF', 'GK'] as const).map((band) => {
-              const men = leftToRight(
-                (proposal ? proposal.placings : onPitch.map(asPlacing))
-                  .filter((p) => BAND_OF[p.to] === band),
-              )
-              if (men.length === 0) return null
-              /**
-               * ONE ROW PER LINE, HOWEVER MANY ARE IN IT (chat 92).
-               *
-               * This was a flex row and every band of five wrapped to four
-               * and one -- Ola saw it on 3-5-2 and it was true of 5-3-2,
-               * 4-5-1, 4-2-3-1 and 5-4-1 as well. A line of football is a
-               * line; it does not fold. So the band is a grid of exactly as
-               * many columns as it has men, and they share the width.
-               *
-               * `crowd` tightens the type for the fives, which get about
-               * 62px each at 360px.
-               */
-              return (
-                <div
-                  className={`ce-tpband${men.length >= 5 ? ' crowd' : ''}`}
-                  key={band}
-                  style={{ gridTemplateColumns: `repeat(${men.length}, minmax(0, 1fr))` }}
-                >
-                  {men.map((p) => {
-                    const hurt = hurtOf(p.id)
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={
-                          'ce-tpman'
-                          + (adjust === p.id ? ' picked' : '')
-                          + (p.moved ? ' moved' : '')
-                          + (p.position !== p.to ? ' outpos' : '')
-                        }
-                        disabled={!proposal || working}
-                        aria-label={`${p.name}, ${p.to}`}
-                        onClick={() => onSwap(p.id)}
-                      >
-                        <span className="ce-tpslot">
-                          {p.position === p.to ? p.to : `${p.position}→${p.to}`}
-                        </span>
-                        <span className="ce-tpname">{p.name}</span>
-                        <span className="ce-tpnums">
-                          {p.effective !== p.rating
-                            ? <>{p.rating}<em>→{p.effective}</em></>
-                            : p.rating}
-                        </span>
-                        <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(p.freshness)}`}>
-                          <i style={{ width: `${hurt ? 100 : p.freshness}%` }} />
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )
-            })}
-          </div>
-
-          {/*
-            THE BENCH, so a manager can tell who is there without opening the
-            substitution panel. Reading only: making the change is phase 5,
-            and nothing here pretends otherwise.
-          */}
-          {onBench.length > 0 && (
-            <div className="ce-tpbench">
-              <span className="ce-tplabel">Bench · {onBench.length}</span>
-              <div className="ce-tpbenchrow">
-                {onBench.map((p) => {
-                  const hurt = (p.injured_for ?? 0) > 0
-                  const left = typeof p.freshness === 'number' ? p.freshness : 100
-                  return (
-                    <div className="ce-tpsub" key={p.id}>
-                      <span className="ce-tpslot">{p.plays ?? p.position}</span>
-                      <span className="ce-tpname">{p.name}</span>
-                      <span className="ce-tpnums">{p.overall_rating}</span>
-                      <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(left)}`}>
-                        <i style={{ width: `${hurt ? 100 : left}%` }} />
-                      </span>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {proposal && (
-            <p className="ce-tphint">
-              {adjust
-                ? 'Now tap the man he should change places with.'
-                : 'Tap two men to swap their places.'}
-            </p>
-          )}
-
-          {/* what it costs, before he says yes */}
-          {proposal && proposal.placings.some((p) => p.note) && (
-            <ul className="ce-tpnotes">
-              {proposal.placings.filter((p) => p.note).map((p) => (
-                <li key={p.id} className={p.lineGap > 0 ? 'hard' : ''}>
-                  <strong>{p.name}</strong> {p.note}
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {/*
-            THE CHANGES IT WANTS (chat 92). Auto-pick may reach the bench;
-            manual never does. Either way these are QUEUED on confirmation
-            and made at the break by the machinery that already exists --
-            Ola: "Never silently use a substitution."
-          */}
-          {proposal && proposal.subs.length > 0 && (
-            <div className="ce-tpsubs">
-              <span className="ce-tplabel">
-                {proposal.subs.length === 1 ? 'One change' : `${proposal.subs.length} changes`}
-                {' '}· queued, not made
-              </span>
-              {proposal.subs.map((s) => (
-                <div className="ce-tpswap" key={s.onId}>
-                  <span className="off">↓ {s.offName} <i>{s.offRating}</i></span>
-                  <span className="on">↑ {s.onName} <i>{s.onRating}</i> at {s.slot}</span>
-                </div>
-              ))}
-              <p className="ce-tpwhen" style={{ textAlign: 'left', marginTop: '0.35rem' }}>
-                These go into your plan for the next break. The shape itself
-                takes effect from the next minute.
-              </p>
-            </div>
-          )}
-
-          {/* THE TWO WAYS TO ARRANGE (chat 92) */}
+          {/* THE TWO WAYS TO ARRANGE, above the pitch where they are seen */}
           <div className="ce-tpmode">
             <button
               type="button"
@@ -374,13 +238,142 @@ export default function TacticalPitch(props: TacticalPitchProps) {
               Manual
             </button>
           </div>
-          <p className="ce-tpwhen" style={{ margin: '0 0 0.5rem' }}>
-            {mode === 'auto'
-              ? 'Picks the strongest side it can, bench included, and may ask for changes.'
-              : 'Arranges the eleven already on the pitch. No substitutions.'}
-          </p>
 
-          {/* the seven shapes */}
+          <div className="ce-tpcount">
+            <span>
+              <b>{subsLeft}</b> of 5 substitutions
+              {queued > 0 ? <em> · {queued} waiting</em> : null}
+            </span>
+            <span><b>{pausesLeft}</b> of 3 stoppages</span>
+          </div>
+
+          {/* THE PITCH */}
+          <div
+            className="ce-tpitch"
+            style={{ ['--tph' as string]: rows >= 5 ? '27rem' : '23rem' }}
+          >
+            <div className="stripes" aria-hidden />
+            <div className="circle" aria-hidden />
+            <div className="halfway" aria-hidden />
+            <div className="boxt" aria-hidden />
+            <div className="boxb" aria-hidden />
+
+            {placed.map(({ man: p, slot }) => {
+              const hurt = hurtOf(p.id)
+              const off = p.effective !== p.rating
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={
+                    'ce-tpman'
+                    + (adjust === p.id ? ' picked' : '')
+                    + (comingOn.has(p.id) ? ' arriving' : '')
+                  }
+                  style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
+                  disabled={!proposal || working}
+                  aria-pressed={adjust === p.id}
+                  aria-label={
+                    `${p.name}, ${p.position}, playing ${p.to}`
+                    + (off ? `, worth ${p.effective} here of his own ${p.rating}` : `, rated ${p.rating}`)
+                    + (comingOn.has(p.id) ? ', coming on' : '')
+                  }
+                  onClick={() => onSwap(p.id)}
+                >
+                  <span className="ce-tpdiscwrap">
+                    <span className={`ce-tpdisc ${band(p.effective)}`}>{p.effective}</span>
+                    {off ? <span className="ce-tpwas" aria-hidden>{p.rating}</span> : null}
+                    {comingOn.has(p.id) ? <span className="ce-tpin" aria-hidden>IN</span> : null}
+                    {hurt ? <span className="ce-tphurt" aria-hidden>+</span> : null}
+                  </span>
+                  <span className="ce-tpunder">
+                    <span className="ce-tpslot">
+                      {p.position === p.to ? p.to : `${p.position}→${p.to}`}
+                    </span>
+                    <span className="ce-tpname">{p.name}</span>
+                    <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(p.freshness)}`}>
+                      <i style={{ width: `${hurt ? 100 : p.freshness}%` }} />
+                    </span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          {proposal && (
+            <p className="ce-tphint">
+              {adjust
+                ? 'Now tap the man he should change places with.'
+                : 'Tap two men to swap their places.'}
+            </p>
+          )}
+
+          {/*
+            THE CHANGES IT WANTS. Auto-pick may reach the bench; manual
+            never does. Either way these are QUEUED on confirmation and
+            made at the break -- never silently spent.
+          */}
+          {proposal && proposal.subs.length > 0 && (
+            <div className="ce-tpsubs">
+              <span className="ce-tplabel">
+                {proposal.subs.length === 1 ? 'One change' : `${proposal.subs.length} changes`}
+                {' '}· queued, not made
+              </span>
+              {proposal.subs.map((s) => (
+                <div className="ce-tpswap" key={s.onId}>
+                  <span className="off">↓ {s.offName} <i>{s.offRating}</i></span>
+                  <span className="on">↑ {s.onName} <i>{s.onRating}</i> at {s.slot}</span>
+                </div>
+              ))}
+              <p className="ce-tpfoot">
+                These go into your plan for the next break. The shape itself
+                takes effect from the next minute.
+              </p>
+            </div>
+          )}
+
+          {/* what each man out of position costs, before he says yes */}
+          {proposal && proposal.placings.some((p) => p.note) && (
+            <ul className="ce-tpnotes">
+              {proposal.placings.filter((p) => p.note).map((p) => (
+                <li key={p.id} className={p.lineGap > 0 ? 'hard' : ''}>
+                  <strong>{p.name}</strong> {p.note}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {/* THE BENCH, read only: making a change is the queue's job */}
+          {onBench.length > 0 && (
+            <div className="ce-tpbench">
+              <span className="ce-tplabel">Bench · {onBench.length}</span>
+              <div className="ce-tpbenchrow">
+                {onBench.map((p) => {
+                  const hurt = (p.injured_for ?? 0) > 0
+                  const left = typeof p.freshness === 'number' ? p.freshness : 100
+                  const used = comingOn.has(p.id)
+                  return (
+                    <div className={`ce-tpsub${used ? ' arriving' : ''}`} key={p.id}>
+                      <span className="ce-tpslot">{p.plays ?? p.position}</span>
+                      <span className="ce-tpname">{p.name}</span>
+                      <span className="ce-tpnums">{p.overall_rating}</span>
+                      <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(left)}`}>
+                        <i style={{ width: `${hurt ? 100 : left}%` }} />
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* and who is making way */}
+          {proposal && goingOff.size > 0 && (
+            <p className="ce-tpfoot">
+              Making way: {proposal.subs.map((s) => s.offName).join(', ')}.
+            </p>
+          )}
+
           <div className="ce-tpshapes">
             {formations.map((f) => (
               <button
@@ -411,7 +404,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
           )}
 
           {proposal && (
-            <p className="ce-tpwhen">
+            <p className="ce-tpfoot">
               Takes effect from the next minute. Your saved squad formation
               does not change.
             </p>

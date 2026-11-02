@@ -905,12 +905,18 @@ export const css = `
 }
 
 /*
-  THE TACTICAL PITCH (chat 92, phase 3).
+  THE TACTICAL PITCH (chat 92).
 
-  A second view of the side, under the animated one, which is untouched.
-  Everything here is sized for 360px first: the bands wrap, a man's card is
-  a flexible column rather than a fixed width, and nothing is positioned
-  absolutely, so three shapes in a row cannot push anything off screen.
+  Ola: "it resembles a grid of rectangular cards, not a professional
+  football tactics screen. Redesign it using the existing Squad pitch as a
+  visual reference." So these are the squad page's own ideas -- a marked
+  pitch, a round badge showing what a man is WORTH where he stands, his own
+  rating struck through beside it when that costs him, and his name and
+  legs hanging underneath taking no taps of their own.
+
+  The places come from slotsFor() in lib/squadShape, the same function the
+  squad page uses, so a 4-2-3-1 gets its five rows and a 3-5-2 its flat
+  five without this file knowing anything about formations.
 */
 .ce-tacticpitch { margin: 0 0 0.75rem; }
 
@@ -928,7 +934,7 @@ export const css = `
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
-  margin-bottom: 0.6rem;
+  margin-bottom: 0.55rem;
 }
 .ce-tphead strong { display: block; font-size: 1.05rem; line-height: 1.1; }
 .ce-tpprop strong { color: var(--lamp); }
@@ -945,108 +951,8 @@ export const css = `
   font-weight: 700;
 }
 
-.ce-tpgrass {
-  background: linear-gradient(#17301F, #112418);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  padding: 0.4rem 0.3rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-/*
-  A LINE OF FOOTBALL IS A LINE. It was a wrapping flex row, and every band
-  of five folded to four and one: 3-5-2's midfield, 5-3-2's and 5-4-1's
-  defence, 4-5-1's and 4-2-3-1's midfield. A grid with one column per man,
-  set inline from the count, keeps them across however many there are.
-*/
-.ce-tpband {
-  display: grid;
-  gap: 0.25rem;
-  align-items: stretch;
-}
-
-/*
-  A man. A real <button> because it is one: tapping him starts or finishes
-  a swap. 44px of height even at 360px, where three in a row leaves about
-  110px each.
-*/
-.ce-tpman {
-  min-width: 0;
-  min-height: 44px;
-  background: var(--pitch);
-  border: 1px solid #3C5244;
-  border-radius: 4px;
-  padding: 0.3rem 0.2rem;
-  color: var(--cream);
-  font: inherit;
-  text-align: center;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-.ce-tpman:disabled { cursor: default; }
-.ce-tpman.moved { border-color: var(--lamp); }
-.ce-tpman.outpos { border-style: dashed; }
-.ce-tpman.picked { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
-.ce-tpman.picked .ce-tpslot, .ce-tpman.picked .ce-tpnums { color: #14100A; }
-
-.ce-tpslot {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-size: 0.65rem;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  font-weight: 700;
-}
-
-/*
-  Five across a 360px screen is about 62px each. The type comes down and
-  the padding with it, rather than the line breaking -- a five-man midfield
-  that reads as four and a spare is worse than one in small letters.
-*/
-.ce-tpband.crowd .ce-tpman { padding: 0.28rem 0.1rem; }
-.ce-tpband.crowd .ce-tpslot { font-size: 0.56rem; letter-spacing: 0; }
-/*
-  break-word, not anywhere: at 54px "A. Babatunde" was splitting inside the
-  surname and coming out as three lines, one of which was the letter e.
-  Breaking at the space gives two, and the smaller size fits most surnames
-  on one of them.
-*/
-.ce-tpband.crowd .ce-tpname {
-  font-size: 0.62rem;
-  line-height: 1.12;
-  overflow-wrap: break-word;
-}
-.ce-tpband.crowd .ce-tpnums { font-size: 0.64rem; }
-.ce-tpname {
-  font-size: 0.78rem;
-  font-weight: 600;
-  line-height: 1.15;
-  overflow-wrap: anywhere;
-}
-.ce-tpnums { font-size: 0.72rem; color: var(--muted); }
-.ce-tpnums em { font-style: normal; color: #C0563E; font-weight: 700; }
-
-.ce-tphint {
-  margin: 0.5rem 0 0;
-  font-size: 0.78rem;
-  color: var(--muted);
-  text-align: center;
-}
-
-.ce-tpnotes { margin: 0.55rem 0 0; padding: 0; list-style: none; }
-.ce-tpnotes li {
-  font-size: 0.76rem;
-  line-height: 1.35;
-  color: var(--muted);
-  padding: 0.3rem 0 0.3rem 0.5rem;
-  border-left: 2px solid var(--rule);
-  margin-bottom: 0.25rem;
-}
-.ce-tpnotes li.hard { border-left-color: var(--lamp); color: #C9BFA8; }
-.ce-tpnotes strong { color: var(--cream); }
+.ce-tpmode { display: flex; gap: 0.35rem; margin-bottom: 0.5rem; }
+.ce-tpmode .ce-pill { flex: 1; min-height: 44px; font-size: 0.8rem; }
 
 .ce-tpcount {
   display: flex;
@@ -1059,6 +965,121 @@ export const css = `
 .ce-tpcount b { color: var(--cream); font-size: 0.9rem; }
 .ce-tpcount em { font-style: normal; color: var(--lamp); }
 
+/* ---- the pitch itself, after .sq-pitch on the squad page ---- */
+.ce-tpitch {
+  position: relative;
+  height: var(--tph, 23rem);
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #27402F;
+  background: linear-gradient(#1B3A26, #122A1B);
+}
+.ce-tpitch .stripes {
+  position: absolute; inset: 0;
+  background: repeating-linear-gradient(180deg,
+    rgba(255, 255, 255, 0.035) 0 28px, transparent 28px 56px);
+}
+.ce-tpitch .circle {
+  position: absolute; left: 50%; top: 50%;
+  width: 92px; height: 92px; margin: -46px 0 0 -46px;
+  border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 50%;
+}
+.ce-tpitch .halfway {
+  position: absolute; left: 8px; right: 8px; top: 50%;
+  height: 1px; background: rgba(255, 255, 255, 0.09);
+}
+.ce-tpitch .boxt {
+  position: absolute; left: 50%; top: -1px;
+  width: 128px; height: 34px; margin-left: -64px;
+  border: 1px solid rgba(255, 255, 255, 0.09); border-top: 0;
+}
+.ce-tpitch .boxb {
+  position: absolute; left: 50%; bottom: -1px;
+  width: 138px; height: 24px; margin-left: -69px;
+  border: 1px solid rgba(255, 255, 255, 0.09); border-bottom: 0;
+}
+
+/*
+  A man. The BADGE alone is the target -- 44px of it -- and the name and
+  legs hang below it out of the way, which is the lesson the squad page
+  learned the hard way: a tap meant for a midfielder landing on the forward
+  in front of him.
+*/
+.ce-tpman {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 54px; height: 44px;
+  padding: 0; background: none; border: 0;
+  color: var(--cream);
+  font: inherit;
+  cursor: pointer;
+}
+.ce-tpman:disabled { cursor: default; }
+.ce-tpdiscwrap { position: relative; display: block; }
+.ce-tpdisc {
+  display: grid; place-items: center;
+  width: 36px; height: 36px; border-radius: 50%;
+  font-size: 14px; font-weight: 700;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.55);
+}
+.w1 { color: #fff; background: #1C8552; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #55D98E; }
+.w2 { color: var(--cream); background: #1A4A36; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #3C9163; }
+.w3 { color: #D8E2D6; background: #2A2E24; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #6E7A64; }
+.ce-tpman.picked .ce-tpdisc { box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 3px var(--lamp); }
+.ce-tpman.arriving .ce-tpdisc { box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #E9A13B; }
+
+/* what he would be worth at home, struck through, pinned to the badge */
+.ce-tpwas {
+  position: absolute; top: -6px; right: -9px;
+  min-width: 18px; height: 15px; padding: 0 3px; border-radius: 8px;
+  background: var(--lamp); color: #2A1C04;
+  font-size: 9px; font-weight: 700; line-height: 15px; text-align: center;
+  text-decoration: line-through;
+  box-shadow: 0 0 0 2px #0B1712;
+}
+.ce-tpin {
+  position: absolute; top: -6px; left: -10px;
+  padding: 0 4px; height: 15px; border-radius: 8px;
+  background: #1C8552; color: #fff;
+  font-size: 9px; font-weight: 700; line-height: 15px; letter-spacing: 0.04em;
+  box-shadow: 0 0 0 2px #0B1712;
+}
+.ce-tphurt {
+  position: absolute; bottom: -4px; right: -6px;
+  width: 15px; height: 15px; border-radius: 50%;
+  background: #C0563E; color: #fff;
+  font-size: 11px; font-weight: 700; line-height: 15px; text-align: center;
+  box-shadow: 0 0 0 2px #0B1712;
+}
+
+.ce-tpunder {
+  position: absolute; top: 100%; left: 50%;
+  transform: translateX(-50%);
+  margin-top: 1px;
+  width: 64px;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  pointer-events: none;
+}
+.ce-tpslot {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.6rem; letter-spacing: 0.03em;
+  color: var(--muted); font-weight: 700;
+  white-space: nowrap;
+}
+.ce-tpname {
+  font-size: 0.68rem; font-weight: 600; line-height: 1.1;
+  text-align: center;
+  overflow-wrap: break-word;
+}
+.ce-tpnums { font-size: 0.68rem; color: var(--muted); }
+
+.ce-tphint {
+  margin: 0.5rem 0 0;
+  font-size: 0.78rem; color: var(--muted); text-align: center;
+}
+
 .ce-tpsubs {
   margin-top: 0.6rem;
   padding: 0.5rem 0.6rem;
@@ -1067,9 +1088,7 @@ export const css = `
   border-radius: 4px;
 }
 .ce-tpswap {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
+  display: flex; flex-direction: column; gap: 0.1rem;
   padding: 0.3rem 0;
   border-bottom: 1px solid var(--rule);
   font-size: 0.78rem;
@@ -1079,36 +1098,30 @@ export const css = `
 .ce-tpswap .on { color: #7FB97A; }
 .ce-tpswap i { font-style: normal; color: var(--muted); }
 
-.ce-tpmode { display: flex; gap: 0.35rem; margin-top: 0.7rem; }
-.ce-tpmode .ce-pill { flex: 1; min-height: 44px; font-size: 0.8rem; }
+.ce-tpnotes { margin: 0.55rem 0 0; padding: 0; list-style: none; }
+.ce-tpnotes li {
+  font-size: 0.76rem; line-height: 1.35; color: var(--muted);
+  padding: 0.3rem 0 0.3rem 0.5rem;
+  border-left: 2px solid var(--rule);
+  margin-bottom: 0.25rem;
+}
+.ce-tpnotes li.hard { border-left-color: var(--lamp); color: #C9BFA8; }
+.ce-tpnotes strong { color: var(--cream); }
 
 .ce-tpbench { margin-top: 0.6rem; }
 .ce-tpbenchrow {
-  display: flex;
-  gap: 0.3rem;
-  overflow-x: auto;
-  padding-bottom: 0.2rem;
-  margin-top: 0.3rem;
+  display: flex; gap: 0.3rem;
+  overflow-x: auto; padding-bottom: 0.2rem; margin-top: 0.3rem;
 }
 .ce-tpsub {
-  flex: 0 0 auto;
-  min-width: 4.6rem;
-  background: var(--pitch);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  padding: 0.3rem 0.35rem;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
+  flex: 0 0 auto; min-width: 4.6rem;
+  background: var(--pitch); border: 1px solid var(--rule); border-radius: 4px;
+  padding: 0.3rem 0.35rem; text-align: center;
+  display: flex; flex-direction: column; gap: 0.1rem;
 }
+.ce-tpsub.arriving { border-color: #1C8552; background: rgba(28, 133, 82, 0.12); }
 
-.ce-tpshapes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin-top: 0.6rem;
-}
+.ce-tpshapes { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.6rem; }
 .ce-tpshapes .ce-pill { flex: 1 1 4.2rem; min-height: 44px; }
 .ce-pill.now { border-color: #3C5244; color: var(--cream); }
 
@@ -1116,11 +1129,8 @@ export const css = `
 .ce-tpdo .ce-pill { flex: 1; min-height: 46px; }
 .ce-pill.go { background: var(--lamp); color: #14100A; border-color: var(--lamp); font-weight: 700; }
 
-.ce-tpwhen {
+.ce-tpfoot {
   margin: 0.45rem 0 0;
-  font-size: 0.74rem;
-  line-height: 1.35;
-  color: var(--muted);
-  text-align: center;
+  font-size: 0.74rem; line-height: 1.35; color: var(--muted);
 }
 `
