@@ -1,4 +1,4 @@
-# Live Match tactics — audit and proposal
+# Live Match tactics — audit and design
 
 Nothing here is implemented. No production code, database object or
 gameplay rule is changed by this document.
@@ -8,177 +8,196 @@ Mockup: four phone artboards, Da Newbreed FC's real squad.
 
 ---
 
-## The five complaints, sorted
+## A correction to the first draft
 
-| # | What Ola saw | What it actually is |
-|---|---|---|
-| 1 | Picked 4-5-1, Squad & Tactics still showed 4-3-3 | **Two things.** The squad page is right, by design. The Live Match screen is **wrong** — a real state bug. |
-| 2 | Warnings, no help rearranging | **Missing feature.** Advise-don't-block is deliberate; auto-arrange was never built. |
-| 3 | Could not see who played where, or pick subs | **UI gap.** No pitch view. Fitness is on screen; position and slot are not. |
-| 4 | Had to request a stoppage before preparing subs | **Half true.** Planning is already free. *Execution* needs a pause, enforced in the database. |
-| 5 | A pause was consumed without a substitution | **Design consequence,** not an accounting fault. |
+I wrote that *"4-5-1 and 4-2-3-1 are the same shape to the engine."* That
+is wrong, and wrong in a way that matters to the decision Ola took on it.
+They have the same line counts, but the engine treats them as different
+shapes and always has:
+
+```
+                  shape        attack   midfield  defence
+   4-2-3-1   { 4, 5, 1 }        0.928     1.029     1.091
+   4-5-1     { 4, 5, 1 }        0.818     1.083     1.227
+```
+
+4-5-1 is the more defensive side by a wide margin — the lowest attack of any
+shape bar 5-4-1, and the second deepest defence. **The two are already
+distinguishable tactical arrangements.** The ambiguity is not in the engine.
+It is in `shapeFor`, which compares line counts alone, and when the chosen
+shape does not match what is on the pitch, scans its own list in order and
+lands on 4-2-3-1 first. Fixing it does not need an engine change.
 
 ---
 
-## 1. The formation bug — the serious one
+## The five complaints, sorted
 
-Two separate mechanisms, and only one of them misbehaves.
+| # | What Ola saw | What it is |
+|---|---|---|
+| 1 | Picked 4-5-1, Squad & Tactics still showed 4-3-3 | **Two things.** The squad page is right, by design. The Live Match screen is **wrong**. |
+| 2 | Warnings, no help rearranging | **Missing feature.** Advise-don't-block is deliberate; nothing arranges the side. |
+| 3 | Could not see who played where, or pick subs | **UI gap.** |
+| 4 | Had to request a stoppage before preparing subs | **Half true.** Planning is free; *execution* needs a pause, enforced in the database. |
+| 5 | A pause was consumed without a substitution | **Design consequence,** not an accounting fault. |
 
-**The squad page is correct.** A formation picked mid-match is written to
-`matches.home_formation`, deliberately, so a reaction in the 70th minute does
-not become the club's permanent shape (chat 41, Ola's own decision; the
-comment in `app/api/match/route.ts` records that Da Newbreed FC and Kaduna
-Kings were both once left in a broken state by the old behaviour). Squad &
-Tactics shows the club's standing choice, which genuinely is still 4-3-3.
-Nothing is out of sync. Nothing says which is which either.
+### 1. Why the screen and the engine disagree
 
-**The Live Match screen is not correct.** The engine does not play the label.
-`lib/liveMatch.ts` builds the side with:
+A shape picked mid-match is written to `matches.home_formation`, deliberately,
+so a 70th-minute reaction does not become the club's permanent formation
+(chat 41). The squad page shows the standing choice and is correct.
+
+The engine, though, does not play the label:
 
 ```ts
 // THE SHAPE FOLLOWS THE PLAYERS (chat 42)
 formation: shapeFor(players, formationOverride ?? club.selected_formation)
 ```
 
-and `shapeFor` (`lib/lineup.ts`) keeps the chosen formation **only when the
-men already count to it**. Otherwise it substitutes the nearest shape to the
-eleven on the pitch. Meanwhile the screen reads `m.home_formation` straight
-out of the row and prints it.
+`shapeFor` honours the chosen shape **only when the eleven already counts to
+it**, and otherwise substitutes the nearest shape to the men on the pitch.
+The screen prints the raw label. Measured on the real squads: **87 of 105**
+possible mid-match changes across the fifteen human clubs would show a shape
+the side is not playing. Every human club has at least five of seven choices
+silently ignored.
 
-So the two disagree, silently, and the screen is the one that lies.
+Nothing moves a player when the shape changes. From 4-3-3, reaching 4-5-1
+means **two men move**; 5-3-2, one.
 
-Measured against the real squads, right now:
-
-```
-Da Newbreed FC, eleven standing 4-3-3
-
-   picked    screen says   engine plays
-   4-4-2     4-4-2         4-3-3    <-- wrong
-   4-3-3     4-3-3         4-3-3    agree
-   3-5-2     3-5-2         4-3-3    <-- wrong
-   5-3-2     5-3-2         4-3-3    <-- wrong
-   4-2-3-1   4-2-3-1       4-3-3    <-- wrong
-   4-5-1     4-5-1         4-3-3    <-- wrong
-   5-4-1     5-4-1         4-3-3    <-- wrong
-```
-
-**87 of 105** possible mid-match formation changes, across all fifteen human
-clubs, would show a manager a shape his team is not playing. Every human club
-has at least five of its seven choices silently ignored.
-
-Two details worth keeping:
-
-- **4-5-1 and 4-2-3-1 are the same shape to the engine.** Both are
-  `(4, 5, 1)` in `lib/lineup.ts`. `shapeFor` scans the list in order on a
-  non-exact match and 4-2-3-1 comes first, so an eleven that counts 4-5-1
-  without being explicitly set to it resolves to **4-2-3-1, never 4-5-1**.
-- Nothing moves a player when the shape changes. From 4-3-3, reaching 4-5-1
-  means **two men move**; 5-3-2 means one. The manager must do each by hand
-  through the per-player orders control, and until he has, the engine keeps
-  playing the old shape behind a screen showing the new one.
-
-**This is the thing that nearly cost the match**, and it is fixable without
-touching the engine: print what `shapeFor` returns, not what was asked for.
-
-## 2–3. Arranging and seeing the side
-
-Neither is a bug; both are absent.
-
-The engine already understands everything needed. Each player carries
-`plays` (the slot his manager has put him in, which beats his natural
-position) and `push`. The `orders` action sets `plays`, `push` and
-`swapWith` for the match only. What is missing is any step between choosing
-a shape and the men standing in it — and any view that shows where they are
-standing.
-
-Da Newbreed field **one centre back and two left backs**, so out-of-position
-advice is not a hypothetical here.
-
-## 4–5. Substitutions, pauses, and the window that gets spent
+### 4–5. The pause, and what it is charged for
 
 `lib/subQueue.ts` already lets a manager plan substitutions at any time, with
-every rule `make_sub` will apply, so he is told at once rather than at the
-break. That work shipped. Its own header states the limit plainly:
+every rule `make_sub` will apply. Its own header states the limit:
 
-> the doing stays exactly where it was: the same `make_sub`, in the same
-> pause
+> the doing stays exactly where it was: the same `make_sub`, in the same pause
 
-And the database enforces it (`supabase/migrations/025_no_injured_substitute.sql`):
+The database enforces it (`025_no_injured_substitute.sql`):
 
 ```sql
 if v_m.paused_until is null or v_m.paused_until <= now() then
   raise exception 'NOT_PAUSED';
 ```
 
-So: planning is free, **execution costs a pause**. And `pause_now` charges
-the window when the pause *starts*, not when a substitution lands. Thirty
-seconds later the window is gone whether or not anything happened. That is
-complaint 5 exactly — and it is the design working as written, not a counter
-going wrong.
-
-**One engine behaviour has to change**, and only one: a queued substitution
-should execute at the next natural ball-out stoppage without opening a pause.
-Everything else in this proposal is interface over rules that already exist.
-
-The stoppages are already enumerated in `lib/liveMatch.ts`:
-
-```
-foul, yellow_card, red_card, corner, offside,
-goal, own_goal, penalty_goal, penalty_missed, half_time
-```
+And `pause_now` charges the window when the pause **starts**, not when a
+substitution lands. Thirty seconds later it is spent either way.
 
 ---
 
-## The proposal
+## The design
 
-Four screens, phone-first, inside the existing Live Match page. The animated
-pitch, pinned scoreboard, Done — Restart Play, commentary and the engine are
-untouched. The tactical view is a **second tab**, not a replacement.
+### Ola's decisions, taken as given
 
-1. **Tactics tab** — the eleven by name, in their lines, with slot and
-   fitness; the bench; one truth line reading *on the pitch now* against
-   *saved in squad*.
-2. **Change shape** — pick a shape, see exactly which men move, with the cost
-   of each stated and nothing blocked.
+1. **Timing.** A formation or positional change with no substitution in it
+   applies **from the next match minute**. A change that includes a
+   substitution applies **together, at the next eligible stoppage**.
+2. **Failure.** If a queued player becomes unavailable, that substitution is
+   cancelled and the manager told. Other valid substitutions still go. A
+   formation is **never applied partially**.
+3. **Auto-arrange proposes**; the manager adjusts and confirms.
+4. **The confirmed formation must be the one played.** Not a relabelling.
+
+### The real fix: make the formation true
+
+The engine already reads a per-player slot, `plays`, which beats his natural
+position, and the `orders` action already writes it for this match only. What
+has never existed is the step between picking a shape and the men standing in
+it.
+
+So **confirming a formation assigns slots.** Each shape gets a template of
+eleven slots, chosen so the line counts come out right and the two (4,5,1)
+shapes are genuinely different arrangements:
+
+```
+4-4-2     GK | LB CB CB RB | LM CM CM RM | ST ST
+4-3-3     GK | LB CB CB RB | CM CM CM    | LW ST RW   (LW/RW count as forwards)
+3-5-2     GK | CB CB CB    | LM CM CM CM RM | ST ST
+5-3-2     GK | LWB CB CB CB RWB | CM CM CM | ST ST
+4-2-3-1   GK | LB CB CB RB | CDM CDM LM CAM RM | ST
+4-5-1     GK | LB CB CB RB | LM CM CM CM RM    | ST
+5-4-1     GK | LWB CB CB CB RWB | LM CM CM RM  | ST
+```
+
+4-2-3-1 is two holding midfielders behind a band of three; 4-5-1 is a flat
+five. Same counts, different men in different jobs, different multipliers.
+
+Once the slots are assigned, `shapeFor` returns the chosen shape — it already
+does when the counts match — the engine applies that shape's multipliers, the
+tactical pitch draws the men where they now are, and all four agree. **No
+engine change is needed for this.**
+
+How much it changes a player, precisely, so the advice on screen is honest:
+
+- `slotFit` charges a man for crossing **lines**: 0.9 one line away, 0.75 two.
+  Within a line it is 1.0 — a CM asked to play CAM loses nothing here.
+- but `judgedAs` marks him against the **archetype of the slot he is given**,
+  so that CM is now measured as an attacking midfielder. Within-line moves are
+  not free; they are just not charged by `slotFit`.
+
+The arranger assigns by cost: natural position first, then same line, then
+rating, never putting an outfielder in goal, and showing every man it had to
+move away from his position.
+
+### The `shapeFor` fallback
+
+Auto-arrange removes the common case. The fallback still matters when a side
+drifts — a substitution leaves the lines uneven. Proposed rule, in order:
+
+1. the chosen shape, if the eleven counts to it (today's behaviour);
+2. otherwise, among shapes whose counts match the eleven exactly, the one the
+   manager chose, then the club's saved shape, then the list;
+3. otherwise the nearest by the existing weighting.
+
+Step 2 is the fix for the ambiguity: it stops 4-2-3-1 winning on list order
+alone when 4-5-1 was asked for.
+
+### Four screens
+
+Inside the existing Live Match page. The animated pitch, pinned scoreboard,
+Done — Restart Play and commentary are untouched; Tactics is a **second tab**.
+
+1. **Tactics tab** — the eleven by name in their lines, slot and fitness, the
+   bench, and one truth line: *on the pitch now* against *saved in squad*.
+2. **Change shape** — pick, see exactly which men move and what each costs,
+   adjust, confirm. Nothing blocked.
 3. **Queue a sub** — tap a player, pick a replacement, queue it. The match
-   keeps running. "No pause used."
-4. **The plan** — everything pending, each with Edit and Cancel, and the two
+   keeps running.
+4. **The plan** — everything pending with Edit and Cancel, and the two
    counters a manager currently holds in his head.
 
-### Phases
+### Phases, reordered around the decisions
 
 | Phase | What ships | Touches | Risk |
 |---|---|---|---|
-| **0** | Live Match prints the shape `shapeFor` returns; "saved" vs "on the pitch" labelled | one read path, one line of display | very low |
-| **1** | Tactics tab: named XI, slots, fitness, bench | new UI only | low |
-| **2** | Auto-arrange on shape change, with manual override | existing `orders` action | low |
-| **3** | Queue executes at a stoppage without a pause | **new DB function + route** | medium |
-| **4** | Persistent plan summary, Edit and Cancel | UI over `subQueue` | low |
+| **1** | **Slot templates + auto-arrange.** Confirming a shape assigns `plays`, so the engine plays what was picked. Applies from the next minute. | `orders` path, new arranger module | low — no engine change |
+| **2** | `shapeFor` prefers the chosen shape among equal-count shapes | `lib/lineup.ts` | low |
+| **3** | Tactics tab: named XI, slots, fitness, bench, the truth line | new UI | low |
+| **4** | Plan summary: pending changes, Edit, Cancel, counters | UI over `subQueue` | low |
+| **5** | **Queued subs execute at a stoppage without a pause**, combined changes applied together and atomically | **new DB function + route** | medium |
 
-**Phase 0 is worth shipping on its own.** It is a display fix, it removes the
-lie, and it needs none of the rest.
+Phase 1 is the one Ola asked for and is no longer cosmetic: it is the
+difference between picking 4-5-1 and playing it. Phases 1–4 need no engine or
+database change at all.
 
-**Phase 3 is the only one that touches the engine.** It wants a sibling to
-`make_sub` that requires a stoppage minute instead of an open pause, applies
-the queue in order so the side is never briefly illegal, keeps the five-sub
-limit and the keeper rule, and reports per-change outcomes the way
-`subQueue.Outcome` already describes. It must not change what a pause does,
-so a manager who wants to stop play and think still can.
+Phase 5 wants a sibling to `make_sub` that takes a stoppage minute instead of
+an open pause, applies a whole plan in order inside one transaction so the
+side is never briefly illegal, drops an individual substitution whose man has
+become unavailable while keeping the rest, refuses a formation it cannot
+apply whole, and keeps the five-substitution limit and the keeper rule. It
+must not change what a pause does: a manager who wants to stop play and think
+still can, and still spends a window for it.
 
 ### What must not break
 
 - 5 substitutions, 3 pause windows, 7 shapes, 4 tactics
 - the animated pitch, the pinned head, Done — Restart Play, commentary
-- `advanceLive` re-reading the XI each minute, which is what makes any of
-  this work at all
+- `advanceLive` re-reading the XI every minute, which is what makes any of
+  this work
 - the WAT / local-time labels
-- mid-match changes staying on the match and expiring at full time
+- mid-match changes living on the match and expiring at full time
 
-### Open questions for Ola
+### Testing
 
-1. Should a queued shape change also wait for a stoppage, or apply from the
-   next minute as it does today?
-2. When a sub is queued and then the man is injured before the stoppage, do
-   the rest still go? (`subQueue` already says yes; worth confirming.)
-3. Does auto-arrange pick the men, or propose and let him choose? The mockup
-   proposes, with "Choose different men".
+Against real state, not invented: `sim/formation-truth.ts` already measures
+picked-versus-played across every human club and should go to zero. The
+arranger needs its own `sim/` test over all seven shapes and all fifteen real
+squads, asserting that after arranging, `shapeFor` returns the shape asked
+for — which is the whole claim in one line.
