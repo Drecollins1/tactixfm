@@ -1,0 +1,365 @@
+/**
+ * Tactix FM — standing the eleven in the shape the manager picked
+ *
+ * Ola, from his own recording: "I selected 4-5-1 during a match, but Squad &
+ * Tactics still showed 4-3-3", and then, on the first draft of the fix:
+ * "Don't just change the displayed formation label. Fix the underlying
+ * problem where I select 4-5-1 but the engine continues using 4-3-3."
+ *
+ * WHY HE SAW WHAT HE SAW. The engine never played the label. teamFor builds
+ * a side with `shapeFor(xi, chosen)`, which honours the chosen formation only
+ * when the men already count to it and otherwise substitutes the nearest
+ * shape to the eleven actually out there. Nothing moved anybody when the
+ * shape changed, so the eleven kept counting to the old one. Measured across
+ * the fifteen human clubs, 87 of 105 possible mid-match changes would have
+ * shown a manager a shape his side was not playing.
+ *
+ * WHAT THIS FILE DOES. It is the step that never existed: given a formation
+ * and the eleven on the pitch, it says where each man should stand. Assign
+ * those slots and the eleven counts to the shape, so shapeFor returns it and
+ * the engine applies that shape's multipliers. The confirmed formation, the
+ * assigned positions and the engine then agree because they are the same
+ * fact, not three copies of it.
+ *
+ * IT PROPOSES, IT DOES NOT IMPOSE (Ola's decision). Every assignment is
+ * returned with what it costs, and the caller may override any of it before
+ * confirming. Nothing is blocked: a shape the squad suits badly is still a
+ * shape the manager may play, and he is told what he is paying for it.
+ *
+ * NO STATE, NO DATABASE, NO FETCHING. sim/slot-templates.ts and
+ * sim/arrange-xi.ts test every rule here against the real squads without a
+ * browser, which is the only way to check all seven shapes against fifteen
+ * real elevens in one run.
+ */
+
+import { LINE_OF, TEMPLATES } from './lineup'
+import { slotFit } from './engine/attributes'
+import { FORMATIONS } from './engine/match-engine'
+import type { Position } from './engine/types'
+
+/** What this file needs to know about a player. */
+export interface Man {
+  id: string
+  name: string
+  /** his natural position, which is what he is judged against */
+  position: string
+  /** where he is standing now, if he has been moved this match */
+  plays?: string | null
+}
+
+/** One man, and where the arrangement puts him. */
+export interface Placing {
+  id: string
+  name: string
+  /** his natural position */
+  position: string
+  /** where he stands now, before this change */
+  from: string
+  /** where this arrangement puts him */
+  to: string
+  /** has he actually been moved? */
+  moved: boolean
+  /** how many lines from his own position: 0 same line, 1 or 2 away */
+  lineGap: number
+  /** the engine's own multiplier for standing there, 1 / 0.9 / 0.75 */
+  fit: number
+  /** a sentence for the screen, or null when there is nothing to say */
+  note: string | null
+}
+
+export interface Arrangement {
+  formation: string
+  placings: Placing[]
+  /** only the men who move, in the order they are worth reading */
+  moves: Placing[]
+  /** men standing off their own line, who will give a little less */
+  outOfPosition: Placing[]
+}
+
+/**
+ * The eleven slots per shape live in lib/lineup.ts, beside shapeFor, which
+ * now reads them too: one copy of what a formation MEANS, used both to
+ * stand a side in it and to recognise the side a manager has ended up with.
+ *
+ * The shapes a manager may pick, in the order the screen shows them.
+ */
+export const ARRANGEABLE = Object.keys(TEMPLATES)
+
+const LINE_INDEX: Record<string, number> = { GK: 0, DEF: 1, MID: 2, FWD: 3 }
+
+const lineOf = (p: string) => LINE_OF[p] ?? 'MID'
+const indexOf = (p: string) => LINE_INDEX[lineOf(p)] ?? 2
+
+/** Where a man is standing right now: his match slot if he has one. */
+export const spotOf = (m: Man) => String(m.plays ?? m.position)
+
+/**
+ * What it costs to put this man in this slot.
+ *
+ * The ORDER of these matters more than the numbers. His own position is
+ * free. His own line is nearly free -- the engine's slotFit charges nothing
+ * for it, though judgedAs will mark him against the new job's archetype, so
+ * it is not quite nothing and is not treated as such. Crossing a line is a
+ * real cost and crossing two is worse. Leaving him where he already stands
+ * breaks ties, so an arrangement does not shuffle men for no reason.
+ */
+function cost(man: Man, slot: string): number {
+  if (slot === 'GK' || man.position === 'GK') {
+    // a keeper belongs in goal and nobody else does: never swap him out
+    return man.position === 'GK' && slot === 'GK' ? 0 : 10_000
+  }
+  const gap = Math.abs(indexOf(man.position) - indexOf(slot))
+  let c: number
+  if (man.position === slot) c = 0
+  else if (gap === 0) c = 2
+  else if (gap === 1) c = 20
+  else c = 60
+  // all else equal, do not move a man who is already standing there
+  if (spotOf(man) === slot) c -= 1
+  return c
+}
+
+/**
+ * Shapes that no line count can tell apart, so the arrangement has to.
+ *
+ * Only 4-5-1 and 4-2-3-1 are in this set, and that is the whole reason it
+ * exists. For every other shape the counts are unique, so WHICH midfield
+ * slot a man stands in does not change what the engine plays -- and moving
+ * a settled side's men between equivalent slots is churn that changes the
+ * archetype each is judged against for no gain. For these two it is not
+ * churn: it is the difference between the shapes.
+ */
+const AMBIGUOUS: ReadonlySet<string> = (() => {
+  const seen = new Map<string, string[]>()
+  for (const [name, f] of Object.entries(FORMATIONS)) {
+    const key = `${f.shape.def}-${f.shape.mid}-${f.shape.fwd}`
+    seen.set(key, [...(seen.get(key) ?? []), name])
+  }
+  const out = new Set<string>()
+  for (const names of seen.values()) if (names.length > 1) for (const n of names) out.add(n)
+  return out
+})()
+
+/**
+ * Stand this eleven in that shape.
+ *
+ * Two passes, because the two things being decided are different questions.
+ *
+ *   WHICH LINE a man stands in is what makes the formation real, so it is
+ *   decided first and against the template's line counts. Crossing a line
+ *   costs; staying put is free.
+ *
+ *   WHICH SLOT within that line is mostly cosmetic -- the engine reads the
+ *   line, and slotFit charges nothing inside one -- so a man already in the
+ *   right line KEEPS the slot he is standing in. Picking the shape your
+ *   side is already playing therefore moves nobody, which is what a manager
+ *   expects and what the first version of this got wrong: it stood a
+ *   settled 4-3-3 back up in the template's slots and reported five moves.
+ *
+ *   The exception is the two shapes that share a line count. There the slot
+ *   pattern IS the shape, so the template is followed exactly.
+ *
+ * Deterministic: men are sorted by id and ties broken by it, so the same
+ * squad and shape always give the same proposal, which is what makes it
+ * reviewable before it is confirmed.
+ */
+export function arrange(xi: Man[], formation: string): Arrangement {
+  const slots = TEMPLATES[formation]
+  if (!slots) throw new Error(`No template for formation ${formation}`)
+  if (xi.length !== slots.length) {
+    throw new Error(`Need ${slots.length} men to arrange ${formation}, got ${xi.length}`)
+  }
+
+  const men = [...xi].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const strict = AMBIGUOUS.has(formation)
+  const taken = new Array<string | null>(men.length).fill(null)
+
+  // ---- pass one: give every man a slot from the template, cheapest first
+  const open = slots.map((s) => s)
+  const left = new Set(men.map((_, i) => i))
+  while (open.length > 0) {
+    let bestMan = -1
+    let bestSlot = -1
+    let best = Number.POSITIVE_INFINITY
+    for (const i of left) {
+      for (let s = 0; s < open.length; s++) {
+        const c = cost(men[i], open[s])
+        if (c < best) { best = c; bestMan = i; bestSlot = s }
+      }
+    }
+    taken[bestMan] = open[bestSlot]
+    left.delete(bestMan)
+    open.splice(bestSlot, 1)
+  }
+
+  // pairwise improvement: swap two men's slots when the pair gets cheaper
+  for (let pass = 0; pass < men.length; pass++) {
+    let moved = false
+    for (let a = 0; a < men.length; a++) {
+      for (let b = a + 1; b < men.length; b++) {
+        const sa = taken[a]!
+        const sb = taken[b]!
+        const now = cost(men[a], sa) + cost(men[b], sb)
+        const swapped = cost(men[a], sb) + cost(men[b], sa)
+        if (swapped < now) { taken[a] = sb; taken[b] = sa; moved = true }
+      }
+    }
+    if (!moved) break
+  }
+
+  // ---- pass two: inside a line, leave a settled man where he stands
+  if (!strict) {
+    for (let i = 0; i < men.length; i++) {
+      const here = spotOf(men[i])
+      const given = taken[i]!
+      if (here !== given && lineOf(here) === lineOf(given) && here in LINE_OF) {
+        taken[i] = here
+      }
+    }
+  }
+
+  const placings: Placing[] = men.map((m, i) => {
+    const to = taken[i]!
+    const from = spotOf(m)
+    const gap = Math.abs(indexOf(m.position) - indexOf(to))
+    const fit = slotFit(m.position as Position, to as Position)
+    return {
+      id: m.id,
+      name: m.name,
+      position: m.position,
+      from,
+      to,
+      moved: from !== to,
+      lineGap: gap,
+      fit,
+      note: noteFor(m.position, to, gap, fit),
+    }
+  })
+
+  return {
+    formation,
+    placings,
+    moves: placings.filter((p) => p.moved).sort((a, b) => b.lineGap - a.lineGap),
+    outOfPosition: placings.filter((p) => p.position !== p.to),
+  }
+}
+
+/**
+ * What to tell the manager about one man, in his own words.
+ *
+ * Ola's rule is advise, never block, so these are costs and not refusals.
+ * A man in his own position gets nothing: silence is the signal that there
+ * is nothing to think about.
+ */
+function noteFor(position: string, slot: string, gap: number, fit: number): string | null {
+  if (position === slot) return null
+  const pct = Math.round((1 - fit) * 100)
+  if (gap === 0) {
+    return `A ${position} playing ${slot}. Same line, so he loses nothing for the distance, `
+      + 'but he is judged as a ' + slot + ' rather than a ' + position + '.'
+  }
+  const how = gap === 1 ? 'one line' : 'two lines'
+  return `A ${position} playing ${slot}, ${how} from his own. He gives about ${pct}% less there.`
+}
+
+/** A man's rating as the engine will read it in that slot. */
+export function effectiveRating(rating: number, position: string, slot: string): number {
+  return Math.round(rating * slotFit(position as Position, slot as Position))
+}
+
+/**
+ * Is this assignment a legal, complete arrangement of that formation?
+ *
+ * Ola's decision: never apply a partially invalid formation. So a
+ * confirmation is checked whole -- every man placed, one keeper in goal,
+ * and the lines counting to the engine's own shape for that name -- and
+ * refused entirely rather than written in part.
+ */
+export function checkArrangement(
+  xi: Man[],
+  formation: string,
+  assignment: Record<string, string>,
+): { ok: true } | { ok: false; why: string } {
+  const slots = TEMPLATES[formation]
+  if (!slots) return { ok: false, why: 'That is not a formation you can play.' }
+
+  const ids = xi.map((m) => m.id)
+  const given = Object.keys(assignment)
+  if (given.length !== slots.length) {
+    return { ok: false, why: `A formation needs all ${slots.length} men placed.` }
+  }
+  for (const id of given) {
+    if (!ids.includes(id)) return { ok: false, why: 'That player is not on the pitch.' }
+  }
+  for (const id of ids) {
+    if (!(id in assignment)) return { ok: false, why: 'Every man on the pitch needs a place.' }
+  }
+
+  // every place has to be one the game knows
+  for (const id of ids) {
+    if (!(assignment[id] in LINE_OF)) {
+      return { ok: false, why: `${assignment[id]} is not a position.` }
+    }
+  }
+
+  /**
+   * For the two shapes that share a line count, the slot pattern IS the
+   * shape, so it must be the template exactly or 4-5-1 and 4-2-3-1 become
+   * the same side again. For every other shape the counts are unique and
+   * the slots inside a line are the manager's business -- checked below.
+   */
+  if (AMBIGUOUS.has(formation)) {
+    const want = [...slots].sort()
+    const got = ids.map((id) => assignment[id]).sort()
+    for (let i = 0; i < want.length; i++) {
+      if (want[i] !== got[i]) {
+        return { ok: false, why: `Those places do not make a ${formation}.` }
+      }
+    }
+  }
+
+  // the keeper, and only the keeper, stands in goal
+  for (const m of xi) {
+    const inGoal = assignment[m.id] === 'GK'
+    if (inGoal && m.position !== 'GK') {
+      return { ok: false, why: `${m.name} is not a goalkeeper.` }
+    }
+    if (!inGoal && m.position === 'GK') {
+      return { ok: false, why: `${m.name} is your goalkeeper and must stand in goal.` }
+    }
+  }
+
+  // and, as a last guard, the lines must count to the engine's own shape
+  const shape = FORMATIONS[formation]?.shape
+  let def = 0, mid = 0, fwd = 0
+  for (const id of ids) {
+    const l = lineOf(assignment[id])
+    if (l === 'DEF') def++
+    else if (l === 'MID') mid++
+    else if (l === 'FWD') fwd++
+  }
+  if (!shape || def !== shape.def || mid !== shape.mid || fwd !== shape.fwd) {
+    return { ok: false, why: `Those places make ${def}-${mid}-${fwd}, not ${formation}.` }
+  }
+
+  return { ok: true }
+}
+
+/**
+ * The orders this arrangement writes, for this match only.
+ *
+ * A man standing in his own position carries no order at all, so the squad
+ * page's settings come back at full time untouched -- which is the whole
+ * reason mid-match changes live on the match row and not on the club.
+ */
+export function ordersFor(
+  assignment: Record<string, string>,
+  xi: Man[],
+): Record<string, string | null> {
+  const out: Record<string, string | null> = {}
+  for (const m of xi) {
+    const slot = assignment[m.id]
+    out[m.id] = slot === m.position ? null : slot
+  }
+  return out
+}

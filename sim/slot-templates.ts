@@ -15,7 +15,7 @@
  * 4-2-3-1 come out as DIFFERENT arrangements rather than one standing in
  * for the other.
  */
-import { shapeFor, LINE_OF } from '../lib/lineup'
+import { shapeFor, LINE_OF, TEMPLATES } from '../lib/lineup'
 import { FORMATIONS } from '../lib/engine/match-engine'
 
 let fail = 0
@@ -24,25 +24,6 @@ const rule = (s: string) => { say(); say(s); say('-'.repeat(s.length)) }
 const ok = (n: string, c: boolean, got = '') => {
   say(`   ${c ? 'PASS' : 'FAIL'}  ${n}${c ? '' : '   -- ' + got}`)
   if (!c) fail++
-}
-
-/**
- * Eleven slots per shape. Chosen so the LINE_OF counts come out right and
- * the two (4,5,1) shapes are genuinely different jobs: 4-2-3-1 is two
- * holding midfielders behind a band of three, 4-5-1 is a flat five.
- *
- * LW and RW count as FORWARDS in LINE_OF, which is why 4-2-3-1's band of
- * three is LM/CAM/RM and not LW/CAM/RW -- the latter would make it a
- * three-forward shape.
- */
-const TEMPLATES: Record<string, string[]> = {
-  '4-4-2':   ['GK', 'LB', 'CB', 'CB', 'RB', 'LM', 'CM', 'CM', 'RM', 'ST', 'ST'],
-  '4-3-3':   ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'CM', 'CM', 'LW', 'ST', 'RW'],
-  '3-5-2':   ['GK', 'CB', 'CB', 'CB', 'LM', 'CM', 'CM', 'CM', 'RM', 'ST', 'ST'],
-  '5-3-2':   ['GK', 'LWB', 'CB', 'CB', 'CB', 'RWB', 'CM', 'CM', 'CM', 'ST', 'ST'],
-  '4-2-3-1': ['GK', 'LB', 'CB', 'CB', 'RB', 'CDM', 'CDM', 'LM', 'CAM', 'RM', 'ST'],
-  '4-5-1':   ['GK', 'LB', 'CB', 'CB', 'RB', 'LM', 'CM', 'CM', 'CM', 'RM', 'ST'],
-  '5-4-1':   ['GK', 'LWB', 'CB', 'CB', 'CB', 'RWB', 'LM', 'CM', 'CM', 'RM', 'ST'],
 }
 
 const count = (slots: string[]) => {
@@ -117,12 +98,12 @@ const count = (slots: string[]) => {
     && shapeFor(TEMPLATES['4-2-3-1'].map((s) => ({ position: s })), '4-2-3-1') === '4-2-3-1')
 
   say()
-  say('   The remaining ambiguity is the FALLBACK, where the eleven does not')
-  say('   count to the shape asked for:')
+  say('   THE FALLBACK, where the eleven does not count to the shape asked')
+  say('   for. Until chat 92 this returned 4-2-3-1 on list order alone:')
   const drift = TEMPLATES['4-5-1'].map((s) => ({ position: s }))
   say(`   an exact 4-5-1 eleven that asked for 4-3-3 -> ${shapeFor(drift, '4-3-3')}`)
-  say('   which is 4-2-3-1 on list order alone. That is what the proposed')
-  say('   fallback rule in LIVE-TACTICS-AUDIT.md changes.')
+  say('   shapeFor now looks inside the midfield and recognises the side')
+  say('   it is actually playing.')
 
   say()
   say(fail === 0 ? 'Every template holds. The design is buildable as written.' : `${fail} FAILED.`)

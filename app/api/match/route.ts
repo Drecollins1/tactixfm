@@ -35,6 +35,11 @@ import {
 } from '../../../lib/liveMatch'
 import type { MatchEvent } from '../../../lib/engine/types'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
+import { shapeFor, TEMPLATES } from '../../../lib/lineup'
+import {
+  arrange as arrangeXi, checkArrangement, ordersFor, effectiveRating,
+  type Man as ArrangeMan,
+} from '../../../lib/arrangeXi'
 import { awayKitAgainst } from '../../../lib/kits'
 import { stage2Pilot } from '../../../lib/stage2Pilot'
 
@@ -543,7 +548,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true })
     }
 
-    if (action === 'sub' || action === 'tactic' || action === 'formation' || action === 'orders') {
+    if (action === 'sub' || action === 'tactic' || action === 'formation'
+      || action === 'orders' || action === 'arrange') {
       // A tactic change needs no pause: it is allowed at any moment and takes
       // effect at the next stoppage. Only substitutions need the ball out of
       // play. (chat 39, after Ola's test)
@@ -569,6 +575,76 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: false, error: MESSAGES.NOT_PAUSED }, { status: 400 })
       }
 
+      /**
+       * WHERE WOULD EVERYONE STAND? (chat 92)
+       *
+       * body: { action: 'arrange', formation }
+       *
+       * Read-only, and the whole point of it. Picking a shape used to write
+       * a label and move nobody, so the eleven went on counting to the old
+       * shape and the engine went on playing it -- measured at 87 of 105
+       * possible changes across the fifteen human clubs. This answers "who
+       * moves, and what does it cost" BEFORE anything is written, so the
+       * manager confirms an arrangement rather than a word.
+       *
+       * It writes nothing and announces nothing: a manager may look at all
+       * seven shapes and pick none.
+       */
+      if (action === 'arrange') {
+        const formation = String(body?.formation ?? '')
+        if (!TEMPLATES[formation]) {
+          return NextResponse.json(
+            { ok: false, error: 'That is not a formation you can play.' },
+            { status: 400 },
+          )
+        }
+        const { data: squad } = await supabaseAdmin
+          .from('players')
+          .select('id, name, position, plays, overall_rating, freshness')
+          .eq('club_id', club.id)
+          .eq('squad_role', 'Starting XI')
+
+        const orders = ((side === 'home' ? m.home_orders : m.away_orders) ?? {}) as Orders
+        const xi: ArrangeMan[] = (squad ?? []).map((p) => {
+          const o = orders[String(p.id)]
+          return {
+            id: String(p.id),
+            name: String(p.name),
+            position: String(p.position),
+            plays: (o && 'plays' in o ? o.plays : p.plays) ?? null,
+          }
+        })
+        if (xi.length !== 11) {
+          return NextResponse.json(
+            { ok: false, error: `You have ${xi.length} men on the pitch, not eleven.` },
+            { status: 400 },
+          )
+        }
+
+        const rating = new Map((squad ?? []).map((p) => [String(p.id), Number(p.overall_rating ?? 0)]))
+        const fresh = new Map((squad ?? []).map((p) => [String(p.id), Number(p.freshness ?? 100)]))
+        const a = arrangeXi(xi, formation)
+
+        return NextResponse.json({
+          ok: true,
+          formation,
+          // what the side is counted as right now, which is what the engine
+          // is playing this minute -- not necessarily what was last picked
+          playingNow: shapeFor(
+            xi.map((p) => ({ position: p.position, plays: p.plays })),
+            (side === 'home' ? m.home_formation : m.away_formation) ?? null,
+          ),
+          placings: a.placings.map((p) => ({
+            ...p,
+            rating: rating.get(p.id) ?? 0,
+            effective: effectiveRating(rating.get(p.id) ?? 0, p.position, p.to),
+            freshness: fresh.get(p.id) ?? 100,
+          })),
+          moves: a.moves.map((p) => p.id),
+          outOfPosition: a.outOfPosition.map((p) => p.id),
+        })
+      }
+
       let line: string
       if (action === 'formation') {
         const formation = String(body?.formation ?? '')
@@ -591,12 +667,78 @@ export async function POST(request: Request) {
         // squad page then refused every swap, including a keeper for a keeper,
         // because it judged the whole side rather than the change. Da Newbreed
         // FC and Kaduna Kings were both found in that state.
+        /**
+         * AND STAND THE ELEVEN IN IT (chat 92, Ola: "Don't just change the
+         * displayed formation label. Fix the underlying problem where I
+         * select 4-5-1 but the engine continues using 4-3-3").
+         *
+         * The label alone never did anything. teamFor plays shapeFor(xi,
+         * chosen), which honours the pick only when the men already count
+         * to it, so a shape change that moved nobody changed nothing. Now
+         * confirming a shape writes WHERE EVERY MAN STANDS, in the same
+         * update as the shape itself, so the two can never disagree.
+         *
+         * `assignments` is the manager's own arrangement when he has
+         * adjusted the proposal; without it the proposal is used as it
+         * stands. Either way it is checked whole and refused whole -- his
+         * decision: never apply a partially invalid formation.
+         *
+         * The orders are written to the MATCH, exactly as a per-player
+         * order is, so the squad page's formation and every man's saved
+         * position come back untouched at full time.
+         */
+        const { data: squad } = await supabaseAdmin
+          .from('players')
+          .select('id, name, position, plays')
+          .eq('club_id', club.id)
+          .eq('squad_role', 'Starting XI')
+
+        const was = ((side === 'home' ? m.home_orders : m.away_orders) ?? {}) as Orders
+        const xi: ArrangeMan[] = (squad ?? []).map((p) => {
+          const o = was[String(p.id)]
+          return {
+            id: String(p.id),
+            name: String(p.name),
+            position: String(p.position),
+            plays: (o && 'plays' in o ? o.plays : p.plays) ?? null,
+          }
+        })
+        if (xi.length !== 11) {
+          return NextResponse.json(
+            { ok: false, error: `You have ${xi.length} men on the pitch, not eleven.` },
+            { status: 400 },
+          )
+        }
+
+        const given = body?.assignments as Record<string, string> | undefined
+        const assignment = given && typeof given === 'object'
+          ? Object.fromEntries(Object.entries(given).map(([k, v]) => [String(k), String(v)]))
+          : Object.fromEntries(arrangeXi(xi, formation).placings.map((p) => [p.id, p.to]))
+
+        const verdict = checkArrangement(xi, formation, assignment)
+        if (!verdict.ok) {
+          return NextResponse.json({ ok: false, error: verdict.why }, { status: 400 })
+        }
+
+        // a man in his own position carries no order at all
+        const slots = ordersFor(assignment, xi)
+        const orders: Orders = { ...was }
+        for (const [playerId, slot] of Object.entries(slots)) {
+          const keep = { ...(orders[playerId] ?? {}) }
+          keep.plays = slot
+          orders[playerId] = keep
+        }
+
         const { error } = await supabaseAdmin
           .from('matches')
-          .update(side === 'home' ? { home_formation: formation } : { away_formation: formation })
+          .update(side === 'home'
+            ? { home_formation: formation, home_orders: orders }
+            : { away_formation: formation, away_orders: orders })
           .eq('id', id)
         if (error) throw new Error(`Could not change formation: ${error.message}`)
-        line = formation
+
+        const movedCount = xi.filter((p) => (p.plays ?? p.position) !== assignment[p.id]).length
+        line = movedCount > 0 ? `${formation} (${movedCount} moved)` : formation
       } else if (action === 'orders') {
         /**
          * WHERE A MAN PLAYS AND WHAT HE IS TOLD, DURING THE MATCH (chat 41).

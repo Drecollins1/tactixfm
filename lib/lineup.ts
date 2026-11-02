@@ -84,6 +84,52 @@ export const LINE_OF: Record<string, 'GK' | 'DEF' | 'MID' | 'FWD'> = {
   ST: 'FWD', CF: 'FWD', LW: 'FWD', RW: 'FWD',
 }
 
+/**
+ * ELEVEN SLOTS PER SHAPE (the arrangement a formation actually means).
+ *
+ * Two shapes can share a line count and still be different sides. 4-2-3-1
+ * is two holding midfielders behind a band of three; 4-5-1 is a flat five.
+ * The engine has always rated them differently -- 4-5-1 attack 0.818 /
+ * defence 1.227 against 4-2-3-1's 0.928 / 1.091 -- but shapeFor could not
+ * tell them apart, because it counted lines and nothing else, so an eleven
+ * that did not match its chosen shape fell to whichever was listed first.
+ * 4-2-3-1 is listed first, so 4-5-1 was unreachable by derivation.
+ *
+ * These templates are what lets shapeFor look INSIDE the midfield and say
+ * which of the two a side is really playing. lib/arrangeXi.ts stands an
+ * eleven in them; sim/slot-templates.ts asserts each one against the
+ * engine's own FORMATIONS entry.
+ *
+ * LW and RW are forwards in LINE_OF, which is why 4-2-3-1's three is
+ * LM/CAM/RM: as LW/CAM/RW it would be a three-forward shape.
+ */
+export const TEMPLATES: Record<string, string[]> = {
+  '4-4-2':   ['GK', 'LB', 'CB', 'CB', 'RB', 'LM', 'CM', 'CM', 'RM', 'ST', 'ST'],
+  '4-3-3':   ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'CM', 'CM', 'LW', 'ST', 'RW'],
+  '3-5-2':   ['GK', 'CB', 'CB', 'CB', 'LM', 'CM', 'CM', 'CM', 'RM', 'ST', 'ST'],
+  '5-3-2':   ['GK', 'LWB', 'CB', 'CB', 'CB', 'RWB', 'CM', 'CM', 'CM', 'ST', 'ST'],
+  '4-2-3-1': ['GK', 'LB', 'CB', 'CB', 'RB', 'CDM', 'CDM', 'LM', 'CAM', 'RM', 'ST'],
+  '4-5-1':   ['GK', 'LB', 'CB', 'CB', 'RB', 'LM', 'CM', 'CM', 'CM', 'RM', 'ST'],
+  '5-4-1':   ['GK', 'LWB', 'CB', 'CB', 'CB', 'RWB', 'LM', 'CM', 'CM', 'RM', 'ST'],
+}
+
+/**
+ * How many of this side's actual slots the template also asks for, counting
+ * duplicates. Two CDMs in the side and two in the template scores 2.
+ */
+function slotOverlap(xi: { position: string; plays?: string | null }[], name: string): number {
+  const template = TEMPLATES[name]
+  if (!template) return 0
+  const pool = [...template]
+  let hits = 0
+  for (const p of xi) {
+    const slot = String(p.plays ?? p.position)
+    const at = pool.indexOf(slot)
+    if (at >= 0) { pool.splice(at, 1); hits++ }
+  }
+  return hits
+}
+
 /** The shapes the engine knows, as defenders / midfielders / forwards. */
 const SHAPES: [string, number, number, number][] = [
   ['4-4-2', 4, 4, 2],
@@ -125,6 +171,33 @@ export function shapeFor(
   const asChosen = SHAPES.find(([name]) => name === chosen)
   if (asChosen && asChosen[1] === def && asChosen[2] === mid && asChosen[3] === fwd) {
     return asChosen[0]
+  }
+
+  /**
+   * TWO SHAPES CAN COUNT THE SAME (chat 92, Ola: "investigate the 4-5-1
+   * versus 4-2-3-1 ambiguity -- these must be distinguishable tactical
+   * arrangements, not accidentally treated as identical").
+   *
+   * Where more than one shape counts to this eleven exactly, the line
+   * counts cannot separate them and the list order used to. So look inside
+   * the side instead: the shape whose slots the eleven most nearly already
+   * stands in is the one it is playing. Two holding midfielders and an
+   * attacking one is a 4-2-3-1; a flat five is a 4-5-1.
+   *
+   * The chosen shape has already won above when it matches, so this only
+   * decides what a side that asked for something else is actually doing.
+   * A genuine tie falls through to the weighted search below, unchanged.
+   */
+  const exact = SHAPES.filter((s) => s[1] === def && s[2] === mid && s[3] === fwd)
+  if (exact.length > 1) {
+    let pick = ''
+    let bestHits = -1
+    for (const s of exact) {
+      const hits = slotOverlap(xi, s[0])
+      if (hits > bestHits) { bestHits = hits; pick = s[0] }
+    }
+    const tied = exact.filter((s) => slotOverlap(xi, s[0]) === bestHits)
+    if (pick && tied.length === 1) return pick
   }
 
   let best = SHAPES[0]
