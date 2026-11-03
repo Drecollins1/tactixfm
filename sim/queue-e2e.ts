@@ -29,6 +29,45 @@ const PASSWORD = 'arrange-e2e-' + 'Nn7!pitch'
 const STOPPAGES = ['foul', 'yellow_card', 'red_card', 'corner', 'offside',
   'goal', 'own_goal', 'penalty_goal', 'penalty_missed', 'half_time']
 
+/**
+ * WHY THIS RUN IS REPEATABLE  (3 Nov 2026 — Ola: "Make queue-e2e.ts
+ * deterministic and reliably green. Don't dismiss failures as test problems
+ * without demonstrating why.")
+ *
+ * It used to report 3 failures most runs, 9 once and 0 never, always in the
+ * sections that assert the queue is STILL WAITING. The feature was right and
+ * the test was racing it. The mechanism, measured rather than guessed:
+ *
+ *   1. SECONDS_PER_MINUTE is 4 (lib/playMatch.ts). A match minute is four
+ *      real seconds, and sections 2-5 are a dozen HTTP round-trips to a dev
+ *      server -- several match minutes of football.
+ *   2. Every GET /api/match advances the engine: route.ts line 126 calls
+ *      advance() -> keepMoving() -> advanceLive().
+ *   3. advanceLive plays up to minuteNow() and then, if it wrote anything and
+ *      the side has a queue, flushes it at the last stoppage in what it just
+ *      wrote (lib/liveMatch.ts, "THE WHISTLE EMPTIES THE QUEUE").
+ *
+ * So the single get() in section 3 legitimately played the minutes that had
+ * gone by, hit a foul or a corner in them, and made the substitutions -- the
+ * feature working exactly as designed, read as a failure by a line that
+ * expected two changes still waiting. Section 6 then exited on its first
+ * poll, because subs_used was already > 0, leaving its re-queued pair
+ * untouched: that is the 3 failures, and a slower network is the 9.
+ *
+ * Winding the clock FORWARD does not hold it, which I also measured: with
+ * started_at 30 minutes ahead, one GET still wrote 8 commentary moments.
+ * minuteNow() clamps a negative age with Math.max(0, ...), so the clock reads
+ * minute 0, and `state.fromMinute > target` is `0 > 0` -- false. It plays.
+ *
+ * What DOES hold it is the engine's own brake. keepMoving() returns false
+ * while paused_until is in the future and no side has asked to resume, so
+ * nothing advances and nothing flushes. Setting it directly never touches
+ * pause_requests, so no window is spent and section 7 still means what it
+ * says. The engine is held for every section that inspects a waiting queue,
+ * released only for section 6, and held again afterwards.
+ */
+const HOLD = () => new Date(Date.now() + 3600_000).toISOString()
+
 let fail = 0
 const say = (s = '') => console.log(s)
 const rule = (s: string) => { say(); say(s); say('-'.repeat(s.length)) }
@@ -145,9 +184,11 @@ interface Row { id: string; name: string; position: string; squad_role: string; 
     home_orders: {}, away_orders: {},
     home_formation: null, away_formation: null,
     home_queue: {}, away_queue: {},
-    paused_until: null, pause_requests: {}, subs_used: {},
+    // held still until section 6 -- see "WHY THIS RUN IS REPEATABLE" above
+    paused_until: HOLD(), pause_requests: {}, subs_used: {},
   }).eq('id', match.id)
   say(`   ${club.name}, ${side}, match ${match.id}`)
+  say('   the engine is held at kick-off so the queue can be examined')
 
   const anon = createClient(URL, ANON, { auth: { persistSession: false } })
   const { data: session, error: signErr } = await anon.auth.signInWithPassword({
@@ -172,6 +213,12 @@ interface Row { id: string; name: string; position: string; squad_role: string; 
   const squad = async () => (await admin.from('players')
     .select('id, name, position, squad_role, injured_for')
     .eq('club_id', club!.id)).data as Row[]
+
+  /** hold the engine still / let it play, using its own brake */
+  const hold = () => admin.from('matches')
+    .update({ paused_until: HOLD() }).eq('id', match.id)
+  const release = () => admin.from('matches')
+    .update({ paused_until: null, started_at: new Date().toISOString() }).eq('id', match.id)
 
   // ------------------------------------------------------------- queue it
   rule('2. PREPARE CHANGES WHILE PLAY GOES ON')
@@ -229,15 +276,28 @@ interface Row { id: string; name: string; position: string; squad_role: string; 
 
   // ------------------------------------------------------------- play on
   rule('6. NOW LET THE ENGINE PLAY UNTIL IT BLOWS FOR SOMETHING')
-  say('   The clock is wound back a little at a time and the match is polled,')
-  say('   exactly as a watching browser would. Nothing is told when to fire.')
+  say('   The brake comes off, the clock is wound back a little at a time and')
+  say('   the match is polled, exactly as a watching browser would. Nothing is')
+  say('   told when to fire.')
+
+  /**
+   * The engine plays from here. started_at is reset to now as the brake comes
+   * off, so the minutes it plays are the ones this loop asks for and not the
+   * real seconds that sections 2-5 happened to take.
+   *
+   * Three match minutes a step, up to 25 steps: 75 minutes of football, which
+   * stays inside the 90 and is far more than a foul, a corner, a card or a
+   * goal needs. It breaks on the first step that makes the changes, which in
+   * practice is the first or second.
+   */
+  await release()
 
   let stoppageAt: number | null = null
   let madeAt: number | null = null
-  for (let step = 1; step <= 12 && madeAt === null; step++) {
-    // let the clock reach a few more minutes, then poll like a browser
+  for (let step = 1; step <= 25 && madeAt === null; step++) {
+    // let the clock reach three more minutes, then poll like a browser
     await admin.from('matches')
-      .update({ started_at: new Date(Date.now() - step * 25_000).toISOString() })
+      .update({ started_at: new Date(Date.now() - step * 3 * 4_000).toISOString() })
       .eq('id', match.id)
     await get()
     await wait(250)
@@ -255,7 +315,11 @@ interface Row { id: string; name: string; position: string; squad_role: string; 
     }
   }
 
-  ok('the engine wrote a genuine stoppage', stoppageAt !== null, 'none in twelve polls')
+  // held again, so everything below reads one settled match
+  await hold()
+
+  ok('the engine wrote a genuine stoppage', stoppageAt !== null,
+    'none in 75 match minutes')
   ok('and the changes were made at it', madeAt === 2, String(madeAt))
 
   const r2 = await row()
@@ -344,18 +408,110 @@ interface Row { id: string; name: string; position: string; squad_role: string; 
     say('   not enough bench left to test this here')
   }
 
-  rule('13. A FINISHED MATCH DROPS ITS QUEUE SAFELY')
+  rule('13. A SHAPE ON ITS OWN IS NOT QUEUED AT ALL')
+  /**
+   * Ola, 3 Nov: "Independent formation-only changes must still work and apply
+   * from the next match minute, as previously agreed."
+   *
+   * They do not go near the queue. confirmProposal only queues when the
+   * proposal has substitutes in it; a shape on its own goes through
+   * `action: 'formation'`, which writes it to the match row at once, and the
+   * engine plays the next minute in it. This is the path the Option 1 fix
+   * leaves completely alone, and the reason cancelling a plan can safely be
+   * a cancellation.
+   */
+  const alone = await post({ action: 'formation', formation: '4-3-3' })
+  ok('a shape on its own is accepted', alone.ok === true, JSON.stringify(alone).slice(0, 140))
+  const r6 = await row()
+  ok('it is on the match row at once, for the next minute',
+    (side === 'home' ? r6.home_formation : r6.away_formation) === '4-3-3',
+    String(side === 'home' ? r6.home_formation : r6.away_formation))
+  ok('and it put nothing in the queue',
+    (((side === 'home' ? r6.home_queue : r6.away_queue) as { subs?: unknown[] })?.subs?.length ?? 0) === 0,
+    JSON.stringify(side === 'home' ? r6.home_queue : r6.away_queue).slice(0, 100))
+
+  rule('14. CANCELLING THE LAST CHANGE CANCELS THE SHAPE WITH IT')
+  /**
+   * Ola, 3 Nov, option 1. This is the defect found on 3 November and the fix
+   * for it, both demonstrated against the real functions.
+   *
+   * THE DEFECT FIRST. flush_sub_queue wraps every line of its work in
+   * `if jsonb_array_length(v_subs) > 0`, so a queue holding a shape and no
+   * substitutes is never applied and never cleared -- and the flush still
+   * answers ok. hasQueue() in lib/liveMatch.ts reads a queue as "subs
+   * waiting", so the engine never even tries. The shape sits there for the
+   * rest of the match while the manager plays the old one, and is told
+   * nothing. That is what the old onCancelSub wrote when the last
+   * substitution in a combined plan was cancelled.
+   */
+  const fresh2 = await squad()
+  const on2 = fresh2.filter((p) => p.squad_role === 'Starting XI' && p.position !== 'GK')
+  const bench2 = fresh2.filter((p) => p.squad_role === 'Bench' && p.position !== 'GK'
+    && (p.injured_for ?? 0) === 0)
+  const shapeBefore = String((side === 'home' ? r6.home_formation : r6.away_formation) ?? '')
+
+  await post({ action: 'queue', subs: [], formation: '3-5-2' })
+  const orphanFlush = await admin.rpc('flush_sub_queue',
+    { p_match: match.id, p_minute: stoppageAt ?? 1 })
+  const r7 = await row()
+  const orphan = (side === 'home' ? r7.home_queue : r7.away_queue) as
+    { subs?: unknown[]; formation?: string }
+  ok('the old shape-only queue is reported ok by the flush',
+    (orphanFlush.data as { ok?: boolean })?.ok === true, JSON.stringify(orphanFlush.data).slice(0, 100))
+  ok('yet the shape was never applied -- the defect',
+    (side === 'home' ? r7.home_formation : r7.away_formation) === shapeBefore,
+    String(side === 'home' ? r7.home_formation : r7.away_formation))
+  ok('and it was never cleared either -- the defect',
+    orphan?.formation === '3-5-2', JSON.stringify(orphan).slice(0, 100))
+
+  /**
+   * THE FIX. The client now sends the whole queue away when the list it is
+   * filtering comes back empty, so that row can no longer be written from the
+   * Live Match screen. These three posts are exactly what onCancelSub sends,
+   * in order: two changes queued with a shape, one cancelled (one left, shape
+   * stays), then the last one cancelled (nothing left, shape goes too).
+   */
+  if (bench2.length >= 2 && on2.length >= 2) {
+    const two = [
+      { off: on2[0].id, on: bench2[0].id, slot: 'CM' },
+      { off: on2[1].id, on: bench2[1].id, slot: 'CM' },
+    ]
+    await post({ action: 'queue', subs: two, formation: '4-4-2' })
+    await post({ action: 'queue', subs: [two[0]], formation: '4-4-2' })
+    const mid = (await row())
+    const midQ = (side === 'home' ? mid.home_queue : mid.away_queue) as
+      { subs?: unknown[]; formation?: string }
+    ok('cancelling one of two leaves the other, and the shape with it',
+      (midQ?.subs?.length ?? 0) === 1 && midQ?.formation === '4-4-2',
+      JSON.stringify(midQ).slice(0, 120))
+
+    // the last one cancelled: what the fixed onCancelSub sends
+    await post({ action: 'queue', subs: [], formation: null })
+    const endQ = ((await row())[side === 'home' ? 'home_queue' : 'away_queue']) as
+      { subs?: unknown[]; formation?: string | null }
+    ok('cancelling the last one leaves no shape behind',
+      (endQ?.subs?.length ?? 0) === 0 && !endQ?.formation,
+      JSON.stringify(endQ).slice(0, 120))
+    ok('and the side is still playing the shape it was',
+      String(((await row())[side === 'home' ? 'home_formation' : 'away_formation']) ?? '') === shapeBefore,
+      String((await row())[side === 'home' ? 'home_formation' : 'away_formation']))
+  } else {
+    say('   not enough men left to test this here')
+  }
+
+  rule('15. A FINISHED MATCH DROPS ITS QUEUE SAFELY')
   await post({ action: 'queue', subs: [] })
   await admin.from('matches').update({ status: 'completed' }).eq('id', match.id)
   const done = await admin.rpc('flush_sub_queue', { p_match: match.id, p_minute: stoppageAt ?? 1 })
   ok('it reports NOT_LIVE rather than failing',
     (done.data as { reason?: string })?.reason === 'NOT_LIVE', JSON.stringify(done.data))
 
-  rule('14. TIDY UP')
+  rule('16. TIDY UP')
   await admin.from('matches').update({
     status: 'scheduled', started_at: null, engine_state: null, commentary: [],
     home_orders: {}, away_orders: {}, home_formation: null, away_formation: null,
     home_queue: {}, away_queue: {}, subs_used: {}, home_score: 0, away_score: 0,
+    paused_until: null, pause_requests: {}, ready: {},
   }).eq('id', match.id)
   await admin.from('players').update({ squad_role: 'Bench' })
     .eq('club_id', club.id).eq('squad_role', 'Used')
