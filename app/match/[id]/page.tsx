@@ -801,10 +801,28 @@ export default function MatchPage() {
      * engine can make the changes for a manager who has closed the tab.
      */
     if (proposal.subs.length > 0) {
+      /**
+       * THE WHOLE ARRANGEMENT GOES WITH IT (chat 94).
+       *
+       * It used to send the shape's NAME and the substitutes' slots, and
+       * nothing else. The ten men already on the pitch were never told to
+       * move, so at the whistle flush_sub_queue wrote the label and left
+       * them standing where they were -- and shapeFor, which counts the
+       * real lines, reported what was actually out there. Maiduguri FC
+       * away, 3 November: the row said 5-3-2, the eleven counted 4-4-2,
+       * and the centre-back the plan had swapped for a striker was simply
+       * gone from the back line with nobody dropping in to replace him.
+       *
+       * `placings` is the proposal as it stands on screen, INCLUDING any
+       * two-tap swaps the manager made himself. Sending it means the
+       * arrangement that is applied is the arrangement he confirmed --
+       * not one worked out again later from a different eleven.
+       */
       await act({
         action: 'queue',
         formation: proposal.formation,
         subs: proposal.subs.map((s) => ({ off: s.offId, on: s.onId, slot: s.slot })),
+        orders: Object.fromEntries(proposal.placings.map((p) => [p.id, p.to])),
       })
       /**
        * NOBODY IN TWO QUEUES AT ONCE (chat 92).

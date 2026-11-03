@@ -723,10 +723,31 @@ export async function POST(request: Request) {
             { status: 400 },
           )
         }
+        /**
+         * WHERE EVERY MAN IS TO STAND, carried with the plan (chat 94).
+         *
+         * Stored, not worked out. This is the arrangement the manager
+         * confirmed, his own two-tap swaps included, and flush_sub_queue
+         * applies exactly it -- nothing re-arranges the side later from an
+         * eleven that is no longer the one he was looking at.
+         *
+         * Sanitised only: keys and values are forced to strings and the
+         * slot has to be one the game knows. Whether the arrangement is
+         * legal is settled where it can be settled -- at the whistle,
+         * against the eleven that is actually on the pitch by then.
+         */
+        const rawOrders = body?.orders as Record<string, unknown> | undefined
+        const orders = rawOrders && typeof rawOrders === 'object'
+          ? Object.fromEntries(
+            Object.entries(rawOrders)
+              .map(([k, v]) => [String(k), String(v)])
+              .filter(([, slot]) => slot in LINE_OF),
+          )
+          : null
         const { data, error } = await supabaseAdmin.rpc('set_sub_queue', {
           p_manager: who.managerId,
           p_match: id,
-          p_queue: { subs: clean, formation },
+          p_queue: { subs: clean, formation, orders },
         })
         if (error) {
           return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
