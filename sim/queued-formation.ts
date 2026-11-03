@@ -222,34 +222,99 @@ const FWD = ['ST', 'CF', 'LW', 'RW']
   }
 
   // ------------------------------------------------------------------ 4
-  rule('4. A DROPPED SUBSTITUTION HOLDS THE WHOLE PLAN BACK')
+  rule('4. MAIDUGURI AGAIN, WITH AN INJURED SUBSTITUTE AND A MANUAL SWAP')
   {
+    /*
+      The plan of chat 95: a 5-3-2 that needs TWO men off the bench, with the
+      manager's own positional swap in it, and one of the two pulls up before
+      the whistle. Nothing may be half-done.
+    */
     const xi = await setUp({ def: 5, mid: 4, fwd: 1 })
     const bench = (await players()).filter((p) => p.squad_role === 'Bench' && p.position !== 'GK')
     const off1 = xi.find((p) => DEF.includes(p.position))!
     const off2 = xi.filter((p) => MID.includes(p.position))[0]
     const on1 = bench.find((p) => FWD.includes(p.position))!
     const on2 = bench.find((p) => p.id !== on1.id)!
-    await admin.from('players').update({ injured_for: 3 }).eq('id', on2.id)   // he pulls up before the whistle
     const after = [...xi.filter((p) => p.id !== off1.id && p.id !== off2.id), on1, on2]
-    const orders = planFor(after, '5-3-2')
+    const plan = planFor(after, '5-3-2')
+    // the manager adjusts two men himself, as the two-tap swap does
+    const outfield = after.filter((p) => p.position !== 'GK')
+    const a = outfield[0].id, b = outfield[1].id
+    const orders = { ...plan, [a]: plan[b], [b]: plan[a] }
+
+    const beforeShape = (await counted()).shape
+    const usedBefore = Number(((await row()).subs_used ?? {})[side] ?? 0)
+    await admin.from('players').update({ injured_for: 3 }).eq('id', on2.id)  // pulls up before the whistle
     await queue({
       subs: [{ off: off1.id, on: on1.id, slot: orders[on1.id] }, { off: off2.id, on: on2.id, slot: orders[on2.id] }],
       formation: '5-3-2', orders,
     })
     const f = await flush()
     const rep = (f.data as Record<string, any>)[side]
+
     ok('the injured man is refused', (rep?.failed ?? []).some((x: any) => x.why === 'INJURED'),
-      JSON.stringify(rep).slice(0, 150))
-    ok('the fit one still goes on', (rep?.made ?? []).length === 1, JSON.stringify(rep?.made))
+      JSON.stringify(rep?.failed).slice(0, 150))
+    ok('NOTHING is made -- not even the change that could have been',
+      (rep?.made ?? []).length === 0 && rep?.held === true, JSON.stringify(rep).slice(0, 150))
+    ok('no substitution was counted against the five',
+      Number(((await row()).subs_used ?? {})[side] ?? 0) === usedBefore,
+      JSON.stringify((await row()).subs_used))
     const got = await counted()
     ok('the shape is NOT applied', got.label !== '5-3-2', String(got.label))
-    ok('and nobody was moved for it', (rep?.moved ?? 0) === 0, String(rep?.moved))
+    ok('and the side is still in the shape it was', got.shape === beforeShape, `${beforeShape} -> ${got.shape}`)
+    ok('nobody was moved for it', (rep?.moved ?? 0) === 0, String(rep?.moved))
+    ok('both men are still where they started',
+      (await players()).filter((p) => [off1.id, off2.id].includes(p.id))
+        .every((p) => p.squad_role === 'Starting XI')
+      && (await players()).filter((p) => [on1.id, on2.id].includes(p.id))
+        .every((p) => p.squad_role === 'Bench'), 'roles moved')
+
+    // and he is told, in words, what happened and what he is playing
+    const feed = ((await admin.from('matches').select('commentary, engine_state')
+      .eq('id', match.id).maybeSingle()).data) as Record<string, any>
+    const told = (feed.commentary as any[]).filter((e) => e.type === 'tactic').at(-1)
+    ok('a notification was written', Boolean(told), JSON.stringify(told))
+    ok('it names the shape that was not made', String(told?.commentary ?? '').includes('5-3-2'),
+      String(told?.commentary))
+    ok('it says why', String(told?.commentary ?? '').includes('injured'), String(told?.commentary))
+    ok('it says nothing is half-done', String(told?.commentary ?? '').includes('No substitutions were made'),
+      String(told?.commentary))
+    ok('it survives the next minute (it is in the engine record too)',
+      ((feed.engine_state?.events ?? []) as any[]).some((e) => e.commentary === told?.commentary),
+      String((feed.engine_state?.events ?? []).length))
+    say(`   "${String(told?.commentary ?? '').slice(0, 150)}"`)
+    await admin.from('players').update({ injured_for: 0 }).eq('id', on2.id)
+  }
+
+  rule('5. INDEPENDENT CHANGES STILL STAND ON THEIR OWN')
+  {
+    /*
+      No formation queued, so these are not one instruction. Ola: "Independent
+      substitutions may proceed only if they remain valid without the failed
+      changes." Each is judged against the state as it actually is.
+    */
+    const xi = await setUp({ def: 4, mid: 4, fwd: 2 })
+    const bench = (await players()).filter((p) => p.squad_role === 'Bench' && p.position !== 'GK')
+    const off1 = xi.filter((p) => MID.includes(p.position))[0]
+    const off2 = xi.filter((p) => MID.includes(p.position))[1]
+    const on1 = bench[0], on2 = bench[1]
+    await admin.from('players').update({ injured_for: 3 }).eq('id', on2.id)
+    await queue({ subs: [{ off: off1.id, on: on1.id, slot: null }, { off: off2.id, on: on2.id, slot: null }] })
+    const f = await flush()
+    const rep = (f.data as Record<string, any>)[side]
+    ok('the injured one is dropped', (rep?.failed ?? []).some((x: any) => x.why === 'INJURED'),
+      JSON.stringify(rep?.failed).slice(0, 120))
+    ok('the valid one still goes on', (rep?.made ?? []).length === 1, JSON.stringify(rep?.made))
+    ok('it was not held', rep?.held === false, String(rep?.held))
+    ok('and he is told what was dropped',
+      String(((await admin.from('matches').select('commentary').eq('id', match.id).maybeSingle())
+        .data!.commentary as any[]).filter((e) => e.type === 'tactic').at(-1)?.commentary ?? '')
+        .includes('injured'), 'no notification')
     await admin.from('players').update({ injured_for: 0 }).eq('id', on2.id)
   }
 
   // ------------------------------------------------------------------ 5
-  rule('5. CANCELLATION, RECONNECTION, AND EXACTLY ONCE')
+  rule('6. CANCELLATION, RECONNECTION, AND EXACTLY ONCE')
   {
     const xi = await setUp({ def: 4, mid: 4, fwd: 2 })
     const bench = (await players()).filter((p) => p.squad_role === 'Bench' && p.position !== 'GK')
@@ -282,7 +347,7 @@ const FWD = ['ST', 'CF', 'LW', 'RW']
       `label ${got.label}, counted ${got.shape}`)
   }
 
-  rule('6. TIDY UP')
+  rule('7. TIDY UP')
   await admin.from('matches').update({
     status: 'scheduled', started_at: null, engine_state: null, commentary: [],
     home_orders: {}, away_orders: {}, home_formation: null, away_formation: null,
