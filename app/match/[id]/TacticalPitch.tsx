@@ -143,6 +143,25 @@ export interface TacticalPitchProps {
   onSwap: (id: string) => void
   onConfirm: () => void
   onCancel: () => void
+  /**
+   * WHERE CONFIRM MAY PIN ITSELF (Ola, 3 Nov: "I should never have to scroll
+   * through the pitch and substitutes just to confirm").
+   *
+   * Three things already share the foot of the screen and must never be sat
+   * on: the bottom menu at 4.6rem, "Done -- restart play" above it while a
+   * stoppage is running, and the swap box above that while two players are
+   * picked. So the caller says which slot is free rather than this component
+   * guessing:
+   *
+   *   'low'   nothing else down there -- pin just above the menu
+   *   'high'  a stoppage is running -- pin above the Done bar as well
+   *   'none'  the swap box is out -- do not pin at all, sit in the flow
+   *
+   * 'none' is not a compromise: the swap box means the manager is in the
+   * middle of a substitution, not a formation, and two pinned bars arguing
+   * over the same inch of screen is exactly what this change is meant to stop.
+   */
+  stickyFoot?: 'low' | 'high' | 'none'
 }
 
 /** A man as he stands now, in the same shape a Placing has. */
@@ -239,6 +258,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
     open, onToggle, working, playingNow, savedFormation, formations,
     proposal, adjust, mode, onMode, subsMade, subsTotal, subsQueued, pausesLeft,
     onPitch, onBench, onPropose, onSwap, onConfirm, onCancel,
+    stickyFoot = 'low',
   } = props
 
   const shown = proposal ? proposal.formation : playingNow
@@ -256,8 +276,13 @@ export default function TacticalPitch(props: TacticalPitchProps) {
 
   return (
     <div className="ce-tacticpitch">
+      {/*
+        TEAM MANAGEMENT, not "tactical pitch" (Ola, 3 Nov). The section does
+        formations, where everyone stands, and substitutions; the pitch is how
+        it shows them, not what it is.
+      */}
       <button className="ce-pill wide" disabled={working} onClick={onToggle}>
-        {open ? 'Hide tactical pitch' : 'Tactical pitch'}
+        {open ? 'Hide Team Management' : 'Team Management'}
       </button>
 
       {open && (
@@ -434,26 +459,37 @@ export default function TacticalPitch(props: TacticalPitchProps) {
             </p>
           )}
 
-          <div className="ce-tpshapes">
-            {formations.map((f) => (
-              <button
-                key={f}
-                type="button"
-                className={
-                  'ce-pill'
-                  + (proposal?.formation === f ? ' on' : '')
-                  + (!proposal && f === playingNow ? ' now' : '')
-                }
-                disabled={working}
-                onClick={() => onPropose(f)}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
+          {/*
+            SEVEN BUTTONS BECAME ONE DROPDOWN (Ola, 3 Nov). The row of chips
+            wrapped onto three lines on a phone and pushed everything below it
+            down the screen. The dropdown says the same seven things in one
+            line, and picking one still only PROPOSES: the arrangement appears
+            on the pitch above and nothing moves until Confirm.
+
+            It reads the proposal first so the box shows what is being
+            considered, and falls back to what the side is actually playing.
+          */}
+          <label className="ce-shapepick">
+            <span>Formation</span>
+            <select
+              value={proposal?.formation ?? playingNow}
+              disabled={working}
+              onChange={(e) => onPropose(e.target.value)}
+            >
+              {formations.map((f) => (
+                <option key={f} value={f}>
+                  {f}{f === playingNow ? ' — on the pitch now' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
 
           {proposal && (
-            <div className="ce-tpdo">
+            <div
+              className={'ce-tpdo'
+                + (stickyFoot === 'low' ? ' pinned' : '')
+                + (stickyFoot === 'high' ? ' pinned above-done' : '')}
+            >
               <button className="ce-pill" disabled={working} onClick={onCancel}>
                 Cancel
               </button>

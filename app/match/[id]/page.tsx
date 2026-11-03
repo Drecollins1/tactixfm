@@ -317,6 +317,14 @@ export default function MatchPage() {
    * changed to make room for it.
    */
   const [showPitch, setShowPitch] = useState(false)
+  /**
+   * The pending-changes panel, open or shut (chat 93). It shuts itself when a
+   * formation is confirmed, because at that moment it is reporting something
+   * that has already happened. Nothing is sent when it shuts: substitutions
+   * waiting on the match row are untouched, and the one-line summary says how
+   * many there are.
+   */
+  const [pendOpen, setPendOpen] = useState(true)
   /** the shape being considered, with everybody's place in it. Not saved. */
   const [proposal, setProposal] = useState<Proposal | null>(null)
   /** the first man of a swap, while the manager adjusts the proposal */
@@ -801,11 +809,14 @@ export default function MatchPage() {
      * engine can make the changes for a manager who has closed the tab.
      */
     if (proposal.subs.length > 0) {
-      await act({
+      const ok = await act({
         action: 'queue',
         formation: proposal.formation,
         subs: proposal.subs.map((s) => ({ off: s.offId, on: s.onId, slot: s.slot })),
       })
+      // confirmed: the panel reports what is waiting in one line until he
+      // asks for it back. A refusal leaves it open, with act()'s reason.
+      if (ok) setPendOpen(false)
       /**
        * NOBODY IN TWO QUEUES AT ONCE (chat 92).
        *
@@ -822,7 +833,9 @@ export default function MatchPage() {
       return
     }
     const assignments = Object.fromEntries(proposal.placings.map((p) => [p.id, p.to]))
-    await act({ action: 'formation', formation: proposal.formation, assignments })
+    const ok = await act({ action: 'formation', formation: proposal.formation, assignments })
+    // the shape is on. Saying so in a panel he has to scroll past is noise.
+    if (ok) setPendOpen(false)
     setProposal(null)
     setAdjust(null)
   }
@@ -1771,22 +1784,28 @@ export default function MatchPage() {
                   <section className="ce-bench" ref={dugout}>
                     {!control.paused && (
                       <div className="ce-dugout">
-                        <label className="ce-shapepick">
-                          <span>Shape</span>
-                          <select
-                            value={control.formation}
-                            disabled={working}
-                            onChange={(e) => act({ action: 'formation', formation: e.target.value })}
-                          >
-                            {control.formations.map((f) => (
-                              <option key={f} value={f}>
-                                {f}
-                                {canPlay(f) ? '' : ' *'}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        {/*
+                          THE SHAPE DROPDOWN THAT USED TO LIVE HERE IS GONE
+                          (Ola, 3 Nov, after winning a match with this panel).
 
+                          There were two formation selectors on one screen: this
+                          one, which changed the shape the moment it was touched,
+                          and Team Management, which proposes an arrangement and
+                          asks you to confirm it. Team Management does the whole
+                          job -- it shows WHERE everyone would stand before
+                          anything happens -- so the bare dropdown was the lesser
+                          of the two and it has been removed.
+
+                          Nothing is lost. A shape on its own still goes through
+                          `action: 'formation'` and still takes effect from the
+                          next minute; it is simply reached by confirming it
+                          rather than by a dropdown that acted with no warning.
+
+                          The warning below is NOT part of that control -- it is
+                          driven by an effect watching control.formation, so it
+                          still appears whenever the live shape changes, however
+                          it changed. The four mentality buttons are untouched.
+                        */}
                         {!canPlay(control.formation) && warnShape === control.formation && (
                           <p className="ce-warn">
                             Your side does not match a {control.formation}: it needs{' '}
@@ -1847,6 +1866,16 @@ export default function MatchPage() {
                       // both queues: the server's and the half-time planner's
                       subsQueued={(control.queue?.subs?.length ?? 0) + plan.length}
                       pausesLeft={control.pausesLeft ?? 0}
+                      /*
+                        Which slot at the foot of the screen Confirm may pin
+                        itself to. The swap box wins outright -- a manager
+                        half-way through a substitution should not have a
+                        formation bar over it -- and during a stoppage Confirm
+                        goes above "Done -- restart play" rather than under it.
+                      */
+                      stickyFoot={pickedOff && pickedOn
+                        ? 'none'
+                        : control.paused ? 'high' : 'low'}
                       onPitch={onPitch}
                       onBench={onBench}
                       onPropose={(f) => {
@@ -1883,6 +1912,8 @@ export default function MatchPage() {
                               ? 'He is injured now, so this one will be dropped.' : null,
                           }
                         })}
+                        collapsed={!pendOpen}
+                        onExpand={() => setPendOpen(true)}
                         onEditShape={() => {
                           setShowPitch(true)
                           if (mode === 'auto') proposeAuto(control.playingNow ?? control.formation)

@@ -1121,12 +1121,87 @@ export const css = `
 }
 .ce-tpsub.arriving { border-color: #1C8552; background: rgba(28, 133, 82, 0.12); }
 
-.ce-tpshapes { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.6rem; }
-.ce-tpshapes .ce-pill { flex: 1 1 4.2rem; min-height: 44px; }
 .ce-pill.now { border-color: #3C5244; color: var(--cream); }
 
 .ce-tpdo { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
 .ce-tpdo .ce-pill { flex: 1; min-height: 46px; }
+
+/*
+  CONFIRM STAYS WHERE THE THUMB IS (chat 93, Ola: "I should never have to
+  scroll through the pitch and substitutes just to confirm").
+
+  The pitch and the eleven names below it are taller than a phone, so the
+  Confirm button sat off the bottom of a proposal the manager was looking at.
+  Pinned, it rides with him.
+
+  THE FOOT OF THE SCREEN IS CROWDED, so this takes a numbered slot rather
+  than guessing (measured on a 390px screen, 3 November):
+
+    bottom menu     fixed, z 10, 0 - 4.6rem
+    Done bar        sticky,       4.6 - 9.41rem, only while a stoppage runs
+    swap box        fixed, z 9,   9.75rem and up, only while two men are picked
+
+  .pinned sits just above the menu. .above-done clears the Done bar as well.
+  When the swap box is out the caller passes 'none' and no class is added at
+  all, so the two never argue over the same inch.
+
+  z-index 8: under the swap box (9) and the menu (10), over the page.
+
+  FIXED, NOT STICKY -- and that is a measurement, not a preference. Sticky
+  only holds while the element's CONTAINER is on screen, and the container
+  here is the Team Management panel. Scroll past the panel and a sticky bar
+  goes with it: measured at 390px during a stoppage, the bar sat at -263 to
+  -203, off the top of the screen, which is the very thing this is meant to
+  stop. Fixed is what .ce-swapbox already does, a few lines up, for the same
+  reason. The bar is only rendered while a proposal exists, so "fixed" lasts
+  exactly as long as the editing does.
+*/
+.ce-tpdo.pinned {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100% - 2.5rem, 27.5rem);
+  bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px));
+  z-index: 8;
+  margin: 0;
+  padding: 0.6rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.6);
+}
+
+.ce-tpdo.pinned.above-done {
+  bottom: calc(9.6rem + env(safe-area-inset-bottom, 0px));
+}
+
+/*
+  WHAT IS STILL WAITING, IN ONE LINE (chat 93, Ola: "automatically dismiss its
+  draft Pending Changes panel ... retain a small, clear '2 substitutions
+  waiting' indicator").
+
+  Collapsing is a thing the SCREEN does. Nothing is sent, so nothing queued is
+  cancelled by it -- the changes are on the match row and the engine will make
+  them whether this panel is open or shut.
+*/
+.ce-pendchip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin: 0.75rem 0 0;
+  padding: 0.55rem 0.7rem;
+  background: var(--raised);
+  border-left: 2px solid var(--lamp);
+}
+
+.ce-pendchip strong {
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 0.92rem;
+  color: var(--cream);
+}
+
+.ce-pendchip .ce-link { min-height: 44px; padding: 0 0.2rem; }
 .ce-pill.go { background: var(--lamp); color: #14100A; border-color: var(--lamp); font-weight: 700; }
 
 .ce-tpfoot {

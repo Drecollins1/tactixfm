@@ -55,18 +55,49 @@ export interface PendingChangesProps {
   onCancelSub: (onId: string) => void
   /** drop them all */
   onClear: () => void
+  /**
+   * Shut, after a formation was confirmed (chat 93). Collapsing is a thing
+   * the SCREEN does and nothing else: no request is sent, so a change that is
+   * waiting on the match row stays waiting and the engine will still make it.
+   * Ola: "Never lose or cancel genuinely queued substitutions simply because
+   * the panel closes."
+   */
+  collapsed?: boolean
+  /** open it again from the one-line summary */
+  onExpand?: () => void
 }
 
 export default function PendingChanges(props: PendingChangesProps) {
   const {
     playingNow, savedFormation, made, total, pausesLeft, queue, working,
     onEditShape, onRevertShape, onCancelSub, onClear,
+    collapsed = false, onExpand,
   } = props
 
   const waiting = queue.length
   const left = Math.max(0, total - made - waiting)
   const shapeChanged = Boolean(savedFormation && savedFormation !== playingNow)
   const nothing = !shapeChanged && waiting === 0
+
+  /*
+    SHUT AFTER A CONFIRMATION (chat 93). The shape has gone on; saying so
+    again, in a panel the manager has to scroll past, is noise. With changes
+    still waiting it becomes one line that opens again on a tap; with nothing
+    waiting it goes away entirely.
+  */
+  if (collapsed) {
+    if (waiting === 0) return null
+    return (
+      <div className="ce-pendchip">
+        <strong>
+          {waiting} substitution{waiting === 1 ? '' : 's'} waiting
+        </strong>
+        <button type="button" className="ce-link" disabled={working} onClick={onExpand}>
+          Edit or cancel
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div className="ce-pend">
