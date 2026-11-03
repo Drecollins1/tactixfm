@@ -609,7 +609,13 @@ export default function MatchPage() {
     schedule(from)
   }
 
-  async function act(payload: Record<string, unknown>) {
+  /**
+   * It returns whether the server accepted it, so a caller that wants to
+   * SAY something afterwards can tell the difference between "done" and
+   * "refused" -- and never writes a cheerful line over a refusal, which
+   * act() has already put in the one notice line.
+   */
+  async function act(payload: Record<string, unknown>): Promise<boolean> {
     setWorking(true)
     setNotice(null)
     try {
@@ -617,7 +623,7 @@ export default function MatchPage() {
       const token = data.session?.access_token
       if (!token) {
         setNotice('Your session has expired. Sign in again.')
-        return
+        return false
       }
       const res = await fetch('/api/match', {
         method: 'POST',
@@ -627,8 +633,10 @@ export default function MatchPage() {
       const body = await res.json()
       if (!body.ok) setNotice(body.error ?? 'That did not work.')
       await load()
+      return Boolean(body.ok)
     } catch {
       setNotice('Could not reach the server. Check your connection.')
+      return false
     } finally {
       setWorking(false)
     }
@@ -1884,12 +1892,68 @@ export default function MatchPage() {
                           && control.savedFormation !== (control.playingNow ?? control.formation)
                           ? () => { setShowPitch(true); void propose(control.savedFormation as string) }
                           : null}
-                        onCancelSub={(onId) => void act({
-                          action: 'queue',
-                          formation: control.queue?.formation ?? null,
-                          subs: (control.queue?.subs ?? []).filter((q) => q.on !== onId),
-                        })}
-                        onClear={() => void act({ action: 'queue', subs: [] })}
+                        /*
+                          CANCELLING THE LAST CHANGE CANCELS THE PLAN.
+                          (Ola, 3 Nov: option 1.)
+
+                          A combined plan is one confirmed instruction --
+                          "this shape, with these men" -- and the shape was
+                          only ever going on at the stoppage BECAUSE the
+                          substitutions were. Cancel the last of them and
+                          there is no longer a plan for the shape to belong
+                          to, so the whole queue goes.
+
+                          Keeping the shape behind was not a smaller
+                          cancellation, it was a silent one: the server
+                          stores `{subs: [], formation: X}` happily,
+                          hasQueue() in lib/liveMatch.ts reads a queue as
+                          "subs waiting" so the engine never even tries it,
+                          and flush_sub_queue wraps all its work in
+                          `jsonb_array_length(v_subs) > 0`, so the shape was
+                          never applied and never cleared -- and the flush
+                          still answered ok. A manager kept playing the old
+                          shape and was never told.
+
+                          A shape on its own is not queued at all: it goes
+                          through `action: 'formation'` from confirmProposal
+                          and takes effect from the next minute. That path
+                          is untouched, which is the whole reason this one
+                          can be a cancellation.
+
+                          And he is TOLD. Ola: "never silently discard a
+                          confirmed instruction."
+                        */
+                        onCancelSub={(onId) => {
+                          const left = (control.queue?.subs ?? []).filter((q) => q.on !== onId)
+                          const shape = control.queue?.formation ?? null
+                          const playing = control.playingNow ?? control.formation
+                          void act({
+                            action: 'queue',
+                            formation: left.length > 0 ? shape : null,
+                            subs: left,
+                          }).then((ok) => {
+                            if (ok && left.length === 0 && shape) {
+                              setNotice(
+                                `That was the last change in the plan, so the ${shape} it was`
+                                + ` confirmed with is cancelled too. Your side keeps playing`
+                                + ` ${playing}. To change shape on its own, pick it again --`
+                                + ` on its own it takes effect from the next minute.`,
+                              )
+                            }
+                          })
+                        }}
+                        onClear={() => {
+                          const shape = control.queue?.formation ?? null
+                          const playing = control.playingNow ?? control.formation
+                          void act({ action: 'queue', subs: [] }).then((ok) => {
+                            if (ok && shape) {
+                              setNotice(
+                                `All waiting changes are cancelled, including the ${shape}`
+                                + ` confirmed with them. Your side keeps playing ${playing}.`,
+                              )
+                            }
+                          })
+                        }}
                       />
                     )}
                     <div className="ce-orders">
