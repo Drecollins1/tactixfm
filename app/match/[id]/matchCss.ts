@@ -519,9 +519,32 @@ export const css = `
 @media (prefers-reduced-motion: reduce) {
   .ce-net rect, .ce-ripple, .ce-tick { animation: none; }
 }
+/*
+  DONE -- RESTART PLAY, REACHABLE WHEREVER HE HAS SCROLLED TO (chat 93).
+
+  It was sticky, and sticky only holds while its CONTAINER is on screen.
+  Scrolled to the very bottom of a stoppage at 390px it came to rest at
+  320-380, underneath the pinned pitch (which ends at 353 and sits at
+  z-index 6), where it could not be tapped at all: a manager who had
+  scrolled down to look at his bench could not then restart the match.
+
+  Fixed, like .ce-swapbox below and .ce-tpdo.pinned, it stays in the one
+  place for as long as the stoppage lasts. The slot is unchanged -- still
+  4.6rem, still 4.81rem tall -- so every clearance worked out around it
+  still holds: the swap box at 9.75rem, the Confirm bar at 9.6rem while a
+  stoppage runs, the menu below at 4.6rem.
+
+  z-index 7: over the page and the pinned pitch (6), under the Confirm bar
+  (8), the swap box (9) and the menu (10).
+*/
 .ce-donebar {
-  position: sticky;
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100% - 2.5rem, 27.5rem);
   bottom: 0;
+  z-index: 7;
+  margin: 0;
   padding: 0.75rem 0 0.25rem;
   background: linear-gradient(to bottom, rgba(11,23,18,0), var(--pitch) 45%);
 }
@@ -729,8 +752,18 @@ export const css = `
   box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.6);
 }
 
-/* so the last substitute can be scrolled clear of all of it */
-.ce-bench { padding-bottom: 8rem; }
+/*
+  So the last substitute can be scrolled clear of all of it.
+
+  8rem was enough while the Done bar was sticky: at the foot of the page it
+  dropped out of the way and the last name came clear. Fixed, it never
+  moves, and its box stands between 4.6rem and 9.41rem -- so anything within
+  9.41rem of the bottom would now be behind it for good. 10.5rem clears that
+  with about 17px of air. It is the price of a Done button that can always
+  be tapped, and it costs a little blank space at the end of the bench in
+  ordinary play, where nothing is down there anyway.
+*/
+.ce-bench { padding-bottom: 10.5rem; }
 /* a tighter live screen, so the pitch, the action and the controls all fit */
 .ce-frame { padding-bottom: 0.5rem; }
 
