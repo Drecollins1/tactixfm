@@ -378,12 +378,26 @@ interface Row { id: string; name: string; position: string; squad_role: string; 
   ok('minute 999 is not an eligible event', verdict?.ok === false && verdict?.reason === 'NO_STOPPAGE',
     JSON.stringify(verdict))
 
-  rule('12. AN INJURED SUBSTITUTE IS DROPPED, THE OTHERS STILL GO')
+  /**
+   * 079 CHANGED THIS DELIBERATELY (chat 95). It used to read "an injured
+   * substitute is dropped, the others still go" -- true of any queue. It is
+   * now true only of a queue with NO formation.
+   *
+   * A queue that carries a formation is one instruction: this shape, with
+   * these men. Ola: "do not partially execute that dependent plan and leave
+   * me playing an unintended formation." So one injured man now holds the
+   * whole plan, and nothing is made.
+   */
+  rule('12. A DEPENDENT PLAN IS ALL OR NOTHING; AN INDEPENDENT ONE IS NOT')
   const fresh = await squad()
   const stillOn = fresh.filter((p) => p.squad_role === 'Starting XI' && p.position !== 'GK')
   const stillBench = fresh.filter((p) => p.squad_role === 'Bench' && p.position !== 'GK')
   if (stillBench.length >= 2) {
+    const atMinute = stoppageAt ?? 1
+    const madeBefore = Number(((await row()).subs_used as Record<string, number>)?.[side] ?? 0)
     await admin.from('players').update({ injured_for: 3 }).eq('id', stillBench[0].id)
+
+    // (a) with a formation: one instruction, so nothing is half-done
     await post({
       action: 'queue',
       subs: [
@@ -392,17 +406,34 @@ interface Row { id: string; name: string; position: string; squad_role: string; 
       ],
       formation: '4-3-3',
     })
-    const atMinute = stoppageAt ?? 1
     const res = await admin.rpc('flush_sub_queue', { p_match: match.id, p_minute: atMinute })
-    const rep = (res.data as Record<string, { made: unknown[]; failed: { why: string }[] }>)[side]
+    const rep = (res.data as Record<string, { made: unknown[]; failed: { why: string }[]; held?: boolean }>)[side]
     ok('the injured man is refused', (rep?.failed ?? []).some((f) => f.why === 'INJURED'),
       JSON.stringify(rep).slice(0, 160))
-    ok('and the fit one still comes on', (rep?.made ?? []).length === 1,
-      JSON.stringify(rep?.made))
+    ok('the dependent plan makes NOTHING', (rep?.made ?? []).length === 0 && rep?.held === true,
+      JSON.stringify(rep).slice(0, 160))
+    ok('and none of it counted against the five',
+      Number(((await row()).subs_used as Record<string, number>)?.[side] ?? 0) === madeBefore,
+      JSON.stringify((await row()).subs_used))
     const r5 = await row()
-    ok('a shape that depended on both is NOT applied',
+    ok('the shape it depended on is NOT applied',
       (side === 'home' ? r5.home_formation : r5.away_formation) === '4-4-2',
       String(side === 'home' ? r5.home_formation : r5.away_formation))
+
+    // (b) the same pair with no formation: independent, so the fit one goes
+    await post({
+      action: 'queue',
+      subs: [
+        { off: stillOn[0].id, on: stillBench[0].id, slot: 'CM' },
+        { off: stillOn[1].id, on: stillBench[1].id, slot: 'CM' },
+      ],
+    })
+    const res2 = await admin.rpc('flush_sub_queue', { p_match: match.id, p_minute: atMinute })
+    const rep2 = (res2.data as Record<string, { made: unknown[]; failed: { why: string }[]; held?: boolean }>)[side]
+    ok('without a formation the fit one still comes on', (rep2?.made ?? []).length === 1,
+      JSON.stringify(rep2?.made))
+    ok('and it was not held', rep2?.held === false, String(rep2?.held))
+
     await admin.from('players').update({ injured_for: 0 }).eq('id', stillBench[0].id)
   } else {
     say('   not enough bench left to test this here')
