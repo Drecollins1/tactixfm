@@ -498,7 +498,28 @@ export function bestFit(
    * The search below raises it until no more than `subsLeft` are chosen,
    * which gives the best side reachable within the changes allowed.
    */
-  const solve = (toll: number): (string | null)[] => {
+  /**
+   * A HAIR'S WEIGHT TOWARDS A MAN'S OWN POSITION (chat 95, from Ola's
+   * recording of Da Newbreed v Ibadan Athletic).
+   *
+   * The 4-4-2 it proposed stood F. Okafor -- a right back -- at centre back
+   * and gave right back to K. Okonkwo, a CAM. That is not a worse side by
+   * this function's own arithmetic, and that is precisely the problem:
+   * slotFit returns exactly 1 for ANY move inside a line, so Okafor at RB
+   * and Okafor at CB are worth the identical number and the solver had no
+   * reason to prefer either. It broke the tie on player id.
+   *
+   * 1e-6 of a rating point is far below any real difference between two
+   * arrangements -- worth is rating x slotFit x freshness, and two genuinely
+   * different sides differ by whole points -- so this can only ever decide a
+   * tie. And it is not trusted to: the result is checked against the
+   * untouched optimum below and thrown away if it is worth even slightly
+   * less. Ola's rule, and the right one: do not weaken the eleven to make
+   * the team sheet read better.
+   */
+  const TIE = 1e-6
+
+  const solve = (toll: number, natural = false): (string | null)[] => {
     const BIG = 1e7
     const cost = slots.map((slot) => eligible.map((c) => {
       /**
@@ -512,6 +533,7 @@ export function bestFit(
        */
       if (slot === 'GK' && c.position !== 'GK') return BIG
       return -worthAt(c, slot) + (onPitch.has(c.id) ? 0 : toll)
+        - (natural && c.position === slot ? TIE : 0)
     }))
     const pick = assign(cost)
     return pick.map((ci) => (ci >= 0 ? eligible[ci].id : null))
@@ -520,6 +542,7 @@ export function bestFit(
   const benchIn = (t: (string | null)[]) =>
     t.filter((id) => id && !onPitch.has(id)).length
 
+  let toll = 0
   let take = solve(0)
   if (benchIn(take) > subsLeft) {
     // the cheapest toll that fits: doubling up from a point, then bisecting
@@ -531,7 +554,26 @@ export function bestFit(
       if (benchIn(solve(mid)) > subsLeft) lo = mid
       else hi = mid
     }
+    toll = hi
     take = solve(hi)
+  }
+
+  /**
+   * THE TIE-BREAK IS PROPOSED, THEN PROVED.
+   *
+   * The same problem is solved again with the hair's weight above, and the
+   * answer is only kept if it is worth what the untouched optimum is worth,
+   * by worthAt alone -- the tie-break's own thumb is not on this scale --
+   * and if it needs no more substitutes than the first answer did. So the
+   * side can never be weakened, and the cap can never be exceeded, to put a
+   * man in his own shirt. If anything at all is given up, the original
+   * stands.
+   */
+  const worthOf = (t: (string | null)[]) =>
+    t.reduce((sum, id, i) => sum + (id ? worthAt(byId.get(id)!, slots[i]) : 0), 0)
+  const kinder = solve(toll, true)
+  if (worthOf(kinder) >= worthOf(take) - 1e-9 && benchIn(kinder) <= Math.max(subsLeft, benchIn(take))) {
+    take = kinder
   }
   const assignment: Record<string, string> = {}
   const chosen: BestFit['chosen'] = []
@@ -571,8 +613,7 @@ export function bestFit(
     })
   }
 
-  const worth = take.reduce((sum, id, i) => sum + (id ? worthAt(byId.get(id)!, slots[i]) : 0), 0)
-  return { formation, assignment, chosen, subs, worth: Math.round(worth) }
+  return { formation, assignment, chosen, subs, worth: Math.round(worthOf(take)) }
 }
 
 /**
