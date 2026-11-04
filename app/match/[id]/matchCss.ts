@@ -847,6 +847,48 @@ export const css = `
   margin: -0.5rem 0 -0.4rem;
 }
 
+/*
+  THE PITCH STANDS ASIDE WHILE HE IS MANAGING (chat 95).
+
+  display: none, not a remount. The canvas keeps its context, its ball and
+  its animation frame, so closing the panel puts the match back exactly where
+  it was rather than restarting it mid-move. The score block and the live bar
+  above it are untouched: he still sees the score, the minute and LIVE.
+
+  IT IS THE WRAPPER THAT IS HIDDEN, NOT THE CANVAS. PitchStage sets
+  style={{ width: '100%', height: 'auto', display: 'block' }} on the canvas
+  itself, and an inline style beats any selector short of !important -- the
+  first version of this rule named .ce-pitch, the class landed, the rule was
+  in the stylesheet, and the computed display stayed "block". So the canvas
+  gets a plain wrapper with no inline style of its own, and that is what
+  stands aside. Hiding an ancestor does not take the canvas's context away,
+  so the animation is where it was when he closes the panel.
+
+  .ce-livehead's own padding and negative margin are untouched, so nothing
+  pinned below has to be re-measured.
+*/
+.ce-livehead.managing .ce-stage { display: none; }
+
+/*
+  "LATEST EVENT" (chat 95).
+
+  A quiet label, not a heading: it tells him what he is reading without
+  competing with the line itself for attention. The minute stays where it has
+  always been, at the start of the line.
+*/
+.ce-latest { margin: 0.5rem 0 0.75rem; }
+
+.ce-latest .ce-latestlab {
+  margin: 0 0 0.15rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ce-latest .ce-recent { margin: 0; }
+
+
 
 .ce-shapepick { min-width: 0; }
 

@@ -1762,7 +1762,25 @@ export default function MatchPage() {
                   while the match is live; before kickoff and after full
                   time the page is exactly as it was.
                 */}
-                <div className="ce-livehead">
+                {/*
+                  MORE ROOM TO WORK (chat 95, from Ola's recording).
+
+                  At 360x640 this head holds 336px -- 52.5% of the screen --
+                  and with Confirm, Done and the menu pinned below it during a
+                  stoppage, 557 of 640px is furniture and about 83px of page
+                  shows. Team Management is where a manager reads his eleven,
+                  and while it is open the animated pitch is the one part of
+                  the head he is not looking at: the panel already shows every
+                  man and where he will stand.
+
+                  So the canvas stands aside while the panel is open, and the
+                  scoreboard, the clock and LIVE stay. It is hidden in CSS
+                  rather than unmounted, so the animation keeps its place and
+                  comes back exactly where it was the moment he closes it --
+                  and nothing pinned moves, because the head is in the flow
+                  above them, not among them.
+                */}
+                <div className={showPitch ? 'ce-livehead managing' : 'ce-livehead'}>
                 {scoreBlock}
 
                 <div className="ce-livebar">
@@ -1773,6 +1791,7 @@ export default function MatchPage() {
                   </button>
                 </div>
 
+                <div className="ce-stage">
                 <PitchStage
                   prev={latest}
                   next={nextEvent}
@@ -1799,8 +1818,26 @@ export default function MatchPage() {
                   awayTactic={awayTactic}
                 />
                 </div>
+                </div>
 
-                {recent.length > 0 && <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>}
+                {/*
+                  LATEST EVENT, NOT THIS MOMENT (chat 95, from Ola's recording).
+
+                  This is `spoken.slice(-1)` -- the last thing that was said,
+                  which stays on screen until the next thing is. The engine
+                  fills quiet minutes with idle moments that say nothing, so a
+                  line genuinely outlives its minute and sat there reading like
+                  a description of whatever the pitch was animating.
+
+                  The minute was always there, in .ce-min. What was missing was
+                  the word for what it is.
+                */}
+                {recent.length > 0 && (
+                  <div className="ce-latest">
+                    <p className="ce-latestlab">Latest event</p>
+                    <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
+                  </div>
+                )}
 
                 {control?.mine && (
                   <section className="ce-bench" ref={dugout}>
@@ -2390,7 +2427,10 @@ export default function MatchPage() {
                       awayTactic={awayTactic}
                     />
                     {recent.length > 0 && (
-                      <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
+                      <div className="ce-latest">
+                        <p className="ce-latestlab">Latest event</p>
+                        <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
+                      </div>
                     )}
                     <p className="ce-lede">
                       {shown.length} of {events.length} moments.
