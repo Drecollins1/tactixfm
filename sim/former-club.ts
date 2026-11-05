@@ -172,8 +172,17 @@ head('how long ago')
   ok('older than that names the season', whenLeft(9, 12) === 'in season 9', String(whenLeft(9, 12)))
   ok('a row with no season says nothing', whenLeft(null, 12) === null, String(whenLeft(null, 12)))
   ok('and nor does an unknown present', whenLeft(11, null) === null, String(whenLeft(11, null)))
-  ok('a season in the future is still "this season", not a guess',
-    whenLeft(13, 12) === 'earlier this season', String(whenLeft(13, 12)))
+  ok('two seasons back names the season, not "last season"',
+    whenLeft(10, 12) === 'in season 10', String(whenLeft(10, 12)))
+  ok('"last season" is ONLY exactly one season back',
+    [whenLeft(12, 12), whenLeft(10, 12), whenLeft(9, 12), whenLeft(1, 12)]
+      .every((x) => x !== 'last season'),
+    JSON.stringify([whenLeft(12, 12), whenLeft(10, 12), whenLeft(9, 12), whenLeft(1, 12)]))
+  ok('a season later than the one being played says nothing',
+    whenLeft(13, 12) === null, String(whenLeft(13, 12)))
+  ok('a season number that is not a whole number says nothing',
+    whenLeft(11.5, 12) === null, String(whenLeft(11.5, 12)))
+  ok('season zero says nothing', whenLeft(0, 12) === null, String(whenLeft(0, 12)))
 }
 
 console.log('')

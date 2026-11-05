@@ -82,8 +82,24 @@ export interface Played {
  */
 export function whenLeft(leftSeason: number | null | undefined, nowSeason: number | null): string | null {
   if (leftSeason == null || nowSeason == null) return null
+  // a season number is a positive whole number or it is not a season
+  if (!Number.isInteger(leftSeason) || !Number.isInteger(nowSeason)) return null
+  if (leftSeason < 1 || nowSeason < 1) return null
+
   const back = nowSeason - leftSeason
-  if (back <= 0) return 'earlier this season'
+  /**
+   * A ROW THAT DISAGREES WITH THE CLOCK SAYS NOTHING.
+   *
+   * back < 0 means the transfer is stamped with a season LATER than the one
+   * being played. That is not a thing that can have happened, so the record
+   * is wrong or the season table is mid-rollover -- and the first version of
+   * this folded it in with back === 0 and said "earlier this season", which
+   * is a timeframe invented out of data the game does not believe. Ola's
+   * rule: uncertain history gets "his former club", not a guess.
+   */
+  if (back < 0) return null
+  if (back === 0) return 'earlier this season'
+  // exactly one season before the one being played, and nothing else
   if (back === 1) return 'last season'
   return `in season ${leftSeason}`
 }
