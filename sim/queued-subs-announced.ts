@@ -241,6 +241,74 @@ interface Line { type?: string; minute?: number; team?: string; commentary?: str
     await admin.from('players').update({ injured_for: 0 }).eq('id', onB.id)
   }
 
+  // ------------------------------------------------------------------ 6
+  rule('6. AND THE LINE SURVIVES THE NEXT THING THE ENGINE WRITES')
+  {
+    /*
+      save_advance is the thing that could take the line away, and it does it
+      bluntly:
+
+          commentary = p_commentary
+
+      a wholesale overwrite, with whatever the caller hands it -- which is the
+      engine's own event list, not the match's commentary column. That is why
+      079 and 081 write into BOTH records, and it is the only reason a line
+      written at a stoppage is still there a minute later.
+
+      So this calls save_advance exactly as advanceLive does, handing it the
+      match's engine_state.events as the new commentary. Playing the real
+      engine was tried first and is not the right tool here: simulateMatch
+      wants a full kickoff state and threw on the synthetic one this file
+      builds, which tests the fixture rather than the fix. This calls the one
+      function that does the damage, with the one argument that matters.
+    */
+    const { xi, bench } = await setUp()
+    const off = xi.find((p) => FWD.includes(p.position))!
+    const on = bench.find((p) => FWD.includes(p.position))!
+    await queue({ subs: [{ off: off.id, on: on.id, slot: on.position }], formation: null, orders: null })
+    await flush(10)
+
+    const before = await records()
+    const said = subsIn(before.commentary)
+    ok('the substitution is announced to begin with', said.length === 1,
+      JSON.stringify(said.map((l) => l.commentary)))
+    ok('and it is in the engine record too', subsIn(before.events).length === 1,
+      JSON.stringify(subsIn(before.events).map((l) => l.commentary)))
+    const text = String(said[0]?.commentary ?? '')
+
+    const row = (await admin.from('matches')
+      .select('engine_state, match_stats, home_score, away_score')
+      .eq('id', match.id).maybeSingle()).data as Record<string, any>
+    const st = row.engine_state ?? {}
+    const { data: wrote, error: saveErr } = await admin.rpc('save_advance', {
+      p_match: match.id,
+      p_from: Number(st.fromMinute ?? 40),
+      p_count: Array.isArray(st.events) ? st.events.length : 0,
+      p_home: Number(row.home_score ?? 0),
+      p_away: Number(row.away_score ?? 0),
+      /* exactly what advanceLive passes: the engine's events, not the column */
+      p_commentary: st.events ?? [],
+      p_stats: row.match_stats ?? {},
+      p_state: st,
+      p_full_time_at: null,
+      p_pause_minute: null,
+      p_pause_seconds: null,
+    })
+    ok('save_advance accepted the write', !saveErr && wrote === true,
+      JSON.stringify({ wrote, err: saveErr?.message }))
+
+    const after = await records()
+    const still = subsIn(after.commentary)
+    ok('the line is still in the commentary afterwards', still.length === 1,
+      JSON.stringify(still.map((l) => l.commentary)))
+    ok('exactly once, and still the same words',
+      still.length === 1 && String(still[0].commentary) === text,
+      JSON.stringify({ was: text, now: still.map((l) => l.commentary) }))
+    ok('and it kept its minute', still.every((l) => Number(l.minute) === 10),
+      JSON.stringify(still.map((l) => l.minute)))
+    ok('the substitution still stands on the counter', after.used === 1, String(after.used))
+  }
+
   // ------------------------------------------------------------------- out
   await admin.from('matches').update({
     status: 'scheduled', started_at: null, full_time_at: null, engine_state: {}, commentary: [],
