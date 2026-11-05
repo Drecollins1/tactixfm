@@ -4,7 +4,7 @@
  * Da Newbreed FC v Ibadan Athletic, 4 November 2026, ended with
  * subs_used {"home": 2} and exactly ONE substitution in the commentary. The
  * second was made by flush_sub_queue, which moved the man, charged the
- * counter and said nothing at all. 080 gives it the same line the immediate
+ * counter and said nothing at all. 081 gives it the same line the immediate
  * path writes.
  *
  * This asks four things of it, in the order they can go wrong:
