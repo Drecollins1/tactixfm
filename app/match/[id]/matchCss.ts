@@ -385,6 +385,22 @@ export const css = `
   pointer-events: none;
 }
 
+/*
+  THE GOAL LINE, OUT OF THE WAY OF THE FOOT OF THE SCREEN (chat 96).
+
+  Only while a stoppage is open, because only then is anything pinned down
+  there. The two figures are the ones already in this file: 9.75rem is what
+  .ce-swapbox uses to clear the Done bar, and 14.25rem clears the Confirm bar
+  where it stands above Done. Nothing about the animation changes.
+*/
+.ce-goal.above-done {
+  bottom: calc(9.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+.ce-goal.above-confirm {
+  bottom: calc(14.25rem + env(safe-area-inset-bottom, 0px));
+}
+
 .ce-goal strong {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;

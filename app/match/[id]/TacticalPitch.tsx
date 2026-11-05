@@ -402,7 +402,16 @@ export default function TacticalPitch(props: TacticalPitchProps) {
             <div className="ce-tpsubs">
               <span className="ce-tplabel">
                 {proposal.subs.length === 1 ? 'One change' : `${proposal.subs.length} changes`}
-                {' '}· queued, not made
+                {/*
+                  NOT SENT YET, NOT QUEUED (chat 96, from the 5 November
+                  review). This block renders inside `proposal &&`, and a
+                  proposal is a draft: nothing has been sent anywhere until
+                  Confirm is tapped, and confirming clears the proposal, so
+                  this label is only ever read BEFORE the queue exists. It
+                  said "queued, not made", which was false at the one moment
+                  it was visible. The foot below already says where they go.
+                */}
+                {' '}· not sent yet
               </span>
               {proposal.subs.map((s) => (
                 <div className="ce-tpswap" key={s.onId}>

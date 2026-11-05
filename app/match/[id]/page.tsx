@@ -1706,8 +1706,44 @@ export default function MatchPage() {
           the celebration -- but it stays, small, because it is what a screen
           reader announces and a canvas announces nothing to one (chat 45).
           Two of them at full size would be shouting the same thing twice. */}
+      {/*
+        AND IT KEEPS OFF THE CONTROLS (chat 96, from the 5 November review:
+        "a goal notification around 54' overlaps the Done -- Restart Play
+        area").
+
+        It did. .ce-goal sits at bottom: 5.5rem and the Done bar stands
+        between 4.6rem and 9.41rem, so measured at 360x640 the line landed at
+        y=552 against a Done bar at 489-566 -- straight across the button a
+        manager is reaching for. It never BLOCKED it, because .ce-goal is
+        pointer-events: none, but it hid it for three and a half seconds at
+        the one moment it is wanted.
+
+        A goal and a stoppage arrive together -- a goal IS a stoppage -- so
+        this is not a rare collision, it is what happens every time somebody
+        scores while the dugout is open.
+
+        The slot it moves to is the one the foot of the screen already has
+        open, and that depends on what is pinned, exactly as stickyFoot
+        decides for the Confirm bar:
+
+          a stoppage alone      Done reaches 9.41rem  -> 9.75rem
+          a shape proposed too  Confirm reaches 13.79 -> 14.25rem
+
+        In ordinary play nothing is pinned and the line stays where chat 45
+        put it. The animation and the 3.5s timing are untouched: this moves
+        one element's resting place, nothing else.
+      */}
       {banner && (
-        <div className="ce-goal" key={`${banner.at}`} role="status" aria-live="assertive">
+        <div
+          className={control?.paused
+            ? (showPitch && proposal && !(pickedOff && pickedOn)
+              ? 'ce-goal above-confirm'
+              : 'ce-goal above-done')
+            : 'ce-goal'}
+          key={`${banner.at}`}
+          role="status"
+          aria-live="assertive"
+        >
           <strong>GOAL!</strong>{' '}
           <span>
             {banner.ev.player ? `${banner.ev.player} · ` : ''}
