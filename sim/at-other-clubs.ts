@@ -47,6 +47,8 @@ const OPE = '22222222-2222-4222-8222-222222222222'   // Opefc, the seller
 const BOSS_N = '33333333-3333-4333-8333-333333333333'
 const BOSS_O = '44444444-4444-4444-8444-444444444444'
 const SEASON = '55555555-5555-4555-8555-555555555555'
+/* the season NUMBER the stories are told in; SEASON above is the row id */
+const SEASON_NO = 12
 const OFFER = '66666666-6666-4666-8666-666666666666'
 const pid = (n: number) => `000000${String(n).padStart(2, '0')}-0000-4000-8000-000000000000`.slice(-36)
 
@@ -220,7 +222,7 @@ const ok = (name: string, cond: boolean, got = '') => {
 
   say('')
   say('   (a) BEFORE KICKOFF — nobody has played, so nothing is claimed')
-  const before = beforeTheMatch(reunions, NOW)
+  const before = beforeTheMatch(reunions, SEASON_NO)
   say(`       "${before}"`)
   ok('it says could, not will', Boolean(before?.includes('could')) && !/ will /.test(String(before)))
 
@@ -230,7 +232,7 @@ const ok = (name: string, cond: boolean, got = '') => {
       cameOnNames: played.cameOnNames ?? [],
       scorerNames: played.scorerNames ?? [],
       namesOnThePitch: played.namesOnThePitch ?? [],
-    }, NOW)
+    }, SEASON_NO)
 
   say('')
   say('   (b) HE STARTED — from the eleven recorded at kickoff, by id')

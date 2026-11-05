@@ -42,6 +42,12 @@ export interface Reunion {
   formerClub: string
   /** when he left them */
   leftOn: string
+  /**
+   * The season the transfer row was written in, where the row has one.
+   * null when it does not -- and null means the story says nothing about
+   * when, rather than guessing from the calendar.
+   */
+  leftSeason?: number | null
   /** what that club received, where the record can prove it */
   fee: number
 }
@@ -58,22 +64,28 @@ export interface Played {
 }
 
 /**
- * "four days ago", "a week ago", "earlier in the season".
+ * WHEN HE LEFT, IN SEASONS -- OR NOT AT ALL.
  *
- * Counted in CALENDAR days, not elapsed hours. A deal struck late on the
- * 18th and a match on the 22nd is four days, which is how anyone would say
- * it; counting hours makes it three and makes a match the morning after a
- * transfer read as "earlier today".
+ * This used to count calendar days: "four days ago", "a week ago", "three
+ * weeks ago". Ola, chat 97: a Tactix FM season is seven real days, so three
+ * real weeks is three whole seasons, and "the club he left 3 weeks ago"
+ * describes a career the player does not recognise. The unit the game is
+ * played in is the season, so that is the unit the story is told in.
+ *
+ * The season comes off the transfer row itself (transfers.season_id, which
+ * has been there all along). Where the row carries one, the line can say
+ * which season. Where it does not -- an older row, or one written before the
+ * column was populated -- this returns NULL and the caller says "his former
+ * club" instead. Nothing is inferred from the calendar, because a date
+ * cannot be turned into a season without the season table agreeing, and a
+ * sentence the record cannot stand behind is worse than a shorter one.
  */
-export function since(leftOn: string, now: Date): string {
-  const midnight = (d: Date) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
-  const days = Math.round((midnight(now) - midnight(new Date(leftOn))) / 86400000)
-  if (days <= 0) return 'earlier today'
-  if (days === 1) return 'yesterday'
-  if (days < 7) return `${['', 'one', 'two', 'three', 'four', 'five', 'six'][days]} days ago`
-  if (days < 14) return 'a week ago'
-  if (days < 31) return `${Math.round(days / 7)} weeks ago`
-  return 'earlier in the season'
+export function whenLeft(leftSeason: number | null | undefined, nowSeason: number | null): string | null {
+  if (leftSeason == null || nowSeason == null) return null
+  const back = nowSeason - leftSeason
+  if (back <= 0) return 'earlier this season'
+  if (back === 1) return 'last season'
+  return `in season ${leftSeason}`
 }
 
 const fmt = (n: number) => Math.abs(n).toLocaleString('en-GB')
@@ -82,22 +94,28 @@ const fmt = (n: number) => Math.abs(n).toLocaleString('en-GB')
  * The line before kickoff. At most two men, the better rated first, because
  * a fixture with six of them is a list rather than a story.
  */
-export function beforeTheMatch(reunions: Reunion[], now: Date): string | null {
+export function beforeTheMatch(reunions: Reunion[], nowSeason: number | null): string | null {
   if (reunions.length === 0) return null
   const [one, two] = reunions
 
   const say = (r: Reunion) => {
-    const when = since(r.leftOn, now)
-    return r.fee > 0
-      ? `${r.playerName} could face ${r.formerClub}, who sold him for ${fmt(r.fee)} ${when}`
-      : `${r.playerName} could face ${r.formerClub}, the club he left ${when}`
+    const when = whenLeft(r.leftSeason, nowSeason)
+    if (r.fee > 0) {
+      return when
+        ? `${r.playerName} could face ${r.formerClub}, who sold him for ${fmt(r.fee)} ${when}`
+        : `${r.playerName} could face ${r.formerClub}, who sold him for ${fmt(r.fee)}`
+    }
+    return when
+      ? `${r.playerName} could face ${r.formerClub}, the club he left ${when}`
+      : `${r.playerName} could face ${r.formerClub}, his former club`
   }
 
   if (!two) return `${say(one)}.`
   // both halves of the same deal, which is the best version of this story
   if (one.formerClub === two.club && two.formerClub === one.club) {
+    const when = whenLeft(one.leftSeason, nowSeason)
     return `${one.playerName} could face ${one.formerClub} and ${two.playerName} could` +
-      ` go back the other way, ${since(one.leftOn, now)}, in the same deal.`
+      ` go back the other way${when ? `, ${when},` : ','} in the same deal.`
   }
   return `${say(one)}, and so could ${two.playerName} against ${two.formerClub}.`
 }
@@ -106,7 +124,7 @@ export function beforeTheMatch(reunions: Reunion[], now: Date): string | null {
  * The lines after full time, one per man, and silence where the record does
  * not support one.
  */
-export function afterTheMatch(reunions: Reunion[], played: Played, now: Date): string[] {
+export function afterTheMatch(reunions: Reunion[], played: Played, nowSeason: number | null): string[] {
   const out: string[] = []
 
   for (const r of reunions) {
@@ -118,13 +136,16 @@ export function afterTheMatch(reunions: Reunion[], played: Played, now: Date): s
       played.namesOnThePitch.filter((n) => n === r.playerName).length > 1
     const scored = !twiceNamed && played.scorerNames.includes(r.playerName)
 
-    const when = since(r.leftOn, now)
+    const when = whenLeft(r.leftSeason, nowSeason)
+    // "the club he left last season", or "his old side" where the record
+    // cannot say which season it was
+    const tail = when ? `${r.formerClub}, the club he left ${when}` : `${r.formerClub}, his old side`
     if (scored) {
-      out.push(`${r.playerName} scored against ${r.formerClub}, the club he left ${when}.`)
+      out.push(`${r.playerName} scored against ${tail}.`)
     } else if (started) {
-      out.push(`${r.playerName} started against ${r.formerClub}, the club he left ${when}.`)
+      out.push(`${r.playerName} started against ${tail}.`)
     } else {
-      out.push(`${r.playerName} came off the bench against ${r.formerClub}, the club he left ${when}.`)
+      out.push(`${r.playerName} came off the bench against ${tail}.`)
     }
   }
 
@@ -172,6 +193,8 @@ export function reunionsIn(
     toClubId?: string | null
     fee: number
     at: string
+    /** the season the row was written in, where it has one */
+    season?: number | null
   }[],
   sides: { id: string; name: string }[],
 ): Reunion[] {
@@ -200,6 +223,7 @@ export function reunionsIn(
       club: here,
       formerClub: other.name,
       leftOn: leaving.at,
+      leftSeason: leaving.season ?? null,
       fee: Number(leaving.fee ?? 0),
     })
   }

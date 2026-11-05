@@ -10,10 +10,12 @@
  * Nothing here touches a database.
  */
 
-import { reunionsIn, beforeTheMatch, afterTheMatch, since } from '../lib/formerClub'
+import { reunionsIn, beforeTheMatch, afterTheMatch, whenLeft } from '../lib/formerClub'
 import type { Reunion, Played } from '../lib/formerClub'
 
 const NOW = new Date('2026-10-22T14:00:00Z')
+/* a Tactix FM season is seven real days, so the stories count seasons now */
+const SEASON = 12
 const HOME = { id: 'c-new', name: 'Da Newbreed FC' }
 const AWAY = { id: 'c-rov', name: 'Durban Rovers' }
 const SIDES = [HOME, AWAY]
@@ -22,8 +24,8 @@ const OKAFOR = { id: 'p-okafor', name: 'F. Okafor', clubId: HOME.id, rating: 85 
 const ASANTE = { id: 'p-asante', name: 'L. Asante', clubId: AWAY.id, rating: 66 }
 
 const DEAL = [
-  { playerId: OKAFOR.id, fromClub: AWAY.name, toClub: HOME.name, fee: 298600, at: '2026-10-18T22:11:26Z' },
-  { playerId: ASANTE.id, fromClub: HOME.name, toClub: AWAY.name, fee: 0, at: '2026-10-18T22:11:26Z' },
+  { playerId: OKAFOR.id, fromClub: AWAY.name, toClub: HOME.name, fee: 298600, season: SEASON, at: '2026-10-18T22:11:26Z' },
+  { playerId: ASANTE.id, fromClub: HOME.name, toClub: AWAY.name, fee: 0, season: SEASON, at: '2026-10-18T22:11:26Z' },
 ]
 
 const played = (o: Partial<Played>): Played => ({
@@ -59,7 +61,7 @@ head('a man with no past at the opponent')
 
 head('a former club that is not in this fixture')
 {
-  const moves = [{ playerId: OKAFOR.id, fromClub: 'Jos City', toClub: HOME.name, fee: 1000, at: '2026-10-01T00:00:00Z' }]
+  const moves = [{ playerId: OKAFOR.id, fromClub: 'Jos City', toClub: HOME.name, fee: 1000, season: SEASON, at: '2026-10-01T00:00:00Z' }]
   ok('is not a story either', reunionsIn([OKAFOR], moves, SIDES).length === 0)
 }
 
@@ -68,10 +70,10 @@ head('a former club that is not in this fixture')
 head('before the match, nobody has played')
 {
   const r = reunionsIn([OKAFOR, ASANTE], DEAL, SIDES)
-  const line = beforeTheMatch(r, NOW)
+  const line = beforeTheMatch(r, SEASON)
   ok('it says COULD, never will', Boolean(line && line.includes('could') && !/ will /.test(line)), String(line))
   ok('both halves of one deal are told as one story',
-    line === 'F. Okafor could face Durban Rovers and L. Asante could go back the other way, four days ago, in the same deal.',
+    line === 'F. Okafor could face Durban Rovers and L. Asante could go back the other way, earlier this season, in the same deal.',
     String(line))
 }
 
@@ -79,27 +81,27 @@ head('one man only, with a fee on the record')
 {
   const r: Reunion[] = [{
     playerId: 'x', playerName: 'M. Asante', club: 'BARCA KINGS FC', formerClub: 'Lagos United',
-    leftOn: '2026-10-15T00:00:00Z', fee: 56600,
+    leftOn: '2026-10-15T00:00:00Z', leftSeason: SEASON - 1, fee: 56600,
   }]
   ok('the fee is named',
-    beforeTheMatch(r, NOW) === 'M. Asante could face Lagos United, who sold him for 56,600 a week ago.',
-    String(beforeTheMatch(r, NOW)))
+    beforeTheMatch(r, SEASON) === 'M. Asante could face Lagos United, who sold him for 56,600 last season.',
+    String(beforeTheMatch(r, SEASON)))
 }
 
 head('one man, no fee the record can prove')
 {
   const r: Reunion[] = [{
     playerId: 'x', playerName: 'L. Asante', club: 'Durban Rovers', formerClub: 'Da Newbreed FC',
-    leftOn: '2026-10-18T22:11:26Z', fee: 0,
+    leftOn: '2026-10-18T22:11:26Z', leftSeason: SEASON, fee: 0,
   }]
   ok('no number is invented',
-    beforeTheMatch(r, NOW) === 'L. Asante could face Da Newbreed FC, the club he left four days ago.',
-    String(beforeTheMatch(r, NOW)))
+    beforeTheMatch(r, SEASON) === 'L. Asante could face Da Newbreed FC, the club he left earlier this season.',
+    String(beforeTheMatch(r, SEASON)))
 }
 
 head('nobody with a past')
 {
-  ok('says nothing at all', beforeTheMatch([], NOW) === null, String(beforeTheMatch([], NOW)))
+  ok('says nothing at all', beforeTheMatch([], SEASON) === null, String(beforeTheMatch([], SEASON)))
 }
 
 // ---------------------------------------------------------- after the whistle
@@ -110,9 +112,9 @@ head('he started')
 {
   const lines = afterTheMatch(R, played({
     startedIds: [OKAFOR.id], namesOnThePitch: ['F. Okafor'],
-  }), NOW)
+  }), SEASON)
   ok('one line, and it says started',
-    lines.length === 1 && lines[0] === 'F. Okafor started against Durban Rovers, the club he left four days ago.',
+    lines.length === 1 && lines[0] === 'F. Okafor started against Durban Rovers, the club he left earlier this season.',
     lines.join(' | '))
 }
 
@@ -120,14 +122,14 @@ head('he came off the bench')
 {
   const lines = afterTheMatch(R, played({
     cameOnNames: ['F. Okafor'], namesOnThePitch: ['F. Okafor'],
-  }), NOW)
+  }), SEASON)
   ok('it says he came on, not that he started',
     lines.length === 1 && lines[0].includes('came off the bench'), lines.join(' | '))
 }
 
 head('he was named among the substitutes and never came on')
 {
-  const lines = afterTheMatch(R, played({ startedIds: ['someone-else'] }), NOW)
+  const lines = afterTheMatch(R, played({ startedIds: ['someone-else'] }), SEASON)
   ok('NOTHING is written', lines.length === 0, lines.join(' | '))
 }
 
@@ -135,9 +137,9 @@ head('he scored')
 {
   const lines = afterTheMatch(R, played({
     startedIds: [OKAFOR.id], scorerNames: ['F. Okafor'], namesOnThePitch: ['F. Okafor'],
-  }), NOW)
+  }), SEASON)
   ok('the goal is the story',
-    lines[0] === 'F. Okafor scored against Durban Rovers, the club he left four days ago.', lines[0])
+    lines[0] === 'F. Okafor scored against Durban Rovers, the club he left earlier this season.', lines[0])
 }
 
 head('two men of the same name were on the pitch')
@@ -146,7 +148,7 @@ head('two men of the same name were on the pitch')
     startedIds: [OKAFOR.id],
     scorerNames: ['F. Okafor'],
     namesOnThePitch: ['F. Okafor', 'F. Okafor'],
-  }), NOW)
+  }), SEASON)
   ok('the goal is not pinned on either of them',
     lines.length === 1 && lines[0].includes('started') && !lines[0].includes('scored'), lines[0])
 }
@@ -155,7 +157,7 @@ head('both men played')
 {
   const lines = afterTheMatch(R, played({
     startedIds: [OKAFOR.id, ASANTE.id], namesOnThePitch: ['F. Okafor', 'L. Asante'],
-  }), NOW)
+  }), SEASON)
   ok('each gets his own line', lines.length === 2, lines.join(' | '))
   ok('and they name the right clubs',
     lines[0].includes('Durban Rovers') && lines[1].includes('Da Newbreed FC'), lines.join(' | '))
@@ -165,13 +167,13 @@ head('both men played')
 
 head('how long ago')
 {
-  const d = (n: number) => new Date(NOW.getTime() - n * 86400000).toISOString()
-  ok('today', since(d(0), NOW) === 'earlier today', since(d(0), NOW))
-  ok('yesterday', since(d(1), NOW) === 'yesterday', since(d(1), NOW))
-  ok('four days', since(d(4), NOW) === 'four days ago', since(d(4), NOW))
-  ok('a week', since(d(9), NOW) === 'a week ago', since(d(9), NOW))
-  ok('three weeks', since(d(20), NOW) === '3 weeks ago', since(d(20), NOW))
-  ok('long ago', since(d(60), NOW) === 'earlier in the season', since(d(60), NOW))
+  ok('this season', whenLeft(12, 12) === 'earlier this season', String(whenLeft(12, 12)))
+  ok('last season', whenLeft(11, 12) === 'last season', String(whenLeft(11, 12)))
+  ok('older than that names the season', whenLeft(9, 12) === 'in season 9', String(whenLeft(9, 12)))
+  ok('a row with no season says nothing', whenLeft(null, 12) === null, String(whenLeft(null, 12)))
+  ok('and nor does an unknown present', whenLeft(11, null) === null, String(whenLeft(11, null)))
+  ok('a season in the future is still "this season", not a guess',
+    whenLeft(13, 12) === 'earlier this season', String(whenLeft(13, 12)))
 }
 
 console.log('')

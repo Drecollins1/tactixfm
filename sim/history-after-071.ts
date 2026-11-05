@@ -175,14 +175,14 @@ const live = (id: string) => (id in liveNames ? liveNames[id] : null)
     ok('and the opponent is named as it is called NOW',
       found[0]?.formerClub === 'Kano Rovers', String(found[0]?.formerClub))
 
-    const before = beforeTheMatch(found, new Date('2026-10-24T10:00:00Z'))
+    const before = beforeTheMatch(found, 12)
     say(`      before: "${before}"`)
     ok('the pre-match line stays non-committal', Boolean(before) && /could face/i.test(String(before)), String(before))
 
     const after = afterTheMatch(found, {
       startedIds: ['p-toure'], cameOnNames: [], scorerNames: [],
       namesOnThePitch: ['O. Toure'],
-    }, new Date('2026-10-24T10:00:00Z'))
+    }, 12)
     say(`      after:  "${after[0] ?? '(nothing)'}"`)
     ok('the post-match line says he started', after.some((l) => l.includes('started')), String(after[0]))
 

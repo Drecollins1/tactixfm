@@ -1114,9 +1114,37 @@ async function formerClubNews(
 
     const { data: moves } = await supabaseAdmin
       .from('transfers')
-      .select('player_id, from_club_id, to_club_id, price, created_at')
+      .select('player_id, from_club_id, to_club_id, price, created_at, season_id')
       .in('player_id', men.map((p) => p.id as string))
     if (!moves || moves.length === 0) return out
+
+    /**
+     * THE SEASON A MOVE HAPPENED IN, READ RATHER THAN RECKONED (chat 97).
+     *
+     * A Tactix FM season is seven real days, so counting the calendar made
+     * "three weeks ago" out of three whole seasons. transfers.season_id has
+     * always carried the answer; this looks up the numbers for the seasons
+     * the rows actually name, and the number of the season being played, and
+     * lets lib/formerClub say "last season" instead.
+     *
+     * A row with no season_id gets null, and null means the story says
+     * nothing about when. Nothing is inferred from the dates.
+     */
+    const seasonIds = Array.from(new Set(
+      moves.map((m) => (m.season_id as string | null) ?? null).filter((x): x is string => Boolean(x)),
+    ))
+    const seasonNo = new Map<string, number>()
+    if (seasonIds.length > 0) {
+      const { data: ss } = await supabaseAdmin
+        .from('seasons').select('id, season_number').in('id', seasonIds)
+      for (const x of ss ?? []) seasonNo.set(x.id as string, Number(x.season_number))
+    }
+    const { data: liveSeason } = await supabaseAdmin
+      .from('seasons').select('season_number').eq('is_active', true)
+      .order('season_number', { ascending: false }).limit(1)
+    const nowSeason = liveSeason?.[0]?.season_number != null
+      ? Number(liveSeason[0].season_number)
+      : null
 
     /**
      * The ids go through as well as the names, because reunionsIn matches on
@@ -1133,6 +1161,7 @@ async function formerClubNews(
       toClubId: (m.to_club_id as string | null) ?? null,
       fromClub: m.from_club_id ? (nameOf.get(m.from_club_id as string) ?? null) : null,
       toClub: m.to_club_id ? (nameOf.get(m.to_club_id as string) ?? null) : null,
+      season: m.season_id ? (seasonNo.get(m.season_id as string) ?? null) : null,
       fee: Number(m.price ?? 0),
       at: m.created_at as string,
     }))
@@ -1156,7 +1185,7 @@ async function formerClubNews(
       if (reunions.length === 0) continue
 
       if (m.status === 'scheduled') {
-        const line = beforeTheMatch(reunions, now)
+        const line = beforeTheMatch(reunions, nowSeason)
         if (line) {
           out.push({
             id: `reunion-${m.id}`,
@@ -1191,7 +1220,7 @@ async function formerClubNews(
         cameOnNames,
         scorerNames,
         namesOnThePitch: [...onThePitch, ...cameOnNames],
-      }, now).entries()) {
+      }, nowSeason).entries()) {
         out.push({
           id: `reunion-done-${m.id}-${i}`,
           kind: 'reunion',

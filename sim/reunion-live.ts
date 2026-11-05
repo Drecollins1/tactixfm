@@ -11,6 +11,10 @@ import './env'
 import { supabaseAdmin as db } from '../lib/supabaseAdmin'
 import { reunionsIn, beforeTheMatch, afterTheMatch } from '../lib/formerClub'
 
+/* a Tactix FM season is seven real days, so the stories count seasons rather
+   than calendar weeks (chat 97) */
+const nowSeason = 12
+
 ;(async () => {
   const { data: clubs } = await db.from('clubs').select('id, name').limit(2000)
   const nameOf = new Map((clubs ?? []).map((c) => [c.id as string, c.name as string]))
@@ -57,7 +61,7 @@ import { reunionsIn, beforeTheMatch, afterTheMatch } from '../lib/formerClub'
     for (const r of reunions) console.log(`   ${r.playerName}, left ${r.formerClub} on ${r.leftOn.slice(0, 10)} for ${r.fee}`)
 
     if (m.status === 'scheduled') {
-      console.log('   BEFORE -> ' + beforeTheMatch(reunions, now))
+      console.log('   BEFORE -> ' + beforeTheMatch(reunions, nowSeason))
       continue
     }
     const lu = m.lineup_before as { home?: { xi?: string[] }; away?: { xi?: string[] } } | null
@@ -67,7 +71,7 @@ import { reunionsIn, beforeTheMatch, afterTheMatch } from '../lib/formerClub'
     const scorerNames = ev.filter((e) => (e.type === 'goal' || e.type === 'penalty_goal') && e.player).map((e) => String(e.player))
     const onThePitch = squadOf.filter((p) => startedIds.includes(p.id)).map((p) => p.name)
     console.log(`   kickoff eleven recorded: ${startedIds.length} ids | subs on: ${cameOnNames.length} | scorers: ${scorerNames.join(', ') || 'none'}`)
-    const lines = afterTheMatch(reunions, { startedIds, cameOnNames, scorerNames, namesOnThePitch: [...onThePitch, ...cameOnNames] }, now)
+    const lines = afterTheMatch(reunions, { startedIds, cameOnNames, scorerNames, namesOnThePitch: [...onThePitch, ...cameOnNames] }, nowSeason)
     if (lines.length === 0) console.log('   AFTER  -> nothing is written')
     for (const l of lines) console.log('   AFTER  -> ' + l)
   }
