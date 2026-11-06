@@ -1227,6 +1227,48 @@ tr.mine .pts { color: var(--lamp); }
   to fit and the wrong one now that it scrolls inside its own box.
 */
 .ce-table:not(.board) .club { min-width: 9.5rem; flex-wrap: nowrap; gap: 0.35rem; }
+
+/*
+  THE "NEW MANAGER" BADGE, WHOLE (chat 98, from Ola's screenshot).
+
+  The club cell is sticky and the table is table-layout: fixed, so the cell
+  cannot grow to suit its contents -- the badge ran past the column edge and
+  the scrolling P/W/D/L columns painted over the end of it. Tiki-Taka FC read
+  "New manage".
+
+  Widening the column was the other option and is worse: it pushes six
+  numeric columns further right on a 360px screen for the sake of two rows in
+  the table. Ola's preference, and the right one, is to put the badge under
+  the name where the horizontal room is not there.
+
+  flex-basis: 100% is what guarantees UNDER rather than over. chat 88 turned
+  wrapping off because the badge "used to drop above the club name" -- with
+  plain flex-wrap the dot, the name and the badge are three items sharing a
+  line box and the result depends on how they happen to fit. Giving the badge
+  a whole line of its own takes that choice away: it comes after the name in
+  the DOM, so it lands beneath it, every time.
+
+  The indent lines it up with the name rather than the dot. Desktop is
+  untouched -- the badge has room there and stays on the one line.
+*/
+@media (max-width: 59.99rem) {
+  .ce-table:not(.board) .club { flex-wrap: wrap; row-gap: 0.15rem; }
+
+  .ce-table:not(.board) .club .ce-tag {
+    /*
+      flex-basis 100% is what puts it on its own line; max-content is what
+      stops it being STRETCHED to fill that line. Without the clamp the pill
+      ran the whole width of the cell and, with the indent below, 16px past
+      its right edge -- the same clipping in a new place.
+    */
+    flex: 0 0 100%;
+    max-width: max-content;
+    /* the dot (0.85rem) and the gap beside it, so the badge starts where the
+       club name starts */
+    margin-left: calc(0.85rem + 0.35rem);
+    white-space: nowrap;
+  }
+}
 .dot { width: 0.85rem; height: 0.85rem; box-shadow: none; }
 .ce-tag { font-size: 0.62rem; padding: 0.05rem 0.4rem; }
 
