@@ -54,6 +54,7 @@ const MAX_PLAYERS = 25
 const MAX_KEEPERS = 3
 
 interface DbPlayer {
+  id: string
   club_id: string
   name: string
   position: string
@@ -111,6 +112,8 @@ export function toEngineTeam(club: DbClub, players: DbPlayer[], morale?: number)
     stadium: club.stadium_level ?? 1,
     tactic,
     players: players.map((p) => ({
+      // his row, so a goal is credited to him and not to a namesake (chat 59)
+      id: p.id,
       name: p.name,
       position: p.position as Position,
       rating: p.overall_rating,

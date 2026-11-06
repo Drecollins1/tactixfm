@@ -267,6 +267,8 @@ async function teamFor(
       const plays = o && 'plays' in o ? o.plays : p.plays
       const push = o && typeof o.push === 'number' ? o.push : p.push
       return {
+      // his row, so a goal is credited to him and not to a namesake (chat 59)
+      id: String(p.id),
       name: p.name,
       position: p.position as Position,
       rating: p.overall_rating,

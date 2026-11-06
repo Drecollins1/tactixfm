@@ -20,6 +20,17 @@ export type Tactic = "attacking"|"balanced"|"defensive"|"counter";
  * updated.
  */
 export interface Player {
+  /**
+   * HIS ROW IN THE DATABASE (chat 59). Optional, because the engine is
+   * happy with nameless football -- sim/ harnesses build sides that have no
+   * rows at all -- but when it IS given, a goal can be credited to the man
+   * who scored it rather than to whoever currently shares his name.
+   *
+   * A squad replaced during a match is how that distinction stopped being
+   * theoretical: FMT's goalscorer was deleted mid-game, and his goal landed
+   * on a replacement player who happened to be another S. Adjei.
+   */
+  id?: string;
   name: string;
   position: Position;
   rating: number;
@@ -81,6 +92,21 @@ export interface MatchEvent {
   minute: number; type: EventType; team: "home"|"away"|null; player: string|null; commentary: string;
   /** who set up a goal, if anyone (chat 41) */
   assist?: string | null;
+  /**
+   * THE SAME TWO MEN, BY ROW RATHER THAN BY NAME (chat 59).
+   *
+   * Written for the events a statistic is counted from -- `goal`,
+   * `penalty_goal` and a goal's assist -- and nothing else, because nothing
+   * else is credited to anybody. An own goal has no id on purpose: it has
+   * never been counted and must not start being.
+   *
+   * Both are optional and both may be absent together: every event recorded
+   * before this existed has neither, and a side built without database rows
+   * never will. The statistics pass falls back to the name when the id is
+   * missing, so old matches keep counting exactly as they always did.
+   */
+  playerId?: string | null;
+  assistId?: string | null;
   /**
    * HOW THIS MINUTE CAME ABOUT (chat 44). Written by narrative.ts after the
    * outcome is decided, never before it: the pitch and the commentary both

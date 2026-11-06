@@ -624,7 +624,7 @@ function simulateMinute(
       if (rand() < 0.025) {
         const penGoalChance = clamp(0.72 + shooterQuality*0.1 - gkFactor*0.08, 0.6, 0.88);
         if (rand() < penGoalChance) {
-          events.push({ minute, type: "penalty_goal", team: side, player: player.name, commentary: getCommentary("penalty_goal", player.name, attackingTeam.name, minute) });
+          events.push({ minute, type: "penalty_goal", team: side, player: player.name, playerId: player.id ?? null, commentary: getCommentary("penalty_goal", player.name, attackingTeam.name, minute) });
           if (homeAttacks) homeGoals++; else awayGoals++;
         } else {
           events.push({ minute, type: "penalty_missed", team: side, player: player.name, commentary: getCommentary("penalty_missed", player.name, attackingTeam.name, minute) });
@@ -643,6 +643,10 @@ function simulateMinute(
           events.push({
             minute, type: "goal", team: side, player: player.name,
             assist: provider ? provider.name : null,
+            // by row as well as by name, so the goal follows the man and not
+            // whoever happens to share his name later (chat 59)
+            playerId: player.id ?? null,
+            assistId: provider ? provider.id ?? null : null,
             // the goal lines end with the minute, so the provider goes before it
             commentary: provider
               ? getCommentary("goal", player.name, attackingTeam.name, minute)
