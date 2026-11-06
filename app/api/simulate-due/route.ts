@@ -26,6 +26,7 @@ import { playMatch, finishDueMatches } from '../../../lib/playMatch'
 import { keepMoving, readLive, LIVE_FIELDS, type MatchRow } from '../../../lib/liveMatch'
 import { supabaseAdmin as db } from '../../../lib/supabaseAdmin'
 import { latestFriendlyKickoff } from '../../../lib/seasonGate'
+import { giveSquad } from '../../../lib/giveSquad'
 
 // Allow up to 60 seconds. The engine on Render sleeps when idle, and the
 // first match after it wakes takes 12-15 seconds.
@@ -169,6 +170,53 @@ async function moveLive(started: number) {
  * runs once a minute, and a slow or skipped run must not put an injured player
  * on the pitch. cover_injuries changes nothing when there is nothing to change.
  */
+/**
+ * THE SQUAD A NEW MANAGER HAS NOT BEEN GIVEN YET (chat 59).
+ *
+ * Setup gives a manager his squad in the same request that names his club,
+ * so this finds nobody on almost every tick. It exists for the two ways
+ * that can fail to happen:
+ *
+ *   - his club was in the middle of a match. replace_squad refuses to
+ *     delete men who are on the pitch, so the squad waits for the whistle.
+ *     That is a few minutes, and this runs every minute.
+ *   - the squad write itself failed after the club was named. The club is
+ *     his either way; this finishes the job on the next pass.
+ *
+ * A club is waiting when it is claimed, named, and has no squad_selected_at.
+ * replace_squad claims that stamp itself, so a club can only be given one
+ * squad however many times this runs.
+ *
+ * NOBODY ELSE IS TOUCHED. An established manager has squad_selected_at set
+ * and is invisible to this query, so no existing squad, eleven or tactic can
+ * be rebuilt by it.
+ */
+async function giveWaitingSquads(): Promise<number> {
+  const { data: waiting } = await db
+    .from('clubs')
+    .select('id, league_tier, selected_formation')
+    .not('claimed_by', 'is', null)
+    .not('setup_completed_at', 'is', null)
+    .is('squad_selected_at', null)
+    .limit(10)
+
+  let given = 0
+  for (const club of waiting ?? []) {
+    try {
+      const out = await giveSquad(db, club as { id: string; league_tier: string | null; selected_formation: string | null })
+      if (out.state === 'given') given++
+    } catch (err) {
+      // one club that cannot be given a squad must not stop the league
+      await alertOwner(
+        'no-squad',
+        'A new manager is waiting for a squad',
+        `${(club as { id: string }).id}: ${err instanceof Error ? err.message : 'unknown error'}`,
+      )
+    }
+  }
+  return given
+}
+
 async function coverInjuriesSoon() {
   const soon = new Date(Date.now() + 2 * 60 * 1000).toISOString()
 
@@ -394,6 +442,9 @@ async function run(limit: number, leagueId: string | null) {
 
     // ---- 1c. cover injuries in sides about to play ------------------------
     const covered = await coverInjuriesSoon()
+
+    // ---- 1d. give a squad to any new manager still waiting for one --------
+    const squadded = await giveWaitingSquads()
 
     // ---- 2. kick off matches that are due ---------------------------------
     const now = new Date().toISOString()

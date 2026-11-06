@@ -16,6 +16,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { giveSquad, type SquadOutcome } from '../../../lib/giveSquad'
 
 const NAME_MIN = 3
 const NAME_MAX = 30
@@ -81,7 +82,7 @@ export async function POST(request: Request) {
     // ---- which club is theirs? -----------------------------------------
     const { data: club, error: clubErr } = await supabaseAdmin
       .from('clubs')
-      .select('id, name, setup_completed_at')
+      .select('id, name, setup_completed_at, squad_selected_at, league_tier, selected_formation')
       .eq('claimed_by', managerId)
       .maybeSingle()
 
@@ -183,11 +184,43 @@ export async function POST(request: Request) {
       )
     }
 
+    /**
+     * AND HIS SQUAD, IN THE SAME BREATH (chat 59).
+     *
+     * Choosing eighteen players from a pool of thirty used to stand between
+     * naming a club and playing for it. It is gone: a manager who finishes
+     * this request has a complete, legal side.
+     *
+     * The squad is given AFTER setup is stamped rather than before, so a
+     * manager whose club is mid-match still gets his club -- replace_squad
+     * refuses to delete men who are on the pitch, and the scheduler gives
+     * him his squad when the whistle goes. Until then the club keeps the
+     * side that is playing, which is a legal one. It is never without a
+     * squad, and squad_selected_at stays null until a real one is saved.
+     *
+     * A failure here does not undo the setup: the club is named, and the
+     * same scheduler picks the squad up on its next pass.
+     */
+    let squad: SquadOutcome = { state: 'already' }
+    try {
+      squad = await giveSquad(supabaseAdmin, {
+        id: club.id,
+        league_tier: club.league_tier,
+        selected_formation: club.selected_formation,
+      })
+    } catch (squadErr) {
+      // say so in the log, hand the manager his club anyway
+      console.error('could not give a squad to ' + club.id, squadErr)
+      squad = { state: 'deferred' }
+    }
+
     return NextResponse.json({
       ok: true,
       clubId: saved[0].id,
       clubName: saved[0].name,
       previousName: club.name,
+      squadReady: squad.state === 'given' || squad.state === 'already',
+      squadSize: squad.state === 'given' ? squad.size : undefined,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Setup failed.'

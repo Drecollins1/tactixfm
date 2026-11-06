@@ -660,9 +660,12 @@ export default function SquadPage() {
           <a href="/training" className="sq-togo">Training</a>
         </header>
 
+        {/* see the dashboard: the only reason a squad has not landed is a
+            match in play, and the men below are the ones playing it */}
         {!squadPicked ? (
           <p className="sq-note">
-            You have not picked your squad yet. <a href="/squad/select">Pick it now</a>.
+            Your club is in the middle of a match. Your squad will be ready as
+            soon as it finishes.
           </p>
         ) : null}
 

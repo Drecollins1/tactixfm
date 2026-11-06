@@ -295,6 +295,23 @@ export default function DashboardPage() {
   const [data, setData] = useState<Dash | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  /**
+   * THE FIRST THING A NEW MANAGER READS (chat 59). Setup sends him here with
+   * ?welcome=1 once, and this is the only place that looks for it.
+   *
+   * Read in an effect from window.location rather than with
+   * useSearchParams, which would need a Suspense boundary around the whole
+   * dashboard to keep the route static. Set after mount, so the server and
+   * the client render the same thing and nothing flickers.
+   */
+  const [welcome, setWelcome] = useState(false)
+  useEffect(() => {
+    try {
+      setWelcome(new URLSearchParams(window.location.search).get('welcome') === '1')
+    } catch {
+      // a browser that will not give us the query string simply shows no line
+    }
+  }, [])
   const [now, setNow] = useState(() => Date.now())
   const [allNews, setAllNews] = useState(false)
   /** the two folds that stand open on a desktop, because there is room */
@@ -579,12 +596,22 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* A manager who has not picked an eleven cannot play. useManager
-              sends him to the picker before this renders, so this is the
-              belt to that pair of braces. */}
+          {/* A SQUAD ARRIVES WITH THE CLUB (chat 59), so there is nothing
+              for a manager to pick and nowhere to send him. The one case
+              left is a club that was being played when he named it:
+              replace_squad will not delete men who are on the pitch, so his
+              own squad lands when the whistle goes, a minute or two later.
+              Until then he has the side that is playing, and this says so
+              rather than leaving him wondering. */}
           {club.squad_selected_at === null ? (
             <p className="tx-callout">
-              You have not picked your squad yet. <Link href="/squad/select">Pick it now</Link>.
+              Your club is in the middle of a match. Your squad will be ready
+              as soon as it finishes.
+            </p>
+          ) : welcome ? (
+            <p className="tx-callout">
+              Your squad is ready. Visit <Link href="/squad">Squad</Link> to
+              review your players and choose your team.
             </p>
           ) : null}
 

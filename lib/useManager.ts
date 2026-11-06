@@ -110,9 +110,23 @@ export function useManager(opts: {
         }
       }
 
-      // in the order a manager goes through them
+      /**
+       * In the order a manager goes through them -- and there are two of
+       * them now, not three (chat 59).
+       *
+       * `requireSquad` used to send a manager who had not picked eighteen
+       * players to the picker, which is how that screen was mandatory. The
+       * squad is given with the club, so there is nothing to send him to:
+       * he has a side before he first sees his dashboard. In the one case
+       * where the squad has not landed yet -- his club was mid-match when
+       * he named it -- he still has the eleven that is playing, so every
+       * page has something real to show and bouncing him somewhere would
+       * only hide it.
+       *
+       * The option is kept so callers do not all have to change, and
+       * `squadPicked` is still returned for anything that wants to know.
+       */
       if (requireSetup && !body.setupDone) router.replace('/setup')
-      else if (requireSquad && !body.squadPicked) router.replace('/squad/select')
 
       return {
         loading: false,

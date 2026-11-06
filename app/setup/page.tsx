@@ -27,11 +27,20 @@ export default function SetupPage() {
 
   const router = useRouter()
 
-  // Setup is one-time. Once done, send the manager on: squad selection
-  // if they have not picked yet, otherwise the dashboard.
+  /**
+   * Setup is one-time, and now it is also the last thing asked of a new
+   * manager (chat 59). Picking eighteen players from a pool of thirty used
+   * to stand here; the squad is given with the club, so there is nowhere to
+   * send him but his own dashboard.
+   *
+   * `?welcome=1` is how the dashboard knows to say his squad is ready. It
+   * is a one-time greeting, not a state -- a refresh without the parameter
+   * simply shows the dashboard, which is the right behaviour for a line
+   * that has already been read.
+   */
   useEffect(() => {
     if (loading || !club || !club.setup_completed_at) return
-    router.replace(club.squad_selected_at ? '/dashboard' : '/squad/select')
+    router.replace('/dashboard?welcome=1')
   }, [loading, club, router])
 
   async function save() {
