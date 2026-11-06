@@ -139,9 +139,16 @@ function ConfirmForm() {
         </p>
       )}
 
+      {/* SAY IT AT THE MOMENT IT BECOMES TRUE. Supabase keeps one confirmation
+          token per person, so sending another code overwrites the last one.
+          Until now nothing on this page said so, and a manager on 6 November
+          sat with two of our emails in his Yahoo inbox typing the code from
+          the first -- which the page could only answer with "mistyped, or
+          expired", sending him back to look at the wrong message again. */}
       {resent && (
         <p className="ce-note" role="status">
-          A new code is on its way.
+          A new code is on its way. Use that one — the older code has stopped
+          working.
         </p>
       )}
 
@@ -166,7 +173,8 @@ function ConfirmForm() {
 
       <p className="ce-note">
         No code? Look in your spam folder — it comes from hello@tactixfm.com. A
-        code can take a few minutes to arrive.
+        code can take a few minutes to arrive. If you ask for another, only the
+        newest one works, so use the most recent email.
       </p>
 
       <p className="ce-note">
