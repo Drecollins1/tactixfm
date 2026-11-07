@@ -18,6 +18,7 @@
  */
 
 import { supabase } from '../lib/supabase'
+import { supabaseAdmin } from '../lib/supabaseAdmin'
 import ConfirmBanner from './ConfirmBanner'
 import SignedInRedirect from '../components/SignedInRedirect'
 
@@ -42,11 +43,48 @@ async function snapshot(): Promise<{
   const empty = { leagues: 0, clubs: 0, managers: 0, played: 0, results: [] }
 
   try {
-    const [leagues, clubs, managers, played, recent] = await Promise.all([
+    const [leagues, clubs, managers, archived, notYetArchived, recent] = await Promise.all([
       supabase.from('leagues').select('id', { count: 'exact', head: true }),
       supabase.from('clubs').select('id', { count: 'exact', head: true }),
       supabase.from('clubs').select('id', { count: 'exact', head: true }).not('claimed_by', 'is', null),
-      supabase.from('matches').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
+      // MATCHES PLAYED, ACROSS BOTH TABLES.
+      //
+      // This used to count `matches` alone, and `matches` is not where the
+      // history lives. The season rollover archives every league match and
+      // deletes it as it goes, so the morning after a rollover this page
+      // said "3 matches played" -- the three friendlies that were all that
+      // was left -- having said 1,903 the night before.
+      //
+      // So: the archive, plus the completed matches that have not been
+      // archived yet. The two cannot overlap, because the drain deletes
+      // each row in the same step that archives it; `sim/after-the-gate.ts`
+      // asserts that disjointness after every rollover rather than leaving
+      // it as an assumption here.
+      //
+      // Friendlies are left out on purpose. The archive does not keep them
+      // -- it has no is_friendly column -- so counting the live ones would
+      // make the total jump by the number of friendlies and then drop back
+      // at the next rollover. League matches only, and the figure can then
+      // only ever climb.
+      // Counted through the SERVICE ROLE, not the anon client the rest of
+      // this function uses, because `match_archive` has no public read
+      // policy: to anon it is not an error, it is a count of zero. Read it
+      // with `supabase` here and this page says "0 matches played" and then
+      // hides its whole proof block, which is worse than the bug being
+      // fixed. The alternative was an RLS policy opening the archive to the
+      // public, which is a database change; this is a code change, and it
+      // keeps the archive closed.
+      //
+      // This is a server component, so the key never reaches a browser.
+      // Keep the admin client to this ONE head-count: it bypasses RLS, and
+      // the only safe thing to ask it for on a page served to strangers is
+      // a number with no rows attached.
+      supabaseAdmin.from('match_archive').select('id', { count: 'exact', head: true }),
+      supabase
+        .from('matches')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'completed')
+        .eq('is_friendly', false),
       supabase
         .from('matches')
         .select('id, home_club_id, away_club_id, home_score, away_score, match_date')
@@ -70,7 +108,7 @@ async function snapshot(): Promise<{
       leagues: leagues.count ?? 0,
       clubs: clubs.count ?? 0,
       managers: managers.count ?? 0,
-      played: played.count ?? 0,
+      played: (archived.count ?? 0) + (notYetArchived.count ?? 0),
       results: rows
         .map((m) => ({
           id: m.id as string,
