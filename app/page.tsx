@@ -263,7 +263,12 @@ export default async function Home() {
 
             {results.length > 0 && (
               <section className="ce-latest">
-                <h2>Latest results</h2>
+                {/*
+                  "league", because the list no longer holds friendlies and
+                  the heading should say so rather than leave a manager
+                  wondering where his friendly went (Ola, chat 59).
+                */}
+                <h2>Latest league results</h2>
                 <ul>
                   {results.map((r) => (
                     <li key={r.id}>
