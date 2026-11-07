@@ -16,8 +16,36 @@
 --
 -- The check belongs HERE rather than in the route that calls it. A match
 -- starts on a scheduler tick, so a test in TypeScript could pass and the
--- match begin a millisecond before the delete lands. Inside the function the
--- test and the delete are one transaction and no tick can get between them.
+-- match begin a millisecond before the delete lands.
+--
+-- BUT ONE TRANSACTION IS NOT ENOUGH ON ITS OWN (Ola, 7 November 2026, and he
+-- was right to press on this). At READ COMMITTED a plain
+-- `select count(*) from matches` takes no lock. A kickoff claim already in
+-- flight -- playMatch runs
+--     update matches set status = 'in_progress' where id = ? and status = 'scheduled'
+-- -- is invisible to that count until it commits, so the count could read
+-- 'scheduled', pass, and the delete land on a club whose match had started in
+-- between. Being in one transaction does not help: the two statements touch
+-- different tables and never conflict, so neither waits for the other.
+--
+-- SO THE TWO PATHS ARE MADE TO CONTEND ON THE SAME ROW. Before the test,
+-- every fixture of this club that has not been played yet is locked FOR
+-- UPDATE -- the very rows playMatch's claim updates. From then on only two
+-- orders are possible:
+--
+--   we lock first    the kickoff claim blocks until we commit, then starts
+--                    the match with the squad we have just given: a legal
+--                    twenty-five with a legal eleven, so the match is sound.
+--   it claims first  our lock waits for its commit, the count then reads
+--                    'in_progress', and we raise MATCH_IN_PLAY.
+--
+-- There is no third order, and no window between the test and the delete.
+--
+-- Locked one row at a time in ascending id order, which is what makes this
+-- deadlock-free rather than merely usually fine: two managers claiming the
+-- two clubs of one fixture at the same instant take the same rows in the same
+-- order, and playMatch only ever holds a single match row, so it cannot close
+-- a cycle.
 --
 -- WHAT THE CALLER IS EXPECTED TO DO. Nothing clever: catch MATCH_IN_PLAY,
 -- leave the manager with the squad the club already has -- which is a legal
@@ -25,8 +53,8 @@
 -- new one when the match ends, a few minutes later. squad_selected_at stays
 -- null until that happens, so no squad is ever half-given.
 --
--- Purely additive against 003: one check before anything is written, and
--- everything else byte for byte as it was.
+-- Purely additive against 003: the lock and one check before anything is
+-- written, and everything else byte for byte as it was.
 
 create or replace function public.replace_squad(p_club_id uuid, p_players jsonb)
 returns integer
@@ -37,6 +65,7 @@ declare
   v_claimed  integer;
   v_inserted integer;
   v_live     integer;
+  v_match    uuid;
 begin
   -- Refuse anything but a full 25-man squad, before touching a single row.
   if jsonb_typeof(p_players) is distinct from 'array'
@@ -44,9 +73,21 @@ begin
     raise exception 'BAD_SQUAD: expected 25 players';
   end if;
 
+  -- Take the lock described above, in ascending id order.
+  for v_match in
+    select id
+      from matches
+     where (home_club_id = p_club_id or away_club_id = p_club_id)
+       and status in ('scheduled', 'live', 'in_progress')
+     order by id
+  loop
+    perform 1 from matches where id = v_match for update;
+  end loop;
+
   -- NOT WHILE THEY ARE PLAYING (chat 59). 'live' is the status the engine
   -- uses; 'in_progress' is the older one the first-pass simulator sets, and
-  -- both mean men on a pitch.
+  -- both mean men on a pitch. Read AFTER the lock, so a claim that was in
+  -- flight has committed by now and this statement's snapshot sees it.
   select count(*) into v_live
     from matches
    where status in ('live', 'in_progress')

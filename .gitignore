@@ -67,3 +67,6 @@ match-data.json
 # rollover, and a picture of production at one minute rather than
 # anything the code needs.
 /snapshots/
+
+# what sim/onboarding-screens.ts photographs on its way past
+/onboarding-dashboard.png
