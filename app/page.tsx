@@ -43,7 +43,8 @@ async function snapshot(): Promise<{
   const empty = { leagues: 0, clubs: 0, managers: 0, played: 0, results: [] }
 
   try {
-    const [leagues, clubs, managers, archived, notYetArchived, recent] = await Promise.all([
+    const [leagues, clubs, managers, archived, notYetArchived, recent, recentArchived] =
+      await Promise.all([
       supabase.from('leagues').select('id', { count: 'exact', head: true }),
       supabase.from('clubs').select('id', { count: 'exact', head: true }),
       supabase.from('clubs').select('id', { count: 'exact', head: true }).not('claimed_by', 'is', null),
@@ -76,20 +77,57 @@ async function snapshot(): Promise<{
       // keeps the archive closed.
       //
       // This is a server component, so the key never reaches a browser.
-      // Keep the admin client to this ONE head-count: it bypasses RLS, and
-      // the only safe thing to ask it for on a page served to strangers is
-      // a number with no rows attached.
+      //
+      // THE LINE THIS COMMENT USED TO DRAW, AND WHY IT MOVED (chat 59).
+      // It said: keep the admin client to this ONE head-count, because the
+      // only safe thing to ask a client that bypasses RLS for, on a page
+      // served to strangers, is a number with no rows attached. That was
+      // right about the danger and too strict about the remedy -- LATEST
+      // RESULTS below had the identical bug and could not be fixed under
+      // it. The rule now is narrower and holds the same ground: the admin
+      // client may be asked for a count, or for the five columns this page
+      // already prints in public from `matches` through the anon client --
+      // two club names, two scores and a date. Nothing is published that
+      // was not published already; only the table it is read from changed.
       supabaseAdmin.from('match_archive').select('id', { count: 'exact', head: true }),
       supabase
         .from('matches')
         .select('id', { count: 'exact', head: true })
         .eq('status', 'completed')
         .eq('is_friendly', false),
+      /**
+       * LATEST RESULTS, FROM BOTH TABLES, for the same reason the count is.
+       *
+       * This read `matches` alone and inherited the whole of the bug above:
+       * the rollover archives every league match and deletes it, so the
+       * morning after one this list held whatever friendlies happened to be
+       * lying about -- three of them, in season 11 -- and after a rollover
+       * with no friendlies it would have held nothing at all. The number
+       * directly above it said 1,903. Nobody caught it because it heals as
+       * the new season is played.
+       *
+       * Six from each side and six kept after merging: the newest six
+       * overall cannot contain more than six from either table, so asking
+       * for six of each is enough however the rollover falls between them.
+       *
+       * FRIENDLIES ARE LEFT OUT HERE TOO, which they were not before. The
+       * count above excludes them, so a list that included them would show
+       * matches that are not among the matches it claims were played. They
+       * are also the one kind that cannot survive a rollover -- the archive
+       * has no is_friendly column and does not keep them -- so including
+       * them is what made the list look right until the night it did not.
+       */
       supabase
         .from('matches')
         .select('id, home_club_id, away_club_id, home_score, away_score, match_date')
         .eq('status', 'completed')
+        .eq('is_friendly', false)
         .order('match_date', { ascending: false })
+        .limit(6),
+      supabaseAdmin
+        .from('match_archive')
+        .select('id, home_name, away_name, home_score, away_score, played_at')
+        .order('played_at', { ascending: false })
         .limit(6),
     ])
 
@@ -98,26 +136,50 @@ async function snapshot(): Promise<{
       new Set(rows.flatMap((m) => [m.home_club_id, m.away_club_id])),
     )
 
+    /**
+     * Only the live rows need this. The archive carries `home_name` and
+     * `away_name` as they stood on the day, which is the better answer as
+     * well as the cheaper one: a club that has since been renamed, or
+     * handed to a new manager who renamed it, keeps the name it played
+     * under rather than borrowing today's.
+     */
     const names = new Map<string, string>()
     if (ids.length > 0) {
       const { data: clubRows } = await supabase.from('clubs').select('id, name').in('id', ids)
       for (const c of clubRows ?? []) names.set(c.id as string, c.name as string)
     }
 
+    /** both tables, newest first, six kept */
+    const merged: (Result & { at: number })[] = [
+      ...rows.map((m) => ({
+        id: m.id as string,
+        home: names.get(m.home_club_id as string) ?? '',
+        away: names.get(m.away_club_id as string) ?? '',
+        homeScore: Number(m.home_score ?? 0),
+        awayScore: Number(m.away_score ?? 0),
+        at: new Date(String(m.match_date)).getTime(),
+      })),
+      ...(recentArchived.data ?? []).map((m) => ({
+        id: m.id as string,
+        home: String(m.home_name ?? ''),
+        away: String(m.away_name ?? ''),
+        homeScore: Number(m.home_score ?? 0),
+        awayScore: Number(m.away_score ?? 0),
+        at: new Date(String(m.played_at)).getTime(),
+      })),
+    ]
+      .filter((r) => r.home && r.away && Number.isFinite(r.at))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 6)
+
     return {
       leagues: leagues.count ?? 0,
       clubs: clubs.count ?? 0,
       managers: managers.count ?? 0,
       played: (archived.count ?? 0) + (notYetArchived.count ?? 0),
-      results: rows
-        .map((m) => ({
-          id: m.id as string,
-          home: names.get(m.home_club_id as string) ?? '',
-          away: names.get(m.away_club_id as string) ?? '',
-          homeScore: Number(m.home_score ?? 0),
-          awayScore: Number(m.away_score ?? 0),
-        }))
-        .filter((r) => r.home && r.away),
+      // `at` was only ever for the sort; it does not belong in the shape the
+      // page renders.
+      results: merged.map(({ at: _at, ...r }) => r),
     }
   } catch {
     // the door still opens even if nothing can be counted
