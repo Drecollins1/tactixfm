@@ -27,8 +27,8 @@ const fine: Readiness = {
   squadSize: 25, xi: 11, bench: 7, benchWanted: 7, keepers: 3,
   afterRetirements: 25, keepersAfter: 3, retiring: [],
   retiresAt: '2026-11-15T21:00:00.000Z',
-  windowClosesAt: '2026-11-16T23:00:00.000Z',
-  windowOpensAt: '2026-11-19T17:00:00.000Z',
+  windowClosesAt: '2026-11-09T23:00:00.000Z',
+  windowOpensAt: '2026-11-12T17:00:00.000Z',
   windowOpen: true,
   now: Date.parse('2026-11-08T21:00:00.000Z'),
 }
@@ -66,6 +66,7 @@ ok('it says what he will be left with',
   two!.lines.some((l) => l.includes('23 players')), JSON.stringify(two?.lines))
 ok('it gives the transfer deadline',
   two!.lines.some((l) => l.includes('transfer window shuts')), JSON.stringify(two?.lines))
+
 ok('it offers the market, because the window is open', two?.canSign === true)
 ok('both men are listed', two?.leaving.length === 2)
 ok('and the one in the side is flagged', two?.leaving.some((p) => p.inXi) === true)
@@ -150,7 +151,7 @@ const withDeadline = (hoursAway: number): Readiness => {
 const far = readinessNote(withDeadline(72), LAGOS)!
 const near = readinessNote(withDeadline(4), LAGOS)!
 const windowLine = (r: typeof far) =>
-  r.lines.find((l) => l.includes('transfer window')) ?? ''
+  r.lines.find((l) => /window shuts/.test(l)) ?? ''
 say(`   three days out  ${windowLine(far)}`)
 say(`   four hours out  ${windowLine(near)}`)
 ok('three days out it simply states the deadline',
@@ -163,11 +164,33 @@ const past = readinessNote(withDeadline(-5), LAGOS)!
 ok('a deadline already gone is not "last chance"',
   !windowLine(past).startsWith('Last chance'), windowLine(past))
 
+/**
+ * AND IT MUST BE CLEAR WHICH WINDOW (Ola, chat 60).
+ *
+ * "Last chance to sign anyone" read as though the player left at the end of
+ * this window. He does not: retirement is at the rollover, and another
+ * window usually opens in between. A manager who believed the old line
+ * would think he had hours to replace a man he has days to replace.
+ */
+const nextLine = (r: typeof near) => r.lines.find((l) => /next one opens/.test(l)) ?? ''
+say(`   and then           ${nextLine(near)}`)
+ok('the urgency is scoped to THIS window, not to signing at all',
+  windowLine(near).includes('this window') && !/sign anyone/.test(windowLine(near)),
+  windowLine(near))
+ok('and the next window is named in the same breath',
+  nextLine(near).includes('opens'), nextLine(near))
+ok('so does the unhurried version', nextLine(far).includes('opens'), nextLine(far))
+const reopensBeforeRetirement = Date.parse(fine.windowOpensAt!) < Date.parse(fine.retiresAt!)
+ok('the fixture is the real case: a window opens BEFORE the retirement',
+  reopensBeforeRetirement,
+  `${fine.windowOpensAt} vs ${fine.retiresAt}`)
+
 rule('7. THE WINDOW WHEN IT IS SHUT')
 const shut = readinessNote({ ...fine, windowOpen: false, afterRetirements: 24, retiring: [man()] }, LAGOS)!
 ok('it says the window is shut',
   shut.lines.some((l) => l.includes('window is shut')), JSON.stringify(shut.lines))
-ok('and when it opens', shut.lines.some((l) => l.includes('It opens')), JSON.stringify(shut.lines))
+ok('and when the next one opens',
+  shut.lines.some((l) => l.includes('next one opens')), JSON.stringify(shut.lines))
 ok('and does not offer the market', shut.canSign === false)
 
 rule('8. MISSING INSTANTS DO NOT BREAK IT')
