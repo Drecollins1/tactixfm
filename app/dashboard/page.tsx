@@ -59,6 +59,8 @@ import EnableAlerts from '../../components/EnableAlerts'
 import TransferWindowBar from '../../components/TransferWindow'
 import type { Tally } from '../../lib/formSplit'
 import { kickoffText, clocksFor } from '../../lib/matchClock'
+import { readinessNote, type Readiness } from '../../lib/readiness'
+import { ReadinessPanel, readinessCss } from './ReadinessPanel'
 import { useDeviceZone } from '../../lib/useDeviceZone'
 
 interface Fixture {
@@ -138,6 +140,7 @@ interface Dash {
   race?: Race | null
   /** the shape the ELEVEN makes, which is what the engine reads (chat 42) */
   playingShape?: string | null
+  readiness?: Readiness | null
   target?: { name: string; rating: number; price: number; star: boolean } | null
   form?: {
     atHome: boolean
@@ -465,6 +468,7 @@ export default function DashboardPage() {
       data.playingShape !== club.selected_formation,
   )
   const manager = data?.manager?.username ?? 'you'
+  const ready = readinessNote(data?.readiness ?? null, zone)
 
   /** the one thing to do, and it follows the match rather than the clock */
   const action = live
@@ -646,6 +650,11 @@ export default function DashboardPage() {
               <Link href="/squad">Fix the eleven</Link>
             </p>
           ) : null}
+
+          {/* --------------------------------------------- squad readiness
+              Who leaves at the rollover, when, and how long he has to
+              replace them. Silent when there is nothing to say. */}
+          <ReadinessPanel note={ready} />
 
           {/* ----------------------------------------------- the next match */}
           <section className={`tx-card tx-match${live ? ' islive' : ''}`}>
@@ -1293,7 +1302,7 @@ const css = `
 .tx-ticker{order:0}
 .tx-hero{order:1}.tx-callout{order:2}.tx-tiles-a{order:3}
 .tx-match{order:4}.tx-prematch{order:5}.tx-tiles-b{order:6}
-.tx-race{order:7}.tx-setup{order:8}.tx-warn{order:9}
+.tx-race{order:7}.tx-setup{order:8}.tx-warn{order:9}.tx-ready{order:9}
 .tx-newscard{order:10}.tx-recent{order:11}.tx-admin{order:12}.tx-rest{order:13}
 .tx-alerts{order:14}.tx-foot{order:15}
 .tx-fold{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;
@@ -1336,6 +1345,7 @@ const css = `
   background:rgba(214,88,70,.12);border:1px solid rgba(214,88,70,.3);color:#E79585}
 .tx-warn b{color:#fff}
 .tx-warn a{color:var(--bright);font-weight:600}
+${readinessCss}
 .tx-alerts:empty{display:none}
 .tx-alerts .ce-alertnote{font-size:11.5px;opacity:.55;text-align:center;line-height:1.35}
 .tx-alerts .ce-alerts{padding:0 6px}
@@ -1449,7 +1459,7 @@ const css = `
   .tx-column{grid-area:side;display:flex;flex-direction:column;gap:18px}
   .tx-admin{gap:18px}
   .tx-hero,.tx-match,.tx-prematch,.tx-newscard,.tx-recent,.tx-admin,.tx-rest,
-  .tx-ticker,.tx-callout,.tx-race,.tx-setup,.tx-warn,.tx-alerts,
+  .tx-ticker,.tx-callout,.tx-race,.tx-setup,.tx-warn,.tx-ready,.tx-alerts,
   .tx-tiles-a,.tx-tiles-b{order:0}
   /* the plates tuck up under the club panel, as though still on it */
   .tx-hero{border-radius:20px 20px 0 0}

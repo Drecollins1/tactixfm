@@ -10,6 +10,16 @@
  */
 
 import { shapeFor } from '../../../lib/lineup'
+import { rolloverGate } from '../../../lib/seasonGate'
+
+/**
+ * How many substitutes a full bench holds. app/api/squad/route.ts fills to
+ * this when a manager saves an eleven without naming a bench; the rollover
+ * does not, so a club that loses a substitute to retirement stays short
+ * until its manager looks. Shown so he can see it rather than find out at
+ * kickoff with four men to choose from.
+ */
+const BENCH_WANTED = 7
 import { NextResponse } from 'next/server'
 import { reunionsIn, beforeTheMatch, afterTheMatch } from '../../../lib/formerClub'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
@@ -80,14 +90,29 @@ export async function GET(request: Request) {
         opponent: null,
         recent: [],
         squadSize: 0,
+        // no club yet, so nothing to be ready with
+        readiness: null,
       })
     }
 
-    // ---- squad size ------------------------------------------------------
-    const { count: squadSize } = await supabaseAdmin
+    /**
+     * THE SQUAD, ONCE (chat 60).
+     *
+     * This used to be a head-count plus a second read of the eleven. The
+     * readiness panel needs the roles, the keepers and who is retiring as
+     * well, and reading the squad three times to answer three questions
+     * about the same twenty-five rows would be silly -- so it is read once
+     * here and everything below is derived from it. One round trip fewer
+     * than before.
+     */
+    const { data: squad } = await supabaseAdmin
       .from('players')
-      .select('id', { count: 'exact', head: true })
+      .select('id, name, position, plays, squad_role, age, overall_rating, retiring')
       .eq('club_id', club.id)
+
+    const squadRows = squad ?? []
+    const squadSize = squadRows.length
+    const xi = squadRows.filter((p) => p.squad_role === 'Starting XI')
 
     /**
      * THE SHAPE HE IS ACTUALLY PLAYING (chat 42).
@@ -102,19 +127,82 @@ export async function GET(request: Request) {
      * This is the same function the engine uses, so what the screen says is
      * what the match will do.
      */
-    const { data: xi } = await supabaseAdmin
-      .from('players')
-      .select('position, plays')
-      .eq('club_id', club.id)
-      .eq('squad_role', 'Starting XI')
-
     const playingShape =
-      xi && xi.length > 0
+      xi.length > 0
         ? shapeFor(
             xi as unknown as { position: string; plays?: string | null }[],
             club.selected_formation,
           )
         : null
+
+    /**
+     * SQUAD READINESS, AND WHO LEAVES AT THE ROLLOVER (chat 60, Ola's
+     * policy: "I want human managers to manage their squads").
+     *
+     * Retirement has always been decided a season AHEAD -- players.retiring
+     * is set at one rollover for the next -- and the only place it was ever
+     * shown was small print on an individual squad card. A manager with four
+     * men going had to open /squad and read twenty-five cards to find out.
+     * The news feed told him afterwards, and only if the player was rated 65
+     * or better. That is not advance notice, and managing your own squad is
+     * not a fair expectation without it.
+     *
+     * Two INSTANTS go with it, because knowing who leaves is no use without
+     * knowing when, and when you can do something about it:
+     *
+     *   retiresAt       the rollover gate, from lib/seasonGate.ts -- the same
+     *                   function /api/rollover gates on, so there is one
+     *                   definition of the moment
+     *   windowClosesAt  transfer_window_closes_at(), the database's own
+     *                   answer rather than a second copy of the rule here
+     *
+     * Both are sent as ISO instants and NEVER as formatted text: the server
+     * renders in Vercel's London region and the manager is not there. The
+     * page puts them through lib/matchClock.ts with the zone from
+     * useDeviceZone(), which is how every other time on the site is shown --
+     * Nigerian time, and the manager's own beside it when it differs.
+     */
+    const { data: activeSeason } = await supabaseAdmin
+      .from('seasons')
+      .select('end_date')
+      .eq('is_active', true)
+      .maybeSingle()
+
+    const { data: windowClosesAt } = await supabaseAdmin.rpc('transfer_window_closes_at')
+    const { data: windowOpensAt } = await supabaseAdmin.rpc('transfer_window_opens_at')
+    const { data: windowOpen } = await supabaseAdmin.rpc('transfer_window_open')
+
+    const keepers = squadRows.filter((p) => p.position === 'GK')
+    const bench = squadRows.filter((p) => p.squad_role === 'Bench')
+    const leaving = squadRows
+      .filter((p) => p.retiring)
+      .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
+
+    const readiness = {
+      squadSize,
+      xi: xi.length,
+      bench: bench.length,
+      benchWanted: BENCH_WANTED,
+      keepers: keepers.length,
+      /** what the squad will hold once everyone flagged has gone */
+      afterRetirements: squadSize - leaving.length,
+      /** and how many keepers it will have left */
+      keepersAfter: keepers.length - keepers.filter((p) => p.retiring).length,
+      retiring: leaving.map((p) => ({
+        id: p.id as string,
+        name: (p.name ?? '') as string,
+        position: (p.position ?? '') as string,
+        age: Number(p.age ?? 0),
+        rating: Number(p.overall_rating ?? 0),
+        /** he is in the side the manager is about to lose him from */
+        inXi: p.squad_role === 'Starting XI',
+      })),
+      retiresAt: activeSeason?.end_date ? new Date(rolloverGate(String(activeSeason.end_date))).toISOString() : null,
+      windowClosesAt: typeof windowClosesAt === 'string' ? windowClosesAt : null,
+      windowOpensAt: typeof windowOpensAt === 'string' ? windowOpensAt : null,
+      windowOpen: windowOpen === true,
+      now: Date.now(),
+    }
 
     // ---- league and standing ---------------------------------------------
     const { data: membership } = await supabaseAdmin
@@ -525,6 +613,7 @@ export async function GET(request: Request) {
       race,
       playingShape,
       squadSize: squadSize ?? 0,
+      readiness,
       nextMatch: upcoming && upcoming.length > 0 ? describe(upcoming[0]) : null,
       opponent,
       form,

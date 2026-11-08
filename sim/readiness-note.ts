@@ -1,0 +1,186 @@
+/**
+ * Tactix FM — the squad-readiness note, every case (chat 60)
+ *
+ *   npx --yes tsx sim/readiness-note.ts
+ *
+ * Pure function, no database, nothing written.
+ *
+ * WHAT MATTERS HERE. The panel is the manager's only advance notice that he
+ * is about to lose players, so three things have to hold: it is SILENT when
+ * there is nothing to say, it is URGENT only when a side cannot actually be
+ * fielded, and the two instants are printed in the manager's own clock as
+ * well as Nigeria's. The last one is the easy thing to get wrong -- the
+ * server renders in London and the manager does not live there.
+ */
+import { readinessNote, type Readiness } from '../lib/readiness'
+
+let fail = 0
+const say = (s = '') => console.log(s)
+const rule = (s: string) => { say(); say(s); say('-'.repeat(s.length)) }
+const ok = (name: string, cond: boolean, got = '') => {
+  say(`   ${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '   -- ' + got}`)
+  if (!cond) fail++
+}
+
+/** A club in good order: full side, full bench, three keepers, nobody going. */
+const fine: Readiness = {
+  squadSize: 25, xi: 11, bench: 7, benchWanted: 7, keepers: 3,
+  afterRetirements: 25, keepersAfter: 3, retiring: [],
+  retiresAt: '2026-11-15T21:00:00.000Z',
+  windowClosesAt: '2026-11-16T23:00:00.000Z',
+  windowOpensAt: '2026-11-19T17:00:00.000Z',
+  windowOpen: true,
+  now: Date.parse('2026-11-08T21:00:00.000Z'),
+}
+const man = (over: Partial<Readiness['retiring'][number]> = {}) => ({
+  id: 'p1', name: 'A. Okafor', position: 'CB', age: 35, rating: 58, inXi: false, ...over,
+})
+
+const LAGOS = 'Africa/Lagos'
+const LONDON = 'Europe/London'
+const AUCKLAND = 'Pacific/Auckland'
+
+rule('1. SILENT WHEN THERE IS NOTHING TO SAY')
+ok('a club in good order gets no panel at all', readinessNote(fine, LAGOS) === null,
+  JSON.stringify(readinessNote(fine, LAGOS)))
+ok('no payload, no panel', readinessNote(null, LAGOS) === null)
+say('   (a panel that shows for everybody is read by nobody)')
+
+rule('2. A SHORT BENCH IS A NOTE, NOT AN EMERGENCY')
+const shortBench = readinessNote({ ...fine, bench: 4 }, LAGOS)
+ok('it says something', shortBench !== null)
+ok('and names the shortfall', Boolean(shortBench?.headline.includes('4 of 7')),
+  shortBench?.headline)
+ok('but it is NOT urgent', shortBench?.urgent === false)
+
+rule('3. RETIREMENTS, WITH THE DATE AND THE DEADLINE')
+const two = readinessNote({
+  ...fine, squadSize: 25, afterRetirements: 23, keepersAfter: 3,
+  retiring: [man(), man({ id: 'p2', name: 'B. Musa', position: 'ST', age: 34, rating: 61, inXi: true })],
+}, LAGOS)
+ok('the headline counts them', Boolean(two?.headline.includes('2 of your players')), two?.headline)
+ok('not urgent -- 23 players is a side', two?.urgent === false)
+ok('it says when they go', two!.lines.some((l) => l.startsWith('They leave on')),
+  JSON.stringify(two?.lines))
+ok('it says what he will be left with',
+  two!.lines.some((l) => l.includes('23 players')), JSON.stringify(two?.lines))
+ok('it gives the transfer deadline',
+  two!.lines.some((l) => l.includes('transfer window shuts')), JSON.stringify(two?.lines))
+ok('it offers the market, because the window is open', two?.canSign === true)
+ok('both men are listed', two?.leaving.length === 2)
+ok('and the one in the side is flagged', two?.leaving.some((p) => p.inXi) === true)
+
+const one = readinessNote({ ...fine, afterRetirements: 24, retiring: [man()] }, LAGOS)
+ok('one player reads as "One of your players"',
+  Boolean(one?.headline.startsWith('One of your players')), one?.headline)
+ok('and "He leaves on", not "They"',
+  one!.lines.some((l) => l.startsWith('He leaves on')), JSON.stringify(one?.lines))
+
+rule('4. URGENT ONLY WHEN A SIDE CANNOT BE FIELDED')
+const noGk = readinessNote({ ...fine, keepers: 0, keepersAfter: 0 }, LAGOS)
+ok('no keeper at all is urgent', noGk?.urgent === true)
+ok('and says so plainly', Boolean(noGk?.headline.includes('no goalkeeper')), noGk?.headline)
+ok('it explains the consequence',
+  noGk!.lines.some((l) => l.includes('cannot be played')), JSON.stringify(noGk?.lines))
+
+const shortXi = readinessNote({ ...fine, xi: 9 }, LAGOS)
+ok('an eleven of nine is urgent', shortXi?.urgent === true)
+ok('and names the number', Boolean(shortXi?.headline.includes('only 9')), shortXi?.headline)
+
+const losingLastGk = readinessNote({
+  ...fine, keepers: 1, keepersAfter: 0, afterRetirements: 24,
+  retiring: [man({ position: 'GK', name: 'C. Bello' })],
+}, LAGOS)
+ok('losing the last keeper is urgent', losingLastGk?.urgent === true)
+ok('and is about the keeper, not the count',
+  Boolean(losingLastGk?.headline.includes('goalkeeper retires')), losingLastGk?.headline)
+
+const downTo10 = readinessNote({
+  ...fine, squadSize: 12, afterRetirements: 10, keepersAfter: 2,
+  retiring: [man(), man({ id: 'p2' })],
+}, LAGOS)
+ok('falling below eleven is urgent', downTo10?.urgent === true)
+ok('and says the number he will be down to',
+  Boolean(downTo10?.headline.includes('down to 10')), downTo10?.headline)
+
+ok('a full squad with a keeper is never urgent',
+  readinessNote({ ...fine, bench: 2 }, LAGOS)?.urgent === false)
+
+rule('5. THE CLOCK IS THE MANAGER\'S, NOT THE SERVER\'S')
+const payload: Readiness = { ...fine, afterRetirements: 24, retiring: [man()] }
+const inLagos = readinessNote(payload, LAGOS)!
+const inLondon = readinessNote(payload, LONDON)!
+const inAuckland = readinessNote(payload, AUCKLAND)!
+const leaveLine = (r: typeof inLagos) => r.lines.find((l) => l.startsWith('He leaves on')) ?? ''
+say(`   Lagos     ${leaveLine(inLagos)}`)
+say(`   London    ${leaveLine(inLondon)}`)
+say(`   Auckland  ${leaveLine(inAuckland)}`)
+ok('in Nigeria there is one clock and it is WAT',
+  leaveLine(inLagos).includes('WAT') && !leaveLine(inLagos).includes('your time'),
+  leaveLine(inLagos))
+ok('in London the manager gets his own clock too',
+  leaveLine(inLondon).includes('WAT') && leaveLine(inLondon).includes('your time'),
+  leaveLine(inLondon))
+ok('in Auckland too, with the date, because it is a different day',
+  leaveLine(inAuckland).includes('your time'), leaveLine(inAuckland))
+ok('the three are not all the same string',
+  new Set([leaveLine(inLagos), leaveLine(inLondon), leaveLine(inAuckland)]).size === 3)
+
+const noZoneYet = readinessNote(payload, null)!
+say(`   first paint (no zone yet)  ${leaveLine(noZoneYet)}`)
+ok('with no zone it still says something, in WAT alone',
+  leaveLine(noZoneYet).includes('WAT') && !leaveLine(noZoneYet).includes('your time'),
+  leaveLine(noZoneYet))
+say('   -> the server renders this, so it must not guess a zone (useDeviceZone)')
+
+rule('6. THE DEADLINE CHANGES ITS TONE WHEN IT IS NEARLY HERE')
+/**
+ * Ola, chat 60: warnings must show "during the preceding season and before
+ * relevant transfer deadlines". The first half is free -- players.retiring
+ * is set a season ahead. This is the second half.
+ */
+const withDeadline = (hoursAway: number): Readiness => {
+  const now = Date.parse('2026-11-08T21:00:00.000Z')
+  return {
+    ...fine, now, afterRetirements: 24, retiring: [man()],
+    windowOpen: true,
+    windowClosesAt: new Date(now + hoursAway * 3600_000).toISOString(),
+  }
+}
+const far = readinessNote(withDeadline(72), LAGOS)!
+const near = readinessNote(withDeadline(4), LAGOS)!
+const windowLine = (r: typeof far) =>
+  r.lines.find((l) => l.includes('transfer window')) ?? ''
+say(`   three days out  ${windowLine(far)}`)
+say(`   four hours out  ${windowLine(near)}`)
+ok('three days out it simply states the deadline',
+  !windowLine(far).startsWith('Last chance'), windowLine(far))
+ok('four hours out it says last chance',
+  windowLine(near).startsWith('Last chance'), windowLine(near))
+ok('both still name the actual moment',
+  windowLine(far).includes('WAT') && windowLine(near).includes('WAT'))
+const past = readinessNote(withDeadline(-5), LAGOS)!
+ok('a deadline already gone is not "last chance"',
+  !windowLine(past).startsWith('Last chance'), windowLine(past))
+
+rule('7. THE WINDOW WHEN IT IS SHUT')
+const shut = readinessNote({ ...fine, windowOpen: false, afterRetirements: 24, retiring: [man()] }, LAGOS)!
+ok('it says the window is shut',
+  shut.lines.some((l) => l.includes('window is shut')), JSON.stringify(shut.lines))
+ok('and when it opens', shut.lines.some((l) => l.includes('It opens')), JSON.stringify(shut.lines))
+ok('and does not offer the market', shut.canSign === false)
+
+rule('8. MISSING INSTANTS DO NOT BREAK IT')
+const noDates = readinessNote({
+  ...fine, retiresAt: null, windowClosesAt: null, windowOpensAt: null,
+  afterRetirements: 24, retiring: [man()],
+}, LAGOS)
+ok('it still produces a note', noDates !== null)
+ok('with no "leaves on" line and no null in the text',
+  !noDates!.lines.some((l) => l.includes('null') || l.includes('undefined')),
+  JSON.stringify(noDates?.lines))
+ok('and the headline is intact', Boolean(noDates?.headline))
+
+say()
+say(fail === 0 ? 'ALL CHECKS PASSED.' : `${fail} FAILED.`)
+if (fail) process.exit(1)
