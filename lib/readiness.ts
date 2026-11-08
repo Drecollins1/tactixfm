@@ -155,15 +155,28 @@ export function readinessNote(
     && Date.parse(r.windowClosesAt) - r.now < DEADLINE_SOON_MS
     && Date.parse(r.windowClosesAt) > r.now
 
+  /**
+   * AND IT IS THIS WINDOW, NOT THE LAST ONE EVER (Ola, chat 60).
+   *
+   * "Last chance to sign anyone" read as though the player were leaving at
+   * the end of it. He is not: retirement is at the rollover, and a window
+   * usually opens again in between -- as it does here, Thursday, with the
+   * season turning on the Sunday. A manager who read that line and believed
+   * it would think he had hours to replace a man he has days to replace.
+   *
+   * So the urgency is scoped to the window it belongs to, and the next
+   * opening is named in the same breath whenever we know it.
+   */
   if (n > 0 || urgent) {
     if (r.windowOpen && shuts) {
       lines.push(
         closingSoon
-          ? `Last chance to sign anyone: the transfer window shuts ${shuts}.`
-          : `The transfer window shuts ${shuts}.`,
+          ? `Last chance before this window shuts: ${shuts}.`
+          : `This transfer window shuts ${shuts}.`,
       )
+      if (opens) lines.push(`The next one opens ${opens}.`)
     } else if (!r.windowOpen && opens) {
-      lines.push(`The transfer window is shut. It opens ${opens}.`)
+      lines.push(`The transfer window is shut. The next one opens ${opens}.`)
     }
   }
 
