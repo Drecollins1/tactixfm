@@ -6,7 +6,7 @@
  * out of date: the offside fix, the tuning and formations exist only here.
  */
 
-import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position } from "./types";
+import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position, Abandonment } from "./types";
 import { narrate, narrateIdle, layOutBoth, KICK_OFF, PITCH_X, PITCH_Y, type Carry } from './narrative';
 import { describe } from './describe';
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
@@ -14,6 +14,62 @@ import { teamQuality, QUALITIES, playerQuality, onTheDay, qualityBaseline } from
 
 /** What a side down to ten men keeps of its strength (chat 41: was 0.80). */
 export const TEN_MEN = 0.70;
+
+/** A full side. Below this, shortHanded() starts charging for the gap. */
+export const FULL_SIDE = 11;
+
+/**
+ * THE FEWEST MEN A MATCH CAN CONTINUE WITH (chat 60, Ola's decision:
+ * "don't silently continue below it").
+ *
+ * Seven, which is football's own abandonment threshold, counted in bodies
+ * ON THE PITCH -- the eleven that started, less anyone sent off. A side
+ * reduced to six by cards does not play on at 0.168: the referee takes
+ * them off, and `abandoned` on the result says who and in which minute.
+ *
+ * The goalkeeper is deliberately NOT part of this check. Exactly one keeper
+ * is required to START, which lib/playMatch.ts enforces; a keeper sent off
+ * mid-match leaves an outfielder in the gloves, as it does in football, and
+ * must not abandon the fixture.
+ */
+export const MIN_ON_PITCH = 7;
+
+/**
+ * WHAT A SHORT SIDE KEEPS OF ITS STRENGTH (chat 60, Ola's policy).
+ *
+ * The engine used to count bodies nowhere at all. avgRating takes an
+ * AVERAGE, so a side of three played exactly as well as a side of eleven --
+ * measured over 400 matches a side, goal difference moved from +0.41 to
+ * +0.15, which is inside the noise. The only size penalty in the whole
+ * engine was TEN_MEN, and that was wired to a red card alone.
+ *
+ * That was tolerable while the rollover always topped an eleven back up.
+ * Under the new policy it would not be: a manager who ignored his
+ * retirements would field nine men and finish level with one who spent
+ * three hundred thousand coins replacing them.
+ *
+ * ONE FACTOR, NOT TWO. The obvious fix -- a squad-size multiplier beside
+ * the red-card one -- charges a sent-off man twice over. So the red card
+ * does not multiply anything any more: it REMOVES A MAN, and this function
+ * is the only thing that prices a shortfall. Eleven men with one red and
+ * ten men from the team sheet are the same side, and the engine now says so.
+ *
+ * CALIBRATION. ten men = TEN_MEN exactly, so every red card in the game
+ * behaves precisely as Ola tuned it in chat 41 and nothing about a
+ * full-strength match moves at all. Each further man costs the same
+ * proportion, which is steep on purpose -- at the proposed seven-man floor
+ * a side keeps 0.70^4 = 0.24, and is meant to lose heavily. Below the floor
+ * the fixture is a walkover and never reaches the engine.
+ *
+ * Measured in sim/short-handed.ts.
+ */
+export function shortHanded(men: number): number {
+  if (!Number.isFinite(men) || men >= FULL_SIDE) return 1.0;
+  // a side with nobody left keeps nothing; the walkover rule stops this
+  // arising in a real fixture, but the engine must not return a negative
+  const missing = Math.min(FULL_SIDE, Math.max(0, FULL_SIDE - Math.floor(men)));
+  return TEN_MEN ** missing;
+}
 
 function rand(): number { return Math.random(); }
 
@@ -486,7 +542,7 @@ interface MinuteResult { events: MatchEvent[]; homeGoals: number; awayGoals: num
 function simulateMinute(
   minute: number, homeTeam: Team, awayTeam: Team,
   homeStr: TeamStrength, awayStr: TeamStrength, homePossession: number,
-  homeStats: TeamStats, awayStats: TeamStats, homeRedded: boolean, awayRedded: boolean,
+  homeStats: TeamStats, awayStats: TeamStats, homeMen: number, awayMen: number,
 ): MinuteResult {
   const events: MatchEvent[] = [];
   let homeGoals = 0, awayGoals = 0;
@@ -499,13 +555,16 @@ function simulateMinute(
   const side          = (homeAttacks ? "home" : "away") as "home" | "away";
   const atkStats      = homeAttacks ? homeStats : awayStats;
   const defStats      = homeAttacks ? awayStats : homeStats;
-  // TEN MEN (chat 41, Ola's decision). A side with a man sent off plays at
-  // TEN_MEN of its strength in attack and in defence for the rest of the
-  // match. It was 0.80, which measured at a quarter of a point for a red at
-  // 30 minutes and almost nothing for one at 80 -- mild, when in real football
-  // an early red is usually close to decisive. Now 0.70.
-  const redAttack     = (homeAttacks && homeRedded) || (!homeAttacks && awayRedded) ? TEN_MEN : 1.0;
-  const redDefence    = (!homeAttacks && homeRedded) || (homeAttacks && awayRedded) ? TEN_MEN : 1.0;
+  // MEN ON THE PITCH (chat 41 for the ten-man figure, chat 60 for the rest).
+  // A side plays at shortHanded(men) of its strength in attack and in
+  // defence. `men` is the eleven it put out, less anyone sent off, so a red
+  // card and a thin team sheet are priced by the same function and a sent-off
+  // man is never charged for twice. At ten men this is TEN_MEN exactly, so
+  // every red card behaves as it did before.
+  const menAttack     = homeAttacks ? homeMen : awayMen;
+  const menDefence    = homeAttacks ? awayMen : homeMen;
+  const redAttack     = shortHanded(menAttack);
+  const redDefence    = shortHanded(menDefence);
 
   // Tactics answer each other, as they do in football: a counter-attacking
   // side punishes one that has committed forward, and an attacking side
@@ -711,6 +770,8 @@ export interface MatchState {
   homeScore: number;
   awayScore: number;
   stats: { home: TeamStats; away: TeamStats };
+  /** set once a side fell below MIN_ON_PITCH; the match never resumes */
+  abandoned?: Abandonment | null;
   htInjury: number;        // first-half stoppage time, once it is known (0 = not yet)
   ftInjury?: number;       // second-half stoppage time, once it is known (0 = not yet) -- chat 42
   halfTimeDone: boolean;
@@ -802,16 +863,47 @@ export function simulateMatch(
   const allEvents: MatchEvent[] = resume ? [...resume.events] : [];
   let homeScore = resume ? resume.homeScore : 0;
   let awayScore = resume ? resume.awayScore : 0;
-  let homeRedded = homeStats.redCards > 0;
-  let awayRedded = awayStats.redCards > 0;
+  /**
+   * HOW MANY MEN EACH SIDE HAS ON THE PITCH (chat 60).
+   *
+   * The team sheet it put out, less anyone sent off. Substitutions do not
+   * come into it: a substitute REPLACES a man, so a side that started with
+   * nine still has nine after two of them -- which is football, and is also
+   * why a short eleven cannot be patched from the bench once the whistle
+   * has gone. It has to be fixed on the squad page beforehand.
+   *
+   * Read fresh each minute, because red cards accumulate as the match runs
+   * and the live code re-enters this with the stats it has so far.
+   */
+  const menOn = (team: Team, stats: TeamStats) =>
+    Math.max(0, team.players.length - stats.redCards);
   const atmosphereMinutes = new Set([12,25,38,55,68,78]);
+
+  /**
+   * ABANDONMENT (chat 60). Checked before each minute and once more after
+   * it, because the sending-off that empties a side happens inside a minute
+   * and the next one must not be played with six men. Once set, every
+   * remaining minute is skipped and the score stands as it was.
+   */
+  let abandoned: Abandonment | null = resume?.abandoned ?? null;
+  const checkMen = (minute: number) => {
+    if (abandoned) return true;
+    const h = menOn(homeTeam, homeStats);
+    const a = menOn(awayTeam, awayStats);
+    if (h >= MIN_ON_PITCH && a >= MIN_ON_PITCH) return false;
+    abandoned = {
+      minute,
+      side: h < MIN_ON_PITCH && a < MIN_ON_PITCH ? "both" : h < MIN_ON_PITCH ? "home" : "away",
+      men: { home: h, away: a },
+    };
+    return true;
+  };
 
   function runMinutes(from: number, to: number) {
     for (let m = from; m <= to; m++) {
       if (stopAt !== null && m > stopAt) return;
-      if (homeStats.redCards > 0) homeRedded = true;
-      if (awayStats.redCards > 0) awayRedded = true;
-      const { events } = simulateMinute(m, homeTeam, awayTeam, homeStr, awayStr, homePossessionBase, homeStats, awayStats, homeRedded, awayRedded);
+      if (checkMen(m)) return;
+      const { events } = simulateMinute(m, homeTeam, awayTeam, homeStr, awayStr, homePossessionBase, homeStats, awayStats, menOn(homeTeam, homeStats), menOn(awayTeam, awayStats));
       for (const ev of events) {
         account(ev);
         allEvents.push(ev);
@@ -880,6 +972,9 @@ export function simulateMatch(
         carry = { ball: seq.ball, possession: seq.possession, dead: seq.dead };
       }
       lastPlayed = m;
+      // a sending-off inside this minute may have emptied a side; the next
+      // minute must not be played before that is noticed
+      if (checkMen(m)) return;
     }
   }
 
@@ -905,9 +1000,9 @@ export function simulateMatch(
     return {
       homeTeam: homeTeam.name, awayTeam: awayTeam.name, homeScore, awayScore,
       winner: homeScore > awayScore ? "home" : awayScore > homeScore ? "away" : "draw",
-      events: allEvents, stats: { home: homeStats, away: awayStats },
+      events: allEvents, stats: { home: homeStats, away: awayStats }, abandoned,
       state: { fromMinute: 999, events: allEvents, homeScore, awayScore,
-               stats: { home: homeStats, away: awayStats }, htInjury, ftInjury, halfTimeDone, carry },
+               stats: { home: homeStats, away: awayStats }, htInjury, ftInjury, halfTimeDone, carry, abandoned },
     };
   }
 
@@ -916,7 +1011,7 @@ export function simulateMatch(
     if (htInjury === 0 && (stopAt === null || stopAt > 45)) htInjury = randInt(1, 4);
     if (htInjury > 0) {
       runMinutes(Math.max(start, 46), 45 + htInjury);
-      if (stopAt === null || stopAt >= 45 + htInjury) {
+      if (!abandoned && (stopAt === null || stopAt >= 45 + htInjury)) {
         allEvents.push({ minute: 45+htInjury, type:"half_time", team:null, player:null, commentary: getCommentary("half_time", null, "", 45+htInjury) });
         /**
          * THE SECOND HALF KICKS OFF (chat 45).
@@ -986,7 +1081,9 @@ export function simulateMatch(
       ftInjury = Math.max(ftInjury, ftFrom - secondHalfEnd);
       const ends = secondHalfEnd + ftInjury;
       runMinutes(ftFrom, ends);
-      if (stopAt === null || stopAt >= ends) {
+      // an abandoned match has no full time: the referee ended it early,
+      // and a full_time event here would make it look like a played result
+      if (!abandoned && (stopAt === null || stopAt >= ends)) {
         allEvents.push({ minute: ends, type:"full_time", team:null, player:null, commentary: getCommentary("full_time", null, "", ends) });
         lastPlayed = ends;
       }
@@ -998,12 +1095,13 @@ export function simulateMatch(
 
   return {
     homeTeam: homeTeam.name, awayTeam: awayTeam.name, homeScore, awayScore, winner,
-    events: allEvents, stats: { home: homeStats, away: awayStats },
+    events: allEvents, stats: { home: homeStats, away: awayStats }, abandoned,
     state: {
-      fromMinute: finished ? 999 : lastPlayed + 1,
+      // an abandoned match is over: it must never resume
+      fromMinute: finished || abandoned ? 999 : lastPlayed + 1,
       events: allEvents, homeScore, awayScore,
       stats: { home: homeStats, away: awayStats },
-      htInjury, ftInjury, halfTimeDone, carry,
+      htInjury, ftInjury, halfTimeDone, carry, abandoned,
     },
   };
 }

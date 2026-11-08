@@ -127,4 +127,14 @@ export interface MatchEvent {
   filler?: boolean;
 }
 export interface TeamStats { shots: number; shotsOnTarget: number; possession: number; fouls: number; yellowCards: number; redCards: number; corners: number; }
-export interface MatchResult { homeTeam: string; awayTeam: string; homeScore: number; awayScore: number; winner: "home"|"away"|"draw"; events: MatchEvent[]; stats: { home: TeamStats; away: TeamStats; }; }
+/**
+ * A match the referee could not let continue (chat 60). Null on every
+ * ordinary result, which is all of them until the minimum is enforced.
+ *
+ * `side` is the club that fell below the minimum -- 'both' when cards
+ * reduced each of them, which is vanishingly unlikely and still has to have
+ * an answer.
+ */
+export interface Abandonment { minute: number; side: "home"|"away"|"both"; men: { home: number; away: number }; }
+
+export interface MatchResult { homeTeam: string; awayTeam: string; homeScore: number; awayScore: number; winner: "home"|"away"|"draw"; events: MatchEvent[]; stats: { home: TeamStats; away: TeamStats; }; abandoned?: Abandonment | null; }

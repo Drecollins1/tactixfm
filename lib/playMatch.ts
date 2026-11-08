@@ -131,8 +131,59 @@ export function toEngineTeam(club: DbClub, players: DbPlayer[], morale?: number)
   }
 }
 
+/**
+ * ELIGIBLE TO TAKE THE FIELD (chat 60, Ola's decision).
+ *
+ * A man unavailable through INJURY does not play, and is not counted
+ * towards the minimum. He may still be sitting in the Starting XI --
+ * cover_injuries() swaps him for a fit substitute before kickoff, but only
+ * if the squad has one, and a thin squad does not. Before this, playMatch
+ * read the eleven as it stood and an injured man took the field.
+ *
+ * LOW FRESHNESS IS NOT THE SAME THING, and the distinction matters. Tired
+ * legs are a selection problem: the man is available, he simply gives less
+ * on the day, which the engine already prices through onTheDay(). He counts
+ * towards the minimum in full. Only `injured_for > 0` makes a player
+ * unavailable.
+ */
+export function isEligible(p: Record<string, unknown>): boolean {
+  return Number(p.injured_for ?? 0) <= 0
+}
+
+/**
+ * THE MINIMUM SIDE (chat 60). Seven to eleven eligible men, exactly one of
+ * them a goalkeeper, counting only those who can actually take the field.
+ *
+ * NOT ENFORCED YET. ENFORCE_MINIMUM_SIDE is false, so production keeps
+ * today's rule -- three men and at least one keeper -- until the walkover
+ * is built, tested and announced. Flipping this one constant is what turns
+ * the policy on, and it is deliberately the only thing that does.
+ */
+export const ENFORCE_MINIMUM_SIDE = false
+const MIN_SIDE = 7
+const MAX_SIDE = 11
+
 /** Says plainly what is wrong with a squad rather than letting the engine reject it. */
 function squadProblem(clubName: string, players: DbPlayer[]): string | null {
+  if (ENFORCE_MINIMUM_SIDE) {
+    const able = players.filter(isEligible)
+    const keepers = able.filter((p) => p.position === 'GK').length
+    if (able.length < MIN_SIDE) {
+      const hurt = players.length - able.length
+      return `${clubName} can field only ${able.length} eligible players`
+        + `${hurt > 0 ? ` (${hurt} injured)` : ''}.`
+    }
+    if (able.length > MAX_SIDE) {
+      return `${clubName} has ${able.length} players in its Starting XI, which is too many.`
+    }
+    if (keepers !== 1) {
+      return keepers === 0
+        ? `${clubName} has no fit goalkeeper in its Starting XI.`
+        : `${clubName} has ${keepers} goalkeepers in its Starting XI; exactly one may start.`
+    }
+    return null
+  }
+
   if (players.length < MIN_PLAYERS) {
     return `${clubName} has only ${players.length} players in its Starting XI.`
   }
@@ -211,7 +262,7 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
       // so it has to be written out in full -- a variable here turns every
       // column into a type error (chat 40).
       .select(
-        'id, club_id, name, position, overall_rating, squad_role, profile, freshness, plays, push, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
+        'id, club_id, name, position, overall_rating, squad_role, profile, freshness, injured_for, plays, push, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
       )
       .in('club_id', [home.id, away.id])
       .in('squad_role', ['Starting XI', 'Bench'])
@@ -221,8 +272,23 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
     const squadOf = (clubId: string, role: string) =>
       (allPlayers ?? []).filter((p) => p.club_id === clubId && p.squad_role === role)
 
-    const homePlayers = squadOf(home.id, 'Starting XI')
-    const awayPlayers = squadOf(away.id, 'Starting XI')
+    /**
+     * THE MEN WHO ACTUALLY TAKE THE FIELD (chat 60).
+     *
+     * An injured man left in the eleven used to play: nothing here filtered
+     * him, and cover_injuries() can only swap him out if the squad holds a
+     * fit replacement. With the minimum enforced he is ineligible, so he is
+     * taken off the sheet before the engine ever sees him -- otherwise the
+     * count that decides a walkover and the side that plays the football
+     * would be two different elevens.
+     *
+     * Low freshness is untouched by this. A tired man is available and
+     * simply worth less on the day, which onTheDay() already handles.
+     */
+    const takeField = (rows: typeof allPlayers extends null ? never[] : NonNullable<typeof allPlayers>) =>
+      ENFORCE_MINIMUM_SIDE ? rows.filter((p) => isEligible(p as DbPlayer)) : rows
+    const homePlayers = takeField(squadOf(home.id, 'Starting XI'))
+    const awayPlayers = takeField(squadOf(away.id, 'Starting XI'))
     const homeXi = homePlayers.map((p) => p.id as string)
     const awayXi = awayPlayers.map((p) => p.id as string)
     const homeBench = squadOf(home.id, 'Bench').map((p) => p.id as string)
