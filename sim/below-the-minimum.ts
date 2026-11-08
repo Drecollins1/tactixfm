@@ -17,10 +17,22 @@
  *   - injury makes a player ineligible; LOW FRESHNESS DOES NOT
  */
 import './env'
-import { simulateMatch, MIN_ON_PITCH, shortHanded, type MatchState } from '../lib/engine/match-engine'
+import { simulateMatch, MIN_ON_PITCH, shortHanded, ENFORCE_SHORT_SIDES, type MatchState } from '../lib/engine/match-engine'
 import { isEligible, ENFORCE_MINIMUM_SIDE } from '../lib/playMatch'
 import { FORMATION_XI, seedRandom } from './harness'
 import type { Player, Position, Tactic, Team, TeamStats } from '../lib/engine/types'
+
+
+/**
+ * THIS HARNESS TESTS THE ENFORCED PATH, so it needs the switch thrown.
+ * Without it the engine is deliberately the one production runs today and
+ * every assertion below would be measuring the wrong thing -- quietly.
+ *   TACTIX_ENFORCE_SHORT_SIDES=1 npx --yes tsx <this file>
+ */
+if (!ENFORCE_SHORT_SIDES) {
+  console.error('Run this with TACTIX_ENFORCE_SHORT_SIDES=1 -- it tests the enforced path.')
+  process.exit(2)
+}
 
 let fail = 0
 const say = (s = '') => console.log(s)
@@ -118,6 +130,53 @@ ok('resuming it plays no further football',
 ok('and it is still abandoned, with the original minute',
   resumed.abandoned?.minute === six.abandoned?.minute,
   `${resumed.abandoned?.minute} vs ${six.abandoned?.minute}`)
+
+/* ------------------------------------------------------------------- 5b */
+rule('5b. ABANDONED IN THE SECOND HALF KEEPS THE HALF TIME THAT HAPPENED')
+/**
+ * Ola, chat 60: "If abandonment happens in the second half, retain the
+ * half-time event that already happened; suppress only events that would
+ * occur after abandonment."
+ *
+ * A clean first half is played, the match is stopped at 50, and the side is
+ * then reduced to six. The half-time whistle is history by then and must
+ * stand; the full-time whistle never happens.
+ */
+const firstHalf = simulateMatch(side('H'), side('A'), { stopAfter: 50 })
+const hadHalfTime = firstHalf.events.some((e) => e.type === 'half_time')
+say(`   played to minute 50 -- half_time present: ${hadHalfTime},`
+  + ` halfTimeDone: ${firstHalf.state.halfTimeDone}`)
+ok('the first half really did produce a half-time whistle', hadHalfTime)
+ok('and the match is not abandoned yet', !firstHalf.abandoned)
+
+const collapsedLate = simulateMatch(side('H'), side('A'), {
+  resumeFrom: {
+    ...firstHalf.state,
+    stats: { home: { ...firstHalf.state.stats.home, redCards: 5 }, away: firstHalf.state.stats.away },
+  },
+})
+say(`   then reduced to six -> ${JSON.stringify(collapsedLate.abandoned)}`)
+ok('it is abandoned in the second half',
+  Boolean(collapsedLate.abandoned) && collapsedLate.abandoned!.minute > 45,
+  String(collapsedLate.abandoned?.minute))
+ok('THE HALF TIME THAT ALREADY HAPPENED IS KEPT',
+  collapsedLate.events.some((e) => e.type === 'half_time'))
+ok('no full time is written, because it never came',
+  !collapsedLate.events.some((e) => e.type === 'full_time'))
+ok('the first half\'s football is all still there',
+  collapsedLate.events.length >= firstHalf.events.length,
+  `${collapsedLate.events.length} vs ${firstHalf.events.length}`)
+ok('and the score it was abandoned at stands',
+  collapsedLate.homeScore === firstHalf.homeScore
+  && collapsedLate.awayScore === firstHalf.awayScore,
+  `${collapsedLate.homeScore}-${collapsedLate.awayScore}`
+  + ` vs ${firstHalf.homeScore}-${firstHalf.awayScore}`)
+say('   -> only what would have come AFTER the abandonment is suppressed.')
+
+// and the contrast: abandoned in the FIRST half has no half-time at all
+const earlyStop = simulateMatch(side('H', 6), side('A'))
+ok('a match abandoned before half time has no half-time whistle',
+  !earlyStop.events.some((e) => e.type === 'half_time'))
 
 /* ------------------------------------------------------------------- 6 */
 rule('6. A KEEPER SENT OFF DOES NOT ABANDON THE MATCH')

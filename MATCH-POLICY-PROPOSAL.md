@@ -1,8 +1,8 @@
 # The minimum side, the walkover, and when it starts
 
-**Status: final specification, for approval. Nothing is enforced.**
-`ENFORCE_MINIMUM_SIDE` is `false`; `MIN_PLAYERS` is still 3; migration 085 is
-applied to no database. Prepared on `walkover-and-short-sides`.
+**Status: Release A shipped. Release B on its branch, switched off.**
+`ENFORCE_SHORT_SIDES` is false; `MIN_PLAYERS` is still 3; migration 085 is
+applied to no database. Release B lives on `walkover-and-short-sides`.
 
 Ola's decisions from chat 60 are written in as rules, not options.
 
@@ -40,6 +40,37 @@ result.
 **The goalkeeper is not part of the running check.** Exactly one keeper is
 required to *start*; a keeper sent off mid-match leaves an outfielder in the
 gloves, as in football, and must not abandon the fixture.
+
+### Two different things, kept apart
+
+A fixture that never starts and a match stopped at minute 63 are not the
+same event and must not be recorded as one.
+
+| | **Pre-match forfeit** | **Abandonment in play** |
+|---|---|---|
+| When | checked once, at kickoff | checked every minute, as cards fall |
+| Trigger | fewer than 7 eligible, or not exactly 1 fit keeper | fewer than 7 **on the pitch** |
+| Keeper rule | applies — exactly one, fit | does **not** apply; an outfielder goes in goal |
+| Existing score | there is none | **the score when it stopped is the starting point** |
+| Awarded result | 3–0, or 0–0 if neither can start | 3–0 to the opponent, **unless they already lead by more, in which case the real score stands** |
+| Player statistics | none, for anybody | **kept** — the football up to that minute was played |
+| Fatigue | none | **kept** — those minutes were run |
+| Injury rolls | none | **kept** for injuries already sustained; none rolled at a full time that never came |
+| Rewards | none | none beyond the league points above |
+| `matches.forfeit` | `home` / `away` / `both` | the same, plus the minute in `abandoned` |
+| Events | no kickoff, no whistles | **everything up to the abandonment is kept**, including a half-time that already happened; nothing after it is written, and there is no full-time whistle |
+
+**Why the score survives an abandonment and not a pre-match forfeit.** In a
+pre-match forfeit no football existed, so crediting an appearance would be
+inventing one. In an abandonment sixty-three minutes genuinely happened:
+goals were scored, legs were run, a man was hurt. Erasing them would punish
+the opponent, who did nothing wrong, and would silently delete a goal a
+manager watched go in.
+
+**The 3-goal clause** is football's own: a result is awarded to the
+non-offending side unless they are already better off than the award, in
+which case the real score stands. Without it, a side leading 5–0 when the
+opponent collapses would be *reduced* to 3–0.
 
 ### Below the minimum
 
@@ -226,28 +257,53 @@ managers below eighteen could not rebuild.
 
 Seasons are one week, Sunday to Sunday, turning at 21:00 UTC.
 
+**Release A shipped on 8 November 2026**, commit `979e12b`, deployment
+`xk9c4gcjt`. Warnings only; no engine, retirement, selection or
+match-resolution file was touched.
+
+### Still to build before enforcement can be proposed
+
+1. **the scheduler path** — `/api/simulate-due` deciding a fixture is
+   unplayable and calling `resolve_forfeit`, including the retry behaviour
+   when a club is short at 09:00 and fixed by 09:04
+2. **writing an abandonment back** from `advanceLive`, with the 3-goal
+   clause and the statistics-kept rule
+3. **the displays** — fixtures, the league table and the archive showing a
+   forfeit as a forfeit, and a double forfeit as neither a win nor a draw
+4. **an end-to-end test** of all of it: scheduler, retries, concurrent
+   calls, through to the league table and the rendered result
+
+Until (4) is green there is nothing to propose, so the dates below are
+**proposals, not a recommendation**. The recommendation comes when B is
+complete, and it will be the earliest season boundary that still leaves a
+full season of notice after the rule is both live and visible.
+
+### What the dates would look like if B were finished during season 14
+
 | Season | Dates | What happens |
 |---|---|---|
-| **13** | 9–15 Nov | **Release A.** Warnings only. Managers start seeing who retires at the s13→s14 rollover and the deadline to replace them. No rule changes. |
-| **14** | 16–22 Nov | Build the rest of Release B: the resolution path, the write-back, the pages. Test on the bench with deliberately short clubs. **Release B merged with `ENFORCE_MINIMUM_SIDE` still false.** |
-| **15** | 23–29 Nov | **Enforcement on.** Flip `ENFORCE_MINIMUM_SIDE` and `MIN_PLAYABLE_ANNOUNCED` together, at the start of the season, never mid-season. The panel now states the rule; the rule is now true. **Retirement replacements still automatic.** |
-| **16** | 30 Nov–6 Dec | A full season of the rule being live and visible. Announce the retirement change in the panel. |
-| **17** | **7 Dec** | **Activation. Human-club retirement replacements removed** at the s16→s17 rollover. |
+| **13** | 9–15 Nov | **Release A, shipped.** Warnings only. |
+| **14** | 16–22 Nov | Finish B: scheduler, live abandonment, displays, end-to-end test. Merge with the switch still off. |
+| **15** | 23–29 Nov | **Enforcement on** at a season boundary, never mid-season. `MIN_PLAYABLE_ANNOUNCED` on with it, so the panel states a rule that is now true. Retirement replacements still automatic. |
+| **16** | 30 Nov–6 Dec | The full season of notice: the rule live and visible, retirements still covered. |
+| **17** | 7 Dec | **Retirement replacements removed.** |
 
-### Proposed activation: the rollover into **season 17, Sunday 6 December 2026, 21:00 UTC**
+Four seasons of retirement warnings, and one full season between the rule
+going live and the safety net coming out.
 
-Which gives managers:
+**These are proposals.** If B slips a season, every date after it slips with
+it. The notice period is counted from when the rule is *live and announced*,
+not from when it was written.
 
-- **four seasons** of retirement warnings before the change bites
-- **two full seasons** of the walkover rule live and visible before it can
-  cost them a fixture through retirement
-- a rule change and a safety-net removal that never land in the same season
+### The switch
 
-That is more than the one full season you asked for. The minimum-compliant
-option is one season earlier — activation at the s15→s16 rollover, 29
-November — and I would not recommend it: it puts the first enforced season
-and the removal of the replacements back to back, with no season in between
-to see whether the walkover behaves.
+`ENFORCE_SHORT_SIDES` in `lib/engine/match-engine.ts` is the single switch.
+`lib/playMatch.ts` imports it rather than keeping a copy, so it cannot be
+half-thrown. Production sets nothing, so it is false there and in every
+preview; the sim harnesses set `TACTIX_ENFORCE_SHORT_SIDES=1` to exercise
+the enforced path. **Activation will be a committed change to that line** —
+a rule that decides fixtures should be readable in a diff, not set quietly
+in a dashboard.
 
 ### What stays automatic, permanently
 

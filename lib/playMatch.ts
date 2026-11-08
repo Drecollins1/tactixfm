@@ -33,7 +33,7 @@
 
 import { supabaseAdmin } from './supabaseAdmin'
 import { attributesFrom } from './engine/attributes'
-import { simulateMatch } from './engine/match-engine'
+import { simulateMatch, ENFORCE_SHORT_SIDES } from './engine/match-engine'
 import { withoutAccounts } from './engine/narrative'
 import type { MatchEvent } from './engine/types'
 import { shapeFor } from './lineup'
@@ -159,7 +159,8 @@ export function isEligible(p: Record<string, unknown>): boolean {
  * is built, tested and announced. Flipping this one constant is what turns
  * the policy on, and it is deliberately the only thing that does.
  */
-export const ENFORCE_MINIMUM_SIDE = false
+/** One switch, defined in the engine so it cannot be half-thrown. */
+export const ENFORCE_MINIMUM_SIDE = ENFORCE_SHORT_SIDES
 const MIN_SIDE = 7
 const MAX_SIDE = 11
 

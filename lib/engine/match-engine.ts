@@ -35,6 +35,35 @@ export const FULL_SIDE = 11;
 export const MIN_ON_PITCH = 7;
 
 /**
+ * THE ONE SWITCH (chat 60, Ola: "prove the disabled switch preserves
+ * current behaviour for short squads, injured selections and multiple red
+ * cards -- not just full-strength matches").
+ *
+ * It did not, and this is the fix. shortHanded() and the abandonment check
+ * used to apply whatever lib/playMatch.ts's flag said, because that flag
+ * only guarded the squad check and the eligibility filter. So a merge with
+ * "enforcement off" would still have changed two live behaviours:
+ *
+ *   a short eleven  -- penalised, where today it plays at full strength
+ *   a second red    -- charged 0.49, where today any number of reds is 0.70
+ *
+ * Neither is enforcement, and neither was meant to ship early. With this
+ * false the engine is exactly what production runs today: TEN_MEN for a
+ * side with ANY man sent off, no count of bodies, and no abandonment.
+ *
+ * lib/playMatch.ts imports this rather than keeping a second copy, so there
+ * is one switch and it cannot be half-thrown.
+ *
+ * HOW IT IS THROWN. Production sets nothing, so this is false there and in
+ * every preview. The sim/ harnesses set TACTIX_ENFORCE_SHORT_SIDES=1 to
+ * exercise the enforced path, which is the only way to test both sides of
+ * a module constant. Activation will be a committed change to this line --
+ * a rule that decides fixtures should be readable in the diff, not set
+ * quietly in a dashboard.
+ */
+export const ENFORCE_SHORT_SIDES = process.env.TACTIX_ENFORCE_SHORT_SIDES === '1';
+
+/**
  * WHAT A SHORT SIDE KEEPS OF ITS STRENGTH (chat 60, Ola's policy).
  *
  * The engine used to count bodies nowhere at all. avgRating takes an
@@ -563,8 +592,15 @@ function simulateMinute(
   // every red card behaves as it did before.
   const menAttack     = homeAttacks ? homeMen : awayMen;
   const menDefence    = homeAttacks ? awayMen : homeMen;
-  const redAttack     = shortHanded(menAttack);
-  const redDefence    = shortHanded(menDefence);
+  // With the switch off this is the pre-chat-60 rule exactly: any number of
+  // sendings-off costs TEN_MEN once, and a short team sheet costs nothing.
+  const legacy        = (men: number, sheet: number) => (men < sheet ? TEN_MEN : 1.0);
+  const redAttack     = ENFORCE_SHORT_SIDES
+    ? shortHanded(menAttack)
+    : legacy(menAttack, (homeAttacks ? homeTeam : awayTeam).players.length);
+  const redDefence    = ENFORCE_SHORT_SIDES
+    ? shortHanded(menDefence)
+    : legacy(menDefence, (homeAttacks ? awayTeam : homeTeam).players.length);
 
   // Tactics answer each other, as they do in football: a counter-attacking
   // side punishes one that has committed forward, and an attacking side
@@ -887,6 +923,7 @@ export function simulateMatch(
    */
   let abandoned: Abandonment | null = resume?.abandoned ?? null;
   const checkMen = (minute: number) => {
+    if (!ENFORCE_SHORT_SIDES) return false;
     if (abandoned) return true;
     const h = menOn(homeTeam, homeStats);
     const a = menOn(awayTeam, awayStats);

@@ -27,6 +27,7 @@ import {
   shortHanded,
   TEN_MEN,
   FULL_SIDE,
+  ENFORCE_SHORT_SIDES,
   type MatchState,
 } from '../lib/engine/match-engine'
 /**
@@ -61,6 +62,18 @@ try {
 }
 import { FORMATION_XI, seedRandom } from './harness'
 import type { Player, Position, Tactic, Team } from '../lib/engine/types'
+
+
+/**
+ * THIS HARNESS TESTS THE ENFORCED PATH, so it needs the switch thrown.
+ * Without it the engine is deliberately the one production runs today and
+ * every assertion below would be measuring the wrong thing -- quietly.
+ *   TACTIX_ENFORCE_SHORT_SIDES=1 npx --yes tsx <this file>
+ */
+if (!ENFORCE_SHORT_SIDES) {
+  console.error('Run this with TACTIX_ENFORCE_SHORT_SIDES=1 -- it tests the enforced path.')
+  process.exit(2)
+}
 
 let fail = 0
 const say = (s = '') => console.log(s)
