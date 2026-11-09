@@ -175,13 +175,48 @@ async function applyPositions(
  * of this existed, and the page says plainly that an arrangement cannot be
  * kept. What it never does is call an unsaved swap saved.
  */
+/** A database message is not a sentence until it ends like one. */
+const ended = (why: string) => (/[.!?]$/.test(why.trim()) ? why.trim() : why.trim() + '.')
+
 const PLACES = 11
 
-/** 087 has not been applied. Not a fault: a database that is simply older. */
-const NOT_INSTALLED = new Set(['42703', 'PGRST202', 'PGRST203'])
+/**
+ * 087 HAS NOT BEEN APPLIED. Not a fault: a database that is simply older.
+ *
+ * Two codes, and only these two, because each of them says that a schema
+ * object is absent and is incapable of saying anything else:
+ *
+ *   42703     PostgreSQL, undefined_column. A select of pitch_slot against a
+ *             table that has not got it -- or the function's own update,
+ *             after someone dropped the column out from under it.
+ *   PGRST202  PostgREST cannot find set_pitch_slots in the schema cache. The
+ *             rpc below is the only thing that calls the function at all.
+ *
+ * WHAT IS NO LONGER HERE, AND WHY (Ola, 9 November: "a known permission
+ * error must never be overridden by text mentioning the function"):
+ *
+ *   * A regex over the message. It read
+ *     {code:'42501', message:'permission denied for function set_pitch_slots'}
+ *     as an absent migration, because the text named the function -- and a
+ *     statement timeout was worse still, because plpgsql writes
+ *     'PL/pgSQL function set_pitch_slots(uuid,jsonb) line 58' into the
+ *     CONTEXT of every error raised anywhere inside the function. The
+ *     fallback therefore matched very nearly every real fault the function
+ *     was capable of producing. The code is the evidence; the prose is not.
+ *
+ *   * PGRST203. "Could not choose the best candidate function between..."
+ *     means set_pitch_slots exists TWICE, under two signatures. That is a
+ *     deployment to be repaired, not a migration to be waited for, and
+ *     calling it an absence would have hidden it for as long as it lasted.
+ *
+ * An error carrying no code at all is a fault, deliberately. Of the two ways
+ * to be wrong here, telling a manager his arrangement was not kept when it
+ * was costs him one press of Save; telling him it was kept when it was not
+ * is the bug he reported in the first place.
+ */
+const NOT_INSTALLED = new Set(['42703', 'PGRST202'])
 const notInstalled = (err: { code?: string | null; message?: string } | null) =>
-  Boolean(err && (NOT_INSTALLED.has(String(err.code ?? ''))
-    || /pitch_slot.*does not exist|set_pitch_slots/i.test(err.message ?? '')))
+  Boolean(err && NOT_INSTALLED.has(String(err.code ?? '')))
 
 /** What the database can tell us, and what it cannot. */
 type Spots =
@@ -941,7 +976,8 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           ok: false,
-          error: `Your side was saved, but where your men stand was not: ${arrangement.why}`
+          error: 'Your side was saved, but where your men stand was not: '
+            + ended(arrangement.why)
             + ' Nothing was half-written. Press Save again to try the arrangement.',
           lineupSaved: Boolean(startingXI),
           benchSaved: Boolean(chosenBench),

@@ -881,6 +881,187 @@ async function main() {
     }
   }
 
+  head('16. A FAULT IS NOT AN ABSENT MIGRATION')
+  /**
+   * Ola, 9 November, reviewing the second version: "{code:'42501',
+   * message:'permission denied for function set_pitch_slots'} is classified
+   * as an absent migration. A known permission error must never be
+   * overridden by text mentioning the function."
+   *
+   * It was, and the fallback it came from was worse than that one example
+   * suggests. plpgsql writes 'PL/pgSQL function set_pitch_slots(uuid,jsonb)
+   * line 58' into the CONTEXT of every error raised anywhere inside the
+   * function, so a regex looking for the function's name in the message
+   * matched very nearly every real fault the function could produce --
+   * timeouts, deadlocks, dropped connections, a revoked grant -- and
+   * answered all of them with "arrangements are not switched on yet".
+   *
+   * That is the original bug wearing a different hat. A manager told
+   * "arrangements are off" puts his swap down to a feature not being ready
+   * and stops trying; a manager told the save failed presses Save again.
+   *
+   * So: the code is the evidence. These are the messages designed to fool
+   * the prose, each of them now a reported failure.
+   */
+  {
+    const XI = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11']
+    const BENCH = ['p12', 'p13', 'p14', 'p15', 'p16', 'p17', 'p18']
+    const mine = XI.map((playerId, i) => ({ playerId, slot: i }))
+    const sideOf = (places: { playerId: string; slot: number }[] | undefined) => ({
+      formation: '4-4-2', tactic: 'attacking', startingXI: XI, bench: BENCH,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+      ...(places ? { places } : {}),
+    })
+
+    /** Every one of these names the function, and none is an absent migration. */
+    const liars = [
+      {
+        what: 'a revoked grant',
+        err: {
+          status: 403, code: '42501',
+          message: 'permission denied for function set_pitch_slots',
+        },
+        shows: /permission denied/,
+      },
+      {
+        what: 'a statement timeout inside the function',
+        err: {
+          status: 500, code: '57014',
+          message: 'canceling statement due to statement timeout\n'
+            + 'CONTEXT:  SQL statement "update players p set pitch_slot = g.slot '
+            + 'from (select (e->>\'playerId\')::uuid as player_id from '
+            + 'jsonb_array_elements(p_places) e) g where p.id = g.player_id"\n'
+            + 'PL/pgSQL function set_pitch_slots(uuid,jsonb) line 58 at SQL statement',
+        },
+        shows: /statement timeout/,
+      },
+      {
+        what: 'a deadlock inside the function',
+        err: {
+          status: 500, code: '40P01',
+          message: 'deadlock detected\n'
+            + 'CONTEXT:  PL/pgSQL function set_pitch_slots(uuid,jsonb) line 58 at SQL statement',
+        },
+        shows: /deadlock detected/,
+      },
+      {
+        what: 'the function existing twice over',
+        err: {
+          status: 300, code: 'PGRST203',
+          message: 'Could not choose the best candidate function between: '
+            + 'public.set_pitch_slots(p_club_id => uuid, p_places => jsonb), '
+            + 'public.set_pitch_slots(p_club_id => uuid, p_places => json)',
+        },
+        shows: /best candidate function/,
+      },
+      {
+        what: 'a failure carrying no code at all',
+        err: {
+          status: 500, code: '',
+          message: 'column players.pitch_slot does not exist',
+        },
+        shows: /does not exist/,
+      },
+    ]
+
+    for (const liar of liars) {
+      fake.reset()
+      fake.breakOn({ rpc: 'set_pitch_slots' }, liar.err)
+      const saved = await post(route, sideOf(mine))
+      ok(`${liar.what} IS A FAILURE, NOT A MISSING MIGRATION`,
+        [saved.status, saved.body.ok, saved.body.placesSaved,
+          (saved.body.arrangements as { available: boolean }).available],
+        [400, false, false, true])
+      ok('  the manager is told what actually went wrong',
+        [liar.shows.test(String(saved.body.error)),
+          /087/.test(String(saved.body.error))],
+        [true, false])
+      ok('  and no man was left holding a place',
+        (fake.tables.players as Row[])
+          .filter((p) => p.pitch_slot !== null && p.pitch_slot !== undefined).length, 0)
+    }
+
+    /**
+     * The same two liars on the READ, where the cost of getting it wrong is
+     * that the page hides the warning banner and goes on promising to keep a
+     * swap it cannot keep.
+     */
+    for (const liar of liars.slice(0, 2)) {
+      fake.reset()
+      fake.breakOn({ select: 'pitch_slot' }, liar.err)
+      const body = await get(route)
+      ok(`on the read, ${liar.what} is the database's own reason`,
+        [body.ok, (body.arrangements as { available: boolean }).available,
+          liar.shows.test(String((body.arrangements as { why: string }).why)),
+          /087/.test(String((body.arrangements as { why: string }).why))],
+        [true, false, true, false])
+    }
+
+    /* ---- and the two that genuinely are an absent migration -------------- */
+    fake.reset()
+    fake.breakOn({ rpc: 'set_pitch_slots' }, {
+      status: 404, code: 'PGRST202',
+      message: 'Could not find the function public.set_pitch_slots(p_club_id, p_places) in the schema cache',
+    })
+    {
+      const saved = await post(route, sideOf(mine))
+      ok('AN ABSENT FUNCTION IS STILL AN ABSENT MIGRATION',
+        [saved.status, saved.body.ok, saved.body.placesSaved,
+          (saved.body.arrangements as { available: boolean }).available],
+        [200, true, false, false])
+      ok('  and it names 087', /087/.test(
+        String((saved.body.arrangements as { why: string }).why)), true)
+    }
+
+    fake.reset()
+    fake.breakOn({ select: 'pitch_slot' }, {
+      status: 400, code: '42703', message: 'column players.pitch_slot does not exist',
+    })
+    {
+      const body = await get(route)
+      ok('AN ABSENT COLUMN IS STILL AN ABSENT MIGRATION',
+        [body.ok, (body.arrangements as { available: boolean }).available,
+          /087/.test(String((body.arrangements as { why: string }).why))],
+        [true, false, true])
+    }
+
+    /* ---- a failed save can be retried, and the retry stores it ----------- */
+    /**
+     * "Preserve the manager's pending changes when saving fails, so they can
+     * retry" (Ola, 9 November). The page keeps them because it only clears
+     * what it is holding on a 200 -- section 15 of sim/squad-swap.ts has the
+     * page's side of that. What is provable here is the other half: that the
+     * identical arrangement, sent again once the fault has gone, is stored.
+     */
+    fake.reset()
+    fake.breakOn({ rpc: 'set_pitch_slots' }, {
+      status: 403, code: '42501',
+      message: 'permission denied for function set_pitch_slots',
+    })
+    {
+      const refused = await post(route, sideOf(mine))
+      ok('A REFUSED SAVE LEAVES NOTHING BEHIND TO UNDO',
+        [refused.status, refused.body.placesSaved,
+          (fake.tables.players as Row[])
+            .filter((p) => p.pitch_slot !== null && p.pitch_slot !== undefined).length],
+        [400, false, 0])
+      ok('  and invites the manager to try again',
+        /Press Save again/.test(String(refused.body.error)), true)
+
+      fake.mend()
+      const again = await post(route, sideOf(mine))
+      ok('  AND THE SAME ARRANGEMENT, SENT AGAIN, IS STORED',
+        [again.status, again.body.ok, again.body.placesSaved], [200, true, true])
+      const back = await get(route)
+      ok('  with every man in the place he was given',
+        (back.players as Row[])
+          .filter((p) => p.squad_role === 'Starting XI')
+          .map((p) => p.pitch_slot)
+          .sort((a, b) => Number(a) - Number(b)),
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    }
+  }
+
   head('VERDICT')
   console.log(`${pass} checks passed, ${fail} failed`)
   for (const f of failures) console.log('  FAIL  ' + f)
