@@ -534,12 +534,21 @@ export default function DashboardPage() {
             <div className="tx-identity">
               <div className="tx-crestwrap"><Crest name={club.name} colour={club.badge_color} size={72} /></div>
               <div className="tx-whoami">
-                {/* The league, and only the league. Where he stands in it is
-                    one of the five season figures now, and it is said once,
-                    in the card below (Ola, 9 November: "Group league
-                    position, points, record, form and goals into a coherent
-                    season summary... Avoid duplication"). */}
-                <p className="tx-eyebrow">{leagueName}</p>
+                {/* WHERE HE STANDS, AT A GLANCE (Ola, 10 November: "Restore
+                    it to the club header, but make it bolder and more
+                    visible than in the original design... not a small
+                    caption above the club name").
+
+                    It was 12px uppercase before the redesign and a figure in
+                    a grid after it; neither is a thing you see on opening
+                    the game. The position is now the second-largest number
+                    on the screen with the league beside it, and it is still
+                    said exactly once -- the season card below has given it
+                    up. */}
+                <p className="tx-standing">
+                  <b>{data?.position ? ordinal(data.position) : '—'}</b>
+                  <span>{leagueName}</span>
+                </p>
                 <h1 className="tx-club">{club.name}</h1>
                 <p className="tx-manager">
                   <span className="tx-avatar">{initialsOf(manager).slice(0, 2)}</span>
@@ -566,6 +575,30 @@ export default function DashboardPage() {
             </div>
           </header>
 
+          {/* HOW THE SEASON IS GOING, UNDER THE BADGE (Ola, 10 November:
+              "Restore the compact Record/Form strip directly beneath the
+              club header, above the next match. Use the original
+              arrangement as the reference").
+
+              This is the original pair of tiles, unchanged: the record with
+              its three groups spaced apart, and the five form pills beside
+              it in the wider column they need at 375px. Goals and points
+              are NOT here -- they stay in the season card, so nothing is
+              said twice. */}
+          <div className="tx-strip">
+            <div className="tx-tile">
+              <span>Record</span>
+              {st
+                ? <b>{st.won}<i>W</i> {st.drawn}<i>D</i> {st.lost}<i>L</i></b>
+                : <b className="tx-dim">&mdash;</b>}
+            </div>
+            <div className="tx-tile tx-tileform">
+              <span>Form</span>
+              {recent.length
+                ? <Pills recent={recent} />
+                : <em className="tx-dim tx-small">No matches played</em>}
+            </div>
+          </div>
 
           {/* A SQUAD ARRIVES WITH THE CLUB (chat 59), so there is nothing
               for a manager to pick and nowhere to send him. The one case
@@ -615,20 +648,18 @@ export default function DashboardPage() {
               </p>
             ) : null}
 
+            {/* WHAT IS LEFT ONCE THE HEADER HAS THE REST (Ola, 10 November:
+                "Remove duplicate position, record and form entries from the
+                lower season card. Keep points, goals and relevant season
+                context there").
+
+                Position, record and form have gone upstairs. Points and
+                goals stay here with the played count and the title race,
+                which is the context they are read against. */}
             <div className="tx-figures">
-              <div>
-                <span>Position</span>
-                <b>{data?.position ? ordinal(data.position) : <i className="tx-dim">—</i>}</b>
-              </div>
               <div>
                 <span>Points</span>
                 <b>{st ? st.points : 0}</b>
-              </div>
-              <div>
-                <span>Record</span>
-                {st
-                  ? <b className="tx-wdl">{st.won}<i>W</i>{st.drawn}<i>D</i>{st.lost}<i>L</i></b>
-                  : <b className="tx-dim">—</b>}
               </div>
               <div>
                 <span>Goals</span>
@@ -636,12 +667,6 @@ export default function DashboardPage() {
                   ? <b className="tx-gf">{st.goals_for}<i>&ndash;</i>{st.goals_against}</b>
                   : <b className="tx-dim">—</b>}
               </div>
-            </div>
-
-            <div className="tx-formrow">
-              <span className="tx-statlabel">Form</span>
-              {recent.length ? <Pills recent={recent} />
-                : <em className="tx-dim tx-small">No matches played</em>}
             </div>
 
             {/* THE SHAPE THE ELEVEN MAKES, not the one in the picker (chat 42).
@@ -1180,7 +1205,30 @@ const css = `
 .tx-crestwrap{position:relative;flex:0 0 auto}
 .tx-crestwrap::after{content:'';position:absolute;inset:-18%;border-radius:50%;z-index:-1;
   background:radial-gradient(closest-side, rgba(233,180,76,.26), transparent)}
-.tx-whoami{min-width:0}
+/* A LONG CLUB NAME MUST NOT PUSH THE BADGE OFF ITS ROW (Ola, 10
+   November: "Show... a long club name").
+
+   .tx-club is one nowrap line, so this block asks for the whole name as
+   its base width; on a wrapping flex row that made it jump BELOW the
+   crest, costing 80px of header and still ellipsing the name. flex:1 1 0
+   makes it take what is left of the row instead, so the badge keeps its
+   place and the name ellipses in the space there is. */
+.tx-whoami{flex:1 1 0;min-width:0}
+/* WHERE HE STANDS (Ola, 10 November: "Give the position itself -- for
+   example, 13th -- clear visual emphasis, with the league name alongside
+   or beneath it").
+
+   21px, gold, next to the league at 11.5px. It is the second-biggest
+   thing in the header after the club name, which keeps the size it has
+   always had. Two digits and an ordinal ("13th") is the width this is
+   drawn for; the league beside it takes what is left and ellipses, so a
+   long league name cannot push the club name down a line. */
+.tx-standing{margin:0 0 2px;display:flex;align-items:baseline;gap:8px;min-width:0}
+.tx-standing b{font-size:21px;font-weight:800;line-height:1;color:var(--gold);
+  letter-spacing:-.4px;flex:0 0 auto;font-variant-numeric:tabular-nums}
+.tx-standing span{font-size:11.5px;text-transform:uppercase;letter-spacing:1.15px;
+  color:var(--dim);font-weight:600;min-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
 .tx-eyebrow{margin:0 0 1px;font-size:12px;text-transform:uppercase;letter-spacing:1.3px;
   color:var(--dim);font-weight:600}
 .tx-eyebrow b{color:var(--gold);font-weight:700}
@@ -1346,16 +1394,17 @@ const css = `
 .tx-ticker{order:0}
 .tx-hero{order:1}
 .tx-ready.isurgent{order:2}
-.tx-callout{order:3}
-.tx-warn{order:4}
-.tx-prep{order:5}
-.tx-season{order:6}
-.tx-ready{order:7}
-.tx-newscard{order:8}
-.tx-recent{order:9}
-.tx-admin{order:10}
-.tx-alerts{order:11}
-.tx-foot{order:12}
+.tx-strip{order:3}
+.tx-callout{order:4}
+.tx-warn{order:5}
+.tx-prep{order:6}
+.tx-season{order:7}
+.tx-ready{order:8}
+.tx-newscard{order:9}
+.tx-recent{order:10}
+.tx-admin{order:11}
+.tx-alerts{order:12}
+.tx-foot{order:13}
 
 /* ---------- the season, in one card ----------
    Four plates and two loose strips became one card with one border. The
@@ -1372,23 +1421,35 @@ const css = `
 .tx-seasonrace{margin:0;display:flex;flex-direction:column;gap:2px}
 .tx-seasonrace b{font-size:14.5px;font-weight:600;color:var(--text)}
 .tx-seasonrace span{font-size:13px;color:var(--dim)}
-.tx-figures{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.tx-figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .tx-figures>div{display:flex;flex-direction:column;gap:2px;min-width:0}
-.tx-figures>div+div{padding-left:7px;border-left:1px solid var(--line)}
+.tx-figures>div+div{padding-left:12px;border-left:1px solid var(--line)}
 .tx-figures>div>span{font-size:10px;text-transform:uppercase;letter-spacing:.9px;
   color:var(--dim);font-weight:600;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis}
 .tx-figures b{font-size:19px;font-weight:700;letter-spacing:-.3px;line-height:1.15;
   white-space:nowrap;font-variant-numeric:tabular-nums}
-/* W/D/L and the goal pair carry small grey letters between big numbers, so
-   the numbers stay the thing you read */
-.tx-wdl,.tx-gf{font-size:15px}
-.tx-wdl i,.tx-gf i{font-style:normal;font-size:10px;color:var(--dim);
-  font-weight:600;margin:0 2px 0 0}
-.tx-gf i{margin:0 1px;color:var(--dim)}
-.tx-formrow{display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding-top:10px;border-top:1px solid var(--line)}
-.tx-formrow em{font-style:normal}
+/* the goal pair carries small grey letters between big numbers, so the
+   numbers stay the thing you read */
+.tx-gf{font-size:15px}
+.tx-gf i{font-style:normal;font-size:10px;margin:0 1px;color:var(--dim);font-weight:600}
+/* THE RECORD AND THE FORM, BACK UNDER THE BADGE (Ola, 10 November).
+   The original two tiles, at their original sizes: record on the left,
+   the five form pills in the wider column they need at 375px. The record
+   keeps a space between each group so 10W 3D 1L does not read as one
+   number. */
+.tx-strip{position:relative;display:grid;grid-template-columns:1fr 1.15fr;gap:8px;
+  align-items:stretch}
+.tx-tile{background:rgba(5,12,9,.56);border:1px solid var(--line);border-radius:11px;
+  padding:8px 9px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);min-width:0}
+.tx-tile>span:first-child{display:block;font-size:10.5px;text-transform:uppercase;
+  letter-spacing:1.1px;color:var(--dim);font-weight:600;margin-bottom:3px}
+.tx-tile b{font-size:18px;font-weight:700;letter-spacing:-.2px;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.tx-tile b i{font-style:normal;font-size:11.5px;color:var(--dim);font-weight:600;
+  margin:0 3px 0 1px}
+.tx-tileform .tx-pills{gap:4px}
+.tx-tileform .tx-pill{width:23px;height:23px;border-radius:7px;font-size:11.5px}
 .tx-fold{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.045)}
 .tx-fold summary{display:flex;align-items:center;gap:9px;padding:15px;cursor:pointer;
@@ -1520,7 +1581,7 @@ ${readinessCss}
     display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);
     grid-template-areas:
       'ticker ticker' 'hero hero' 'season season' 'callout callout' 'ready ready'
-      'retire retire' 'warn warn' 'prep side' 'alerts side' 'recent side'
+      'strip strip' 'retire retire' 'warn warn' 'prep side' 'alerts side' 'recent side'
       'foot foot';
     align-items:start;
   }
@@ -1553,7 +1614,7 @@ ${readinessCss}
   /* grid areas place everything here, so the phone's order numbers are
      cleared rather than left to fight the template */
   .tx-hero,.tx-prep,.tx-newscard,.tx-recent,.tx-admin,.tx-ticker,
-  .tx-callout,.tx-season,.tx-warn,.tx-ready,.tx-ready.isurgent,.tx-ready.isfold,
+  .tx-callout,.tx-season,.tx-warn,.tx-ready,.tx-ready.isurgent,.tx-ready.isfold,.tx-strip,
   .tx-alerts,.tx-foot{order:0}
 
   /* the season card tucks up under the club panel, as the four plates it
@@ -1564,14 +1625,14 @@ ${readinessCss}
     border:1px solid var(--line2);border-top:0;background:#070F0C;
     padding:16px 20px;gap:13px}
   /* room for a fifth column of air: the figures spread rather than stretch */
-  .tx-figures{grid-template-columns:repeat(4,minmax(0,160px));gap:0}
+  .tx-figures{grid-template-columns:repeat(2,minmax(0,190px));gap:0}
   .tx-figures>div+div{padding-left:18px}
   .tx-figures b{font-size:23px}
-  .tx-wdl,.tx-gf{font-size:19px}
-  .tx-formrow{border-top:0;padding-top:0;justify-content:flex-start;gap:16px}
+  .tx-gf{font-size:19px}
 
   .tx-ticker{grid-area:ticker}
   .tx-callout{grid-area:callout}
+  .tx-strip{grid-area:strip;grid-template-columns:1fr 1fr;gap:18px}
   /* two rows now, because the panel is two sections: the urgent one and
      the rollover fold, which on a phone sit at opposite ends of the page */
   .tx-ready,.tx-ready.isurgent{grid-area:ready}
