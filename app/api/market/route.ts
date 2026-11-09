@@ -33,7 +33,8 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { generateSelectionPool, generateStar, generateVeteran, type Tier } from '../../../lib/playerGenerator'
+import { generateAtPositions, generateSelectionPool, generateStar, generateVeteran, type Position, type Tier } from '../../../lib/playerGenerator'
+import { keeperFloor } from '../../../lib/keeperFloor'
 import { moveFromRow } from '../../../lib/playerHistory'
 
 export const maxDuration = 30
@@ -245,27 +246,91 @@ async function topUpStars(tier: Tier) {
   }
 }
 
-/** Keep a tier's pool at POOL_SIZE free agents. */
+// the keeper floor itself lives in lib/keeperFloor.ts, so that the market
+// and sim/goalkeeper-projection.ts read one rule rather than two copies
+
+/**
+ * Keep a tier's pool at POOL_SIZE free agents, AND keep goalkeepers among
+ * them (chat 60).
+ *
+ * THE SECOND HALF IS NEW, AND IT IS THE POINT. This function used to hold
+ * the COUNT at thirty and leave the SHAPE to a shuffle: it drew from a
+ * balanced thirty of which exactly three are goalkeepers, so about one
+ * refilled player in ten was one. Managers buy keepers in preference to
+ * everything else, so a tier's keeper share drifted down and was
+ * replenished only by chance -- Gold was down to two, below what a
+ * balanced pool would hold.
+ *
+ * That did not matter while the rollover generated a keeper for any human
+ * club below two. It matters the moment that stops, which is what the
+ * retirement change does. Measured over eight seasons with every manager
+ * acting on his warning the day it appears: nineteen Bronze clubs need
+ * about four replacement keepers a season between them, the market
+ * supplied about 0.4, and nearly one club in five was left unable to
+ * field a side.
+ *
+ * So the keeper shortfall is filled DELIBERATELY, with goalkeepers, and
+ * it is allowed to push the pool past POOL_SIZE when it has to: a pool
+ * sitting at thirty with no keeper in it is exactly the case the old code
+ * could never recover from, because `missing` was zero and nothing was
+ * inserted at all. The overflow is self-limiting -- the next call sees a
+ * full pool and adds nothing.
+ */
 async function topUpPool(tier: Tier) {
-  const { count, error } = await supabaseAdmin
-    .from('players')
-    .select('id', { count: 'exact', head: true })
-    .is('club_id', null)
-    .eq('market_tier', tier)
-    .eq('is_star', false)
-    // the free veterans are topped up on their own (chat 41)
-    .eq('no_fee', false)
+  const [{ count, error }, { count: keepers, error: gkErr }, { count: managed, error: clubErr }] =
+    await Promise.all([
+      supabaseAdmin
+        .from('players')
+        .select('id', { count: 'exact', head: true })
+        .is('club_id', null)
+        .eq('market_tier', tier)
+        .eq('is_star', false)
+        // the free veterans are topped up on their own (chat 41)
+        .eq('no_fee', false),
+      /**
+       * STARS DO NOT COUNT TOWARDS THE FLOOR. A star keeper is a band
+       * above his tier and priced to match, so a floor satisfied by three
+       * of them would be satisfied by players the manager who needs one
+       * cannot afford -- which is the whole failure this floor exists to
+       * prevent, wearing a different hat.
+       *
+       * Free veterans DO count: they cost nothing to sign, so they are
+       * the most affordable keeper on the shelf, not the least.
+       */
+      supabaseAdmin
+        .from('players')
+        .select('id', { count: 'exact', head: true })
+        .is('club_id', null)
+        .eq('market_tier', tier)
+        .eq('position', 'GK')
+        .eq('is_star', false),
+      supabaseAdmin
+        .from('clubs')
+        .select('id', { count: 'exact', head: true })
+        .eq('league_tier', tier)
+        .not('claimed_by', 'is', null),
+    ])
 
   if (error) throw new Error(`Could not read the market: ${error.message}`)
+  if (gkErr) throw new Error(`Could not count the goalkeepers: ${gkErr.message}`)
+  if (clubErr) throw new Error(`Could not count the clubs: ${clubErr.message}`)
 
-  const missing = POOL_SIZE - (count ?? 0)
-  if (missing <= 0) return
+  const missing = Math.max(0, POOL_SIZE - (count ?? 0))
+  const gkShort = Math.max(0, keeperFloor(managed ?? 0) - (keepers ?? 0))
 
-  // a balanced 30 (3 GK, 9 DEF, 12 MID, 6 FWD), of which we take what we need
-  const fresh = generateSelectionPool(tier)
-    .sort(() => Math.random() - 0.5)
-    .slice(0, missing)
-    .map((p) => ({ ...p, club_id: null, market_tier: tier, squad_role: 'Reserve' }))
+  if (missing === 0 && gkShort === 0) return
+
+  // the keepers first, because they are the ones that have to be there
+  const fresh = [
+    ...generateAtPositions(tier, Array.from({ length: gkShort }, () => 'GK' as Position)),
+    // then a balanced 30 (3 GK, 9 DEF, 12 MID, 6 FWD), shuffled, for the
+    // ordinary places still to fill
+    ...generateSelectionPool(tier)
+      .sort(() => Math.random() - 0.5)
+      .slice(0, Math.max(0, missing - gkShort)),
+  ].map((p) => ({ ...p, club_id: null, market_tier: tier, squad_role: 'Reserve' }))
+
+  if (fresh.length === 0) return
 
   const { error: insertErr } = await supabaseAdmin.from('players').insert(fresh)
   if (insertErr) throw new Error(`Could not fill the market: ${insertErr.message}`)

@@ -596,30 +596,84 @@ The shortage also inverts what you would expect: with today's market the
 clubs each keeping a spare exhaust the pool. That is not a quirk of the
 model — it is the shortage.
 
-#### The fix is one line, in the market rather than the policy
+#### How big a floor it takes
 
-`topUpPool()` should hold a **floor of goalkeepers for sale**, not only a
-total. At a floor of eight per tier the problem disappears completely:
+Bronze, nineteen clubs, the prompt manager, as the floor is raised:
 
 ```
-              clubs   club-seasons with no keeper   clubs ever stuck
-   Bronze       19              0.00%                     0.0%
-   Silver        2              0.00%                     0.0%
-   Gold          3              0.00%                     0.0%
-   Platinum      1              0.00%                     0.0%
-   Elite         1              0.00%                     0.0%
+   keeper floor   club-seasons with no keeper   clubs ever stuck   refused
+   none (today)              4.74%                    18.2%          32.4
+   3                         0.75%                     4.3%           9.6
+   5                         0.04%                     0.3%           1.0
+   8                         0.00%                     0.0%           0.0
 ```
 
-A floor of five would very nearly do; eight leaves margin for a bad season
-and for more managers joining. It should scale with the number of managed
-clubs in the tier rather than being a constant, since Bronze carries
-nineteen of the twenty-six and the others carry one or two.
+Five very nearly does it; eight leaves margin for a bad season and for more
+managers arriving. It wants scaling with the managed clubs in the tier
+rather than a constant, since Bronze carries nineteen of the twenty-six and
+the others one or two.
 
 **This is a precondition of the retirement change, not of enforcement.**
 Release B's walkover does not touch it. But removing automatic keeper
 generation before the market can supply keepers would hand managers a rule
 they cannot comply with — and a 3–0 defeat is the first they would hear of
 it.
+
+#### The floor is built
+
+`lib/keeperFloor.ts` — a pure function, in `lib/` rather than beside
+`topUpPool()` so the market and `sim/goalkeeper-projection.ts` read **one**
+rule. The projection is the only evidence the number is right; measuring a
+copy would be evidence for a policy the game does not have.
+
+```
+   managed clubs in the tier   floor
+   0 or 1                        3     a shelf for the first manager to arrive
+   19                           10     half the clubs
+   40+                          12     a ceiling, so it cannot run away
+```
+
+`topUpPool()` now fills the keeper shortfall **deliberately**, with
+goalkeepers, and is allowed to push the pool past `POOL_SIZE` to do it.
+That last part is the fix, not a side effect: a pool sitting at thirty with
+no keeper in it computed `missing = 0`, inserted nothing, and stayed
+keeperless for ever however many times anybody opened the market. The
+overflow is self-limiting — the next call sees a full pool and a satisfied
+floor and adds nothing.
+
+**Stars do not count towards the floor.** A star keeper is a band above his
+tier and priced to match, so a floor satisfied by three of them would be
+satisfied by players the manager who needs one cannot afford — the same
+failure wearing a different hat. Free veterans *do* count: they cost
+nothing to sign.
+
+#### Re-run, against the shipped rule
+
+```
+              managed clubs   floor   keepers for sale now
+   Bronze               19      10                     7
+   Silver                2       3                     4
+   Gold                  3       3                     2
+   Platinum              1       3                     5
+   Elite                 1       3                     5
+
+              clubs   club-seasons with no keeper   clubs ever stuck   refused
+   Bronze       19                    0.00%               0.0%          0.0
+   Silver        2                    0.00%               0.0%          0.0
+   Gold          3                    0.00%               0.0%          0.0
+   Platinum      1                    0.00%               0.0%          0.0
+   Elite         1                    0.00%               0.0%          0.0
+```
+
+**Zero in every tier**, for the prompt manager and the late one alike,
+over eight seasons and ten thousand runs. Bronze goes from 18.2% of clubs
+stuck at some point, and 32 refused purchases a run, to none of either.
+
+`sim/keeper-floor.ts` checks the arithmetic separately: the number at every
+league size, the full-pool-no-keepers case the old code could not recover
+from, that an ordinary refill is **unchanged** when the floor is already
+met, and that all 17,056 combinations of pool size, keeper count and league
+size reach the floor in a single call without ever removing anything.
 
 ### What this changes
 
@@ -632,17 +686,28 @@ generation would demand, and that is now a measured figure rather than a
 worry: **18% of Bronze clubs stuck at some point in eight seasons, with
 every manager behaving perfectly.**
 
-So the order of work changes. Before the retirement change ships:
+So the order of work changed, and the first two steps are done:
 
-1. **Give `topUpPool()` a goalkeeper floor** that scales with the managed
-   clubs in the tier. Eight in Bronze takes the failure rate to zero.
-2. **Re-run `sim/goalkeeper-projection.ts`** against the new market and
-   confirm it.
-3. Only then remove the keeper top-up from `lib/ageing.ts`.
+1. ~~Give `topUpPool()` a goalkeeper floor~~ — **built**, `lib/keeperFloor.ts`.
+2. ~~Re-run the projection against it~~ — **zero in every tier**, for the
+   prompt manager and the late one alike.
+3. Remove the keeper top-up from `lib/ageing.ts`. **Still not approved, and
+   it should not be until the floor has run in production for a season** —
+   the projection models the market, and a model is not a week of real
+   managers shopping.
 
-Doing (3) before (1) would hand managers a rule they cannot comply with.
-None of this touches the walkover, which is why it does not move Release B
-or the enforcement date.
+Doing (3) before (1) would have handed managers a rule they could not
+comply with. None of it touches the walkover, which is why it never moved
+Release B or the enforcement date.
+
+**One thing the floor does not fix.** `topUpPool()` runs on a GET of
+`/api/market`, for the tier of the manager who opened it. A tier whose
+managers never open the market is never refilled. That is harmless now —
+every tier has at least one manager, and the readiness panel sends a
+short-handed manager to the market by name. But if the retirement change
+ships, a tier could in principle sit below its floor until somebody looks.
+Moving the top-up onto the scheduler would close it, and that is a
+separate change worth making before season 17 rather than inside this one.
 
 ## 6. The plan, and the activation season
 

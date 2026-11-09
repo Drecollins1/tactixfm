@@ -53,6 +53,9 @@
  */
 import './env'
 import { createClient } from '@supabase/supabase-js'
+// THE MARKET'S OWN RULE, not a copy of it. If these drifted, the evidence
+// below would be for a policy the game does not have.
+import { keeperFloor } from '../lib/keeperFloor'
 
 const PRODUCTION_REF = 'wsqkmdopnqsipteswngx'
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''
@@ -262,27 +265,47 @@ async function main() {
       + `${pad((ever / RUNS / inTier.length * 100).toFixed(1) + '%', 19)}`
       + `${pad((refused / RUNS).toFixed(1), 10)}`)
   }
+  /* ------------------------------------------------------------------ */
+  rule('THE FLOOR THE MARKET NOW HOLDS')
+  /**
+   * keeperFloor() is imported from lib/, which is what app/api/market
+   * calls. So this is a measurement of the shipped rule rather than of a
+   * number retyped to match it.
+   */
+  say('   lib/keeperFloor.ts: half the managed clubs in the tier, at least 3,')
+  say('   at most 12. Applied to today\'s leagues:')
   say()
-  say('   Every tier at a floor of 8, prompt manager:')
+  say('              managed clubs   floor   keepers for sale now')
+  for (const t of tiers) {
+    const n = human.filter((c) => c.tier === t).length
+    say(`   ${t.padEnd(10)}${pad(n, 13)}${pad(keeperFloor(n), 8)}${pad(poolGk[t] ?? 0, 22)}`)
+  }
+
+  say()
+  say('   And the outcome, with every manager acting on his warning:')
   say()
   say('              clubs   club-seasons with no keeper   clubs ever stuck   refused')
-  for (const t of tiers) {
-    const inTier = human.filter((c) => c.tier === t)
-    if (inTier.length === 0) continue
-    let none = 0
-    let ever = 0
-    let refused = 0
-    for (let r = 0; r < RUNS; r++) {
-      const out = once('prompt', t, 8)
-      none += out.clubSeasonsWithNone
-      ever += out.clubsEverEmpty.size
-      refused += out.refused
+  for (const habit of ['prompt', 'late'] as Habit[]) {
+    for (const t of tiers) {
+      const inTier = human.filter((c) => c.tier === t)
+      if (inTier.length === 0) continue
+      const floor = keeperFloor(inTier.length)
+      let none = 0
+      let ever = 0
+      let refused = 0
+      for (let r = 0; r < RUNS; r++) {
+        const out = once(habit, t, floor)
+        none += out.clubSeasonsWithNone
+        ever += out.clubsEverEmpty.size
+        refused += out.refused
+      }
+      const clubSeasons = inTier.length * SEASONS
+      say(`   ${t.padEnd(10)}${pad(inTier.length, 5)}`
+        + `${pad((none / RUNS / clubSeasons * 100).toFixed(2) + '%', 25)}`
+        + `${pad((ever / RUNS / inTier.length * 100).toFixed(1) + '%', 19)}`
+        + `${pad((refused / RUNS).toFixed(1), 10)}   ${habit}`)
     }
-    const clubSeasons = inTier.length * SEASONS
-    say(`   ${t.padEnd(10)}${pad(inTier.length, 5)}`
-      + `${pad((none / RUNS / clubSeasons * 100).toFixed(2) + '%', 25)}`
-      + `${pad((ever / RUNS / inTier.length * 100).toFixed(1) + '%', 19)}`
-      + `${pad((refused / RUNS).toFixed(1), 10)}`)
+    say()
   }
 
   say()
