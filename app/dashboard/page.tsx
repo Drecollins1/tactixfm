@@ -1165,9 +1165,18 @@ const css = `
 }
 
 /* ---------- the hero ---------- */
-.tx-hero{position:relative;overflow:hidden;border-radius:18px;padding:17px 15px 13px;
+/* THE FIRST SCREEN OWES 125px BEFORE IT STARTS (Ola, 10 November).
+   The ticker is sticky and the bar is fixed, so of an 812px phone only
+   about 687 is ever free -- and with an urgent warning above it, the
+   bottom 20px of Set Tactics was painted over by the bar at rest. These
+   five rules give that back: 34px of air out of the club header and the
+   fixture card, none of it from a word of text or a touch target, every
+   type size and every 44px target exactly as it was. */
+.tx-hero{position:relative;overflow:hidden;border-radius:18px;padding:11px 15px 10px;
   border:1px solid var(--line2);box-shadow:0 6px 26px rgba(0,0,0,.45)}
-.tx-identity{display:flex;gap:14px;align-items:center;position:relative}
+/* row gap 10, column gap 14: the badge keeps its distance from the name,
+   the balances move up under it */
+.tx-identity{display:flex;gap:10px 14px;align-items:center;position:relative}
 .tx-crestwrap{position:relative;flex:0 0 auto}
 .tx-crestwrap::after{content:'';position:absolute;inset:-18%;border-radius:50%;z-index:-1;
   background:radial-gradient(closest-side, rgba(233,180,76,.26), transparent)}
@@ -1215,7 +1224,7 @@ const css = `
 .tx-match{position:relative;overflow:hidden;border-color:var(--line2)}
 .tx-match.islive{border-color:rgba(75,208,122,.45);box-shadow:0 0 0 1px rgba(75,208,122,.14),0 2px 18px rgba(0,0,0,.4)}
 .tx-matchhead{position:relative;display:flex;justify-content:space-between;align-items:center;
-  padding:12px 15px;font-size:11.5px;text-transform:uppercase;letter-spacing:1.2px;
+  padding:9px 15px;font-size:11.5px;text-transform:uppercase;letter-spacing:1.2px;
   font-weight:600;color:var(--dim);border-bottom:1px solid var(--line)}
 .tx-matchhead span{display:flex;align-items:center;gap:7px;color:var(--text)}
 .tx-match.islive .tx-matchhead span{color:var(--lime)}
@@ -1240,7 +1249,7 @@ const css = `
 .tx-yourtime{position:relative;margin:0;padding:7px 15px 0;font-size:11.5px;
   letter-spacing:.2px;font-weight:500;color:var(--dim);text-align:right}
 .tx-versus{position:relative;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;
-  align-items:start;padding:22px 12px 6px}
+  align-items:start;padding:14px 12px 4px}
 .tx-ring{position:absolute;left:50%;top:48%;width:188px;height:188px;margin:-94px 0 0 -94px;
   border:1px solid rgba(255,255,255,.05);border-radius:50%;pointer-events:none}
 .tx-ring::before{content:'';position:absolute;left:50%;top:-34px;bottom:-34px;width:1px;
@@ -1259,7 +1268,7 @@ const css = `
 .tx-count{font-style:normal;font-size:12px;color:var(--gold);white-space:nowrap;font-weight:600;
   background:rgba(233,180,76,.1);border:1px solid rgba(233,180,76,.22);
   padding:3px 9px;border-radius:999px}
-.tx-meta{position:relative;margin:14px 0 0;padding:0 15px;font-size:12.5px;color:var(--dim);
+.tx-meta{position:relative;margin:9px 0 0;padding:0 15px;font-size:12.5px;color:var(--dim);
   display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
 .tx-meta b{color:var(--text);font-weight:600}
 .tx-meta i{width:3px;height:3px;border-radius:50%;background:var(--dim);opacity:.6;display:block}
@@ -1529,6 +1538,9 @@ ${readinessCss}
   .tx-lamp{width:120px;height:74px;top:-34px}
 
   .tx-match{grid-area:auto}
+  /* the phone's tighter head is for the phone's first screen; the desk has
+     the room it always had */
+  .tx-matchhead{padding:12px 15px}
   .tx-versus{padding:34px 20px 10px}
   .tx-side span{font-size:16px;max-width:15ch}
   .tx-score{font-size:42px}
