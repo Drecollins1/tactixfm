@@ -467,9 +467,13 @@ Two things came out of it, and both are worth keeping:
 
 ## 5. Recruitment: the gap is closed
 
-Ola ran the full definitions on production. **`buy_player` bounds only the
-top**, so a manager who loses players can always rebuild, and the retirement
-change is not blocked by it.
+> **Status: verification complete, not outstanding.** Ola ran
+> `pg_get_functiondef` on production and pasted both definitions in full.
+> I read both in full and diffed them statement by statement against the
+> migrations — not grepped, and not sampled. The finding is below.
+
+**`buy_player` bounds only the top**, so a manager who loses players can
+always rebuild, and the retirement change is not blocked by it.
 
 | | bound | |
 |---|---|---|
@@ -665,9 +669,20 @@ nothing to sign.
    Elite         1                    0.00%               0.0%          0.0
 ```
 
-**Zero in every tier**, for the prompt manager and the late one alike,
-over eight seasons and ten thousand runs. Bronze goes from 18.2% of clubs
-stuck at some point, and 32 refused purchases a run, to none of either.
+**Zero in every tier in the simulation**, for the prompt manager and the
+late one alike, over eight seasons and ten thousand runs. Bronze goes from
+18.2% of clubs stuck at some point, and 32 refused purchases a run, to none
+of either.
+
+> **These are simulation outcomes, not a guarantee about production.** The
+> model takes the real keepers at their real ages and the game's own
+> retirement curve, but everything else in it is an assumption: that a
+> manager buys when he is down to one, that the pool refills at the
+> moments it does, that nobody hoards keepers, and that the number of
+> managed clubs stays roughly where it is. A model that comes out at zero
+> is evidence that the floor is big enough for the demand it was shown —
+> not that no club will ever be caught short. The only test of that is a
+> season of real managers shopping.
 
 `sim/keeper-floor.ts` checks the arithmetic separately: the number at every
 league size, the full-pool-no-keepers case the old code could not recover
@@ -689,25 +704,91 @@ every manager behaving perfectly.**
 So the order of work changed, and the first two steps are done:
 
 1. ~~Give `topUpPool()` a goalkeeper floor~~ — **built**, `lib/keeperFloor.ts`.
-2. ~~Re-run the projection against it~~ — **zero in every tier**, for the
-   prompt manager and the late one alike.
-3. Remove the keeper top-up from `lib/ageing.ts`. **Still not approved, and
-   it should not be until the floor has run in production for a season** —
-   the projection models the market, and a model is not a week of real
-   managers shopping.
+2. ~~Re-run the projection against it~~ — **zero in every tier in the
+   simulation**, for the prompt manager and the late one alike. A
+   simulation outcome, not a production guarantee.
+3. Remove the keeper top-up from `lib/ageing.ts`. **Not approved, not
+   done, and not proposed for now.** `lib/ageing.ts` is untouched by any
+   of this: human clubs still get their automatic replacements at the
+   rollover exactly as they do today, and will until the wider retirement
+   policy is approved. When it is, the floor should have run in production
+   for a season first — the projection models the market, and a model is
+   not a week of real managers shopping.
 
 Doing (3) before (1) would have handed managers a rule they could not
 comply with. None of it touches the walkover, which is why it never moved
 Release B or the enforcement date.
 
-**One thing the floor does not fix.** `topUpPool()` runs on a GET of
-`/api/market`, for the tier of the manager who opened it. A tier whose
-managers never open the market is never refilled. That is harmless now —
-every tier has at least one manager, and the readiness panel sends a
-short-handed manager to the market by name. But if the retirement change
-ships, a tier could in principle sit below its floor until somebody looks.
-Moving the top-up onto the scheduler would close it, and that is a
-separate change worth making before season 17 rather than inside this one.
+#### Shipped separately: `market-keeper-floor`
+
+**One commit, six files, one of them production code.** Branched from
+`main` (`979e12b`), not from this one, so it can be read, reviewed and
+released without any of the enforcement or retirement work coming with it.
+
+```
+   app/api/market/route.ts        topUpPool: the keeper shortfall, filled
+   lib/keeperFloor.ts             the rule, shared with the projection
+   sim/keeper-floor.ts            the arithmetic, no database
+   sim/market-refill.ts           the bench, through the real route handler
+   sim/goalkeeper-supply.ts       read-only: the shelf and the demand
+   sim/goalkeeper-projection.ts   read-only: what the floor is worth
+```
+
+Builds green on top of `main` with its own install, not on top of this
+branch. It changes **no match, no retirement, no squad and no league
+table** — and it does not depend on automatic replacements going. That
+line in `lib/ageing.ts` is untouched and stays untouched until the wider
+retirement policy is approved.
+
+**What `sim/market-refill.ts` verifies**, calling the real route handler
+with a real bearer token rather than reimplementing it:
+
+```
+   a full pool with no keeper in it         30 free agents, 0 keepers
+   -> the response carries                  39 players, 3 of them keepers
+   -> the shelf really holds them           33 free agents, 3 keepers
+   a second visit                           33 -> 33, adds nothing
+   two managers opening at once             0 -> 6 keepers, floor 3
+   two buying the same keeper at once       1 bought, 1 refused NOT_AVAILABLE
+```
+
+It deletes the players it generated and leaves the bench with the row
+count it found — 76 free players before, 76 after. Getting there took two
+corrections: the first version left the pool at 27 rather than 30, so it
+was testing an ordinary refill and not the case that matters; and it left
+three generated keepers with no tier, which is litter on a database other
+tests read.
+
+**Two managers at once produce twice the floor** — six keepers where three
+were wanted. Both requests read the same empty shelf before either writes.
+The shelf is never left *short*, which is the guarantee that matters, and
+the next visit adds nothing, so it self-corrects. Worth saying plainly
+rather than hiding: it is over-supply, and the alternative is a lock on a
+path that runs on every market page load.
+
+#### Does it need the scheduler? No — and I withdraw the suggestion
+
+I proposed moving the top-up onto the scheduler on the grounds that
+`topUpPool()` runs only on a GET of `/api/market`, so a tier nobody opens
+is never refilled. Having tested it, that is not a gap anybody can fall
+into:
+
+**The refill happens in the request that serves the shelf, before it is
+read.** `app/api/market/route.ts` awaits the three top-ups and *then*
+reads the pool, so the manager who opens the market is the one who
+triggers the refill and he sees the result immediately — not on a reload,
+not a minute later. `sim/market-refill.ts` proves exactly this by calling
+the real route handler against a full, keeperless shelf: the keepers it
+generates are in the body of that same response.
+
+So the only way to reach the market and find it un-refilled is not to
+reach the market at all — and a manager who never opens it was never going
+to buy a keeper from it either. There is no state where the shelf is stale
+*for the person looking at it*.
+
+A scheduler pass would add a job, a tier loop and a reason to generate
+players nobody asked for, to fix a case that does not arise. It stays out
+until something demonstrates otherwise.
 
 ## 6. The plan, and the activation season
 
