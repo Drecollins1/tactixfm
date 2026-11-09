@@ -204,6 +204,76 @@ ok('with no "leaves on" line and no null in the text',
   JSON.stringify(noDates?.lines))
 ok('and the headline is intact', Boolean(noDates?.headline))
 
+rule('9. THE ONE LINE THE PANEL IS WORTH WHEN IT IS SHUT')
+/**
+ * Ola, 9 November: "Start with a concise summary such as '2 players retiring
+ * this Sunday · View details'". `summary` is the only thing a manager sees
+ * until he opens it, so it has to be true on its own -- and it must never
+ * become the place the deadlines are quietly re-worded.
+ */
+const twoGoing = readinessNote({
+  ...fine, afterRetirements: 23, retiring: [man(), man({ id: 'b', name: 'B. Other' })],
+}, LAGOS)
+ok('it counts them and names the day',
+  twoGoing?.summary === '2 players retiring this Sunday', twoGoing?.summary)
+
+const oneGoing = readinessNote({
+  ...fine, afterRetirements: 24, retiring: [man()],
+}, LAGOS)
+ok('one of them is a player, not players',
+  oneGoing?.summary === '1 player retiring this Sunday', oneGoing?.summary)
+
+/* a rollover further off than a week has no useful weekday to offer */
+const farOff = readinessNote({
+  ...fine, afterRetirements: 24, retiring: [man()],
+  retiresAt: '2026-12-20T21:00:00.000Z',
+}, LAGOS)
+ok('beyond a week it stops pretending to be a weekday',
+  farOff?.summary === '1 player retiring when the season turns', farOff?.summary)
+
+const noDate = readinessNote({
+  ...fine, afterRetirements: 24, retiring: [man()], retiresAt: null,
+}, LAGOS)
+ok('and a missing date does not print null',
+  noDate?.summary === '1 player retiring when the season turns', noDate?.summary)
+
+/**
+ * THE URGENT ONE IS NOT TEASED. It renders open, with no control to shut it,
+ * so its summary is its headline word for word -- if these two ever drift,
+ * the panel would be promising one thing and showing another.
+ */
+const noKeeper = readinessNote({
+  ...fine, keepers: 0, keepersAfter: 0, retiring: [],
+}, LAGOS)
+ok('an unplayable side summarises as its own headline',
+  noKeeper?.urgent === true && noKeeper?.summary === noKeeper?.headline,
+  `${noKeeper?.summary} / ${noKeeper?.headline}`)
+
+/**
+ * AND THE DEADLINES STAY WHERE THEY WERE. The summary is a teaser; every
+ * instant keeps its full wording and its zone in `lines`, including the one
+ * that stops "last chance" meaning "last chance ever" (Ola, chat 60).
+ */
+/* In Nigeria there is only one clock, so kickoffText gives the WAT half
+   alone -- the second half would repeat it. Away from Nigeria both are
+   named, and that is the case worth asserting. */
+ok('the exact rollover is still in the detail, in WAT',
+  Boolean(twoGoing?.lines.some((l) => l.includes('15 Nov') && l.includes('WAT'))),
+  JSON.stringify(twoGoing?.lines))
+const abroad = readinessNote({
+  ...fine, afterRetirements: 23, retiring: [man()],
+}, 'Pacific/Auckland')
+ok('and a manager abroad is given both zones',
+  Boolean(abroad?.lines.some((l) => l.includes('WAT') && l.includes('your time'))),
+  JSON.stringify(abroad?.lines))
+ok('while his summary still names only a weekday',
+  !/WAT|your time/.test(abroad?.summary ?? ''), abroad?.summary)
+ok('and the next window is still named beside the one that is shutting',
+  Boolean(twoGoing?.lines.some((l) => l.includes('next one opens'))),
+  JSON.stringify(twoGoing?.lines))
+ok('so the summary never carries a deadline of its own',
+  !/WAT|your time|shuts/.test(twoGoing?.summary ?? ''), twoGoing?.summary)
+
 say()
 say(fail === 0 ? 'ALL CHECKS PASSED.' : `${fail} FAILED.`)
 if (fail) process.exit(1)

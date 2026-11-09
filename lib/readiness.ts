@@ -71,6 +71,41 @@ export interface ReadinessNote {
   leaving: Readiness['retiring']
   urgent: boolean
   canSign: boolean
+  /**
+   * THE ONE LINE THE PANEL IS WORTH WHEN IT IS SHUT (Ola, 9 November: "Start
+   * with a concise summary such as '2 players retiring this Sunday · View
+   * details'").
+   *
+   * It is a teaser and nothing more. Every exact instant -- the rollover,
+   * the window shutting, the next window opening -- keeps its full wording
+   * and its zone in `lines`, which is what opening the panel shows. Nothing
+   * above is recalculated to produce this; it reads the same numbers.
+   *
+   * An urgent note takes its headline verbatim, because an unplayable side
+   * is not a thing to tease.
+   */
+  summary: string
+}
+
+/**
+ * "this Sunday", when it really is this Sunday.
+ *
+ * Named in the manager's own zone, the same one every other instant in this
+ * file is formatted against, so the day he is told matches the day he would
+ * count to. Beyond a week away the weekday stops being a useful handle -- a
+ * Sunday eleven days off is not "this Sunday" -- and it says what it is.
+ */
+function dayHandle(iso: string | null, zone: string | null, now: number): string {
+  if (!iso) return 'when the season turns'
+  const at = Date.parse(iso)
+  if (!Number.isFinite(at)) return 'when the season turns'
+  const days = (at - now) / 86_400_000
+  if (days < 0 || days > 7) return 'when the season turns'
+  const weekday = new Intl.DateTimeFormat('en-GB', {
+    weekday: 'long',
+    timeZone: zone ?? 'Africa/Lagos',
+  }).format(new Date(at))
+  return `this ${weekday}`
 }
 
 export function readinessNote(
@@ -191,5 +226,17 @@ export function readinessNote(
     )
   }
 
-  return { headline, lines, leaving: r.retiring, urgent, canSign: r.windowOpen }
+  /**
+   * Urgent keeps its headline word for word; it is already short, and it is
+   * the sentence that must survive the panel being shut. Everything else
+   * gets the count and the day, which is the question the panel is actually
+   * answering from across the page.
+   */
+  const summary = urgent
+    ? headline
+    : n > 0
+      ? `${n} player${n === 1 ? '' : 's'} retiring ${dayHandle(r.retiresAt, zone, r.now)}`
+      : headline
+
+  return { headline, lines, leaving: r.retiring, urgent, canSign: r.windowOpen, summary }
 }
