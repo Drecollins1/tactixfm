@@ -24,32 +24,50 @@
  * the other tiers one or two, so a constant would be far too small at the
  * bottom and wasted everywhere else.
  *
- * HALF THE MANAGED CLUBS, MEASURED rather than guessed.
- * sim/goalkeeper-projection.ts runs the real keepers at their real ages
- * through the game's own retirement curve, eight seasons, ten thousand
- * times, with every manager acting on his warning the day it appears:
+ * A QUARTER OF THE MANAGED CLUBS. This was half of them, and half was
+ * wrong -- not unsafe, but wrong about what the number is for.
  *
- *   floor   Bronze club-seasons with no keeper   clubs ever stuck
- *   none                 4.74%                        18.2%
- *   3                    0.75%                         4.3%
- *   5                    0.04%                         0.3%
- *   8                    0.00%                         0.0%
+ * The floor is a STANDING STOCK, topped up every time anybody opens the
+ * market, which happens many times a day. It does not have to carry a
+ * whole season's demand at once; it has to cover the gap between two
+ * market visits. Nineteen Bronze clubs retire about four keepers a season
+ * between them, so a shelf holding five at all times is never the thing
+ * that runs out.
  *
- * Half of nineteen is ten: past where the curve flattens, with margin for
- * a bad season and for more managers arriving.
+ * MEASURED, against the real keepers at their real ages, through the
+ * game's own retirement curve, eight seasons, six thousand runs -- and
+ * measured against what the shelf LOOKS like, which the first version of
+ * this file did not weigh at all:
+ *
+ *   floor   Bronze shelf today      clubs ever stuck (prompt / late)
+ *   3       +0  ->  7/37 (19%)            4.33%  /  0.22%
+ *   5       +0  ->  7/37 (19%)            0.31%  /  0.00%
+ *   8       +2  ->  9/39 (23%)            0.00%  /  0.00%
+ *   10      +4  -> 11/41 (27%)            0.00%  /  0.00%
+ *
+ * Ten took Bronze's market to a quarter goalkeepers, where a squad is
+ * nearer a tenth, and nineteen of the game's twenty-six managers are in
+ * Bronze -- so that shelf is what the game looks like to almost everyone.
+ * Five adds NOTHING to Bronze today and still catches the failure this
+ * exists to catch.
+ *
+ * AND IT BUYS NOTHING YET. The rollover still gives every human club two
+ * keepers; that line in lib/ageing.ts is untouched and unapproved to
+ * change. Until it goes, this floor is insurance, and insurance should
+ * not rearrange the shop window.
  */
 
 /** A tier nobody manages yet still gets a shelf, for the first to arrive. */
 export const GK_FLOOR_MIN = 3
 
 /**
- * And a ceiling, so that a tier which one day holds sixty managed clubs
- * does not generate thirty goalkeepers nobody will ever buy. Well above
- * anything measured; it exists to bound the function, not to bite.
+ * And a ceiling, so a tier that one day holds sixty managed clubs does
+ * not generate a shelf of goalkeepers nobody will buy. A standing stock
+ * of eight is a lot when it refills on every visit.
  */
-export const GK_FLOOR_MAX = 12
+export const GK_FLOOR_MAX = 8
 
 export function keeperFloor(managedClubs: number): number {
   const n = Number.isFinite(managedClubs) ? Math.max(0, Math.floor(managedClubs)) : 0
-  return Math.min(GK_FLOOR_MAX, Math.max(GK_FLOOR_MIN, Math.ceil(n / 2)))
+  return Math.min(GK_FLOOR_MAX, Math.max(GK_FLOOR_MIN, Math.ceil(n / 4)))
 }

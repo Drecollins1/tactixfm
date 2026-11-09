@@ -53,8 +53,17 @@ for (const n of [0, 1, 2, 3, 5, 6, 10, 19, 20, 24, 25, 40]) {
 ok('a tier with no managers still gets the minimum',
   keeperFloor(0) === GK_FLOOR_MIN, String(keeperFloor(0)))
 ok('and so does a tier with one', keeperFloor(1) === GK_FLOOR_MIN)
-ok('half the clubs, once half of them is more than the minimum',
-  keeperFloor(19) === 10 && keeperFloor(20) === 10, `${keeperFloor(19)} / ${keeperFloor(20)}`)
+/**
+ * A QUARTER OF THE CLUBS, once a quarter of them is more than the
+ * minimum. Bronze's nineteen give five -- which is the number that adds
+ * nothing to Bronze's shelf today while still covering the gap between
+ * two market visits. It was half, and half took Bronze's market to a
+ * quarter goalkeepers for the nineteen managers who live there.
+ */
+ok('nineteen managed clubs gives five, not ten',
+  keeperFloor(19) === 5, String(keeperFloor(19)))
+ok('and twenty gives five as well', keeperFloor(20) === 5, String(keeperFloor(20)))
+ok('a tier of three stays on the minimum', keeperFloor(3) === GK_FLOOR_MIN)
 ok('it never exceeds the ceiling', keeperFloor(1000) === GK_FLOOR_MAX)
 ok('it never goes below the floor', keeperFloor(-5) === GK_FLOOR_MIN)
 /**
@@ -86,10 +95,11 @@ rule('2. THE CASE THE OLD CODE COULD NOT RECOVER FROM')
 const stuck = topUp(30, 0, 19)
 say(`   pool 30, keepers 0, 19 managed clubs -> adds ${stuck.gk} keepers,`
   + ` ${stuck.others} others`)
-ok('IT ADDS KEEPERS even though the pool is full', stuck.gk === 10)
+ok('IT ADDS KEEPERS even though the pool is full', stuck.gk === keeperFloor(19),
+  `${stuck.gk} vs floor ${keeperFloor(19)}`)
 ok('and it reaches the floor in one pass', stuck.keepers >= keeperFloor(19))
 ok('the pool is allowed past 30 to do it, which is the point',
-  stuck.pool === 40, String(stuck.pool))
+  stuck.pool === 30 + keeperFloor(19), String(stuck.pool))
 say('   -> the overflow is self-limiting: the next call sees a full pool')
 say('      and a satisfied floor, and adds nothing at all.')
 const after = topUp(stuck.pool, stuck.keepers, 19)
@@ -115,14 +125,26 @@ ok('a full pool with the floor met does nothing at all',
 
 /* ------------------------------------------------------------------- 4 */
 rule('4. A SHORT POOL AND A SHORT SHELF AT ONCE')
-const both = topUp(22, 4, 19)
-say(`   pool 22, keepers 4, floor 10 -> adds ${both.gk} keepers, ${both.others} others`)
-ok('the keepers come first', both.gk === 6)
+/**
+ * The expected numbers are DERIVED from keeperFloor rather than typed in.
+ * They were typed in, against a floor of ten, and when the floor changed
+ * to five this section failed while the code under it was perfectly
+ * correct -- a test that has to be edited every time a tuning constant
+ * moves is a test that will eventually be edited wrongly.
+ */
+const POOL = 22
+const HAVE = 4
+const CLUBS = 19
+const wantGk = Math.max(0, keeperFloor(CLUBS) - HAVE)
+const wantOthers = Math.max(0, (30 - POOL) - wantGk)
+const both = topUp(POOL, HAVE, CLUBS)
+say(`   pool ${POOL}, keepers ${HAVE}, floor ${keeperFloor(CLUBS)}`
+  + ` -> adds ${both.gk} keepers, ${both.others} others`)
+ok('the keepers come first', both.gk === wantGk, `${both.gk} vs ${wantGk}`)
 ok('and they count towards the places that were missing',
-  both.others === 2 && both.pool === 30,
-  `${both.others} others, pool ${both.pool}`)
-say('   -> eight places were missing and six of them became keepers, so the')
-say('      shelf is refilled without the pool swelling.')
+  both.others === wantOthers, `${both.others} vs ${wantOthers}`)
+ok('so the shelf is refilled without the pool swelling past 30',
+  both.pool === 30, String(both.pool))
 
 /* ------------------------------------------------------------------- 5 */
 rule('5. EVERY STARTING STATE REACHES THE FLOOR')

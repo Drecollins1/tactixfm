@@ -272,8 +272,8 @@ async function main() {
    * calls. So this is a measurement of the shipped rule rather than of a
    * number retyped to match it.
    */
-  say('   lib/keeperFloor.ts: half the managed clubs in the tier, at least 3,')
-  say('   at most 12. Applied to today\'s leagues:')
+  say('   lib/keeperFloor.ts, imported rather than retyped, so this cannot')
+  say('   describe a rule the game does not have. Applied to today\'s leagues:')
   say()
   say('              managed clubs   floor   keepers for sale now')
   for (const t of tiers) {
