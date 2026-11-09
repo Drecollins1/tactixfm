@@ -156,78 +156,166 @@ async function applyPositions(
  * in, and a swap of two centre-backs changes neither. Left against right
  * is still worth exactly nothing in a match, which is as it was.
  *
- * BOTH OF THESE ARE ALLOWED TO FAIL, and that is deliberate. The column
- * arrives in migration 087, and until it has been applied every read here
- * comes back empty and every write is skipped -- so the page swaps men
- * perfectly well and simply does not remember it over a refresh, rather
- * than failing to load a squad at all. A preview build pointed at a
- * database without the column keeps working.
+ * A DATABASE WITHOUT MIGRATION 087 IS NOT A FAULT, AND EVERYTHING ELSE IS
+ * (Ola, 9 November, reviewing the first version of this: "a failed read
+ * returns null as though successful, individual update errors are ignored,
+ * and the response sets placesSaved based on whether a payload was
+ * supplied. The page can consequently announce 'Saved' when the arrangement
+ * was not stored").
+ *
+ * He was right, and the shape of the mistake was treating every error as
+ * the one harmless error. So the two are told apart by their codes, which
+ * PostgreSQL and PostgREST both give us:
+ *
+ *   42703    the column does not exist -- 087 has not been applied
+ *   PGRST202 the function is not in the schema cache -- likewise
+ *   anything else  a real fault, named and reported, never swallowed
+ *
+ * Without 087 the squad still LOADS, drawn the way it was drawn before any
+ * of this existed, and the page says plainly that an arrangement cannot be
+ * kept. What it never does is call an unsaved swap saved.
  */
 const PLACES = 11
 
-async function readSpots(clubId: string): Promise<Map<string, number>> {
+/** 087 has not been applied. Not a fault: a database that is simply older. */
+const NOT_INSTALLED = new Set(['42703', 'PGRST202', 'PGRST203'])
+const notInstalled = (err: { code?: string | null; message?: string } | null) =>
+  Boolean(err && (NOT_INSTALLED.has(String(err.code ?? ''))
+    || /pitch_slot.*does not exist|set_pitch_slots/i.test(err.message ?? '')))
+
+/** What the database can tell us, and what it cannot. */
+type Spots =
+  | { spots: Map<string, number>; available: true; why: null }
+  | { spots: Map<string, number>; available: false; why: string }
+
+async function readSpots(clubId: string): Promise<Spots> {
   const { data, error } = await supabaseAdmin
     .from('players')
     .select('id, pitch_slot')
     .eq('club_id', clubId)
-  if (error || !data) return new Map()
-  return new Map(
-    data
-      .filter((r) => typeof (r as { pitch_slot?: unknown }).pitch_slot === 'number')
-      .map((r) => [r.id as string, (r as { pitch_slot: number }).pitch_slot]),
-  )
+
+  if (error) {
+    /**
+     * Either way the squad loads and the pitch is worked out, because a
+     * drawing is not worth refusing a manager his squad over -- but the
+     * reason is carried out to the page, and the page stops promising that
+     * a swap will be kept.
+     */
+    return {
+      spots: new Map(),
+      available: false,
+      why: notInstalled(error)
+        ? 'Arrangements are not switched on for this database yet (migration 087).'
+        : `The database could not be asked where your men stand: ${error.message}`,
+    }
+  }
+
+  return {
+    spots: new Map(
+      (data ?? [])
+        .filter((r) => typeof (r as { pitch_slot?: unknown }).pitch_slot === 'number')
+        .map((r) => [r.id as string, (r as { pitch_slot: number }).pitch_slot]),
+    ),
+    available: true,
+    why: null,
+  }
 }
 
 /**
- * Store the arrangement the manager is looking at.
+ * Is this arrangement one that could be stored at all?
  *
- * The whole eleven comes in one request, so this also clears the place of
- * everyone outside it: a man dropped to the bench with a place still
- * against his name would be pinned to it the next time he was picked. A
- * save therefore heals whatever was there, whoever wrote it.
+ * Run BEFORE anything is written, so a malformed arrangement costs the
+ * manager nothing: his side is not half-saved and then refused. The same
+ * rules are enforced again inside set_pitch_slots(), which is where they
+ * actually hold -- these are here so the save can be refused before it
+ * starts rather than unwound after it.
+ *
+ * `xi` is the eleven this request is SAVING, not the one on the database,
+ * because the two are changed by the same request.
  */
-async function applyPlaces(
-  clubId: string,
+function placesProblem(
   places: { playerId: string; slot: number }[],
-): Promise<string | null> {
-  const { data: xi, error } = await supabaseAdmin
-    .from('players')
-    .select('id, pitch_slot')
-    .eq('club_id', clubId)
-    .eq('squad_role', 'Starting XI')
-  if (error) return null // no column, or no read: the arrangement is not stored
-
-  const inXi = new Set((xi ?? []).map((p) => p.id as string))
-  const was = new Map(
-    (xi ?? []).map((p) => [p.id as string, (p as { pitch_slot?: number | null }).pitch_slot ?? null]),
-  )
-
-  const taken = new Set<number>()
+  xi: string[],
+): string | null {
   const wanted = new Map<string, number>()
+  const taken = new Set<number>()
+  const inXi = new Set(xi)
+
   for (const p of places) {
+    if (!p.playerId) return 'An arrangement named a player with no id.'
     if (!inXi.has(p.playerId)) return 'One of those players is not in your Starting XI.'
     if (!Number.isInteger(p.slot) || p.slot < 0 || p.slot >= PLACES) {
       return 'That is not a place on the pitch.'
     }
-    if (taken.has(p.slot) || wanted.has(p.playerId)) {
-      return 'Two players cannot stand in the same place.'
-    }
-    taken.add(p.slot)
+    if (wanted.has(p.playerId)) return 'A player was given two places.'
+    if (taken.has(p.slot)) return 'Two players cannot stand in the same place.'
     wanted.set(p.playerId, p.slot)
+    taken.add(p.slot)
   }
 
-  for (const [id, slot] of wanted) {
-    if (was.get(id) === slot) continue
-    await supabaseAdmin.from('players').update({ pitch_slot: slot }).eq('id', id)
+  /**
+   * ALL OF THEM OR NONE. A partial arrangement is not a drawing: the page
+   * discards one that does not cover the whole eleven (squadShape's
+   * validSpots) and works the pitch out instead, so storing one would be
+   * storing something nothing will ever read.
+   */
+  if (wanted.size !== inXi.size) {
+    return `An arrangement must place all ${inXi.size} of your eleven, not ${wanted.size}.`
   }
-  // the same blanket clear the route already does for `plays` and `push`
-  // when a man leaves the eleven, for the same reason
-  await supabaseAdmin
-    .from('players')
-    .update({ pitch_slot: null })
-    .eq('club_id', clubId)
-    .neq('squad_role', 'Starting XI')
   return null
+}
+
+/** The eleven as the database holds it, for a save that is not changing it. */
+async function storedXi(clubId: string): Promise<string[]> {
+  const { data, error } = await supabaseAdmin
+    .from('players')
+    .select('id')
+    .eq('club_id', clubId)
+    .eq('squad_role', 'Starting XI')
+  if (error) throw new Error(`Could not read your Starting XI: ${error.message}`)
+  return (data ?? []).map((p) => p.id as string)
+}
+
+/** What happened to the arrangement, in words the caller can act on. */
+type PlacesOutcome =
+  | { stored: true }
+  /** 087 is not applied: everything else saved, and the page says so */
+  | { stored: false; available: false; why: string }
+  /** a real fault, after the rest of the save went through */
+  | { stored: false; available: true; why: string }
+
+/**
+ * Store the arrangement the manager is looking at — all of it, or none.
+ *
+ * One call to set_pitch_slots(), which is one transaction. The loop of
+ * eleven unchecked updates this replaces could fail on the fourth and
+ * leave a side with two men in one place and the page saying "Saved".
+ */
+async function applyPlaces(
+  clubId: string,
+  places: { playerId: string; slot: number }[],
+): Promise<PlacesOutcome> {
+  const { error } = await supabaseAdmin.rpc('set_pitch_slots', {
+    p_club_id: clubId,
+    p_places: places.map((p) => ({ playerId: p.playerId, slot: p.slot })),
+  })
+  if (!error) return { stored: true }
+
+  if (notInstalled(error)) {
+    return {
+      stored: false,
+      available: false,
+      why: 'Arrangements are not switched on for this database yet (migration 087).',
+    }
+  }
+
+  // the function's own refusals, which the checks above should have caught
+  const bad = /BAD_PLACES:\s*(.*)$/m.exec(error.message ?? '')
+  return {
+    stored: false,
+    available: true,
+    why: bad ? bad[1].trim() : `The database refused the arrangement: ${error.message}`,
+  }
 }
 
 async function managerFrom(request: Request) {
@@ -277,9 +365,9 @@ export async function GET(request: Request) {
 
     if (playerErr) throw new Error(`Could not read your squad: ${playerErr.message}`)
 
-    // where each man stands, read on its own so a database without the
-    // column yet simply has no arrangement (see readSpots)
-    const spots = await readSpots(club.id)
+    // where each man stands, read on its own so a database without 087
+    // loads the squad anyway -- and says why it cannot keep an arrangement
+    const where = await readSpots(club.id)
 
     /**
      * THE HUB'S PRICE, FOR THE TRAINING PAGE.
@@ -318,8 +406,14 @@ export async function GET(request: Request) {
       },
       players: (players ?? []).map((p) => ({
         ...p,
-        pitch_slot: spots.get(p.id as string) ?? null,
+        pitch_slot: where.spots.get(p.id as string) ?? null,
       })),
+      /**
+       * WHETHER A SWAP CAN BE KEPT AT ALL, so the page can say so before a
+       * manager rearranges his side and loses it. `why` is the reason,
+       * which is either "087 is not applied" or the database's own words.
+       */
+      arrangements: { available: where.available, why: where.why },
       formations: FORMATIONS,
       shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
       tactics: TACTICS,
@@ -472,6 +566,29 @@ export async function POST(request: Request) {
     if (startingXI || formation || positions || places) {
       if (await matchInPlay(club.id)) {
         return NextResponse.json({ ok: false, error: IN_PLAY_MESSAGE }, { status: 400 })
+      }
+    }
+
+    /**
+     * THE ARRANGEMENT IS JUDGED BEFORE ANYTHING IS WRITTEN (Ola, 9
+     * November: "Validate that the arrangement covers exactly the current
+     * Starting XI, with unique players and valid, unique slots").
+     *
+     * Here, rather than beside the write, so a malformed arrangement costs
+     * the manager nothing at all: his side is not stored and then refused
+     * over the drawing. It is judged against the eleven this request is
+     * SAVING, because the two change together -- the stored eleven only
+     * when the request is not changing it.
+     *
+     * An eleven of the wrong size has its own message a few lines below,
+     * and that one is more use, so this stands aside for it.
+     */
+    if (places) {
+      const asked = startingXI ? Array.from(new Set(startingXI)) : null
+      if (!asked || asked.length === XI_SIZE) {
+        const eleven = asked ?? await storedXi(club.id)
+        const wrong = placesProblem(places, eleven)
+        if (wrong) return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
       }
     }
 
@@ -777,15 +894,6 @@ export async function POST(request: Request) {
       if (wrong) return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
     }
 
-    /**
-     * The arrangement, last, because set_lineup decides who is in the
-     * eleven and a place can only be stored against a man who is in it.
-     */
-    if (places) {
-      const wrong = await applyPlaces(club.id, places)
-      if (wrong) return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
-    }
-
     // ---- tactic (and formation, still stored) --------------------------------
     const update: Record<string, string> = {}
     if (formation) update.selected_formation = formation
@@ -807,6 +915,44 @@ export async function POST(request: Request) {
       savedTactic = saved?.[0]?.selected_tactic ?? null
     }
 
+    /**
+     * THE ARRANGEMENT GOES LAST, after the eleven, the positions and the
+     * shape are all safely stored.
+     *
+     * Not because it is least important but because it is the only part
+     * that can fail on its own now, and a failure here has to be reportable
+     * as exactly what it is: everything saved except where the men stand.
+     * set_lineup decides who is in the eleven, so a place could not be
+     * stored before it anyway.
+     */
+    const arrangement = places ? await applyPlaces(club.id, places) : null
+
+    /**
+     * A PARTIAL SAVE IS REPORTED AS A PARTIAL SAVE (Ola, 9 November:
+     * "avoid reporting complete success after a partial save").
+     *
+     * The arrangement itself is all-or-nothing -- set_pitch_slots is one
+     * transaction -- but the side around it is already written by here, so
+     * this says both halves. ok:false keeps the manager's pending changes
+     * on the page, and re-sending them is harmless: every part of this save
+     * writes the same thing twice as happily as once.
+     */
+    if (arrangement && !arrangement.stored && arrangement.available) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Your side was saved, but where your men stand was not: ${arrangement.why}`
+            + ' Nothing was half-written. Press Save again to try the arrangement.',
+          lineupSaved: Boolean(startingXI),
+          benchSaved: Boolean(chosenBench),
+          positionsSaved: Boolean(positions),
+          placesSaved: false,
+          arrangements: { available: true, why: arrangement.why },
+        },
+        { status: 400 },
+      )
+    }
+
     return NextResponse.json({
       ok: true,
       formation: savedFormation,
@@ -814,7 +960,11 @@ export async function POST(request: Request) {
       lineupSaved: Boolean(startingXI),
       benchSaved: Boolean(chosenBench),
       positionsSaved: Boolean(positions),
-      placesSaved: Boolean(places),
+      /** what was actually STORED, never merely what was asked for */
+      placesSaved: arrangement?.stored === true,
+      arrangements: arrangement && !arrangement.stored
+        ? { available: false, why: arrangement.why }
+        : { available: true, why: null },
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not save.'

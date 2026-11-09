@@ -750,6 +750,137 @@ async function main() {
       [far.status, far.body.error], [400, 'That is not a place on the pitch.'])
   }
 
+  head('15. WHEN THE ARRANGEMENT CANNOT BE STORED')
+  /**
+   * Ola, 9 November, reviewing the first version: "a failed read returns
+   * null as though successful, individual update errors are ignored, and
+   * the response sets placesSaved based on whether a payload was supplied.
+   * The page can consequently announce 'Saved' when the arrangement was not
+   * stored."
+   *
+   * All of that was true. These are the four ways it can go wrong, each
+   * told apart from the others, because the mistake underneath was treating
+   * every failure as the one harmless failure.
+   */
+  {
+    const XI = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11']
+    const BENCH = ['p12', 'p13', 'p14', 'p15', 'p16', 'p17', 'p18']
+    const mine = XI.map((playerId, i) => ({ playerId, slot: i }))
+    const sideOf = (places: { playerId: string; slot: number }[] | undefined) => ({
+      formation: '4-4-2', tactic: 'attacking', startingXI: XI, bench: BENCH,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+      ...(places ? { places } : {}),
+    })
+
+    // ---- a database that has never had migration 087 ---------------------
+    fake.reset()
+    fake.absent('players.pitch_slot', 'rpc:set_pitch_slots')
+    {
+      const body = await get(route)
+      ok('AN OLDER DATABASE STILL LOADS THE SQUAD',
+        [body.ok, (body.players as Row[]).length > 0], [true, true])
+      ok('and says plainly that arrangements are off',
+        (body.arrangements as { available: boolean }).available, false)
+      ok('naming the migration rather than blaming the database',
+        /087/.test(String((body.arrangements as { why: string }).why)), true)
+
+      const saved = await post(route, sideOf(mine))
+      ok('a save still goes through', [saved.status, saved.body.ok], [200, true])
+      ok('AND DOES NOT CLAIM THE ARRANGEMENT WAS STORED', saved.body.placesSaved, false)
+      ok('the side itself did save', stateOf(fake).tactic, 'attacking')
+    }
+
+    // ---- a read that fails for some OTHER reason -------------------------
+    fake.reset()
+    fake.breakOn({ select: 'pitch_slot' },
+      { status: 500, code: '57P01', message: 'terminating connection due to administrator command' })
+    {
+      const body = await get(route)
+      ok('a broken read still lets the squad load', body.ok, true)
+      ok('but arrangements are off', (body.arrangements as { available: boolean }).available, false)
+      ok('AND THE REASON IS THE DATABASE’S, NOT "087 IS MISSING"',
+        [/087/.test(String((body.arrangements as { why: string }).why)),
+          /terminating connection/.test(String((body.arrangements as { why: string }).why))],
+        [false, true])
+    }
+
+    // ---- a write that fails for some OTHER reason ------------------------
+    fake.reset()
+    fake.breakOn({ rpc: 'set_pitch_slots' },
+      { status: 500, code: '40001', message: 'could not serialize access due to concurrent update' })
+    {
+      const before = stateOf(fake)
+      const saved = await post(route, sideOf(mine))
+      ok('THE SAVE IS NOT REPORTED AS A SUCCESS', [saved.status, saved.body.ok], [400, false])
+      ok('and it does not claim the arrangement was stored', saved.body.placesSaved, false)
+      ok('the message says the side saved and the arrangement did not',
+        [/side was saved/.test(String(saved.body.error)),
+          /could not serialize/.test(String(saved.body.error))],
+        [true, true])
+      ok('which is true: the tactic really did save',
+        [before.tactic, stateOf(fake).tactic], ['balanced', 'attacking'])
+      ok('and not one man holds a place',
+        (fake.tables.players as Row[]).filter((p) => p.pitch_slot !== null
+          && p.pitch_slot !== undefined).length, 0)
+    }
+
+    // ---- an arrangement that does not cover the eleven -------------------
+    fake.reset()
+    {
+      const before = stateOf(fake)
+      const short = await post(route, sideOf(mine.slice(0, 10)))
+      ok('AN ARRANGEMENT MISSING A MAN IS REFUSED',
+        [short.status, short.body.error],
+        [400, 'An arrangement must place all 11 of your eleven, not 10.'])
+      ok('AND NOTHING AT ALL WAS WRITTEN FIRST',
+        [stateOf(fake).tactic, fake.writes.length, fake.rpcs.length],
+        [before.tactic, 0, 0])
+
+      const twice = await post(route, sideOf(mine.map((p) => ({ ...p, slot: 0 }))))
+      ok('two men in one place is refused before any write',
+        [twice.status, twice.body.error, fake.rpcs.length],
+        [400, 'Two players cannot stand in the same place.', 0])
+
+      const doubled = await post(route, sideOf([
+        ...mine.slice(0, 10), { playerId: 'p01', slot: 10 },
+      ]))
+      ok('a man given two places is refused before any write',
+        [doubled.status, doubled.body.error, fake.rpcs.length],
+        [400, 'A player was given two places.', 0])
+
+      const far = await post(route, sideOf(
+        mine.map((p) => (p.playerId === 'p01' ? { ...p, slot: 11 } : p))))
+      ok('a place off the pitch is refused before any write',
+        [far.status, far.body.error, fake.rpcs.length],
+        [400, 'That is not a place on the pitch.', 0])
+
+      const stranger = await post(route, sideOf(
+        mine.map((p) => (p.playerId === 'p01' ? { playerId: 'p19', slot: 0 } : p))))
+      ok('a man outside the eleven is refused before any write',
+        [stranger.status, stranger.body.error, fake.rpcs.length],
+        [400, 'One of those players is not in your Starting XI.', 0])
+    }
+
+    // ---- and the ordinary case still works, with the faults cleared ------
+    fake.reset()
+    {
+      const saved = await post(route, sideOf(mine))
+      ok('a mended database stores it and says so',
+        [saved.status, saved.body.ok, saved.body.placesSaved], [200, true, true])
+      const back = await get(route)
+      ok('one call to the function, not eleven updates',
+        fake.rpcs.filter((r) => r.name === 'set_pitch_slots').length, 1)
+      ok('and every man came back in his place',
+        (back.players as Row[])
+          .filter((p) => p.squad_role === 'Starting XI')
+          .map((p) => p.pitch_slot)
+          .sort((a, b) => Number(a) - Number(b)),
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+      ok('and arrangements are reported as on',
+        (back.arrangements as { available: boolean }).available, true)
+    }
+  }
+
   head('VERDICT')
   console.log(`${pass} checks passed, ${fail} failed`)
   for (const f of failures) console.log('  FAIL  ' + f)

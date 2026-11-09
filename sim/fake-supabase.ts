@@ -13,9 +13,17 @@
  * error handling. Only the database is pretend.
  *
  * It implements what the squad route actually uses and nothing else: eq,
- * neq, in, or, limit, order, select, PATCH with filters, and the two RPCs.
+ * neq, in, or, limit, order, select, PATCH with filters, and the RPCs.
  * Anything it is asked for and does not know, it refuses loudly rather than
  * answering wrongly.
+ *
+ * IT CAN ALSO BE AN OLDER DATABASE, OR A BROKEN ONE (9 November). A route
+ * that has to tell "migration 087 has not been applied" apart from "the
+ * database just failed" can only be tested against something that can be
+ * both. `absent` makes a column or a function missing, with the codes
+ * PostgreSQL and PostgREST really use -- 42703 and PGRST202, checked
+ * against the production project -- and `breakOn` makes a request fail for
+ * some other reason entirely.
  */
 
 import http from 'node:http'
@@ -32,6 +40,25 @@ export interface Fake {
   user: { id: string }
   close: () => Promise<void>
   reset: () => void
+  /**
+   * Pretend this column or function does not exist, as a database without
+   * migration 087 does. Names are 'players.pitch_slot' for a column and
+   * 'rpc:set_pitch_slots' for a function.
+   */
+  absent: (...names: string[]) => void
+  /**
+   * Pretend a request fails for a reason that is NOT an absent migration:
+   * a dropped connection, a serialisation failure, a revoked grant.
+   */
+  breakOn: (what: { select?: string; rpc?: string; patch?: string },
+    err: { status?: number; code: string; message: string }) => void
+  /** back to a working, fully migrated database */
+  mend: () => void
+}
+
+interface Fault {
+  what: { select?: string; rpc?: string; patch?: string }
+  err: { status?: number; code: string; message: string }
 }
 
 function matches(row: Row, filters: [string, string][]): boolean {
@@ -86,8 +113,46 @@ export async function startFakeSupabase(seed: {
       state.tables = structuredClone(seed.tables)
       state.writes = []
       state.rpcs = []
+      gone.clear()
+      faults.length = 0
     },
+    absent: (...names) => { for (const n of names) gone.add(n) },
+    breakOn: (what, err) => { faults.push({ what, err }) },
+    mend: () => { gone.clear(); faults.length = 0 },
   }
+
+  /** columns and functions this database does not have */
+  const gone = new Set<string>()
+  /** and requests it fails for some other reason */
+  const faults: Fault[] = []
+
+  /** PostgREST's own answer when a function is not in the schema cache. */
+  const noFunction = (name: string) => ({
+    status: 404,
+    body: {
+      code: 'PGRST202',
+      message: `Could not find the function public.${name} in the schema cache`,
+      hint: null, details: null,
+    },
+  })
+
+  /** PostgreSQL's own answer when a column is not there. */
+  const noColumn = (table: string, col: string) => ({
+    status: 400,
+    body: {
+      code: '42703',
+      message: `column ${table}.${col} does not exist`,
+      hint: null, details: null,
+    },
+  })
+
+  const faultFor = (what: { select?: string; rpc?: string; patch?: string }) =>
+    faults.find((f) =>
+      (f.what.rpc !== undefined && f.what.rpc === what.rpc)
+      || (f.what.select !== undefined && what.select !== undefined
+          && what.select.includes(f.what.select))
+      || (f.what.patch !== undefined && what.patch !== undefined
+          && what.patch.includes(f.what.patch)))
 
   const server = http.createServer((req, res) => {
     const send = (code: number, body: unknown) => {
@@ -122,6 +187,67 @@ export async function startFakeSupabase(seed: {
           const args = JSON.parse((await read()) || '{}') as Row
           state.rpcs.push({ name, args })
 
+          const broke = faultFor({ rpc: name })
+          if (broke) return send(broke.err.status ?? 400, broke.err)
+          if (gone.has(`rpc:${name}`)) {
+            const out = noFunction(name)
+            return send(out.status, out.body)
+          }
+
+          /**
+           * set_pitch_slots, with the same refusals as the real function in
+           * migration 087 and the same all-or-nothing write. The checks are
+           * repeated rather than shared because the point of them here is
+           * that the ROUTE meets them the way it would in production: the
+           * SQL is tested by applying it to the bench.
+           */
+          if (name === 'set_pitch_slots') {
+            if (gone.has('players.pitch_slot')) {
+              const out = noColumn('players', 'pitch_slot')
+              return send(out.status, out.body)
+            }
+            const club = String(args.p_club_id)
+            const given = (args.p_places as { playerId: string; slot: number }[]) ?? []
+            const players = state.tables.players ?? []
+            const xi = players.filter((p) =>
+              String(p.club_id) === club && p.squad_role === 'Starting XI')
+            const ids = new Set(xi.map((p) => String(p.id)))
+            const bad = (why: string) =>
+              send(400, { code: 'P0001', message: `BAD_PLACES: ${why}` })
+
+            const seenId = new Set<string>()
+            const seenSlot = new Set<number>()
+            for (const g of given) {
+              if (!Number.isInteger(g.slot) || g.slot < 0 || g.slot > 10) {
+                return bad('that is not a place on the pitch.')
+              }
+              if (seenId.has(g.playerId)) return bad('a player was given two places.')
+              if (seenSlot.has(g.slot)) {
+                return bad('two players cannot stand in the same place.')
+              }
+              if (!ids.has(g.playerId)) {
+                return bad('one of those players is not in your Starting XI.')
+              }
+              seenId.add(g.playerId)
+              seenSlot.add(g.slot)
+            }
+            if (seenId.size !== ids.size) {
+              return bad(`an arrangement must place all ${ids.size} of your eleven,`
+                + ` not ${seenId.size}.`)
+            }
+
+            // all of it, in one go, exactly as the function does
+            const at = new Map(given.map((g) => [g.playerId, g.slot]))
+            for (const p of players) {
+              if (String(p.club_id) !== club) continue
+              p.pitch_slot = p.squad_role === 'Starting XI'
+                ? (at.get(String(p.id)) ?? null)
+                : null
+            }
+            state.writes.push({ table: 'rpc:set_pitch_slots', patch: { places: given.length }, matched: given.length })
+            return send(200, given.length)
+          }
+
           if (name === 'set_lineup') {
             const club = String(args.p_club_id)
             const xi = (args.p_xi as string[]) ?? []
@@ -142,6 +268,17 @@ export async function startFakeSupabase(seed: {
 
         if (!path.startsWith('/rest/v1/')) return send(404, { message: path })
         const table = path.slice('/rest/v1/'.length)
+        const asked = url.searchParams.get('select') ?? ''
+        for (const col of asked.split(/[,()]/).map((c) => c.trim()).filter(Boolean)) {
+          if (gone.has(`${table}.${col}`)) {
+            const out = noColumn(table, col)
+            return send(out.status, out.body)
+          }
+        }
+        {
+          const broke = faultFor({ select: `${table}.${asked}` })
+          if (broke && req.method === 'GET') return send(broke.err.status ?? 400, broke.err)
+        }
         const rows = state.tables[table] ?? (state.tables[table] = [])
 
         const filters: [string, string][] = []

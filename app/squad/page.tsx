@@ -167,6 +167,14 @@ export default function SquadPage() {
    */
   const [spot, setSpot] = useState<Spots | null>(null)
 
+  /**
+   * WHETHER AN ARRANGEMENT CAN BE KEPT AT ALL. The server says so on every
+   * load: false when migration 087 has not been applied, and false when
+   * the database could not be asked. Either way a manager is told BEFORE
+   * he rearranges his side, rather than after he loses it.
+   */
+  const [canKeepPlaces, setCanKeepPlaces] = useState(true)
+
   /** the side as it was loaded, which is what "nothing to save" means */
   const [saved, setSaved] = useState<Lineup | null>(null)
 
@@ -257,6 +265,7 @@ export default function SquadPage() {
       setWant(stored)
       setBaseWant(new Map(stored))
       setSpot(drawn)
+      setCanKeepPlaces((body.arrangements?.available ?? true) === true)
       setSaved(lineupOf(xi as Man[], stored, shape, how,
         all.filter((p) => p.squad_role === 'Bench').map((p) => p.id), drawn))
       setMoved([])
@@ -652,7 +661,16 @@ export default function SquadPage() {
 
   // ---------------------------------------------------------------- saving
 
-  async function post(payload: Record<string, unknown>, done: string): Promise<boolean> {
+  /**
+   * `done` may be a function, because what a save should SAY is not always
+   * knowable before it happens: a side can save while the arrangement on
+   * the pitch does not, and "Saved." would then be a lie (Ola, 9 November:
+   * "Never report an unsaved swap as saved").
+   */
+  async function post(
+    payload: Record<string, unknown>,
+    done: string | ((body: Record<string, unknown>) => string),
+  ): Promise<boolean> {
     setBusy(true)
     setError(null)
     setFlash(null)
@@ -671,7 +689,7 @@ export default function SquadPage() {
 
       // read it back rather than trusting what we sent
       await load()
-      setFlash(done)
+      setFlash(typeof done === 'function' ? done(body as Record<string, unknown>) : done)
       return true
     } catch {
       setError('Could not reach the server. Check your connection.')
@@ -700,7 +718,20 @@ export default function SquadPage() {
          */
         places: placed.map((p) => ({ playerId: p.player.id, slot: p.index })),
       },
-      changes.length === 1 ? 'Saved.' : `Saved ${changes.length} changes.`,
+      /**
+       * WHAT THE SAVE SAYS IS DECIDED BY WHAT CAME BACK, not by what was
+       * sent. A database without migration 087 stores the side and not the
+       * arrangement, and the manager has to be told that the men he just
+       * moved will be back where they were tomorrow -- not "Saved."
+       */
+      (body) => {
+        const moved = changes.some((c) => c.kind === 'stand')
+        const kept = body.placesSaved === true
+        const plain = changes.length === 1 ? 'Saved.' : `Saved ${changes.length} changes.`
+        if (kept || !moved) return plain
+        return `Saved your side — but where your men stand could not be kept,`
+          + ` so they will be back as they were next time you open this page.`
+      },
     )
   }
 
@@ -869,6 +900,14 @@ export default function SquadPage() {
             kickoff you will have nobody to bring on. Tap a reserve keeper and the
             substitute he should replace, then <b>Swap Players</b>.
             {' '}<b>Auto-pick best XI</b> does it for you.
+          </p>
+        ) : null}
+
+        {!canKeepPlaces ? (
+          <p className="sq-warn">
+            You can move your men about, but <b>where they stand cannot be saved
+            just now</b> — a swap of two players in the same position will be back
+            as it was next time you open this page. Everything else saves normally.
           </p>
         ) : null}
 
