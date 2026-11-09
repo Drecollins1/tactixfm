@@ -535,14 +535,114 @@ The poorest manager holds 16,000 coins; the median holds 121,000. Platinum
 is the tier to watch — its floor price is 20,000 and its cheapest keeper
 35,500 — but no Platinum club is anywhere near that line today.
 
+### The goalkeeper supply: checked, and it does not hold
+
+`sim/goalkeeper-supply.ts` and `sim/goalkeeper-projection.ts`, read-only
+against production.
+
+**The free-agent pool is not replenished by position.** `topUpPool()` keeps
+each tier at `POOL_SIZE = 30` free agents by shuffling a balanced thirty —
+`SELECTION_POOL_SHAPE`, of which exactly **3 are goalkeepers** — and taking
+however many are missing. The *count* is held; the *shape* is not. Managers
+buy keepers in preference to the rest, so a tier's keeper share drifts down
+between refills and is replenished at roughly one keeper in ten, by chance.
+
+That is why the pools look like this:
+
+```
+              free agents   keepers   share
+   Bronze          37           7      19%
+   Silver          39           4      10%
+   Gold            34           2       6%    <- a balanced 30 would hold 3
+   Platinum        36           5      14%
+   Elite           35           5      14%
+```
+
+**Today it does not matter, because the rollover generates keepers.** One
+line in `lib/ageing.ts` guarantees it:
+
+```ts
+while (squad.filter((x) => x.position === 'GK').length < 2) addYouth('GK', 'Reserve')
+```
+
+Every managed club currently holds **two or three** keepers, minimum two, in
+every tier — that line is why. Removing it is exactly what the retirement
+change does.
+
+#### What happens when it goes
+
+Eight seasons, ten thousand runs, the real keepers at their real ages,
+through the game's own retirement curve. The **prompt** manager — the one
+the readiness warning is designed to produce, who buys the moment he is
+down to one:
+
+```
+   keeper floor   club-seasons with no keeper   clubs ever stuck   purchases refused
+   none (today)              4.74%                    18.2%              32.4
+   2                         1.90%                     9.0%              17.8
+   3                         0.75%                     4.3%               9.6
+   5                         0.04%                     0.3%               1.0
+   8                         0.00%                     0.0%               0.0
+```
+
+**Nearly one Bronze club in five would be unable to field a side at some
+point in eight seasons, and that is with every manager doing the right
+thing.** Thirty-two attempted purchases refused per run: the arithmetic is
+that nineteen Bronze clubs need about four replacement keepers a season
+between them, and the market supplies about **0.4**.
+
+The shortage also inverts what you would expect: with today's market the
+*prompt* manager comes out worse than the *late* one, because nineteen
+clubs each keeping a spare exhaust the pool. That is not a quirk of the
+model — it is the shortage.
+
+#### The fix is one line, in the market rather than the policy
+
+`topUpPool()` should hold a **floor of goalkeepers for sale**, not only a
+total. At a floor of eight per tier the problem disappears completely:
+
+```
+              clubs   club-seasons with no keeper   clubs ever stuck
+   Bronze       19              0.00%                     0.0%
+   Silver        2              0.00%                     0.0%
+   Gold          3              0.00%                     0.0%
+   Platinum      1              0.00%                     0.0%
+   Elite         1              0.00%                     0.0%
+```
+
+A floor of five would very nearly do; eight leaves margin for a bad season
+and for more managers joining. It should scale with the number of managed
+clubs in the tier rather than being a constant, since Bronze carries
+nineteen of the twenty-six and the others carry one or two.
+
+**This is a precondition of the retirement change, not of enforcement.**
+Release B's walkover does not touch it. But removing automatic keeper
+generation before the market can supply keepers would hand managers a rule
+they cannot comply with — and a 3–0 defeat is the first they would hear of
+it.
+
 ### What this changes
 
-Nothing blocks Release B, which never depended on this. For the
-**retirement** change it removes the one condition I could not verify and
-replaces it with a smaller, more specific one: **before that change ships,
-the free-agent pool must hold enough goalkeepers per tier.** Two in Gold is
-not enough margin. That is a market question rather than a code one, and it
-belongs in the activation checklist rather than being a blocker.
+**Nothing blocks Release B**, which never depended on recruitment at all.
+
+For the **retirement** change, one condition is removed and a harder one
+takes its place. `buy_player` is clean, so there is no code-level trap. But
+the market cannot currently supply the keepers that removing automatic
+generation would demand, and that is now a measured figure rather than a
+worry: **18% of Bronze clubs stuck at some point in eight seasons, with
+every manager behaving perfectly.**
+
+So the order of work changes. Before the retirement change ships:
+
+1. **Give `topUpPool()` a goalkeeper floor** that scales with the managed
+   clubs in the tier. Eight in Bronze takes the failure rate to zero.
+2. **Re-run `sim/goalkeeper-projection.ts`** against the new market and
+   confirm it.
+3. Only then remove the keeper top-up from `lib/ageing.ts`.
+
+Doing (3) before (1) would hand managers a rule they cannot comply with.
+None of this touches the walkover, which is why it does not move Release B
+or the enforcement date.
 
 ## 6. The plan, and the activation season
 
@@ -678,10 +778,15 @@ boundary into 17.
 
 **Two conditions on all of it.** If the squad page cannot be fixed in season
 14, enforcement waits — a forfeit must never be the first time a manager
-learns his XI was illegal. And the *retirement* change additionally waits on
-the goalkeeper supply in section 5: **two free keepers in Gold is not enough
-margin to retire into.** The recruitment functions themselves are no longer
-a condition — they came back clean.
+learns his XI was illegal.
+
+And the **retirement change at season 17 now has a precondition of its
+own**, measured in section 5: the transfer market must be able to supply
+goalkeepers before the rollover stops generating them. As it stands it
+cannot, and 17 is not a date to hold to until `topUpPool()` has a keeper
+floor and the projection has been re-run against it. That work is
+independent of everything else here, so it does not move the enforcement
+date — only the removal that follows it.
 
 ### The switch
 
