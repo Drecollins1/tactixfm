@@ -71,6 +71,75 @@ export interface ReadinessNote {
   leaving: Readiness['retiring']
   urgent: boolean
   canSign: boolean
+  /**
+   * THE ONE LINE THE PANEL IS WORTH WHEN IT IS SHUT (Ola, 9 November: "Start
+   * with a concise summary such as '2 players retiring this Sunday · View
+   * details'").
+   *
+   * It is a teaser and nothing more. Every exact instant -- the rollover,
+   * the window shutting, the next window opening -- keeps its full wording
+   * and its zone in `lines`, which is what opening the panel shows. Nothing
+   * above is recalculated to produce this; it reads the same numbers.
+   *
+   * An urgent note takes its headline verbatim, because an unplayable side
+   * is not a thing to tease.
+   */
+  summary: string
+  /**
+   * THE SAME LINES, SORTED BY WHEN THEY BITE (Ola, 10 November: "Separate
+   * immediate squad problems from retirement information... 'Your eleven
+   * has only 10 players' is followed by the entire retirement and
+   * transfer-window panel. That recreates the oversized warning and leaves
+   * 'They leave...' without an introduction").
+   *
+   * `lines` is untouched and still holds every line in its old order; these
+   * two are that same array split in place, so no sentence is written,
+   * re-worded, dropped or recalculated here. `urgentLines` is what is wrong
+   * with the side TODAY -- an eleven that is short, a squad with no keeper,
+   * a bench not named. `laterLines` is the rollover: who leaves, when, what
+   * it will leave him with, and the windows either side of it.
+   *
+   * The panel renders the first at the top of the page and the second
+   * behind the retirement summary, which is exactly why "They leave on Sun
+   * 15 Nov" had nothing to introduce it: it was being read underneath a
+   * headline about the side he would field on Saturday.
+   */
+  urgentLines: string[]
+  laterLines: string[]
+  /**
+   * The retirement section's own label, independent of `summary`. When a
+   * note is urgent, `summary` is the urgent headline -- but the retirement
+   * section still has to say what it is before it is opened, and "Your
+   * eleven has only 10 players" is not that. Null when nobody is leaving.
+   */
+  retiringSummary: string | null
+  /**
+   * Whether the urgent problem is with the side he would field TODAY, as
+   * against the one the rollover will leave him. It decides which action
+   * belongs beside the headline: a side to pick, or a man to sign.
+   */
+  urgentNow: boolean
+}
+
+/**
+ * "this Sunday", when it really is this Sunday.
+ *
+ * Named in the manager's own zone, the same one every other instant in this
+ * file is formatted against, so the day he is told matches the day he would
+ * count to. Beyond a week away the weekday stops being a useful handle -- a
+ * Sunday eleven days off is not "this Sunday" -- and it says what it is.
+ */
+function dayHandle(iso: string | null, zone: string | null, now: number): string {
+  if (!iso) return 'when the season turns'
+  const at = Date.parse(iso)
+  if (!Number.isFinite(at)) return 'when the season turns'
+  const days = (at - now) / 86_400_000
+  if (days < 0 || days > 7) return 'when the season turns'
+  const weekday = new Intl.DateTimeFormat('en-GB', {
+    weekday: 'long',
+    timeZone: zone ?? 'Africa/Lagos',
+  }).format(new Date(at))
+  return `this ${weekday}`
 }
 
 export function readinessNote(
@@ -86,6 +155,17 @@ export function readinessNote(
   const opens = when(r.windowOpensAt)
   const n = r.retiring.length
   const lines: string[] = []
+  /**
+   * Which of them is about today's side. Kept as a parallel array rather
+   * than two lists that are joined at the end, so `lines` keeps the exact
+   * contents and the exact order it has always had -- the split is a view
+   * of it, never a rewrite of it.
+   */
+  const isNow: boolean[] = []
+  const say = (text: string, now = false) => {
+    lines.push(text)
+    isNow.push(now)
+  }
 
   // ---- can he field a side at all, right now?
   const noKeeperNow = r.keepers === 0
@@ -99,10 +179,10 @@ export function readinessNote(
 
   if (noKeeperNow) {
     headline = 'Your squad has no goalkeeper.'
-    lines.push('A match cannot be played without one.')
+    say('A match cannot be played without one.', true)
   } else if (shortXiNow) {
     headline = `Your eleven has only ${r.xi} ${r.xi === 1 ? 'player' : 'players'}.`
-    lines.push('Pick a full side before your next match.')
+    say('Pick a full side before your next match.', true)
   } else if (noKeeperAfter) {
     headline = 'Your only goalkeeper retires when the season turns.'
   } else if (shortAfter) {
@@ -113,14 +193,14 @@ export function readinessNote(
       : `${n} of your players retire when the season turns.`
   } else if (r.bench < r.benchWanted) {
     headline = `Your bench has ${r.bench} of ${r.benchWanted} substitutes.`
-    lines.push('Name the rest from your squad so you have a full set to bring on.')
+    say('Name the rest from your squad so you have a full set to bring on.', true)
   } else {
     // a full side, a full bench, nobody leaving: say nothing at all
     return null
   }
 
   if (n > 0 && leaves) {
-    lines.push(
+    say(
       n === 1 ? `He leaves on ${leaves}.` : `They leave on ${leaves}.`,
     )
     /**
@@ -133,9 +213,9 @@ export function readinessNote(
       ? ' and no goalkeeper'
       : r.keepersAfter === 1 ? ' and one goalkeeper' : ''
     if (!shortAfter) {
-      lines.push(`That will leave you ${r.afterRetirements} players${keeperTail}.`)
+      say(`That will leave you ${r.afterRetirements} players${keeperTail}.`)
     } else if (keeperTail) {
-      lines.push(`You will have${keeperTail.replace(' and ', ' ')}.`)
+      say(`You will have${keeperTail.replace(' and ', ' ')}.`)
     }
   }
 
@@ -169,27 +249,56 @@ export function readinessNote(
    */
   if (n > 0 || urgent) {
     if (r.windowOpen && shuts) {
-      lines.push(
+      say(
         closingSoon
           ? `Last chance before this window shuts: ${shuts}.`
           : `This transfer window shuts ${shuts}.`,
       )
-      if (opens) lines.push(`The next one opens ${opens}.`)
+      if (opens) say(`The next one opens ${opens}.`)
     } else if (!r.windowOpen && opens) {
-      lines.push(`The transfer window is shut. The next one opens ${opens}.`)
+      say(`The transfer window is shut. The next one opens ${opens}.`)
     }
   }
 
   if (r.bench < r.benchWanted && headline.indexOf('bench') === -1) {
-    lines.push(`Your bench has ${r.bench} of ${r.benchWanted} substitutes.`)
+    say(`Your bench has ${r.bench} of ${r.benchWanted} substitutes.`)
   }
 
   if (MIN_PLAYABLE_ANNOUNCED && (shortAfter || r.afterRetirements < MIN_PLAYABLE)) {
-    lines.push(
+    say(
       `A club that cannot field ${MIN_PLAYABLE} players and a goalkeeper`
       + ' loses the fixture.',
     )
   }
 
-  return { headline, lines, leaving: r.retiring, urgent, canSign: r.windowOpen }
+  /**
+   * Urgent keeps its headline word for word; it is already short, and it is
+   * the sentence that must survive the panel being shut. Everything else
+   * gets the count and the day, which is the question the panel is actually
+   * answering from across the page.
+   */
+  /**
+   * The retirement section's own label. The same sentence the summary has
+   * always used when nothing is urgent -- lifted out so that an urgent note
+   * can keep its headline at the top of the page AND still say what is
+   * folded away further down (Ola, 10 November).
+   */
+  const retiringSummary = n > 0
+    ? `${n} player${n === 1 ? '' : 's'} retiring ${dayHandle(r.retiresAt, zone, r.now)}`
+    : null
+
+  const summary = urgent ? headline : (retiringSummary ?? headline)
+
+  return {
+    headline,
+    lines,
+    leaving: r.retiring,
+    urgent,
+    canSign: r.windowOpen,
+    summary,
+    retiringSummary,
+    urgentNow: noKeeperNow || shortXiNow,
+    urgentLines: lines.filter((_, i) => isNow[i]),
+    laterLines: lines.filter((_, i) => !isNow[i]),
+  }
 }

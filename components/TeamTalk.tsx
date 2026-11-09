@@ -122,7 +122,7 @@ export default function TeamTalk({ onGiven }: { onGiven?: () => void }) {
   const given = state.alreadyGiven ?? null
 
   return (
-    <div className="ce-talk">
+    <div className={`ce-talk${given ? ' isdone' : ''}`}>
       <div className="ce-talkhead">
         <strong>Team talk</strong>
         <span>{state.match.minutesToKickoff} min to kick-off</span>
@@ -166,10 +166,55 @@ export default function TeamTalk({ onGiven }: { onGiven?: () => void }) {
 /* Plain <style> with prefixed class names, the way Nav and the dashboard do
    it. styled-jsx is not a dependency of this project. */
 const css = `
+        /* A CARD, NOW THAT IT STANDS ON ITS OWN (Ola, 9 November).
+           It used to hang off the bottom of another card, so a top rule and
+           a margin were all it needed. Inside the match-preparation group it
+           is a sibling of the match card and the opponent fold, and a lone
+           horizontal rule between two cards reads as a mistake. Same padding
+           and radius as the two it now sits between. */
         .ce-talk {
-          margin-top: 0.9rem;
-          padding-top: 0.8rem;
-          border-top: 1px solid rgba(255, 255, 255, 0.12);
+          margin-top: 0;
+          padding: 0.85rem 0.95rem;
+          border: 1px solid rgba(255, 255, 255, 0.075);
+          border-radius: 16px;
+          background: #0B1411;
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+        }
+        /* ONCE IT HAS BEEN SAID (Ola, 9 November: "A completed team talk
+           should become a compact status").
+
+           There is nothing left to do here -- the talk is given, the words
+           cannot be taken back, and the panel was still a heading, a rule
+           and a paragraph of its own. Done, it is one row: what you said on
+           the left, how long until kick-off on the right. The choices are
+           untouched; a talk still waiting to be given keeps every pixel it
+           had, because that one IS a thing to do. */
+        .ce-talk.isdone {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 0.6rem;
+          flex-wrap: wrap;
+          margin-top: 0;
+          padding: 0.7rem 0.9rem;
+          border-top: 0;
+          border: 1px solid rgba(255, 255, 255, 0.075);
+          border-radius: 14px;
+          background: #0B1411;
+          min-height: 44px;
+          box-sizing: border-box;
+        }
+        .ce-talk.isdone .ce-talkhead {
+          margin-bottom: 0;
+          gap: 0.45rem;
+          flex: 0 0 auto;
+        }
+        .ce-talk.isdone .ce-talkhead strong { opacity: 0.72; font-weight: 600; }
+        .ce-talk.isdone .ce-talkhead span { display: none; }
+        .ce-talk.isdone .ce-talkdone {
+          flex: 1 1 auto;
+          text-align: right;
+          min-width: 0;
         }
         .ce-talkhead {
           display: flex;
