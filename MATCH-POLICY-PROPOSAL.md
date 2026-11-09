@@ -13,8 +13,9 @@ boundary, Sunday 22 November 2026.
 
 Your three decisions — nought coins on an awarded result, a lead of three
 goals, and the goalkeeper requirement kept with a warning — are in the code
-and in section 6. **Nothing is waiting on you** except the read-only
-recruitment check in section 5, which does not block Release B.
+and in section 6. **Nothing is waiting on you.** The recruitment check came
+back clean: `buy_player` bounds only the top, so the recovery path is open,
+and production had not drifted from the migrations (section 5).
 
 Ola's decisions from chat 60 are written in as rules, not options.
 
@@ -464,48 +465,84 @@ Two things came out of it, and both are worth keeping:
   bench and nothing else, so there is no production credential in that
   directory for any precedence rule to find.
 
-## 5. The one gap I cannot close myself
+## 5. Recruitment: the gap is closed
 
-The recruitment functions were introspected on the **bench**. I cannot
-introspect production and will not write to it. **Please run this read-only
-query on production:**
+Ola ran the full definitions on production. **`buy_player` bounds only the
+top**, so a manager who loses players can always rebuild, and the retirement
+change is not blocked by it.
 
-```sql
-select p.proname,
-       (select string_agg(m[1], '   ')
-          from regexp_matches(pg_get_functiondef(p.oid), 'v_size\s*[<>=]+\s*\d+', 'g') as m) as bounds
-  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
- where n.nspname = 'public' and p.proname in ('buy_player','sell_player');
+| | bound | |
+|---|---|---|
+| `buy_player` | `v_size >= 28` → `SQUAD_FULL` | the ceiling, and **nothing else** |
+| `sell_player` | `v_size <= 18` → `SQUAD_TOO_SMALL` | the floor |
+
+That asymmetry is the whole recovery path: buy all the way down, and you
+cannot sell yourself deeper.
+
+### Production matches the repository
+
+Diffed statement by statement rather than grepped.
+
+- **`buy_player`: identical to migration 032**, all 39 statements.
+- **`sell_player`: 032 plus one line** — `training_focus = false` in the
+  update that releases a player. Migration **033** adds exactly that, by
+  rewriting the function's own source, and guards itself against running
+  twice. So it is accounted for, not a hand-edit.
+
+Worth recording, because the opposite is the usual danger here: nothing in
+production had drifted from the migrations.
+
+### Three things the regex check could never have shown
+
+**1. A keeper safeguard I had not predicted.** `sell_player` carries a
+second bound:
+
+```
+if v_player.position = 'GK' and v_keepers <= 2 then raise exception 'NEED_TWO_KEEPERS';
 ```
 
-Expect `buy_player → v_size >= 28` and `sell_player → v_size <= 18`. **If
-`buy_player` carries a lower bound, the retirement change must not ship** —
-managers below eighteen could not rebuild.
+A manager cannot sell a goalkeeper while he has two or fewer, so **no club
+can sell its way below two keepers.** That is a direct support for the
+exactly-one-goalkeeper rule, and it means the only route to a club without
+one is retirement — which is precisely the route the retirement change
+opens, and precisely what the new readiness warning covers.
 
-### That first query is a screening check, not the answer
+**2. Buying is confined to your own division.** `buy_player` matches
+`market_tier = v_club.league_tier`. Recovery therefore depends on that
+tier's pool having somebody in it, which no bound in the function expresses.
+Read from production:
 
-It greps for `v_size <comparison> <number>`, which finds the bound only if
-it is written that way. It would miss a floor expressed as a named
-constant, as `array_length(...)`, inside a helper function, or against a
-differently named variable — and it cannot tell a live bound from one in a
-comment. **A clean result narrows the risk; it does not close it.**
-
-So if the output is anything other than exactly `v_size >= 28` and
-`v_size <= 18`, or if you would simply rather read the thing itself, run
-this instead. Same project, also read-only — it prints the two functions in
-full:
-
-```sql
-select pg_get_functiondef(p.oid) as definition from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('buy_player', 'sell_player') order by p.proname;
+```
+                free agents    goalkeepers    cheapest    cheapest keeper
+   Bronze            37             7           1,500          4,000
+   Silver            39             4           4,000          8,000
+   Gold              34             2           3,000          3,000
+   Platinum          36             5          20,000         35,500
 ```
 
-Paste both definitions back and I will read them rather than pattern-match
-them. What I am looking for is any path that can refuse a purchase because
-the squad is **small**: `buy_player` should bound only the top. That
-asymmetry is the whole recovery path — a manager can buy all the way down,
-and cannot sell himself deeper.
+**Gold has two goalkeepers on the market.** If three Gold clubs lose a
+keeper to retirement in the same season, the third cannot replace him at
+any price. That is a thin margin to run a forfeit rule against, and it is
+the one number in this section I would watch rather than assume.
 
----
+**3. Everyone can currently afford it.** Checked club by club against each
+tier's cheapest signing:
+
+> managed clubs that could not afford any replacement in their tier: **none**
+> clubs that could afford an outfielder but not a goalkeeper: **none**
+
+The poorest manager holds 16,000 coins; the median holds 121,000. Platinum
+is the tier to watch — its floor price is 20,000 and its cheapest keeper
+35,500 — but no Platinum club is anywhere near that line today.
+
+### What this changes
+
+Nothing blocks Release B, which never depended on this. For the
+**retirement** change it removes the one condition I could not verify and
+replaces it with a smaller, more specific one: **before that change ships,
+the free-agent pool must hold enough goalkeepers per tier.** Two in Gold is
+not enough margin. That is a market question rather than a code one, and it
+belongs in the activation checklist rather than being a blocker.
 
 ## 6. The plan, and the activation season
 
@@ -641,9 +678,10 @@ boundary into 17.
 
 **Two conditions on all of it.** If the squad page cannot be fixed in season
 14, enforcement waits — a forfeit must never be the first time a manager
-learns his XI was illegal. And if `buy_player` turns out to carry a lower
-bound (section 4), the *retirement* change waits regardless, because a
-manager below eighteen could not rebuild.
+learns his XI was illegal. And the *retirement* change additionally waits on
+the goalkeeper supply in section 5: **two free keepers in Gold is not enough
+margin to retire into.** The recruitment functions themselves are no longer
+a condition — they came back clean.
 
 ### The switch
 
