@@ -39,14 +39,27 @@ export interface Played {
  * other side. A club two goals up does not profit from its opponent's
  * collapse, and a club five up is not robbed of four goals.
  *
- * "At least as good" is measured the way the table is -- goal difference
- * first, then goals scored:
+ * OLA'S RULE, chat 60: "preserve the played score if the non-offending
+ * side leads by at least three goals; otherwise award 3-0." So the test is
+ * the LEAD, and nothing else:
  *
- *   played 5-0, away cannot continue  ->  5-0 stands   (gd 5 beats gd 3)
- *   played 2-1, away cannot continue  ->  3-0 awarded  (gd 1 loses to gd 3)
- *   played 0-2, away cannot continue  ->  3-0 awarded  (gd -2 loses)
- *   played 4-1, away cannot continue  ->  4-1 stands   (gd level, 4 > 3)
+ *   played 5-0, away cannot continue  ->  5-0 stands   (lead 5)
+ *   played 5-2, away cannot continue  ->  5-2 stands   (lead 3, exactly)
+ *   played 4-1, away cannot continue  ->  4-1 stands   (lead 3, exactly)
+ *   played 3-0, away cannot continue  ->  3-0 stands   (lead 3; same thing)
+ *   played 2-1, away cannot continue  ->  3-0 awarded  (lead 1)
+ *   played 0-2, away cannot continue  ->  3-0 awarded  (lead -2)
  *   both cannot continue              ->  0-0, and NOT a draw
+ *
+ * THIS IS THE SAME FUNCTION IT WAS, WRITTEN HONESTLY. It used to compare
+ * (goal difference, goals scored) against (3, 3) lexicographically, which
+ * read as a tie-break rule and invited the question of what happens when
+ * the difference is three but fewer than three were scored. The answer is
+ * that it cannot happen: a lead of three or more with a non-negative goals
+ * against means at least three were scored, so the second clause never
+ * decided anything. sim/abandoned.ts compares the two forms across every
+ * score from 0-0 to 7-7 and they agree on all 192, which is what makes
+ * this a simplification rather than a change.
  *
  * For a pre-match forfeit the played score is 0-0, so this returns a plain
  * 3-0 -- the same function, and no second rule to keep in step.
@@ -59,9 +72,7 @@ export function awardedFrom(side: ForfeitSide, played: Played): Played {
 
   // the side that turned up, from its own point of view
   const [mine, theirs] = side === 'home' ? [away, home] : [home, away]
-  const stands =
-    mine - theirs > FORFEIT_GOALS ||
-    (mine - theirs === FORFEIT_GOALS && mine >= FORFEIT_GOALS)
+  const stands = mine - theirs >= FORFEIT_GOALS
 
   if (stands) return { home, away }
   return side === 'home'

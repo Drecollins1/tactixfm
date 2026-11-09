@@ -29,7 +29,7 @@
 import './env'
 import { Client } from 'pg'
 import { readFileSync } from 'node:fs'
-import { awardedFrom, standingFor, forfeitNote, type ForfeitSide } from '../lib/forfeit'
+import { awardedFrom, standingFor, forfeitNote, type ForfeitSide, type Played } from '../lib/forfeit'
 
 for (const line of readFileSync('.env.test.local', 'utf8').split(/\r?\n/)) {
   const at = line.indexOf('=')
@@ -170,6 +170,18 @@ const CASES: Case[] = [
   { name: 'the non-offending team is winning 2-1', side: 'away', played: { home: 2, away: 1 }, minute: 63 },
   { name: 'the non-offending team is losing 0-2', side: 'away', played: { home: 0, away: 2 }, minute: 58 },
   { name: 'both teams become unable to continue', side: 'both', played: { home: 1, away: 1 }, minute: 80 },
+  /**
+   * THE BOUNDARY, which Ola asked for by name. The rule is "a lead of at
+   * least three", so these two are the first scores on the right side of
+   * it -- and the pair that would move if anybody ever restated the rule
+   * as "three clear goals AND a clean sheet", or as a tie-break on goals
+   * scored. 4-1 keeps the opponent's goal; 5-2 keeps both of them.
+   */
+  { name: 'the boundary: winning 4-1, a lead of exactly three', side: 'away', played: { home: 4, away: 1 }, minute: 66 },
+  { name: 'the boundary: winning 5-2, a lead of exactly three', side: 'away', played: { home: 5, away: 2 }, minute: 74 },
+  // and the first score on the WRONG side of it, so the line is pinned
+  // from both directions rather than only from above
+  { name: 'just inside the line: winning 3-1, a lead of two', side: 'away', played: { home: 3, away: 1 }, minute: 52 },
 ]
 
 /**
@@ -245,6 +257,49 @@ async function main() {
     say(`   ${agreed} / ${compared} scores agree (3 sides x 0-7 x 0-7)`)
     ok('the SQL and the TypeScript award the same result, every time',
       agreed === compared, `${compared - agreed} differed`)
+
+    /* ------------------------------------------------------------ 0b */
+    rule('0b. THE SIMPLER RULE IS THE SAME RULE')
+    /**
+     * Ola restated it as "preserve the played score if the non-offending
+     * side leads by at least three goals". The code used to compare
+     * row(goal difference, goals scored) against row(3, 3) -- a tie-break
+     * form, which invited the question of what a difference of three with
+     * fewer than three scored should do.
+     *
+     * The answer is that it cannot arise: a lead of three or more with a
+     * non-negative goals-against means at least three were scored. So the
+     * second clause never decided anything, and the restatement is a
+     * simplification. That is asserted here rather than reasoned about,
+     * because "it cannot arise" is exactly the kind of claim that is wrong
+     * once in a hundred and ninety-two cases.
+     */
+    const lexicographic = (side: ForfeitSide, h: number, a: number): Played => {
+      if (side === 'both') return { home: 0, away: 0 }
+      const [mine, theirs] = side === 'home' ? [a, h] : [h, a]
+      const stands = mine - theirs > 3 || (mine - theirs === 3 && mine >= 3)
+      if (stands) return { home: h, away: a }
+      return side === 'home' ? { home: 0, away: 3 } : { home: 3, away: 0 }
+    }
+    let same = 0
+    let both = 0
+    for (const side of ['home', 'away', 'both'] as ForfeitSide[]) {
+      for (let h = 0; h <= 7; h++) {
+        for (let a = 0; a <= 7; a++) {
+          both++
+          const now = awardedFrom(side, { home: h, away: a })
+          const then = lexicographic(side, h, a)
+          if (now.home === then.home && now.away === then.away) same++
+          else say(`   differ: ${side} ${h}-${a}: lead-only ${now.home}-${now.away},`
+            + ` lexicographic ${then.home}-${then.away}`)
+        }
+      }
+    }
+    say(`   ${same} / ${both} identical to the form it replaced`)
+    ok('"a lead of three" and the old tie-break decide every score alike',
+      same === both, `${both - same} differed`)
+    say('   -> so the restatement changed the wording and not the behaviour,')
+    say('      and the four cases already reviewed still hold as reviewed.')
 
     /* ------------------------------------------------------------- 1-4 */
     let n = 0

@@ -107,7 +107,9 @@ export async function GET(request: Request) {
      */
     const { data: squad } = await supabaseAdmin
       .from('players')
-      .select('id, name, position, plays, squad_role, age, overall_rating, retiring')
+      // injured_for, because an injured keeper does not keep goal and an
+      // injured man does not count towards the minimum side (chat 60)
+      .select('id, name, position, plays, squad_role, age, overall_rating, retiring, injured_for')
       .eq('club_id', club.id)
 
     const squadRows = squad ?? []
@@ -174,6 +176,22 @@ export async function GET(request: Request) {
 
     const keepers = squadRows.filter((p) => p.position === 'GK')
     const bench = squadRows.filter((p) => p.squad_role === 'Bench')
+
+    /**
+     * THE ELEVEN, NOT THE SQUAD (chat 60).
+     *
+     * `keepers` counts goalkeepers anywhere in the squad, which answers a
+     * different question. The rule a fixture turns on is EXACTLY ONE FIT
+     * GOALKEEPER IN THE STARTING XI, and a manager with three keepers in
+     * his squad and none in his side passes the squad test and still
+     * cannot start. He is the one who most needs telling.
+     *
+     * Injured men are excluded, because an injured keeper does not keep
+     * goal -- the same rule the match uses, so the warning and the fixture
+     * cannot disagree about whether the side is legal.
+     */
+    const fitXi = xi.filter((p) => Number(p.injured_for ?? 0) <= 0)
+    const keepersInXi = fitXi.filter((p) => p.position === 'GK').length
     const leaving = squadRows
       .filter((p) => p.retiring)
       .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
@@ -184,6 +202,9 @@ export async function GET(request: Request) {
       bench: bench.length,
       benchWanted: BENCH_WANTED,
       keepers: keepers.length,
+      /** fit men in the side he has actually named, and keepers among them */
+      fitXi: fitXi.length,
+      keepersInXi,
       /** what the squad will hold once everyone flagged has gone */
       afterRetirements: squadSize - leaving.length,
       /** and how many keepers it will have left */

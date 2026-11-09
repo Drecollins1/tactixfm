@@ -56,24 +56,27 @@ comment on column public.matches.awarded_home is
 -- ONE DEFINITION, read by the engine write-back, by finish_matches() and by
 -- the pages, so the three can never disagree about what a match was given.
 --
--- The rule is football's: three-nil against the side that could not carry
--- on, UNLESS the score it was abandoned at was already at least as good for
--- the other side -- a club two goals up does not get a better result out of
--- its opponent's collapse, and a club five up is not robbed of four goals.
+-- Ola's rule, chat 60: "preserve the played score if the non-offending side
+-- leads by at least three goals; otherwise award 3-0." A club two goals up
+-- does not get a better result out of its opponent's collapse, and a club
+-- five up is not robbed of four goals. The test is the LEAD, and nothing
+-- else:
 --
--- "At least as good" is measured the way the table is: goal difference
--- first, then goals scored.
---
---   played 5-0, away cannot continue  ->  5-0 stands   (gd 5 beats gd 3)
---   played 2-1, away cannot continue  ->  3-0 awarded  (gd 1 loses to gd 3)
---   played 0-2, away cannot continue  ->  3-0 awarded  (gd -2 loses)
---   played 4-1, away cannot continue  ->  4-1 stands   (gd 3 level, 4 > 3)
+--   played 5-0, away cannot continue  ->  5-0 stands   (lead 5)
+--   played 5-2, away cannot continue  ->  5-2 stands   (lead 3, exactly)
+--   played 4-1, away cannot continue  ->  4-1 stands   (lead 3, exactly)
+--   played 3-0, away cannot continue  ->  3-0 stands   (lead 3; same thing)
+--   played 2-1, away cannot continue  ->  3-0 awarded  (lead 1)
+--   played 0-2, away cannot continue  ->  3-0 awarded  (lead -2)
 --   both cannot continue              ->  0-0, and not a draw
 --
--- THE 4-1 CASE IS THE BOUNDARY and it is a judgement, not a derivation:
--- equal goal difference, one more goal scored, so the played score is kept
--- and the offending club keeps the goal it scored against. Ola should say
--- whether he would rather 3-0 won that tie.
+-- THIS IS THE SAME FUNCTION IT WAS, WRITTEN HONESTLY. It compared
+-- row(goal difference, goals scored) against row(3, 3), which read as a
+-- tie-break and invited the question of what happens when the difference is
+-- three but fewer than three were scored. It cannot happen: a lead of three
+-- or more with a non-negative goals-against means at least three were
+-- scored, so the second clause never decided anything. sim/abandoned.ts
+-- compares both forms across every score from 0-0 to 7-7.
 
 create or replace function public.awarded_from(
   p_side text, p_home integer, p_away integer
@@ -88,16 +91,14 @@ as $$
 
     -- home could not carry on, so away is the side that gets the result
     when p_side = 'home' then
-      case when row(coalesce(p_away, 0) - coalesce(p_home, 0), coalesce(p_away, 0))
-                >= row(3, 3)
+      case when coalesce(p_away, 0) - coalesce(p_home, 0) >= 3
            then array[coalesce(p_home, 0), coalesce(p_away, 0)]
            else array[0, 3]
       end
 
     -- away could not carry on
     when p_side = 'away' then
-      case when row(coalesce(p_home, 0) - coalesce(p_away, 0), coalesce(p_home, 0))
-                >= row(3, 3)
+      case when coalesce(p_home, 0) - coalesce(p_away, 0) >= 3
            then array[coalesce(p_home, 0), coalesce(p_away, 0)]
            else array[3, 0]
       end

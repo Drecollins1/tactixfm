@@ -25,6 +25,8 @@ const ok = (name: string, cond: boolean, got = '') => {
 /** A club in good order: full side, full bench, three keepers, nobody going. */
 const fine: Readiness = {
   squadSize: 25, xi: 11, bench: 7, benchWanted: 7, keepers: 3,
+  // eleven fit men with exactly one keeper among them -- a legal side
+  fitXi: 11, keepersInXi: 1,
   afterRetirements: 25, keepersAfter: 3, retiring: [],
   retiresAt: '2026-11-15T21:00:00.000Z',
   windowClosesAt: '2026-11-09T23:00:00.000Z',
@@ -203,6 +205,104 @@ ok('with no "leaves on" line and no null in the text',
   !noDates!.lines.some((l) => l.includes('null') || l.includes('undefined')),
   JSON.stringify(noDates?.lines))
 ok('and the headline is intact', Boolean(noDates?.headline))
+
+/* ------------------------------------------------------------------- */
+rule('THE GOALKEEPER IN THE ELEVEN (chat 60)')
+/**
+ * Ola kept the exactly-one-goalkeeper requirement and asked for a clear
+ * warning, with the manager responsible for the correction. These are the
+ * cases a 3-0 could otherwise be the first news of.
+ *
+ * The important distinction is SQUAD versus SELECTION. A manager with
+ * three keepers and none of them in his side must not be told he has no
+ * goalkeeper: he has three, and the fix is one tap on the Squad page.
+ */
+const noneNamed = readinessNote({ ...fine, keepersInXi: 0 }, LAGOS)
+say(`   "${noneNamed?.headline}"`)
+for (const l of noneNamed?.lines ?? []) say(`      ${l}`)
+ok('it says something', noneNamed !== null)
+ok('and it is URGENT: this fixture cannot start', noneNamed?.urgent === true)
+ok('the headline is about the ELEVEN, not the squad',
+  Boolean(noneNamed?.headline.includes('eleven')), noneNamed?.headline)
+ok('IT DOES NOT CLAIM HE HAS NO GOALKEEPER -- he has three',
+  !noneNamed!.headline.includes('squad has no goalkeeper'), noneNamed?.headline)
+ok('and it names the fix and where to make it',
+  noneNamed!.lines.some((l) => l.includes('Squad page')), JSON.stringify(noneNamed?.lines))
+
+const twoNamed = readinessNote({ ...fine, keepersInXi: 2 }, LAGOS)
+say(`   "${twoNamed?.headline}"`)
+for (const l of twoNamed?.lines ?? []) say(`      ${l}`)
+ok('two keepers in the side is urgent too', twoNamed?.urgent === true)
+ok('the headline counts them',
+  Boolean(twoNamed?.headline.includes('2 goalkeepers')), twoNamed?.headline)
+ok('and it says exactly one may start',
+  twoNamed!.lines.some((l) => l.includes('Exactly one may start')),
+  JSON.stringify(twoNamed?.lines))
+
+// the keeper is in the side but injured: a different sentence, because
+// "put a fit goalkeeper in" is the fix and "you have none" is not true
+const keeperHurt = readinessNote({ ...fine, keepers: 1, keepersInXi: 0, fitXi: 10 }, LAGOS)
+say(`   "${keeperHurt?.headline}"`)
+for (const l of keeperHurt?.lines ?? []) say(`      ${l}`)
+ok('an injured only-keeper is urgent', keeperHurt?.urgent === true)
+ok('and the note says he is injured rather than missing',
+  keeperHurt!.lines.some((l) => l.includes('injured')), JSON.stringify(keeperHurt?.lines))
+
+// no keeper ANYWHERE still gets the older, blunter message
+const noneAtAll = readinessNote({ ...fine, keepers: 0, keepersInXi: 0 }, LAGOS)
+ok('a squad with no keeper at all still reads "Your squad has no goalkeeper."',
+  noneAtAll?.headline === 'Your squad has no goalkeeper.', noneAtAll?.headline)
+
+rule('INJURED MEN IN THE ELEVEN')
+/**
+ * This case found a real gap. With a full eleven named, a full bench and
+ * nobody retiring, readinessNote returned NULL -- so a manager who would
+ * take the field with nine saw no panel at all, and the injury line could
+ * never be reached. It needed a headline of its own.
+ */
+const hurt = readinessNote({ ...fine, fitXi: 9 }, LAGOS)
+say(`   "${hurt?.headline}"`)
+for (const l of hurt?.lines ?? []) say(`      ${l}`)
+ok('THERE IS A PANEL AT ALL -- there was not, before this test', hurt !== null)
+ok('the headline says what he would start with',
+  Boolean(hurt?.headline.includes('start with 9')), hurt?.headline)
+ok('and a line says how many are injured',
+  hurt!.lines.some((l) => l === '2 players in your eleven are injured.'),
+  JSON.stringify(hurt?.lines))
+ok('nine fit men is a legal side, so it is NOT urgent', hurt?.urgent === false)
+
+const oneHurt = readinessNote({ ...fine, fitXi: 10 }, LAGOS)
+ok('one reads "One player ... is injured"',
+  oneHurt!.lines.some((l) => l.includes('One player') && l.includes('is injured')),
+  JSON.stringify(oneHurt?.lines))
+
+// below the minimum side, and now it IS urgent
+const tooFew = readinessNote({ ...fine, fitXi: 5 }, LAGOS)
+say(`   "${tooFew?.headline}"`)
+for (const l of tooFew?.lines ?? []) say(`      ${l}`)
+ok('five fit men in the eleven IS urgent', tooFew?.urgent === true)
+ok('and it still names the number', Boolean(tooFew?.headline.includes('5')),
+  tooFew?.headline)
+
+rule('AND NOTHING CHANGES FOR A CALLER THAT SENDS NEITHER COUNT')
+/**
+ * fitXi and keepersInXi are optional. A payload without them -- the shape
+ * Release A ships today -- must behave exactly as it does now, or this
+ * would be a change to a live panel rather than an addition to it.
+ */
+const { fitXi: _f, keepersInXi: _k, ...old } = fine
+ok('a club in good order is still silent', readinessNote(old, LAGOS) === null)
+const oldShortBench = readinessNote({ ...old, bench: 4 }, LAGOS)
+ok('a short bench still reads the same and is still not urgent',
+  oldShortBench?.headline === 'Your bench has 4 of 7 substitutes.'
+  && oldShortBench?.urgent === false, oldShortBench?.headline)
+const oldRetiring = readinessNote({ ...old, afterRetirements: 24, retiring: [man()] }, LAGOS)
+ok('a retirement still reads the same',
+  oldRetiring?.headline === 'One of your players retires when the season turns.',
+  oldRetiring?.headline)
+ok('and no line mentions injuries, because nothing said there were any',
+  !oldRetiring!.lines.some((l) => l.includes('injured')),
+  JSON.stringify(oldRetiring?.lines))
 
 say()
 say(fail === 0 ? 'ALL CHECKS PASSED.' : `${fail} FAILED.`)
