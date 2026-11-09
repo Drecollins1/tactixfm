@@ -695,6 +695,373 @@ async function main() {
     ok('the bench is still seven', stateOf(fake).bench.length, 7)
   }
 
+  head('14. WHERE EACH MAN STANDS — two centre-backs, saved and read back')
+  /**
+   * The case the recording showed. Two men of the same position trade
+   * places, so `positions` is identical before and after -- both still
+   * play CB. Unless the PLACES are stored as well, the whole thing is
+   * invisible to a save and dies with the page (Ola, 9 November).
+   */
+  {
+    fake.reset()
+    const players = fake.tables.players as Row[]
+    const XI = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11']
+    const BENCH = ['p12', 'p13', 'p14', 'p15', 'p16', 'p17', 'p18']
+    const mine = XI.map((playerId, i) => ({ playerId, slot: i }))
+    const sideOf = (places: { playerId: string; slot: number }[]) => ({
+      formation: '4-4-2', tactic: 'balanced', startingXI: XI, bench: BENCH,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+      places,
+    })
+
+    const first = await post(route, sideOf(mine))
+    ok('an arrangement saves',
+      [first.status, first.body.ok, first.body.placesSaved], [200, true, true])
+
+    // p02 and p03 are the two centre-backs: they change places, nobody else does
+    const swapped = mine.map((p) =>
+      p.playerId === 'p02' ? { ...p, slot: 2 }
+        : p.playerId === 'p03' ? { ...p, slot: 1 } : p)
+    const again = await post(route, sideOf(swapped))
+    ok('and so does the swap', [again.status, again.body.ok], [200, true])
+
+    const back = await get(route)
+    const where = Object.fromEntries(
+      (back.players as Row[])
+        .filter((p) => p.squad_role === 'Starting XI')
+        .map((p) => [p.id as string, (p.pitch_slot as number | null) ?? null]),
+    )
+    ok('READING IT BACK PUTS THEM IN EACH OTHER’S PLACES',
+      [where.p02, where.p03], [2, 1])
+    ok('and nobody else moved',
+      XI.filter((id) => id !== 'p02' && id !== 'p03').map((id) => where[id]),
+      [0, 3, 4, 5, 6, 7, 8, 9, 10])
+    ok('while what they play is untouched, which is what the engine reads',
+      [stateOf(fake).plays.p02, stateOf(fake).plays.p03], [null, null])
+    ok('a man outside the eleven holds no place',
+      (players.find((p) => p.id === 'p19')!.pitch_slot as number | null) ?? null, null)
+
+    const twice = await post(route, sideOf(mine.map((p) => ({ ...p, slot: 0 }))))
+    ok('two men cannot be given one place',
+      [twice.status, twice.body.error],
+      [400, 'Two players cannot stand in the same place.'])
+    const far = await post(route, sideOf([{ playerId: 'p01', slot: 11 }]))
+    ok('and a place off the pitch is refused',
+      [far.status, far.body.error], [400, 'That is not a place on the pitch.'])
+  }
+
+  head('15. WHEN THE ARRANGEMENT CANNOT BE STORED')
+  /**
+   * Ola, 9 November, reviewing the first version: "a failed read returns
+   * null as though successful, individual update errors are ignored, and
+   * the response sets placesSaved based on whether a payload was supplied.
+   * The page can consequently announce 'Saved' when the arrangement was not
+   * stored."
+   *
+   * All of that was true. These are the four ways it can go wrong, each
+   * told apart from the others, because the mistake underneath was treating
+   * every failure as the one harmless failure.
+   */
+  {
+    const XI = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11']
+    const BENCH = ['p12', 'p13', 'p14', 'p15', 'p16', 'p17', 'p18']
+    const mine = XI.map((playerId, i) => ({ playerId, slot: i }))
+    const sideOf = (places: { playerId: string; slot: number }[] | undefined) => ({
+      formation: '4-4-2', tactic: 'attacking', startingXI: XI, bench: BENCH,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+      ...(places ? { places } : {}),
+    })
+
+    // ---- a database that has never had migration 087 ---------------------
+    fake.reset()
+    fake.absent('players.pitch_slot', 'rpc:set_pitch_slots')
+    {
+      const body = await get(route)
+      ok('AN OLDER DATABASE STILL LOADS THE SQUAD',
+        [body.ok, (body.players as Row[]).length > 0], [true, true])
+      ok('and says plainly that arrangements are off',
+        (body.arrangements as { available: boolean }).available, false)
+      ok('naming the migration rather than blaming the database',
+        /087/.test(String((body.arrangements as { why: string }).why)), true)
+
+      const saved = await post(route, sideOf(mine))
+      ok('a save still goes through', [saved.status, saved.body.ok], [200, true])
+      ok('AND DOES NOT CLAIM THE ARRANGEMENT WAS STORED', saved.body.placesSaved, false)
+      ok('the side itself did save', stateOf(fake).tactic, 'attacking')
+    }
+
+    // ---- a read that fails for some OTHER reason -------------------------
+    fake.reset()
+    fake.breakOn({ select: 'pitch_slot' },
+      { status: 500, code: '57P01', message: 'terminating connection due to administrator command' })
+    {
+      const body = await get(route)
+      ok('a broken read still lets the squad load', body.ok, true)
+      ok('but arrangements are off', (body.arrangements as { available: boolean }).available, false)
+      ok('AND THE REASON IS THE DATABASE’S, NOT "087 IS MISSING"',
+        [/087/.test(String((body.arrangements as { why: string }).why)),
+          /terminating connection/.test(String((body.arrangements as { why: string }).why))],
+        [false, true])
+    }
+
+    // ---- a write that fails for some OTHER reason ------------------------
+    fake.reset()
+    fake.breakOn({ rpc: 'set_pitch_slots' },
+      { status: 500, code: '40001', message: 'could not serialize access due to concurrent update' })
+    {
+      const before = stateOf(fake)
+      const saved = await post(route, sideOf(mine))
+      ok('THE SAVE IS NOT REPORTED AS A SUCCESS', [saved.status, saved.body.ok], [400, false])
+      ok('and it does not claim the arrangement was stored', saved.body.placesSaved, false)
+      ok('the message says the side saved and the arrangement did not',
+        [/side was saved/.test(String(saved.body.error)),
+          /could not serialize/.test(String(saved.body.error))],
+        [true, true])
+      ok('which is true: the tactic really did save',
+        [before.tactic, stateOf(fake).tactic], ['balanced', 'attacking'])
+      ok('and not one man holds a place',
+        (fake.tables.players as Row[]).filter((p) => p.pitch_slot !== null
+          && p.pitch_slot !== undefined).length, 0)
+    }
+
+    // ---- an arrangement that does not cover the eleven -------------------
+    fake.reset()
+    {
+      const before = stateOf(fake)
+      const short = await post(route, sideOf(mine.slice(0, 10)))
+      ok('AN ARRANGEMENT MISSING A MAN IS REFUSED',
+        [short.status, short.body.error],
+        [400, 'An arrangement must place all 11 of your eleven, not 10.'])
+      ok('AND NOTHING AT ALL WAS WRITTEN FIRST',
+        [stateOf(fake).tactic, fake.writes.length, fake.rpcs.length],
+        [before.tactic, 0, 0])
+
+      const twice = await post(route, sideOf(mine.map((p) => ({ ...p, slot: 0 }))))
+      ok('two men in one place is refused before any write',
+        [twice.status, twice.body.error, fake.rpcs.length],
+        [400, 'Two players cannot stand in the same place.', 0])
+
+      const doubled = await post(route, sideOf([
+        ...mine.slice(0, 10), { playerId: 'p01', slot: 10 },
+      ]))
+      ok('a man given two places is refused before any write',
+        [doubled.status, doubled.body.error, fake.rpcs.length],
+        [400, 'A player was given two places.', 0])
+
+      const far = await post(route, sideOf(
+        mine.map((p) => (p.playerId === 'p01' ? { ...p, slot: 11 } : p))))
+      ok('a place off the pitch is refused before any write',
+        [far.status, far.body.error, fake.rpcs.length],
+        [400, 'That is not a place on the pitch.', 0])
+
+      const stranger = await post(route, sideOf(
+        mine.map((p) => (p.playerId === 'p01' ? { playerId: 'p19', slot: 0 } : p))))
+      ok('a man outside the eleven is refused before any write',
+        [stranger.status, stranger.body.error, fake.rpcs.length],
+        [400, 'One of those players is not in your Starting XI.', 0])
+    }
+
+    // ---- and the ordinary case still works, with the faults cleared ------
+    fake.reset()
+    {
+      const saved = await post(route, sideOf(mine))
+      ok('a mended database stores it and says so',
+        [saved.status, saved.body.ok, saved.body.placesSaved], [200, true, true])
+      const back = await get(route)
+      ok('one call to the function, not eleven updates',
+        fake.rpcs.filter((r) => r.name === 'set_pitch_slots').length, 1)
+      ok('and every man came back in his place',
+        (back.players as Row[])
+          .filter((p) => p.squad_role === 'Starting XI')
+          .map((p) => p.pitch_slot)
+          .sort((a, b) => Number(a) - Number(b)),
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+      ok('and arrangements are reported as on',
+        (back.arrangements as { available: boolean }).available, true)
+    }
+  }
+
+  head('16. A FAULT IS NOT AN ABSENT MIGRATION')
+  /**
+   * Ola, 9 November, reviewing the second version: "{code:'42501',
+   * message:'permission denied for function set_pitch_slots'} is classified
+   * as an absent migration. A known permission error must never be
+   * overridden by text mentioning the function."
+   *
+   * It was, and the fallback it came from was worse than that one example
+   * suggests. plpgsql writes 'PL/pgSQL function set_pitch_slots(uuid,jsonb)
+   * line 58' into the CONTEXT of every error raised anywhere inside the
+   * function, so a regex looking for the function's name in the message
+   * matched very nearly every real fault the function could produce --
+   * timeouts, deadlocks, dropped connections, a revoked grant -- and
+   * answered all of them with "arrangements are not switched on yet".
+   *
+   * That is the original bug wearing a different hat. A manager told
+   * "arrangements are off" puts his swap down to a feature not being ready
+   * and stops trying; a manager told the save failed presses Save again.
+   *
+   * So: the code is the evidence. These are the messages designed to fool
+   * the prose, each of them now a reported failure.
+   */
+  {
+    const XI = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11']
+    const BENCH = ['p12', 'p13', 'p14', 'p15', 'p16', 'p17', 'p18']
+    const mine = XI.map((playerId, i) => ({ playerId, slot: i }))
+    const sideOf = (places: { playerId: string; slot: number }[] | undefined) => ({
+      formation: '4-4-2', tactic: 'attacking', startingXI: XI, bench: BENCH,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+      ...(places ? { places } : {}),
+    })
+
+    /** Every one of these names the function, and none is an absent migration. */
+    const liars = [
+      {
+        what: 'a revoked grant',
+        err: {
+          status: 403, code: '42501',
+          message: 'permission denied for function set_pitch_slots',
+        },
+        shows: /permission denied/,
+      },
+      {
+        what: 'a statement timeout inside the function',
+        err: {
+          status: 500, code: '57014',
+          message: 'canceling statement due to statement timeout\n'
+            + 'CONTEXT:  SQL statement "update players p set pitch_slot = g.slot '
+            + 'from (select (e->>\'playerId\')::uuid as player_id from '
+            + 'jsonb_array_elements(p_places) e) g where p.id = g.player_id"\n'
+            + 'PL/pgSQL function set_pitch_slots(uuid,jsonb) line 58 at SQL statement',
+        },
+        shows: /statement timeout/,
+      },
+      {
+        what: 'a deadlock inside the function',
+        err: {
+          status: 500, code: '40P01',
+          message: 'deadlock detected\n'
+            + 'CONTEXT:  PL/pgSQL function set_pitch_slots(uuid,jsonb) line 58 at SQL statement',
+        },
+        shows: /deadlock detected/,
+      },
+      {
+        what: 'the function existing twice over',
+        err: {
+          status: 300, code: 'PGRST203',
+          message: 'Could not choose the best candidate function between: '
+            + 'public.set_pitch_slots(p_club_id => uuid, p_places => jsonb), '
+            + 'public.set_pitch_slots(p_club_id => uuid, p_places => json)',
+        },
+        shows: /best candidate function/,
+      },
+      {
+        what: 'a failure carrying no code at all',
+        err: {
+          status: 500, code: '',
+          message: 'column players.pitch_slot does not exist',
+        },
+        shows: /does not exist/,
+      },
+    ]
+
+    for (const liar of liars) {
+      fake.reset()
+      fake.breakOn({ rpc: 'set_pitch_slots' }, liar.err)
+      const saved = await post(route, sideOf(mine))
+      ok(`${liar.what} IS A FAILURE, NOT A MISSING MIGRATION`,
+        [saved.status, saved.body.ok, saved.body.placesSaved,
+          (saved.body.arrangements as { available: boolean }).available],
+        [400, false, false, true])
+      ok('  the manager is told what actually went wrong',
+        [liar.shows.test(String(saved.body.error)),
+          /087/.test(String(saved.body.error))],
+        [true, false])
+      ok('  and no man was left holding a place',
+        (fake.tables.players as Row[])
+          .filter((p) => p.pitch_slot !== null && p.pitch_slot !== undefined).length, 0)
+    }
+
+    /**
+     * The same two liars on the READ, where the cost of getting it wrong is
+     * that the page hides the warning banner and goes on promising to keep a
+     * swap it cannot keep.
+     */
+    for (const liar of liars.slice(0, 2)) {
+      fake.reset()
+      fake.breakOn({ select: 'pitch_slot' }, liar.err)
+      const body = await get(route)
+      ok(`on the read, ${liar.what} is the database's own reason`,
+        [body.ok, (body.arrangements as { available: boolean }).available,
+          liar.shows.test(String((body.arrangements as { why: string }).why)),
+          /087/.test(String((body.arrangements as { why: string }).why))],
+        [true, false, true, false])
+    }
+
+    /* ---- and the two that genuinely are an absent migration -------------- */
+    fake.reset()
+    fake.breakOn({ rpc: 'set_pitch_slots' }, {
+      status: 404, code: 'PGRST202',
+      message: 'Could not find the function public.set_pitch_slots(p_club_id, p_places) in the schema cache',
+    })
+    {
+      const saved = await post(route, sideOf(mine))
+      ok('AN ABSENT FUNCTION IS STILL AN ABSENT MIGRATION',
+        [saved.status, saved.body.ok, saved.body.placesSaved,
+          (saved.body.arrangements as { available: boolean }).available],
+        [200, true, false, false])
+      ok('  and it names 087', /087/.test(
+        String((saved.body.arrangements as { why: string }).why)), true)
+    }
+
+    fake.reset()
+    fake.breakOn({ select: 'pitch_slot' }, {
+      status: 400, code: '42703', message: 'column players.pitch_slot does not exist',
+    })
+    {
+      const body = await get(route)
+      ok('AN ABSENT COLUMN IS STILL AN ABSENT MIGRATION',
+        [body.ok, (body.arrangements as { available: boolean }).available,
+          /087/.test(String((body.arrangements as { why: string }).why))],
+        [true, false, true])
+    }
+
+    /* ---- a failed save can be retried, and the retry stores it ----------- */
+    /**
+     * "Preserve the manager's pending changes when saving fails, so they can
+     * retry" (Ola, 9 November). The page keeps them because it only clears
+     * what it is holding on a 200 -- section 15 of sim/squad-swap.ts has the
+     * page's side of that. What is provable here is the other half: that the
+     * identical arrangement, sent again once the fault has gone, is stored.
+     */
+    fake.reset()
+    fake.breakOn({ rpc: 'set_pitch_slots' }, {
+      status: 403, code: '42501',
+      message: 'permission denied for function set_pitch_slots',
+    })
+    {
+      const refused = await post(route, sideOf(mine))
+      ok('A REFUSED SAVE LEAVES NOTHING BEHIND TO UNDO',
+        [refused.status, refused.body.placesSaved,
+          (fake.tables.players as Row[])
+            .filter((p) => p.pitch_slot !== null && p.pitch_slot !== undefined).length],
+        [400, false, 0])
+      ok('  and invites the manager to try again',
+        /Press Save again/.test(String(refused.body.error)), true)
+
+      fake.mend()
+      const again = await post(route, sideOf(mine))
+      ok('  AND THE SAME ARRANGEMENT, SENT AGAIN, IS STORED',
+        [again.status, again.body.ok, again.body.placesSaved], [200, true, true])
+      const back = await get(route)
+      ok('  with every man in the place he was given',
+        (back.players as Row[])
+          .filter((p) => p.squad_role === 'Starting XI')
+          .map((p) => p.pitch_slot)
+          .sort((a, b) => Number(a) - Number(b)),
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    }
+  }
+
   head('VERDICT')
   console.log(`${pass} checks passed, ${fail} failed`)
   for (const f of failures) console.log('  FAIL  ' + f)
