@@ -58,7 +58,7 @@ export async function GET(request: Request) {
     const { data: matches, error: matchErr } = await supabaseAdmin
       .from('matches')
       .select(
-        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, is_friendly',
+        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, is_friendly, forfeit, abandoned, awarded_home, awarded_away',
       )
       .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
       .order('match_date', { ascending: true })
@@ -116,7 +116,7 @@ export async function GET(request: Request) {
       if (active?.id === drainingSeason) {
         const { data: archived } = await supabaseAdmin
           .from('match_archive')
-          .select('id, round, played_at, home_club_id, away_club_id, home_score, away_score, league_id')
+          .select('id, round, played_at, home_club_id, away_club_id, home_score, away_score, league_id, forfeit, abandoned_minute, awarded_home, awarded_away')
           .eq('season_id', drainingSeason)
           .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
 
@@ -135,6 +135,15 @@ export async function GET(request: Request) {
             away_club_id: (a.away_club_id as string) ?? null,
             home_score: a.home_score as number | null,
             away_score: a.away_score as number | null,
+            // a forfeit has to survive the rollover or the 3-0 with no
+            // goalscorers under it becomes unexplainable (086)
+            forfeit: (a.forfeit ?? null) as string | null,
+            awarded_home: (a.awarded_home ?? null) as number | null,
+            awarded_away: (a.awarded_away ?? null) as number | null,
+            // the archive keeps the minute, not the whole record
+            abandoned: a.abandoned_minute == null
+              ? null
+              : { minute: a.abandoned_minute as number },
             // a friendly is written with league_id null (054), and the
             // archive keeps that, so it is still exactly recoverable
             is_friendly: a.league_id === null,
@@ -224,9 +233,42 @@ export async function GET(request: Request) {
       const us = atHome ? m.home_score : m.away_score
       const them = atHome ? m.away_score : m.home_score
 
-      let outcome: 'W' | 'D' | 'L' | null = null
-      if (m.status === 'completed' && typeof us === 'number' && typeof them === 'number') {
-        outcome = us > them ? 'W' : us === them ? 'D' : 'L'
+      /**
+       * A FIXTURE THAT WAS NOT PLAYED OUT (chat 60).
+       *
+       * Two numbers, not one. `us`/`them` stay the score PLAYED -- nought
+       * each for a fixture that never started, 2-1 for one abandoned at
+       * 2-1 -- and `awardedUs`/`awardedThem` carry what it was given. The
+       * row shows the award, because that is the result; the note under it
+       * explains where the award came from. Collapsing the two would make
+       * a 3-0 appear with no goalscorers behind it and nothing to say why.
+       */
+      const forfeit = (m as { forfeit?: string | null }).forfeit ?? null
+      const abandonedAt = ((m as { abandoned?: { minute?: number } | null }).abandoned
+        ?.minute ?? null) as number | null
+      const awardedHome = (m as { awarded_home?: number | null }).awarded_home ?? null
+      const awardedAway = (m as { awarded_away?: number | null }).awarded_away ?? null
+
+      // a pre-match forfeit has no award column of its own: resolve_forfeit
+      // writes the 3-0 straight into the score, because no football existed
+      const awardedUs = awardedHome === null && awardedAway === null
+        ? us
+        : atHome ? awardedHome : awardedAway
+      const awardedThem = awardedHome === null && awardedAway === null
+        ? them
+        : atHome ? awardedAway : awardedHome
+
+      let outcome: 'W' | 'D' | 'L' | 'F' | null = null
+      if (m.status === 'completed' && forfeit === 'both') {
+        // NEVER A D. Ola's rule: a double forfeit must not count or display
+        // as an ordinary draw, and 0-0 beside a grey D is that display.
+        outcome = 'F'
+      } else if (
+        m.status === 'completed'
+        && typeof awardedUs === 'number'
+        && typeof awardedThem === 'number'
+      ) {
+        outcome = awardedUs > awardedThem ? 'W' : awardedUs === awardedThem ? 'D' : 'L'
       }
 
       return {
@@ -239,6 +281,10 @@ export async function GET(request: Request) {
         // the score stays hidden until full time
         us: m.status === 'completed' ? us ?? null : null,
         them: m.status === 'completed' ? them ?? null : null,
+        awardedUs: m.status === 'completed' ? awardedUs ?? null : null,
+        awardedThem: m.status === 'completed' ? awardedThem ?? null : null,
+        forfeit: m.status === 'completed' ? (forfeit as 'home' | 'away' | 'both' | null) : null,
+        abandonedAt: m.status === 'completed' ? abandonedAt : null,
         outcome,
         /**
          * A friendly carries no round and no league (054), so the row used

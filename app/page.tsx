@@ -29,8 +29,16 @@ interface Result {
   id: string
   home: string
   away: string
+  /** the score shown: the AWARDED one where a fixture was not played out */
   homeScore: number
   awayScore: number
+  /**
+   * A FIXTURE THAT WAS NOT PLAYED OUT (chat 60). The front page is the one
+   * screen somebody reads without being signed in, so a 3-0 with nobody
+   * having scored it needs a word beside it here most of all. Null on
+   * every result in the game today.
+   */
+  forfeit?: 'home' | 'away' | 'both' | null
 }
 
 async function snapshot(): Promise<{
@@ -119,14 +127,14 @@ async function snapshot(): Promise<{
        */
       supabase
         .from('matches')
-        .select('id, home_club_id, away_club_id, home_score, away_score, match_date')
+        .select('id, home_club_id, away_club_id, home_score, away_score, match_date, forfeit, awarded_home, awarded_away')
         .eq('status', 'completed')
         .eq('is_friendly', false)
         .order('match_date', { ascending: false })
         .limit(6),
       supabaseAdmin
         .from('match_archive')
-        .select('id, home_name, away_name, home_score, away_score, played_at')
+        .select('id, home_name, away_name, home_score, away_score, played_at, forfeit, awarded_home, awarded_away')
         .order('played_at', { ascending: false })
         .limit(6),
     ])
@@ -151,20 +159,24 @@ async function snapshot(): Promise<{
 
     /** both tables, newest first, six kept */
     const merged: (Result & { at: number })[] = [
+      // the AWARDED score where there is one: a match abandoned at 2-1 is
+      // a 3-0 in the table, and the front page must agree with the table
       ...rows.map((m) => ({
         id: m.id as string,
         home: names.get(m.home_club_id as string) ?? '',
         away: names.get(m.away_club_id as string) ?? '',
-        homeScore: Number(m.home_score ?? 0),
-        awayScore: Number(m.away_score ?? 0),
+        homeScore: Number(m.awarded_home ?? m.home_score ?? 0),
+        awayScore: Number(m.awarded_away ?? m.away_score ?? 0),
+        forfeit: (m.forfeit ?? null) as 'home' | 'away' | 'both' | null,
         at: new Date(String(m.match_date)).getTime(),
       })),
       ...(recentArchived.data ?? []).map((m) => ({
         id: m.id as string,
         home: String(m.home_name ?? ''),
         away: String(m.away_name ?? ''),
-        homeScore: Number(m.home_score ?? 0),
-        awayScore: Number(m.away_score ?? 0),
+        homeScore: Number(m.awarded_home ?? m.home_score ?? 0),
+        awayScore: Number(m.awarded_away ?? m.away_score ?? 0),
+        forfeit: (m.forfeit ?? null) as 'home' | 'away' | 'both' | null,
         at: new Date(String(m.played_at)).getTime(),
       })),
     ]
@@ -275,6 +287,25 @@ export default async function Home() {
                       <span className="ce-home">{r.home}</span>
                       <span className="ce-score">
                         {r.homeScore}&ndash;{r.awayScore}
+                        {/*
+                          A 3-0 nobody scored, or a 0-0 that is not a draw.
+                          Three letters rather than a sentence, because this
+                          list is six lines on a phone -- but the title
+                          carries the whole of it for anyone who taps or
+                          hovers (chat 60).
+                        */}
+                        {r.forfeit && (
+                          <small
+                            className="ce-awarded"
+                            title={
+                              r.forfeit === 'both'
+                                ? 'Neither club could field a side. No points to either, and this is not a draw.'
+                                : 'Awarded: one club could not field a side.'
+                            }
+                          >
+                            {r.forfeit === 'both' ? 'n/p' : 'awd'}
+                          </small>
+                        )}
                       </span>
                       <span className="ce-away">{r.away}</span>
                     </li>
@@ -480,6 +511,17 @@ const css = `
 
 .ce-home { flex: 1; text-align: right; min-width: 0; }
 .ce-away { flex: 1; min-width: 0; }
+
+/* the tag beside an awarded score. Quiet: it is a footnote, not a result. */
+.ce-awarded {
+  margin-left: 0.3rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #9A8F7C;
+  cursor: help;
+}
 
 .ce-score {
   flex: none;

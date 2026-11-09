@@ -58,7 +58,7 @@ create or replace function public.archive_match()
 returns trigger
 language plpgsql
 set search_path to 'public'
-as \$
+as $$
 begin
   insert into match_archive (
     id, season_id, season_number, league_id, league_name, round, played_at,
@@ -84,7 +84,7 @@ begin
   on conflict (id) do nothing;
   return old;
 end;
-\$;
+$$;
 
 -- the trigger itself is unchanged (048): before delete, when completed.
 
@@ -130,7 +130,14 @@ begin
      set status     = 'completed',
          forfeit    = p_side,
          home_score = v_home,
-         away_score = v_away
+         away_score = v_away,
+         -- NOTHING MAY PICK THIS UP AGAIN. finish_matches() and
+         -- restoreFinished() both look for status = 'live', so the status
+         -- alone is enough today; the flags are set as well so that a
+         -- function written later which keys off them cannot tire a squad
+         -- or add points for a fixture that was never played.
+         stats_applied   = true,
+         fatigue_applied = true
    where id = p_match
      and status in ('scheduled', 'pending')
   returning * into v_match;

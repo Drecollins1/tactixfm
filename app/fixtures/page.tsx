@@ -23,6 +23,7 @@ import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { kickoffText, clocksFor, showsTwoClocks, sharedOffsetNote } from '../../lib/matchClock'
 import { useDeviceZone } from '../../lib/useDeviceZone'
+import { forfeitNote } from '../../lib/forfeit'
 
 interface Fixture {
   id: string
@@ -31,9 +32,22 @@ interface Fixture {
   status: string
   atHome: boolean
   opponent: string
+  /** the score PLAYED: nought each for a fixture that never started */
   us: number | null
   them: number | null
-  outcome: 'W' | 'D' | 'L' | null
+  /**
+   * The score the fixture was GIVEN, which is not always the one played: a
+   * match abandoned at 2-1 is awarded 3-0 (chat 60). Equal to us/them on
+   * every ordinary match and on every match played before the policy.
+   */
+  awardedUs?: number | null
+  awardedThem?: number | null
+  /** which side could not field a side, if either */
+  forfeit?: 'home' | 'away' | 'both' | null
+  /** the minute the referee stopped it; null if it never kicked off */
+  abandonedAt?: number | null
+  /** 'F' for a fixture neither club could play: never a D (chat 60) */
+  outcome: 'W' | 'D' | 'L' | 'F' | null
   /** a friendly: no round, no league (054) */
   friendly?: boolean
 }
@@ -743,6 +757,26 @@ export default function FixturesPage() {
                           {f.atHome ? 'Home' : 'Away'}
                           {f.kickoff && ` · ${kickoffText(f.kickoff, zone)}`}
                         </small>
+                        {/*
+                          WHY THERE IS A SCORE WITH NOTHING BEHIND IT
+                          (chat 60). A 3-0 and a W, and no goalscorers on
+                          the match page, is the single most confusing
+                          thing this policy can put in front of a manager.
+                          So the row says it in words, under the clubs,
+                          where he is already looking.
+                        */}
+                        {f.forfeit && (
+                          <small className="ce-forfeitnote">
+                            {forfeitNote(
+                              f.forfeit,
+                              f.atHome,
+                              f.atHome
+                                ? { home: f.us ?? 0, away: f.them ?? 0 }
+                                : { home: f.them ?? 0, away: f.us ?? 0 },
+                              f.abandonedAt ?? null,
+                            )}
+                          </small>
+                        )}
                       </span>
 
                       {f.status === 'live' ? (
@@ -755,7 +789,14 @@ export default function FixturesPage() {
                               too. Printing the manager's own goals first read
                               backwards on away days: "Dakar Pillars v Da
                               Newbreed FC, 2-1" beside a W (chat 40). */}
-                          {f.atHome ? f.us : f.them}&ndash;{f.atHome ? f.them : f.us}
+                          {/* THE AWARD IS THE RESULT, so the award is what
+                              the row shows. The played score is in the
+                              note underneath where it differs. */}
+                          {(() => {
+                            const u = f.awardedUs ?? f.us
+                            const t = f.awardedThem ?? f.them
+                            return <>{f.atHome ? u : t}&ndash;{f.atHome ? t : u}</>
+                          })()}
                           <span className={`ce-outcome ${f.outcome}`}>
                             {f.outcome}
                           </span>
@@ -1261,6 +1302,21 @@ const css = `
 .ce-outcome.W { background: #2E7D52; }
 .ce-outcome.D { background: #4A5A50; }
 .ce-outcome.L { background: #7A3B2E; }
+/* NOT the drawn grey and not a result colour at all: nothing was won,
+   drawn or lost in a fixture neither club could field a side for (chat 60) */
+.ce-outcome.F { background: #2A2621; color: #9A8F7C; }
+
+/* the line that says why a score has nothing behind it */
+.ce-forfeitnote {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--lamp);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  /* it wraps rather than pushing the score off the row on a phone */
+  white-space: normal;
+  max-width: 24rem;
+}
 
 a.ce-result:hover .ce-outcome,
 a.ce-result:focus-visible .ce-outcome { outline: 1px solid var(--lamp); }
@@ -1321,6 +1377,7 @@ a.ce-result:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px;
 .ce-outcome.W { background: #2E7D52; }
 .ce-outcome.D { background: #3A2E17; color: var(--lamp); }
 .ce-outcome.L { background: #7A3B2E; }
+.ce-outcome.F { background: #2A2621; color: #9A8F7C; }
 
 .ce-live { border-radius: 999px; padding: 0.2rem 0.55rem; }
 .ce-play { border-radius: 999px; padding: 0.4rem 1rem; }

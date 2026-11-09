@@ -1,8 +1,17 @@
 # The minimum side, the walkover, and when it starts
 
-**Status: Release A shipped. Release B on its branch, switched off.**
-`ENFORCE_SHORT_SIDES` is false; `MIN_PLAYERS` is still 3; migration 085 is
-applied to no database. Release B lives on `walkover-and-short-sides`.
+**Status: Release A shipped. Release B complete on its branch, switched
+off, not deployed.** `ENFORCE_SHORT_SIDES` is false and `MIN_PLAYERS` is
+still 3, so production enforces nothing. Migrations 085 and 086 are applied
+to the **bench only**; production has neither. Release B lives on
+`walkover-and-short-sides`.
+
+All four build items are done and every test is green, so section 5 now
+carries a **recommendation** rather than a sketch: enforcement at the season
+14 → 15 boundary, Sunday 22 November 2026.
+
+**Three things need your word, not more code** — coins on an awarded result,
+the 4–1 boundary, and the two avoidable forfeits. They are in section 5.
 
 Ola's decisions from chat 60 are written in as rules, not options.
 
@@ -71,6 +80,64 @@ manager watched go in.
 non-offending side unless they are already better off than the award, in
 which case the real score stands. Without it, a side leading 5–0 when the
 opponent collapses would be *reduced* to 3–0.
+
+### The four cases, worked
+
+> These are printed by `sim/abandoned.ts` against the real functions on real
+> tables. The numbers below are its output, not a description of it.
+
+In every row **Alpha FC is at home and is the side that could carry on.**
+"Played" is what happened on the pitch; "awarded" is what the league table
+is given. They are stored in different columns and neither overwrites the
+other.
+
+| | played | awarded | Alpha | Beta | Alpha's players | Beta's players |
+|---|---|---|---|---|---|---|
+| Alpha winning **5–0** | 5–0 | **5–0** — stands | W, 3 pts, GF 5 | L, GA 5 | 5 goals, 5 assists, 11 apps, **1 clean sheet** | 11 apps |
+| Alpha winning **2–1** | 2–1 | **3–0** — replaced | W, 3 pts, GF 3 | L, GA 3 | **2** goals, 2 assists, 11 apps | **1** goal, 11 apps |
+| Alpha losing **0–2** | 0–2 | **3–0** — replaced | W, 3 pts, GF 3 | L, GA 3 | 11 apps | **2** goals, 11 apps |
+| **both** unable | 1–1 | **0–0** — labelled | **F**, 0 pts, GF 0 | **F**, 0 pts, GF 0 | 1 goal, 11 apps | 1 goal, 11 apps |
+
+Four things to read out of that table.
+
+**The score played is never destroyed.** Row 3 is the clearest: Alpha was
+*losing* 0–2 and is awarded a 3–0 win, and Beta's two scorers keep their two
+goals. The match page still shows the 0–2 that happened.
+
+**An awarded goal belongs to nobody, and that is structural rather than
+careful.** Goals and assists are credited by `apply_match_fatigue()` reading
+`matches.commentary` — the engine's own events. An awarded goal has no
+event, no scorer and no assister, because nobody kicked it. There is nothing
+for a credit to attach to. Row 2 is the test that matters: 2–1 played and
+3–0 awarded are **both three goals**, so a total-based check would pass while
+the goals had in fact moved from one club to the other. The assertion
+compares each club's table goals against its own players' goals.
+
+**Row 4 is 0–0 and is not a draw.** Neither club takes a point, a goal or a
+`drawn`; both take `played + 1` and `forfeited + 1`. In a form strip both
+show **F**, which is a fourth letter beside W, D and L precisely so that no
+page can render one without having decided what it means.
+
+**The clean sheet in row 1 is deliberate, and it is withheld in rows 2–4.**
+Alpha's keeper really did keep a 5–0, so he is credited. A club that caused
+the abandonment is never credited one, whatever the played score — you do
+not earn a clean sheet in a match you walked away from.
+
+**Applied once, including after retries.** In each case the whole path is
+then run twice more — `save_advance`, `apply_match_fatigue`,
+`finish_matches` — and a snapshot of the league table, every player row and
+every manager's purse is compared byte for byte before and after. Nothing
+moves. `save_advance` refuses both retries (its guard is the engine-state
+identity), `apply_match_fatigue` answers `alreadyDone`, and
+`finish_matches` returns 0.
+
+**One completion path, not two.** This is the design decision the once-only
+guarantee rests on. `save_advance` records the abandonment and sets
+`full_time_at = now()`, but does **not** complete the match: the ordinary
+ending machinery — `restore_lineups`, `apply_match_fatigue`,
+`finish_matches` — picks it up on the next tick exactly as it does a match
+that reached ninety minutes. A second, parallel completion path for
+abandoned matches is how a squad gets tired twice.
 
 ### Below the minimum
 
@@ -169,6 +236,71 @@ re-checks its own WHERE against the committed row, so exactly one caller
 matches. A `select` then `update` is the mistake 084 was written to fix, and
 the control shows it paying out twice.
 
+### `sim/abandoned.ts` — the abandonment, and once-only after retries
+
+Bench, scratch schema, rolled back. The functions are **read out of the
+migration file itself** rather than retyped, so the test cannot pass against
+a version of the rule that is not the one being shipped.
+
+- the **four cases** above, each printed with played score, awarded score,
+  both league rows and what reached the players
+- **192/192** scores agree between `awarded_from()` in SQL and
+  `awardedFrom()` in `lib/forfeit.ts` — three sides × 0–7 × 0–7. Two copies
+  of one rule drift; this compares them rather than trusting them
+- the whole path run **twice more** per case, with the league table, every
+  player row and every purse compared before and after: **nothing moves**
+- no half-time break is taken on a match that has just been stopped (a
+  thirty-second pause in a match nobody will play again would hold the
+  fixture, and on a Sunday the rollover behind it)
+- **an ordinary 2–1 is completely unaffected** — 3 points, 2 goals, 1
+  against, `forfeited` 0, and **1,500 coins still paid**. 086 rewrites
+  `finish_matches` and `apply_match_fatigue`, which run on every match in
+  the game, so this is the assertion that matters most
+
+### `sim/who-could-not-play.ts` — naming the right side
+
+The expensive mistake is not missing a thin squad, it is **naming the wrong
+one**. A 3–0 the wrong way round is worse than leaving the fixture
+scheduled, because it is silently wrong and it moves the table.
+
+- **169/169** fixtures from 0 to 12 men a side name the right side, with the
+  expected answer derived from the rule rather than from the code
+- six against six is `both`, not whichever was looked at first
+- eleven names with six fit men cannot play; seven fit and four injured can
+- **an injured goalkeeper does not satisfy the one-keeper rule**
+- it found a real bug: `sideThatCannotPlay` was handing an already-filtered
+  squad to `squadProblem`, which silently reduced *"can field only 5
+  eligible players (6 injured)"* to the same sentence with the explanation
+  removed — the part that tells a manager **why** he is a man short
+
+### `sim/end-to-end-walkover.ts` — the whole path, on real tables
+
+The bench's **own** tables, with 085 and 086 really applied — not a scratch
+schema, because the point is to exercise the real columns, the real triggers
+and the real TypeScript.
+
+```
+the scheduler's query -> playMatch -> CannotFieldSide -> the route's
+  retrying resolver -> resolve_forfeit -> league_clubs -> the page rows
+```
+
+- one fixture names `away`, another names `both`
+- **both fixtures are back at `scheduled`, not stuck `in_progress`** — which
+  is the state `resolve_forfeit` claims on; if `playMatch` left them
+  `in_progress` the walkover could never be awarded at all
+- three further calls claim nothing; two separate sessions racing one
+  fixture → exactly one wins
+- the league table: 3–0 and three points one way, nothing either way for the
+  double forfeit, and `played = won + drawn + lost + forfeited` throughout
+- nothing reached a player: no appearances, no tiredness, no injuries
+- the stored rows put through the real display functions: **W/L** for the
+  walkover, **F/F** for the double forfeit
+- the bench is put back, and the undo is registered **before** anything is
+  changed. It was not, first time: an assertion threw halfway and the
+  finally block ran with a half-empty list, leaving two forfeits and six
+  moved league rows behind. A rollback that only works when nothing goes
+  wrong is not a rollback.
+
 ### `sim/recover-below-the-floor.ts` — managers can recover
 
 ```
@@ -214,26 +346,94 @@ rule is announced that is not in force.
 ### Release B — enforcement. `walkover-and-short-sides`
 
 ```
-lib/engine/match-engine.ts   shortHanded(), MIN_ON_PITCH, abandonment
-lib/engine/types.ts          Abandonment
-lib/playMatch.ts             eligibility + the 7-11 rule, behind a flag
-supabase/migrations/085_a_fixture_that_cannot_be_played.sql
-sim/short-handed.ts  sim/below-the-minimum.ts  sim/forfeit.ts
+THE ENGINE AND THE RULE
+  lib/engine/match-engine.ts   shortHanded(), MIN_ON_PITCH, abandonment,
+                               ENFORCE_SHORT_SIDES -- the one switch
+  lib/engine/types.ts          Abandonment
+  lib/playMatch.ts             eligibility, the 7-11 rule, CannotFieldSide,
+                               sideThatCannotPlay()
+  lib/forfeit.ts               awardedFrom(), standingFor(), forfeitNote()
+
+THE RESOLUTION
+  lib/liveMatch.ts             the abandonment write-back, through save_advance
+  app/api/simulate-due/route.ts  the walkover path, retries, the alert
+  app/api/play/route.ts        "this fixture will be awarded shortly"
+
+THE DATABASE
+  supabase/migrations/085_a_fixture_that_cannot_be_played.sql
+  supabase/migrations/086_a_match_that_stopped.sql
+
+THE DISPLAYS
+  lib/leagueForm.ts            'F', and form following the awarded score
+  app/table/page.tsx           the F column and its footnote
+  app/api/fixtures/route.ts    played vs awarded, and 'F' never a 'D'
+  app/fixtures/page.tsx        the row, and the line that says why
+  app/page.tsx                 the front-page tag
+
+THE TESTS
+  sim/short-handed.ts  sim/below-the-minimum.ts  sim/switch-off.ts
+  sim/forfeit.ts  sim/abandoned.ts  sim/who-could-not-play.ts
+  sim/end-to-end-walkover.ts  sim/apply-to-bench.ts
+  sim/squads-against-the-rule.ts
 ```
 
 It carries Release A beneath it, so the ship order is real rather than
-asserted. **`ENFORCE_MINIMUM_SIDE` is `false`**, so merging it changes no
-match either: the short-handed engine maths applies, but `MIN_PLAYERS`
-stays 3 and no fixture can be forfeited.
+asserted. **`ENFORCE_SHORT_SIDES` is `false`**, and `sim/switch-off.ts`
+proves seed-by-seed against the engine production is running that merging it
+changes no match: 800/800 bit-identical at 11, 10, 9, 8, 7, 5 and 3 men and
+at one, two and three red cards, 0 abandonments, and the eligibility filter
+does not run.
 
-**Still to build before B can be switched on:** the resolution path in
-`/api/simulate-due` that decides a fixture is unplayable and calls
-`resolve_forfeit`, the mid-match abandonment being written back from
-`advanceLive`, and the fixtures and archive pages showing the label.
+**That proof exists because the first version of the switch did not hold.**
+The flag began in `lib/playMatch.ts`, where it guarded the squad check and
+the eligibility filter and nothing else — `shortHanded()` and the
+abandonment check ran regardless. Merging with "enforcement off" would have
+changed two live behaviours: a short eleven penalised, and a second
+sending-off costing 0.49 where today any number of reds costs 0.70 once.
+Neither is enforcement. The switch now lives in the engine and gates all
+four pieces, and `playMatch` imports it rather than keeping a copy.
 
 ---
 
-## 4. The one gap I cannot close
+## 4. The gaps
+
+### The displays are built and tested, but not yet *seen*
+
+Be clear about what "the displays are done" does and does not mean.
+
+**Tested:** every decision a page makes about a forfeit runs through a real
+function on a real row, and is asserted. `formByClub` returns F/F for a
+double forfeit and W/L for a walkover, from rows read back out of the
+bench's `matches` table. The fixtures API's outcome derivation, `awardedFrom`,
+`standingFor` and `forfeitNote` are all covered, including the case that
+would hide a bug — played 0–2, awarded 3–0, where the played score says L
+and the award says W.
+
+**Not tested:** the pixels. I have not loaded `/table` or `/fixtures` with a
+forfeit on screen, at phone width, signed in. Both pages require a manager
+session, production has neither the columns nor a forfeit to show, and I
+will not use your credentials.
+
+What that leaves unverified is layout, not logic: whether the **F** column
+crowds the table on a 375px phone, and whether the explanatory line under a
+fixture row wraps cleanly. The column is drawn only when some club in the
+league has a forfeit, which is never today, so production's table is
+unchanged until the day it is not.
+
+Two ways to close it, and I would rather you chose:
+
+1. **A `/dev/forfeit` fixture route**, like the `/dev/readiness` one you
+   already have — 404 on production, every state on one page. It needs the
+   table row and the fixture row pulled out of those two files into
+   components first, which is a real refactor of two shipped pages and
+   should be its own change rather than riding along inside this one.
+2. **In season 14**, once 085 and 086 are on production with the switch
+   still off, seed one forfeited fixture and look at it signed in. Cheaper,
+   and it checks the real page rather than a harness — which is the lesson
+   from the pitch-overlap bug, where a hand-built copy hid the very thing it
+   was built to show.
+
+### The one gap I cannot close myself
 
 The recruitment functions were introspected on the **bench**. I cannot
 introspect production and will not write to it. **Please run this read-only
@@ -261,39 +461,115 @@ Seasons are one week, Sunday to Sunday, turning at 21:00 UTC.
 `xk9c4gcjt`. Warnings only; no engine, retirement, selection or
 match-resolution file was touched.
 
-### Still to build before enforcement can be proposed
+### The four build items — now done
 
-1. **the scheduler path** — `/api/simulate-due` deciding a fixture is
-   unplayable and calling `resolve_forfeit`, including the retry behaviour
-   when a club is short at 09:00 and fixed by 09:04
-2. **writing an abandonment back** from `advanceLive`, with the 3-goal
-   clause and the statistics-kept rule
-3. **the displays** — fixtures, the league table and the archive showing a
-   forfeit as a forfeit, and a double forfeit as neither a win nor a draw
-4. **an end-to-end test** of all of it: scheduler, retries, concurrent
-   calls, through to the league table and the rendered result
+1. **the scheduler path** — `/api/simulate-due` catches `CannotFieldSide`
+   (a type, not a message), calls `resolve_forfeit` with three attempts,
+   treats `claimed: false` as success, alerts you, and counts the fixture
+   as attempted so the reply does not read as a stalled backlog. A club
+   short at 09:00 and fixed at 09:04 is not a case: the fixture is resolved
+   within the minute. Transient failures fall through to `failed[]` and are
+   retried next tick — **a database briefly down must never cost anybody a
+   3–0.**
+2. **writing an abandonment back** — through `save_advance`, not beside it,
+   so the engine-state guard that already stops two browsers and the
+   scheduler writing the same minute also makes it impossible to record an
+   abandonment twice or to record one for a caller whose minutes were
+   discarded.
+3. **the displays** — fixtures row, league table **F** column and footnote,
+   form strip **F**, front-page tag, `/api/play` saying "this fixture will
+   be awarded shortly" instead of an error about goalkeepers. The archive
+   carries `forfeit`, `abandoned_minute` and the awarded score, so the
+   label survives the rollover.
+4. **the end-to-end test** — `sim/end-to-end-walkover.ts`, on the bench's
+   own tables with 085 and 086 really applied: the scheduler's query →
+   `playMatch` → `CannotFieldSide` → the route's retrying resolver →
+   `resolve_forfeit` → `league_clubs` read back → the rows the pages draw
+   from, put through the real display functions. Includes three retries and
+   **two separate sessions racing the same fixture** (exactly one wins).
+   Green, and it puts the bench back.
 
-Until (4) is green there is nothing to propose, so the dates below are
-**proposals, not a recommendation**. The recommendation comes when B is
-complete, and it will be the earliest season boundary that still leaves a
-full season of notice after the rule is both live and visible.
+#### Three things that still need your word, not more code
 
-### What the dates would look like if B were finished during season 14
+- **Coins on an awarded result.** Your rule says an unplayed fixture pays no
+  match-result coins. I have extended that to the awarded result of an
+  *abandoned* one, which means the club that turned up gets its three points
+  and no money. Paying the non-offending club as for a win is one line in
+  086. **Which do you want?**
+- **The 4–1 boundary.** "At least as good as 3–0" is measured on goal
+  difference, then goals scored. So 4–1 stands (difference level, one more
+  goal scored) and the offending club keeps the goal it scored. 3–0 could
+  win that tie instead. It is a judgement, not a derivation.
+- **Two avoidable forfeits.** As the rule is written, a club with eleven fit
+  men but **no goalkeeper in the XI**, or **two**, cannot start and forfeits.
+  That is your rule applied literally, but it is a selection fault a manager
+  could not fix at 09:00 on a Sunday. Before activation the squad page should
+  make both unselectable, so a forfeit can only ever follow from genuinely
+  not having seven fit men. Production is clean on this today (below).
+
+#### Would anyone forfeit today?
+
+`sim/squads-against-the-rule.ts`, read-only against production, paged:
+
+```
+clubs: 100   human: 26   players read: 2,611
+
+wrong number of fit goalkeepers in the XI    0
+fewer than seven fit men in the XI           0
+more than eleven fit men in the XI           0
+```
+
+**Nothing would be forfeited if this were switched on today.** All 100 clubs
+field between seven and eleven fit men with exactly one fit goalkeeper.
+
+That is also a correction worth recording: the first version of that script
+did not page, PostgREST capped it at 1,000 of 2,611 player rows, and it
+reported **77** clubs unable to field a side — including your own, and
+including clubs whose matches had played that morning. The missing pages
+were not the game.
+
+#### A hard deploy-order precondition
+
+**085 and 086 must be applied before B's code is deployed, not after.** The
+table page, the fixtures API and the front page now select `forfeit`,
+`forfeited`, `awarded_home` and `awarded_away`. Against a database without
+those columns PostgREST returns an error, not a null — so deploying the code
+first would break the league table and the fixtures list for every manager
+at once. Both files applied cleanly to a production-shaped schema on the
+bench; 085 had a mangled dollar-quote (`as \$` for `as $$`) from a heredoc
+that only applying it caught.
+
+### The recommendation, now that B is complete
+
+B is built and green, so this is no longer a sketch. **The earliest safe
+boundary is the season 14 → 15 rollover, on Sunday 22 November 2026 at
+22:00 WAT**, and it depends on nothing but your approval of the three
+decisions above.
 
 | Season | Dates | What happens |
 |---|---|---|
-| **13** | 9–15 Nov | **Release A, shipped.** Warnings only. |
-| **14** | 16–22 Nov | Finish B: scheduler, live abandonment, displays, end-to-end test. Merge with the switch still off. |
-| **15** | 23–29 Nov | **Enforcement on** at a season boundary, never mid-season. `MIN_PLAYABLE_ANNOUNCED` on with it, so the panel states a rule that is now true. Retirement replacements still automatic. |
-| **16** | 30 Nov–6 Dec | The full season of notice: the rule live and visible, retirements still covered. |
+| **13** | 9–15 Nov | **Release A, shipped.** Warnings only. Enforcement switch off. |
+| **14** | 16–22 Nov | **Apply 085 and 086, then merge B with the switch off.** In that order — the precondition above. A whole season running the new `finish_matches` and `apply_match_fatigue` on ordinary matches, with nothing enforced, before anything can be forfeited. Close the two avoidable forfeits on the squad page. Tell the managers. |
+| **15** | 23–29 Nov | **Enforcement on** at the boundary, never mid-season. `MIN_PLAYABLE_ANNOUNCED` on with it, so the readiness panel states a rule that is now true. **Retirement replacements still automatic.** |
+| **16** | 30 Nov–6 Dec | The full season of notice: the rule live, visible and being obeyed, with the safety net still under it. |
 | **17** | 7 Dec | **Retirement replacements removed.** |
 
-Four seasons of retirement warnings, and one full season between the rule
-going live and the safety net coming out.
+**Why 15 and not 14.** Season 14 is not a waiting period, it is the one
+thing the tests cannot give me: a week of real matches played through the
+rewritten `finish_matches` and `apply_match_fatigue` with nothing at stake.
+Those two functions run on **every match in the game**, and no amount of
+bench work substitutes for 380 real fixtures going through them.
 
-**These are proposals.** If B slips a season, every date after it slips with
-it. The notice period is counted from when the rule is *live and announced*,
-not from when it was written.
+**Why 17 and not 16 for the retirement change.** Your instruction was a full
+season's notice after the rule is live and visible. Live at the start of 15
+means the season of notice is 16, and the earliest honest removal is the
+boundary into 17.
+
+**Two conditions on all of it.** If the squad page cannot be fixed in season
+14, enforcement waits — a forfeit must never be the first time a manager
+learns his XI was illegal. And if `buy_player` turns out to carry a lower
+bound (section 4), the *retirement* change waits regardless, because a
+manager below eighteen could not rebuild.
 
 ### The switch
 

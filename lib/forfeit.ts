@@ -1,0 +1,142 @@
+/**
+ * Tactix FM — a fixture nobody could play, and a match that stopped
+ *
+ * TWO DIFFERENT EVENTS, and Ola asked for them to be kept apart:
+ *
+ *   PRE-MATCH FORFEIT      a side cannot field seven eligible men at
+ *                          kickoff. No football exists. Nothing happens to
+ *                          anybody's statistics, legs or purse.
+ *
+ *   ABANDONMENT IN PLAY    eleven started, sendings-off took a side below
+ *                          seven in the 63rd minute. SIXTY-THREE MINUTES OF
+ *                          FOOTBALL EXIST. The goals were scored and the
+ *                          legs did the running, so the score played, the
+ *                          player statistics and the fatigue all stand, and
+ *                          only the RESULT is awarded.
+ *
+ * THE PLAYED SCORE AND THE AWARDED SCORE ARE DIFFERENT NUMBERS. This file
+ * is the one definition of how the second is got from the first, mirrored
+ * in SQL by awarded_from() in migration 086 -- the pages read this, the
+ * league table reads that, and sim/forfeit-award.ts asserts the two agree
+ * on every case rather than trusting that they do.
+ */
+
+/** Which side could not carry on. The same vocabulary as matches.forfeit. */
+export type ForfeitSide = 'home' | 'away' | 'both'
+
+export const FORFEIT_GOALS = 3
+
+export interface Played {
+  home: number
+  away: number
+}
+
+/**
+ * The score a forfeited or abandoned fixture is GIVEN.
+ *
+ * Football's rule: three-nil against the side that could not carry on,
+ * unless the score it was abandoned at was already at least as good for the
+ * other side. A club two goals up does not profit from its opponent's
+ * collapse, and a club five up is not robbed of four goals.
+ *
+ * "At least as good" is measured the way the table is -- goal difference
+ * first, then goals scored:
+ *
+ *   played 5-0, away cannot continue  ->  5-0 stands   (gd 5 beats gd 3)
+ *   played 2-1, away cannot continue  ->  3-0 awarded  (gd 1 loses to gd 3)
+ *   played 0-2, away cannot continue  ->  3-0 awarded  (gd -2 loses)
+ *   played 4-1, away cannot continue  ->  4-1 stands   (gd level, 4 > 3)
+ *   both cannot continue              ->  0-0, and NOT a draw
+ *
+ * For a pre-match forfeit the played score is 0-0, so this returns a plain
+ * 3-0 -- the same function, and no second rule to keep in step.
+ */
+export function awardedFrom(side: ForfeitSide, played: Played): Played {
+  if (side === 'both') return { home: 0, away: 0 }
+
+  const home = Number(played.home) || 0
+  const away = Number(played.away) || 0
+
+  // the side that turned up, from its own point of view
+  const [mine, theirs] = side === 'home' ? [away, home] : [home, away]
+  const stands =
+    mine - theirs > FORFEIT_GOALS ||
+    (mine - theirs === FORFEIT_GOALS && mine >= FORFEIT_GOALS)
+
+  if (stands) return { home, away }
+  return side === 'home'
+    ? { home: 0, away: FORFEIT_GOALS }
+    : { home: FORFEIT_GOALS, away: 0 }
+}
+
+/** Did the award change the numbers, or does the score played stand? */
+export function awardChangedIt(side: ForfeitSide, played: Played): boolean {
+  const a = awardedFrom(side, played)
+  return a.home !== (Number(played.home) || 0) || a.away !== (Number(played.away) || 0)
+}
+
+/**
+ * WHAT A CLUB TAKES FROM IT. 'forfeit' is deliberately not 'W', 'D' or 'L':
+ * Ola's rule is that a double forfeit stored as 0-0 must not count or
+ * display as an ordinary draw, and the only way to be sure of that is for
+ * it never to be called one anywhere -- not in the table, not in a form
+ * strip, not in a fixture row.
+ */
+export type Standing = 'W' | 'D' | 'L' | 'forfeit'
+
+export function standingFor(
+  side: ForfeitSide | null,
+  atHome: boolean,
+  awarded: Played,
+): Standing {
+  if (side === 'both') return 'forfeit'
+  const mine = atHome ? awarded.home : awarded.away
+  const theirs = atHome ? awarded.away : awarded.home
+  if (mine > theirs) return 'W'
+  if (mine < theirs) return 'L'
+  return 'D'
+}
+
+/** 63rd, not 63th. */
+function ordinal(n: number): string {
+  const last = n % 10
+  const teen = n % 100 >= 11 && n % 100 <= 13
+  const suffix = teen ? 'th' : last === 1 ? 'st' : last === 2 ? 'nd' : last === 3 ? 'rd' : 'th'
+  return `${n}${suffix}`
+}
+
+/**
+ * How a result reads to a manager. Said in words rather than left to a
+ * 3-0 with no goalscorers under it, because a score with nothing behind it
+ * is the thing people write in to ask about.
+ */
+export function forfeitNote(
+  side: ForfeitSide,
+  atHome: boolean,
+  played: Played,
+  abandonedAt: number | null,
+): string {
+  const mine = atHome ? 'home' : 'away'
+
+  if (side === 'both') {
+    return abandonedAt === null
+      ? 'Double forfeit: neither club could field a side. No points to either.'
+      : `Abandoned after ${abandonedAt} minutes: neither club could carry on.`
+        + ' Double forfeit, no points to either.'
+  }
+
+  const ours = side === mine
+  const who = ours ? 'We' : 'They'
+
+  if (abandonedAt === null) {
+    return ours
+      ? 'Forfeited: we could not field the minimum side. Awarded against us.'
+      : 'Walkover: they could not field the minimum side. Awarded to us.'
+  }
+
+  const stands = !awardChangedIt(side, played)
+  return `Abandoned in the ${ordinal(abandonedAt)} minute: ${who.toLowerCase()} went below`
+    + ` the minimum side. ${stands
+      ? 'The score it stopped at stands.'
+      : `Awarded ${ours ? 'against' : 'to'} us.`}`
+}

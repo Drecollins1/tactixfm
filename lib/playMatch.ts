@@ -38,6 +38,7 @@ import { withoutAccounts } from './engine/narrative'
 import type { MatchEvent } from './engine/types'
 import { shapeFor } from './lineup'
 import { moraleForClubs } from './clubMorale'
+import type { ForfeitSide } from './forfeit'
 import type { Team, Tactic, Position } from './engine/types'
 
 /** Real seconds per match minute while a match is live. */
@@ -83,6 +84,32 @@ export interface PlayedMatch {
 }
 
 export class MatchError extends Error {}
+
+/**
+ * THIS FIXTURE CANNOT BE PLAYED (chat 60).
+ *
+ * A separate error from MatchError on purpose. Everything else that goes
+ * wrong here -- a missing club, an unreadable squad, a database that is
+ * down -- is a fault, and the right answer is to leave the fixture
+ * scheduled and try again in a minute. This one is not a fault: the club
+ * genuinely has not got seven eligible men, trying again in a minute will
+ * find the same seven missing, and the fixture would sit there being
+ * retried for the rest of the season. That is exactly what production does
+ * today, and it is what the walkover exists to end.
+ *
+ * So the scheduler catches THIS and resolves the fixture, and catches the
+ * others and retries them. The type is the difference between them, which
+ * is why it is not a string compared against a message.
+ */
+export class CannotFieldSide extends MatchError {
+  constructor(
+    public readonly side: ForfeitSide,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'CannotFieldSide'
+  }
+}
 
 /**
  * Exported for measurement only (chat 44). Asking "was 0-1 plausible?" of a
@@ -165,7 +192,7 @@ const MIN_SIDE = 7
 const MAX_SIDE = 11
 
 /** Says plainly what is wrong with a squad rather than letting the engine reject it. */
-function squadProblem(clubName: string, players: DbPlayer[]): string | null {
+export function squadProblem(clubName: string, players: DbPlayer[]): string | null {
   if (ENFORCE_MINIMUM_SIDE) {
     const able = players.filter(isEligible)
     const keepers = able.filter((p) => p.position === 'GK').length
@@ -197,6 +224,48 @@ function squadProblem(clubName: string, players: DbPlayer[]): string | null {
     return `${clubName} has ${keepers} goalkeepers in its Starting XI.`
   }
   return null
+}
+
+/**
+ * WHO COULD NOT FIELD A SIDE, if either (chat 60).
+ *
+ * Pulled out of playMatch and made pure so that it can be tested without a
+ * database -- because the costly mistake here is not failing to notice a
+ * thin squad, it is naming the WRONG SIDE, or naming one when the answer
+ * is 'both'. A 3-0 awarded the wrong way round is worse than no rule at
+ * all, and 'both' decides whether two clubs get nothing or one gets three
+ * points. sim/who-could-not-play.ts checks every combination.
+ *
+ * Returns null when the fixture can be played. Returns null always while
+ * ENFORCE_MINIMUM_SIDE is off, because then there is no minimum to fall
+ * below and today's behaviour is the whole of the policy.
+ */
+export function sideThatCannotPlay(
+  home: { name: string; players: DbPlayer[] },
+  away: { name: string; players: DbPlayer[] },
+): { side: ForfeitSide; why: string } | null {
+  if (!ENFORCE_MINIMUM_SIDE) return null
+
+  /**
+   * THE RAW ELEVEN, NOT THE FILTERED ONE. squadProblem does its own
+   * eligibility filtering, and it needs the men who were left out in order
+   * to say "(6 injured)" -- the part of the message that tells a manager
+   * WHY he is a man short rather than just that he is. Handing it an
+   * already-filtered squad made that count zero and quietly reduced
+   * "can field only 5 eligible players (6 injured)" to "can field only 5
+   * eligible players", which is the same sentence with the explanation
+   * removed. sim/who-could-not-play.ts caught it.
+   */
+  const problems = {
+    home: squadProblem(home.name, home.players),
+    away: squadProblem(away.name, away.players),
+  }
+  if (!problems.home && !problems.away) return null
+
+  return {
+    side: problems.home && problems.away ? 'both' : problems.home ? 'home' : 'away',
+    why: [problems.home, problems.away].filter(Boolean).join(' '),
+  }
 }
 
 /** The last minute in a match, at least 90 so a quiet match runs full length. */
@@ -288,13 +357,40 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
      */
     const takeField = (rows: typeof allPlayers extends null ? never[] : NonNullable<typeof allPlayers>) =>
       ENFORCE_MINIMUM_SIDE ? rows.filter((p) => isEligible(p as DbPlayer)) : rows
-    const homePlayers = takeField(squadOf(home.id, 'Starting XI'))
-    const awayPlayers = takeField(squadOf(away.id, 'Starting XI'))
+    // THE SHEET and THE MEN WHO TAKE THE FIELD are two different lists
+    // once the minimum is enforced, and both are needed: the second plays
+    // the football, the first explains to a manager why he is short.
+    const homeSheet = squadOf(home.id, 'Starting XI')
+    const awaySheet = squadOf(away.id, 'Starting XI')
+    const homePlayers = takeField(homeSheet)
+    const awayPlayers = takeField(awaySheet)
     const homeXi = homePlayers.map((p) => p.id as string)
     const awayXi = awayPlayers.map((p) => p.id as string)
     const homeBench = squadOf(home.id, 'Bench').map((p) => p.id as string)
     const awayBench = squadOf(away.id, 'Bench').map((p) => p.id as string)
 
+    /**
+     * BOTH SIDES ARE CHECKED, not the first one that fails (chat 60).
+     *
+     * It used to stop at the first problem, which was fine when the answer
+     * was always "throw and try again later". It is not fine now: if
+     * NEITHER club can field a side, Ola's rule is a labelled double
+     * forfeit with no points to either, and that cannot be told apart from
+     * one club failing unless both are looked at.
+     */
+    // Enforced: the fixture is resolved as a walkover by the caller, and
+    // which side -- or 'both' -- is decided by one pure function that
+    // sim/who-could-not-play.ts checks exhaustively.
+    const cannot = sideThatCannotPlay(
+      { name: home.name, players: homeSheet as DbPlayer[] },
+      { name: away.name, players: awaySheet as DbPlayer[] },
+    )
+    if (cannot) throw new CannotFieldSide(cannot.side, cannot.why)
+
+    // Not enforced: today's behaviour exactly -- it throws on the first
+    // problem, the scheduler lists it as failed, and the fixture stays
+    // scheduled. sideThatCannotPlay returns null while the switch is off,
+    // so this is the only path production takes.
     for (const [club, players] of [
       [home, homePlayers],
       [away, awayPlayers],

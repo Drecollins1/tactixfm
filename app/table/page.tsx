@@ -71,6 +71,19 @@ interface Row {
   won: number
   drawn: number
   lost: number
+  /**
+   * FIXTURES NEITHER CLUB COULD FIELD A SIDE FOR (chat 60). Counted in
+   * `played` but never a win, draw or loss, so that a double forfeit
+   * cannot be read as a goalless draw -- which means played, won, drawn
+   * and lost no longer add up on their own, and the F column below is
+   * what makes the row honest again:
+   *
+   *   played = won + drawn + lost + forfeited
+   *
+   * Nought for every club in the game today, which is why the column is
+   * drawn only when some club in the league has one.
+   */
+  forfeited: number
   goalsFor: number
   goalsAgainst: number
   points: number
@@ -179,7 +192,7 @@ export default function TablePage() {
     try {
       const { data: standings, error: standErr } = await supabase
         .from('league_clubs')
-        .select('club_id, played, won, drawn, lost, goals_for, goals_against, points')
+        .select('club_id, played, won, drawn, lost, forfeited, goals_for, goals_against, points')
         .eq('league_id', leagueId)
 
       if (standErr) {
@@ -230,7 +243,7 @@ export default function TablePage() {
       for (let page = 0; ; page++) {
         const { data: chunk, error: chunkErr } = await supabase
           .from('matches')
-          .select('home_club_id, away_club_id, home_score, away_score, match_date')
+          .select('home_club_id, away_club_id, home_score, away_score, match_date, forfeit, awarded_home, awarded_away')
           .eq('league_id', leagueId)
           .eq('status', 'completed')
           .order('match_date', { ascending: false })
@@ -245,6 +258,11 @@ export default function TablePage() {
             homeScore: m.home_score as number | null,
             awayScore: m.away_score as number | null,
             at: m.match_date as string,
+            // a fixture neither club could field a side for shows as F, and
+            // an abandoned one follows the score it was AWARDED (chat 60)
+            forfeit: (m.forfeit ?? null) as 'home' | 'away' | 'both' | null,
+            awardedHome: (m.awarded_home ?? null) as number | null,
+            awardedAway: (m.awarded_away ?? null) as number | null,
           })
         }
         if (chunk.length < 1000) break
@@ -268,6 +286,7 @@ export default function TablePage() {
           won: s.won ?? 0,
           drawn: s.drawn ?? 0,
           lost: s.lost ?? 0,
+          forfeited: s.forfeited ?? 0,
           goalsFor: s.goals_for ?? 0,
           goalsAgainst: s.goals_against ?? 0,
           points: s.points ?? 0,
@@ -305,6 +324,13 @@ export default function TablePage() {
   const canGoUp = tier !== 'Elite'
   const canGoDown = tier !== 'Bronze'
   const anyPlayed = rows.some((r) => r.played > 0)
+  /**
+   * Is there a forfeit in this league at all? If not, the F column is not
+   * drawn and the table is identical to the one on screen today -- which
+   * is the whole reason it is conditional rather than always there taking
+   * up width on a phone for a number that is always nought.
+   */
+  const anyForfeits = rows.some((r) => r.forfeited > 0)
 
   /** What a division is worth: the same scale the game pays by (chat 42). */
   const SCALE: Record<string, number> = {
@@ -592,6 +618,20 @@ export default function TablePage() {
                   <th className="num">W</th>
                   <th className="num">D</th>
                   <th className="num">L</th>
+                  {/*
+                    THE COLUMN ONLY EXISTS WHEN IT HAS TO (chat 60). A
+                    double forfeit is counted in P but is not a W, a D or
+                    an L, so without this the row would not add up and a
+                    manager would be left working out where his missing
+                    match went. No club in the game has one, so today the
+                    table is drawn exactly as it is drawn now -- same
+                    columns, same widths, same phone.
+                  */}
+                  {anyForfeits && (
+                    <th className="num" title="Forfeits: fixtures neither club could field a side for">
+                      F
+                    </th>
+                  )}
                   <th className="num">GD</th>
                   <th className="num pts">Pts</th>
                   {/* last five, newest on the right (chat 85) */}
@@ -645,6 +685,7 @@ export default function TablePage() {
                       <td className="num">{r.won}</td>
                       <td className="num">{r.drawn}</td>
                       <td className="num">{r.lost}</td>
+                      {anyForfeits && <td className="num">{r.forfeited}</td>}
                       <td className="num">
                         {gd > 0 ? '+' : ''}
                         {gd}
@@ -768,6 +809,20 @@ export default function TablePage() {
             <p className="ce-note">
               Level on points is split by goal difference, then goals scored.
             </p>
+
+            {/*
+              SAID IN WORDS, not left as a letter nobody can look up. The
+              F column is the only thing on this page that needs
+              explaining, and it appears for the first time in a season in
+              which somebody has already had a bad surprise.
+            */}
+            {anyForfeits && (
+              <p className="ce-note">
+                <b>F</b> counts fixtures neither club could field a side for. They
+                count as played, but as neither a win, a draw nor a loss, and
+                neither club takes a point from one.
+              </p>
+            )}
           </>
         )}
       </div>
