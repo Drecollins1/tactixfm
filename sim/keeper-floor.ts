@@ -45,37 +45,80 @@ function topUp(pool: number, keepers: number, managed: number) {
 say('THE GOALKEEPER FLOOR')
 
 /* ------------------------------------------------------------------- 1 */
-rule('1. THE NUMBER, AT EVERY LEAGUE SIZE')
-say('   managed clubs   floor')
-for (const n of [0, 1, 2, 3, 5, 6, 10, 19, 20, 24, 25, 40]) {
-  say(`   ${String(n).padStart(13)}   ${keeperFloor(n)}`)
-}
-ok('a tier with no managers still gets the minimum',
-  keeperFloor(0) === GK_FLOOR_MIN, String(keeperFloor(0)))
-ok('and so does a tier with one', keeperFloor(1) === GK_FLOOR_MIN)
+rule('1. THE AGREED NUMBERS, WRITTEN OUT')
 /**
- * A QUARTER OF THE CLUBS, once a quarter of them is more than the
- * minimum. Bronze's nineteen give five -- which is the number that adds
- * nothing to Bronze's shelf today while still covering the gap between
- * two market visits. It was half, and half took Bronze's market to a
- * quarter goalkeepers for the nineteen managers who live there.
+ * THESE ARE TYPED IN ON PURPOSE, and nothing in this file may derive
+ * them.
+ *
+ * Ola, chat 60: "Tests may derive other calculations from keeperFloor,
+ * but must not use its answer as proof that its answer is correct."
+ *
+ * He is right, and the version before this one did exactly that: it
+ * checked `stuck.gk === keeperFloor(19)`, which passes whatever
+ * keeperFloor returns -- 5, 10 or nonsense. That is a test of
+ * self-consistency wearing the clothes of a test of policy.
+ *
+ * So the policy lives here as a table of literals, agreed with Ola: a
+ * quarter of the managed clubs, never below three, never above eight.
+ * Change the function and this table fails, which is the whole point.
+ * The arithmetic in sections 2 to 5 may use keeperFloor freely, because
+ * what it is testing there is the TOP-UP, not the number.
  */
-ok('nineteen managed clubs gives five, not ten',
-  keeperFloor(19) === 5, String(keeperFloor(19)))
-ok('and twenty gives five as well', keeperFloor(20) === 5, String(keeperFloor(20)))
-ok('a tier of three stays on the minimum', keeperFloor(3) === GK_FLOOR_MIN)
-ok('it never exceeds the ceiling', keeperFloor(1000) === GK_FLOOR_MAX)
-ok('it never goes below the floor', keeperFloor(-5) === GK_FLOOR_MIN)
+const AGREED: [managed: number, floor: number][] = [
+  [0, 3],    // a tier nobody manages yet: a shelf for the first to arrive
+  [1, 3],
+  [2, 3],
+  [3, 3],    // Gold today
+  [8, 3],    // a quarter is 2, so the minimum still holds
+  [12, 3],   // a quarter is exactly 3
+  [13, 4],   // and here it starts to climb
+  [19, 5],   // BRONZE TODAY -- the number this release turns on
+  [20, 5],
+  [24, 6],
+  [32, 8],   // a quarter is exactly 8
+  [40, 8],   // and the ceiling holds from here
+  [1000, 8],
+]
+
+say('   managed clubs   agreed floor   keeperFloor says')
+let wrong = 0
+for (const [n, want] of AGREED) {
+  const got = keeperFloor(n)
+  if (got !== want) wrong++
+  say(`   ${String(n).padStart(13)}   ${String(want).padStart(12)}   ${String(got).padStart(16)}`
+    + (got === want ? '' : '   <- WRONG'))
+}
+ok('EVERY AGREED VALUE IS WHAT THE FUNCTION RETURNS', wrong === 0, `${wrong} differed`)
+ok('nineteen managed clubs produces five', keeperFloor(19) === 5, String(keeperFloor(19)))
+ok('the minimum is three', keeperFloor(0) === 3 && keeperFloor(1) === 3)
+ok('the ceiling is eight', keeperFloor(1000) === 8, String(keeperFloor(1000)))
+
+/**
+ * The exported constants are checked against the same literals, so a
+ * change to one of them cannot quietly move the policy either.
+ */
+ok('and the exported constants say the same', GK_FLOOR_MIN === 3 && GK_FLOOR_MAX === 8,
+  `min ${GK_FLOOR_MIN}, max ${GK_FLOOR_MAX}`)
+
+/**
+ * Bronze's floor, as a literal, for the sections below. They are testing
+ * the TOP-UP arithmetic, and may use it freely -- but the number itself
+ * comes from the agreed table above and never from the function, so
+ * nothing below can pass by agreeing with a wrong answer.
+ */
+const BRONZE_FLOOR = 5
+ok('the sections below use the agreed five, not whatever the function says',
+  BRONZE_FLOOR === (AGREED.find(([n]) => n === 19) as [number, number])[1])
+
+ok('a negative count cannot go below the minimum', keeperFloor(-5) === 3)
 /**
  * A count that is not a number is not a league. NaN and Infinity both
  * fall to the "we know nothing about this tier" branch and get the
  * starter shelf -- the same answer as a tier with no managers in it,
  * which is what an unreadable count most likely means.
  */
-ok('a count that is not a number gives the minimum, never NaN',
-  keeperFloor(NaN) === GK_FLOOR_MIN
-  && keeperFloor(Infinity) === GK_FLOOR_MIN
-  && Number.isInteger(keeperFloor(NaN)),
+ok('a count that is not a number gives three, never NaN',
+  keeperFloor(NaN) === 3 && keeperFloor(Infinity) === 3,
   `${keeperFloor(NaN)} / ${keeperFloor(Infinity)}`)
 ok('and every answer is a whole number',
   [0, 1, 7, 19, 1000, -3, NaN].every((n) => Number.isInteger(keeperFloor(n))))
@@ -95,11 +138,11 @@ rule('2. THE CASE THE OLD CODE COULD NOT RECOVER FROM')
 const stuck = topUp(30, 0, 19)
 say(`   pool 30, keepers 0, 19 managed clubs -> adds ${stuck.gk} keepers,`
   + ` ${stuck.others} others`)
-ok('IT ADDS KEEPERS even though the pool is full', stuck.gk === keeperFloor(19),
-  `${stuck.gk} vs floor ${keeperFloor(19)}`)
-ok('and it reaches the floor in one pass', stuck.keepers >= keeperFloor(19))
+ok('IT ADDS KEEPERS even though the pool is full', stuck.gk === BRONZE_FLOOR,
+  `${stuck.gk} vs the agreed ${BRONZE_FLOOR}`)
+ok('and it reaches the agreed floor in one pass', stuck.keepers >= BRONZE_FLOOR)
 ok('the pool is allowed past 30 to do it, which is the point',
-  stuck.pool === 30 + keeperFloor(19), String(stuck.pool))
+  stuck.pool === 30 + BRONZE_FLOOR, String(stuck.pool))
 say('   -> the overflow is self-limiting: the next call sees a full pool')
 say('      and a satisfied floor, and adds nothing at all.')
 const after = topUp(stuck.pool, stuck.keepers, 19)
@@ -135,10 +178,10 @@ rule('4. A SHORT POOL AND A SHORT SHELF AT ONCE')
 const POOL = 22
 const HAVE = 4
 const CLUBS = 19
-const wantGk = Math.max(0, keeperFloor(CLUBS) - HAVE)
+const wantGk = Math.max(0, BRONZE_FLOOR - HAVE)
 const wantOthers = Math.max(0, (30 - POOL) - wantGk)
 const both = topUp(POOL, HAVE, CLUBS)
-say(`   pool ${POOL}, keepers ${HAVE}, floor ${keeperFloor(CLUBS)}`
+say(`   pool ${POOL}, keepers ${HAVE}, floor ${BRONZE_FLOOR}`
   + ` -> adds ${both.gk} keepers, ${both.others} others`)
 ok('the keepers come first', both.gk === wantGk, `${both.gk} vs ${wantGk}`)
 ok('and they count towards the places that were missing',
