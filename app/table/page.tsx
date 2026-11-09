@@ -609,7 +609,7 @@ export default function TablePage() {
             */}
             <p className="tb-swipe" aria-hidden="true">Swipe the table for goal difference and form &rarr;</p>
             <div className="ce-tablewrap">
-            <table className="ce-table">
+            <table className={anyForfeits ? 'ce-table has-forfeits' : 'ce-table'}>
               <thead>
                 <tr>
                   <th className="num">#</th>
@@ -618,22 +618,39 @@ export default function TablePage() {
                   <th className="num">W</th>
                   <th className="num">D</th>
                   <th className="num">L</th>
+                  <th className="num">GD</th>
+                  <th className="num pts">Pts</th>
                   {/*
-                    THE COLUMN ONLY EXISTS WHEN IT HAS TO (chat 60). A
-                    double forfeit is counted in P but is not a W, a D or
-                    an L, so without this the row would not add up and a
-                    manager would be left working out where his missing
-                    match went. No club in the game has one, so today the
-                    table is drawn exactly as it is drawn now -- same
-                    columns, same widths, same phone.
+                    THE COLUMN ONLY EXISTS WHEN IT HAS TO, AND IT GOES
+                    AFTER THE POINTS (chat 60).
+
+                    A double forfeit is counted in P but is not a W, a D
+                    or an L, so without this the row does not add up and a
+                    manager is left working out where his missing match
+                    went.
+
+                    It sat between L and GD first, which is where it
+                    belongs by meaning -- and on a 375px phone that cost
+                    more than it was worth. The table's width is a fixed
+                    floor, so the new column did not widen it: it packed
+                    the others tighter, and the sticky club name swallowed
+                    all but 4px of P. Widening the floor to fit fixed that
+                    and pushed Pts off the edge instead. Trading a hidden
+                    P for a hidden Pts is not a fix.
+
+                    So it goes here, into the part of the row that already
+                    needs a swipe to reach, beside Form. P W D L GD Pts sit
+                    exactly where they sit today, at exactly today's
+                    widths, forfeits or none.
                   */}
                   {anyForfeits && (
-                    <th className="num" title="Forfeits: fixtures neither club could field a side for">
+                    <th
+                      className="num"
+                      title="Forfeits: fixtures neither club could field a side for"
+                    >
                       F
                     </th>
                   )}
-                  <th className="num">GD</th>
-                  <th className="num pts">Pts</th>
                   {/* last five, newest on the right (chat 85) */}
                   <th className="formhead">Form</th>
                 </tr>
@@ -685,12 +702,12 @@ export default function TablePage() {
                       <td className="num">{r.won}</td>
                       <td className="num">{r.drawn}</td>
                       <td className="num">{r.lost}</td>
-                      {anyForfeits && <td className="num">{r.forfeited}</td>}
                       <td className="num">
                         {gd > 0 ? '+' : ''}
                         {gd}
                       </td>
                       <td className="num pts">{r.points}</td>
+                      {anyForfeits && <td className="num">{r.forfeited}</td>}
                       {/*
                         A club with fewer than five shows what it has; one
                         with none shows nothing at all rather than five
@@ -965,6 +982,29 @@ const css = `
   and the whole page scrolled sideways with it.
 */
 .ce-table:not(.board) { min-width: 30rem; }
+
+/*
+  AND ONE COLUMN MORE NEEDS ONE COLUMN MORE OF ROOM (chat 60).
+
+  The floor above is a FIXED 480px, so an extra column does not widen the
+  table -- it packs the existing ones tighter inside the same 480px. The
+  club column is sticky and sized to its own content, so it does not
+  shrink with the rest; it simply overlaps further. Measured at 375px on
+  the real page: with an extra column at 30rem, 22 of P's 26 pixels sat
+  behind the club name.
+
+  So the table is given the width the column costs. 32rem; 33rem and above
+  measured no better, because the remaining 8px of overlap is the sticky
+  cell being wider than its own header and is there today without any of
+  this.
+
+  The column itself was also moved to the far right, after Pts, so that
+  this extra width is spent on the part of the row a manager already has
+  to swipe to -- and P, W, D, L, GD and Pts stay exactly where they are
+  today. Only when the column is drawn at all, which is never in a league
+  with no forfeits.
+*/
+.ce-table:not(.board).has-forfeits { min-width: 32rem; }
 
 /*
   The badge and the name stay on one line. The cell used to wrap, which was

@@ -331,7 +331,9 @@ export async function GET(request: Request) {
     const { data: played } = await supabaseAdmin
       .from('matches')
       .select(
-        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score',
+        // forfeit and the awarded score, because a form dot must not call a
+        // fixture nobody could field a side for a draw (chat 60)
+        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, forfeit, awarded_home, awarded_away',
       )
       .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
       .eq('status', 'completed')
@@ -459,15 +461,41 @@ export async function GET(request: Request) {
       away_club_id: string
       home_score?: number | null
       away_score?: number | null
+      forfeit?: string | null
+      awarded_home?: number | null
+      awarded_away?: number | null
     }) {
       const atHome = m.home_club_id === club!.id
       const opponentId = atHome ? m.away_club_id : m.home_club_id
       const us = atHome ? m.home_score : m.away_score
       const them = atHome ? m.away_score : m.home_score
 
-      let outcome: 'W' | 'D' | 'L' | null = null
-      if (typeof us === 'number' && typeof them === 'number') {
-        outcome = us > them ? 'W' : us === them ? 'D' : 'L'
+      /**
+       * THE DOT FOLLOWS THE AWARD, AND A FORFEIT IS NOT A DRAW (chat 60).
+       *
+       * This derivation is the dashboard's own -- the fixtures API has a
+       * separate one, and the league table a third in lib/leagueForm.ts.
+       * Looking at the real dashboard on the bench with two double
+       * forfeits in the record, the table showed W F W F W and this strip
+       * showed W D W D W: the same two fixtures, called a forfeit in one
+       * place and a draw in the other, on two screens a tap apart.
+       *
+       * coalesce, not a branch: awarded_home is null on every ordinary
+       * match, so this is the played score for all of them.
+       */
+      const forfeit = (m.forfeit ?? null) as 'home' | 'away' | 'both' | null
+      const awardedUs = typeof m.awarded_home === 'number'
+        ? (atHome ? m.awarded_home : (m.awarded_away as number))
+        : us
+      const awardedThem = typeof m.awarded_home === 'number'
+        ? (atHome ? (m.awarded_away as number) : m.awarded_home)
+        : them
+
+      let outcome: 'W' | 'D' | 'L' | 'F' | null = null
+      if (forfeit === 'both') {
+        outcome = 'F'
+      } else if (typeof awardedUs === 'number' && typeof awardedThem === 'number') {
+        outcome = awardedUs > awardedThem ? 'W' : awardedUs === awardedThem ? 'D' : 'L'
       }
 
       return {

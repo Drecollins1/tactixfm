@@ -6,12 +6,15 @@ still 3, so production enforces nothing. Migrations 085 and 086 are applied
 to the **bench only**; production has neither. Release B lives on
 `walkover-and-short-sides`.
 
-All four build items are done and every test is green, so section 5 now
-carries a **recommendation** rather than a sketch: enforcement at the season
-14 → 15 boundary, Sunday 22 November 2026.
+All four build items are done, the displays have been looked at on a real
+phone-width screen, and every test is green. So section 6 carries a
+**recommendation** rather than a sketch: enforcement at the season 14 → 15
+boundary, Sunday 22 November 2026.
 
-**Three things need your word, not more code** — coins on an awarded result,
-the 4–1 boundary, and the two avoidable forfeits. They are in section 5.
+Your three decisions — nought coins on an awarded result, a lead of three
+goals, and the goalkeeper requirement kept with a warning — are in the code
+and in section 6. **Nothing is waiting on you** except the read-only
+recruitment check in section 5, which does not block Release B.
 
 Ola's decisions from chat 60 are written in as rules, not options.
 
@@ -395,45 +398,73 @@ four pieces, and `playMatch` imports it rather than keeping a copy.
 
 ---
 
-## 4. The gaps
+## 4. The displays, seen
 
-### The displays are built and tested, but not yet *seen*
+Closed, on a dedicated bench account — never a real manager's.
+`sim/bench-test-account.ts` creates an auth user at an address on
+`.invalid` (reserved by RFC 2606, so it can never belong to anybody),
+claims a club, resolves two fixtures through the real `resolve_forfeit` and
+writes one abandonment. `sim/bench-dev.mjs` runs the app against the bench.
+Afterwards `teardown` removed the forfeits, the league rows, the claim, the
+manager, the auth user and the credentials file. The bench was left with
+nought of each.
 
-Be clear about what "the displays are done" does and does not mean.
+### What looking at it found
 
-**Tested:** every decision a page makes about a forfeit runs through a real
-function on a real row, and is asserted. `formByClub` returns F/F for a
-double forfeit and W/L for a walkover, from rows read back out of the
-bench's `matches` table. The fixtures API's outcome derivation, `awardedFrom`,
-`standingFor` and `forfeitNote` are all covered, including the case that
-would hide a bug — played 0–2, awarded 3–0, where the played score says L
-and the award says W.
+**The F column made an existing overlap much worse, and I would not have
+known.** The table's width is a fixed 480px floor, so an extra column does
+not widen the table — it packs the others tighter inside the same width.
+The club column is sticky and sized to its own content, so it did not
+shrink with them. Measured at 375px:
 
-**Not tested:** the pixels. I have not loaded `/table` or `/fixtures` with a
-forfeit on screen, at phone width, signed in. Both pages require a manager
-session, production has neither the columns nor a forfeit to show, and I
-will not use your credentials.
+| | P hidden behind the club name |
+|---|---|
+| today, no F column | 10px of 26 |
+| **F between L and GD** | **22px of 26** — unreadable |
+| F between L and GD, wider table | 8px, but **Pts pushed off the edge** |
+| **F after Pts, wider table** | **8px, and Pts fully visible** |
 
-What that leaves unverified is layout, not logic: whether the **F** column
-crowds the table on a 375px phone, and whether the explanatory line under a
-fixture row wraps cleanly. The column is drawn only when some club in the
-league has a forfeit, which is never today, so production's table is
-unchanged until the day it is not.
+Trading a hidden P for a hidden Pts is not a fix. So the column went to the
+far right, beside Form, in the part of the row that already needs a swipe —
+and P, W, D, L, GD and Pts now sit exactly where they sit today. The
+finished arrangement is **better than production is today** on the only
+number that moved.
 
-Two ways to close it, and I would rather you chose:
+**The dashboard called a double forfeit a draw.** Its form strip has its
+own outcome derivation — a third copy, after the fixtures API and
+`lib/leagueForm.ts`. With two double forfeits in the record the league
+table read `W F W F W` and the dashboard read `W D W D W`: the same two
+fixtures, a forfeit on one screen and a draw on the next, one tap apart.
+Fixed, with an `F` pill that is deliberately not the drawn amber.
 
-1. **A `/dev/forfeit` fixture route**, like the `/dev/readiness` one you
-   already have — 404 on production, every state on one page. It needs the
-   table row and the fixture row pulled out of those two files into
-   components first, which is a real refactor of two shipped pages and
-   should be its own change rather than riding along inside this one.
-2. **In season 14**, once 085 and 086 are on production with the switch
-   still off, seed one forfeited fixture and look at it signed in. Cheaper,
-   and it checks the real page rather than a harness — which is the lesson
-   from the pitch-overlap bug, where a hand-built copy hid the very thing it
-   was built to show.
+**The abandoned row never showed the score actually played.** It read
+`3–0  W` with "Awarded to us" underneath, and the 2–1 that was really
+played appeared nowhere. It now reads *"Abandoned in the 63rd minute at
+2–1: they went below the minimum side. Awarded to us."* The case that makes
+it matter: *"Abandoned in the 58th minute at 0–2 … Awarded to us"* — losing
+and still awarded the win, said plainly.
 
-### The one gap I cannot close myself
+### And the thing that nearly went wrong
+
+The first attempt injected the bench keys into a dev server running in the
+repository. The browser signed in to the bench, because `NEXT_PUBLIC_*` are
+inlined at compile time and took the injected values. **The server kept
+reading `.env.local`, which is production.** For a few page loads the app
+in front of me had a bench session in the browser and a production
+connection on the server. Nothing was written, because none of the pages I
+opened writes anything — that is luck, not a safeguard. The only symptom
+was a 401 that read exactly like an expired login.
+
+Two things came out of it, and both are worth keeping:
+
+- **`/dev/host`** — 404 on production, gated like `/dev/readiness`. It says
+  in one line which database the server reached. No part of any key is
+  shown; the project ref is the public half of the URL.
+- **`sim/bench-dev.mjs` runs from a worktree** whose `.env.local` holds the
+  bench and nothing else, so there is no production credential in that
+  directory for any precedence rule to find.
+
+## 5. The one gap I cannot close myself
 
 The recruitment functions were introspected on the **bench**. I cannot
 introspect production and will not write to it. **Please run this read-only
@@ -451,9 +482,32 @@ Expect `buy_player → v_size >= 28` and `sell_player → v_size <= 18`. **If
 `buy_player` carries a lower bound, the retirement change must not ship** —
 managers below eighteen could not rebuild.
 
+### That first query is a screening check, not the answer
+
+It greps for `v_size <comparison> <number>`, which finds the bound only if
+it is written that way. It would miss a floor expressed as a named
+constant, as `array_length(...)`, inside a helper function, or against a
+differently named variable — and it cannot tell a live bound from one in a
+comment. **A clean result narrows the risk; it does not close it.**
+
+So if the output is anything other than exactly `v_size >= 28` and
+`v_size <= 18`, or if you would simply rather read the thing itself, run
+this instead. Same project, also read-only — it prints the two functions in
+full:
+
+```sql
+select pg_get_functiondef(p.oid) as definition from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('buy_player', 'sell_player') order by p.proname;
+```
+
+Paste both definitions back and I will read them rather than pattern-match
+them. What I am looking for is any path that can refuse a purchase because
+the squad is **small**: `buy_player` should bound only the top. That
+asymmetry is the whole recovery path — a manager can buy all the way down,
+and cannot sell himself deeper.
+
 ---
 
-## 5. The plan, and the activation season
+## 6. The plan, and the activation season
 
 Seasons are one week, Sunday to Sunday, turning at 21:00 UTC.
 
@@ -489,23 +543,43 @@ match-resolution file was touched.
    **two separate sessions racing the same fixture** (exactly one wins).
    Green, and it puts the bench back.
 
-#### Three things that still need your word, not more code
+#### Decided, and now in the code
 
-- **Coins on an awarded result.** Your rule says an unplayed fixture pays no
-  match-result coins. I have extended that to the awarded result of an
-  *abandoned* one, which means the club that turned up gets its three points
-  and no money. Paying the non-offending club as for a win is one line in
-  086. **Which do you want?**
-- **The 4–1 boundary.** "At least as good as 3–0" is measured on goal
-  difference, then goals scored. So 4–1 stands (difference level, one more
-  goal scored) and the offending club keeps the goal it scored. 3–0 could
-  win that tie instead. It is a judgement, not a derivation.
-- **Two avoidable forfeits.** As the rule is written, a club with eleven fit
-  men but **no goalkeeper in the XI**, or **two**, cannot start and forfeits.
-  That is your rule applied literally, but it is a selection fault a manager
-  could not fix at 09:00 on a Sunday. Before activation the squad page should
-  make both unselectable, so a forfeit can only ever follow from genuinely
-  not having seven fit men. Production is clean on this today (below).
+- **Coins on an awarded result: nought, for both clubs.** As agreed. The
+  club that turned up takes its three points and no money, because the
+  result was awarded rather than earned.
+- **The boundary is the lead, not a tie-break.** The played score stands
+  when the non-offending side leads by three or more; otherwise 3–0. So
+  4–1 and 5–2 stand, and 3–1 does not. All three are cases in
+  `sim/abandoned.ts` now.
+
+  Worth recording that this was a **restatement, not a change**. The code
+  compared `row(goal difference, goals scored)` against `row(3, 3)`, which
+  read as a tie-break and invited the question of what happens at a
+  difference of three with fewer than three scored. It cannot arise — a
+  lead of three with a non-negative goals-against means at least three were
+  scored — so the second clause never decided anything. The test compares
+  both forms across every score from 0–0 to 7–7 before relying on that:
+  192 of 192 identical.
+- **The exactly-one-goalkeeper requirement stands, with a warning.** A club
+  with eleven fit men but no goalkeeper in the XI, or two, still cannot
+  start — and the readiness panel now says so in advance, scoped to the
+  **selection** rather than the squad:
+
+  > **There is no goalkeeper in your eleven.**
+  > A match cannot be played without one. Put a fit goalkeeper in your side
+  > on the Squad page.
+
+  A manager with three keepers and none of them picked must not be told he
+  has none; he must be told to pick one, and where. Two keepers gets its
+  own sentence. Injured men in the eleven are counted too, because an
+  injured keeper does not keep goal and an injured man does not count
+  towards the minimum.
+
+  That last case found a real gap: with a full eleven named, a full bench
+  and nobody retiring, the panel returned **nothing at all** — so a manager
+  who would take the field with nine saw no warning, and the injury line
+  could never be reached. It has a headline of its own now.
 
 #### Would anyone forfeit today?
 

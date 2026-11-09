@@ -145,9 +145,29 @@ export function forfeitNote(
       : 'Walkover: they could not field the minimum side. Awarded to us.'
   }
 
+  /**
+   * THE SCORE IT STOPPED AT IS NAMED WHENEVER THE AWARD CHANGED IT
+   * (chat 60, Ola: "distinguish the score actually played from any
+   * awarded score").
+   *
+   * Seeing this on the real page is what showed it was missing: the row
+   * read "3-0  W" with "Awarded to us" underneath, and the 2-1 that was
+   * actually played appeared nowhere. A manager whose side scored those
+   * two goals has every right to see them, and without the played score
+   * the sentence does not explain the number above it either.
+   *
+   * Only when the two differ. "Abandoned at 5-0, and the score stands"
+   * would be saying the same number twice.
+   */
   const stands = !awardChangedIt(side, played)
-  return `Abandoned in the ${ordinal(abandonedAt)} minute: ${who.toLowerCase()} went below`
-    + ` the minimum side. ${stands
-      ? 'The score it stopped at stands.'
-      : `Awarded ${ours ? 'against' : 'to'} us.`}`
+  if (stands) {
+    return `Abandoned in the ${ordinal(abandonedAt)} minute: ${who.toLowerCase()} went`
+      + ' below the minimum side. The score it stopped at stands.'
+  }
+
+  const us = atHome ? played.home : played.away
+  const them = atHome ? played.away : played.home
+  return `Abandoned in the ${ordinal(abandonedAt)} minute at ${us}–${them}:`
+    + ` ${who.toLowerCase()} went below the minimum side.`
+    + ` Awarded ${ours ? 'against' : 'to'} us.`
 }

@@ -157,18 +157,25 @@ if (process.argv.includes('--in-repo')) {
   console.log('Production credentials do not exist in that directory.')
   console.log(`Check http://localhost:${PORT}/dev/host before anything else.`)
 
-  // a clean environment: only what the worktree's own .env.local gives,
-  // plus what node needs in order to run at all
-  start(WORKTREE, {
-    PATH: process.env.PATH,
-    SystemRoot: process.env.SystemRoot,
-    TEMP: process.env.TEMP,
-    TMP: process.env.TMP,
-    APPDATA: process.env.APPDATA,
-    LOCALAPPDATA: process.env.LOCALAPPDATA,
-    HOME: process.env.HOME,
-    USERPROFILE: process.env.USERPROFILE,
-    NODE_ENV: 'development',
-    PORT: String(PORT),
-  })
+  /**
+   * THE WHOLE ENVIRONMENT, MINUS EVERY SUPABASE VARIABLE.
+   *
+   * The first version handed the child a hand-picked environment -- PATH,
+   * SystemRoot, TEMP and a few others -- on the reasoning that less is
+   * safer. It could not make an outbound request: every call to Supabase
+   * came back `fetch failed`, which surfaced as a 401 that read exactly
+   * like an expired login. Stripping an environment down to what you
+   * think a program needs is a guess, and this one was wrong.
+   *
+   * So the child gets everything, and the Supabase names are deleted
+   * instead. That is the only thing that has to be controlled: those four
+   * variables are the difference between the bench and production, and
+   * the worktree's own .env.local supplies them. Nothing can leak in,
+   * because there is nothing left to leak.
+   */
+  const clean = { ...process.env, NODE_ENV: 'development', PORT: String(PORT) }
+  for (const key of Object.keys(clean)) {
+    if (/SUPABASE/i.test(key)) delete clean[key]
+  }
+  start(WORKTREE, clean)
 }
