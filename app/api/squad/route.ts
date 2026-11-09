@@ -143,6 +143,93 @@ async function applyPositions(
   return null
 }
 
+/**
+ * WHERE EACH MAN STANDS ON THE PITCH — players.pitch_slot.
+ *
+ * A manager swapped his 83-rated centre-back with his 70-rated one and
+ * neither moved (Ola, 9 November, with a recording). Both play CB, and the
+ * only thing a side stored about a man's place was what he PLAYS, so there
+ * was nothing in the database that could tell the two apart. There is now.
+ *
+ * IT IS A DRAWING AND NOTHING ELSE. The match engine never reads it: it
+ * reads `plays`, through slotFit and through which line a man is counted
+ * in, and a swap of two centre-backs changes neither. Left against right
+ * is still worth exactly nothing in a match, which is as it was.
+ *
+ * BOTH OF THESE ARE ALLOWED TO FAIL, and that is deliberate. The column
+ * arrives in migration 087, and until it has been applied every read here
+ * comes back empty and every write is skipped -- so the page swaps men
+ * perfectly well and simply does not remember it over a refresh, rather
+ * than failing to load a squad at all. A preview build pointed at a
+ * database without the column keeps working.
+ */
+const PLACES = 11
+
+async function readSpots(clubId: string): Promise<Map<string, number>> {
+  const { data, error } = await supabaseAdmin
+    .from('players')
+    .select('id, pitch_slot')
+    .eq('club_id', clubId)
+  if (error || !data) return new Map()
+  return new Map(
+    data
+      .filter((r) => typeof (r as { pitch_slot?: unknown }).pitch_slot === 'number')
+      .map((r) => [r.id as string, (r as { pitch_slot: number }).pitch_slot]),
+  )
+}
+
+/**
+ * Store the arrangement the manager is looking at.
+ *
+ * The whole eleven comes in one request, so this also clears the place of
+ * everyone outside it: a man dropped to the bench with a place still
+ * against his name would be pinned to it the next time he was picked. A
+ * save therefore heals whatever was there, whoever wrote it.
+ */
+async function applyPlaces(
+  clubId: string,
+  places: { playerId: string; slot: number }[],
+): Promise<string | null> {
+  const { data: xi, error } = await supabaseAdmin
+    .from('players')
+    .select('id, pitch_slot')
+    .eq('club_id', clubId)
+    .eq('squad_role', 'Starting XI')
+  if (error) return null // no column, or no read: the arrangement is not stored
+
+  const inXi = new Set((xi ?? []).map((p) => p.id as string))
+  const was = new Map(
+    (xi ?? []).map((p) => [p.id as string, (p as { pitch_slot?: number | null }).pitch_slot ?? null]),
+  )
+
+  const taken = new Set<number>()
+  const wanted = new Map<string, number>()
+  for (const p of places) {
+    if (!inXi.has(p.playerId)) return 'One of those players is not in your Starting XI.'
+    if (!Number.isInteger(p.slot) || p.slot < 0 || p.slot >= PLACES) {
+      return 'That is not a place on the pitch.'
+    }
+    if (taken.has(p.slot) || wanted.has(p.playerId)) {
+      return 'Two players cannot stand in the same place.'
+    }
+    taken.add(p.slot)
+    wanted.set(p.playerId, p.slot)
+  }
+
+  for (const [id, slot] of wanted) {
+    if (was.get(id) === slot) continue
+    await supabaseAdmin.from('players').update({ pitch_slot: slot }).eq('id', id)
+  }
+  // the same blanket clear the route already does for `plays` and `push`
+  // when a man leaves the eleven, for the same reason
+  await supabaseAdmin
+    .from('players')
+    .update({ pitch_slot: null })
+    .eq('club_id', clubId)
+    .neq('squad_role', 'Starting XI')
+  return null
+}
+
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
   const token = header.toLowerCase().startsWith('bearer ')
@@ -190,6 +277,10 @@ export async function GET(request: Request) {
 
     if (playerErr) throw new Error(`Could not read your squad: ${playerErr.message}`)
 
+    // where each man stands, read on its own so a database without the
+    // column yet simply has no arrangement (see readSpots)
+    const spots = await readSpots(club.id)
+
     /**
      * THE HUB'S PRICE, FOR THE TRAINING PAGE.
      *
@@ -225,7 +316,10 @@ export async function GET(request: Request) {
         // how many players can be on training focus (chat 41)
         trainingSlots: Number(club.training_facilities_level ?? 1),
       },
-      players: players ?? [],
+      players: (players ?? []).map((p) => ({
+        ...p,
+        pitch_slot: spots.get(p.id as string) ?? null,
+      })),
       formations: FORMATIONS,
       shapes: Object.fromEntries(Object.entries(SHAPES).map(([k, v]) => [k, v.shape])),
       tactics: TACTICS,
@@ -278,6 +372,21 @@ export async function POST(request: Request) {
           }))
         : null
 
+    /**
+     * AND WHERE EACH OF THEM STANDS (9 November).
+     *
+     * `positions` cannot carry this: two centre-backs trading sides both
+     * still play CB, so the whole swap is invisible to it. The places come
+     * alongside, and are stored separately.
+     */
+    const places: { playerId: string; slot: number }[] | null =
+      Array.isArray(body?.places)
+        ? body.places.map((p: { playerId?: unknown; slot?: unknown }) => ({
+            playerId: String(p?.playerId ?? ''),
+            slot: Number(p?.slot),
+          }))
+        : null
+
     const playerAction = body?.action === 'player'
 
 
@@ -304,7 +413,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, result: data })
     }
 
-    if (!formation && !tactic && !startingXI && !positions && !playerAction) {
+    if (!formation && !tactic && !startingXI && !positions && !places && !playerAction) {
       return NextResponse.json(
         { ok: false, error: 'Nothing to save.' },
         { status: 400 },
@@ -360,7 +469,7 @@ export async function POST(request: Request) {
      * either: focus is about the week, and instructions are what the match
      * screen itself offers at any minute.
      */
-    if (startingXI || formation || positions) {
+    if (startingXI || formation || positions || places) {
       if (await matchInPlay(club.id)) {
         return NextResponse.json({ ok: false, error: IN_PLAY_MESSAGE }, { status: 400 })
       }
@@ -668,6 +777,15 @@ export async function POST(request: Request) {
       if (wrong) return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
     }
 
+    /**
+     * The arrangement, last, because set_lineup decides who is in the
+     * eleven and a place can only be stored against a man who is in it.
+     */
+    if (places) {
+      const wrong = await applyPlaces(club.id, places)
+      if (wrong) return NextResponse.json({ ok: false, error: wrong }, { status: 400 })
+    }
+
     // ---- tactic (and formation, still stored) --------------------------------
     const update: Record<string, string> = {}
     if (formation) update.selected_formation = formation
@@ -696,6 +814,7 @@ export async function POST(request: Request) {
       lineupSaved: Boolean(startingXI),
       benchSaved: Boolean(chosenBench),
       positionsSaved: Boolean(positions),
+      placesSaved: Boolean(places),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not save.'

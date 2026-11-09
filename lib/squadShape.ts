@@ -272,6 +272,77 @@ export interface Placed {
 }
 
 /**
+ * WHERE EACH MAN STANDS: player id -> which place in `slots` he occupies.
+ *
+ * The third thing, and the one this file was missing. `want` says what a
+ * man PLAYS and the slots say what the places ARE, but until now nothing
+ * said which man was in which place -- it was worked out afresh from
+ * `want` every time the pitch was drawn.
+ *
+ * That is why swapping two centre-backs did nothing (Ola, 9 November, with
+ * a recording). The swap exchanged what the two men play; both play CB; so
+ * it exchanged CB for CB, and the drawing, being a function of `want`,
+ * came back identical. Two strikers, two full-backs and any other pair of
+ * the same position were all the same button that did nothing.
+ *
+ * An arrangement is ALL OR NOTHING. It is obeyed only when it is a
+ * complete one-to-one answer for exactly these men in exactly these
+ * places; anything else -- a man sold, a side changed by another route, a
+ * row stored before this existed, a shape with different places -- falls
+ * back to working the drawing out, which is what it always did. There is
+ * no half-obeyed arrangement to reason about.
+ */
+export type Spots = Map<string, number>
+
+/** The arrangement a drawing actually made, which is what a swap starts from. */
+export function spotsOf(placed: Placed[]): Spots {
+  return new Map(placed.map((p) => [p.player.id, p.index]))
+}
+
+/**
+ * Exchange two men's places. Nobody else is touched, which is the whole
+ * point: "only the selected players move".
+ */
+export function swapSpots(spots: Spots, a: string, b: string): Spots {
+  const out: Spots = new Map(spots)
+  const at = spots.get(a)
+  const bt = spots.get(b)
+  if (at === undefined || bt === undefined) return out
+  out.set(a, bt)
+  out.set(b, at)
+  return out
+}
+
+/**
+ * Is this arrangement one the pitch can actually be drawn from?
+ *
+ * Every man placed, no two men in one place, every place real, and the
+ * goalkeeper's place belonging to the man who plays in goal and to nobody
+ * else. Anything short of that is not repaired, it is ignored.
+ */
+export function validSpots(
+  xi: Man[], want: Want, slots: Slot[], spots: Spots | null | undefined,
+): boolean {
+  if (!spots || spots.size === 0) return false
+  const taken = new Set<number>()
+  for (const m of xi) {
+    const at = spots.get(m.id)
+    if (at === undefined || !Number.isInteger(at) || at < 0 || at >= slots.length) return false
+    if (taken.has(at)) return false
+    taken.add(at)
+  }
+  const gkSlot = slots.findIndex((s) => s.pos === 'GK')
+  if (gkSlot < 0) return true
+  const inGoal = xi.find((m) => spots.get(m.id) === gkSlot)
+  const keeper = xi.find((m) => wantOf(m, want) === 'GK')
+  // a side with no keeper at all is a different problem, and not this
+  // function's to object to -- but if there is one, the goal is his
+  if (keeper && inGoal !== keeper) return false
+  if (!keeper && inGoal && wantOf(inGoal, want) !== 'GK') return false
+  return true
+}
+
+/**
  * Put the eleven on the pitch WITHOUT changing what any of them plays.
  *
  * This is drawing, not team selection. A man stands in a place in his own
@@ -282,8 +353,23 @@ export interface Placed {
  * somewhere else and his tag STILL reads what he plays, because moving the
  * drawing must never quietly move the man (Ola, chat 49: opening the page
  * must preserve the exact saved XI and positions).
+ *
+ * `spots` is the manager's own arrangement, where he has made one. It is
+ * obeyed exactly when it is usable and ignored entirely when it is not;
+ * see validSpots above.
  */
-export function placeOnPitch(xi: Man[], want: Want, slots: Slot[]): Placed[] {
+export function placeOnPitch(
+  xi: Man[], want: Want, slots: Slot[], spots: Spots | null = null,
+): Placed[] {
+  if (validSpots(xi, want, slots, spots)) {
+    return xi
+      .map((m) => {
+        const index = (spots as Spots).get(m.id) as number
+        return { player: m, plays: wantOf(m, want), slot: slots[index], index }
+      })
+      .sort((a, b) => a.index - b.index)
+  }
+
   const placed: Placed[] = []
   const used = new Set<number>()
 
@@ -416,6 +502,8 @@ export interface Lineup {
   bench: string[]
   /** player id -> what a save would store, null when it is his own position */
   plays: Record<string, string | null>
+  /** player id -> the place on the pitch he stands in */
+  spots: Record<string, number>
 }
 
 export type Change =
@@ -424,6 +512,8 @@ export type Change =
   | { kind: 'sub'; onId: string; offId: string }
   | { kind: 'moved'; id: string; from: string | null; to: string | null }
   | { kind: 'bench'; onId: string; offId: string }
+  /** men who changed places without changing what they play */
+  | { kind: 'stand'; ids: string[] }
 
 /**
  * What a save would actually change, by comparing two states rather than
@@ -463,6 +553,25 @@ export function diffLineup(saved: Lineup, now: Lineup): Change[] {
   const benchNow = now.bench.filter((id) => !inSub.has(id))
   const off = benchWas.filter((id) => !benchNow.includes(id))
   const on = benchNow.filter((id) => !benchWas.includes(id))
+  /**
+   * WHO SIMPLY CHANGED PLACES. Two centre-backs trading sides change
+   * nothing a save used to store, so without this Save would be greyed
+   * out and the arrangement would die with the page.
+   *
+   * Only when the shape is the same. Picking a new formation rearranges
+   * the whole side by design, and listing all eleven under a change the
+   * manager can already read as "Formation to 3-5-2" is noise, not news.
+   * Men coming on or going off are left out for the same reason: standing
+   * where the man he replaced stood is part of the substitution.
+   */
+  if (now.formation === saved.formation) {
+    const stood = now.xi.filter(
+      (id) => saved.xi.includes(id) && !inSub.has(id)
+        && (saved.spots?.[id] ?? -1) !== (now.spots?.[id] ?? -1),
+    )
+    if (stood.length > 0) out.push({ kind: 'stand', ids: stood })
+  }
+
   off.forEach((offId, i) => {
     const onId = on[i]
     if (onId) out.push({ kind: 'bench', onId, offId })
@@ -583,15 +692,27 @@ export function positionWrites(
   return { writes }
 }
 
-/** The lineup a `want` describes, in the form a save and a diff both use. */
+/**
+ * The lineup a `want` describes, in the form a save and a diff both use.
+ *
+ * `spots` is where the men stand. It is given as the arrangement the page
+ * is holding rather than recomputed here, so that the diff compares the
+ * drawing a manager is looking at with the drawing he last saved.
+ */
 export function lineupOf(
   xi: Man[],
   want: Want,
   formation: string,
   tactic: string,
   bench: string[] = [],
+  spots: Spots | null = null,
 ): Lineup {
   const plays: Record<string, string | null> = {}
   for (const p of xi) plays[p.id] = playsValue(p.position, wantOf(p, want))
-  return { formation, tactic, xi: xi.map((p) => p.id), bench, plays }
+  const where: Record<string, number> = {}
+  if (spots) for (const p of xi) {
+    const at = spots.get(p.id)
+    if (at !== undefined) where[p.id] = at
+  }
+  return { formation, tactic, xi: xi.map((p) => p.id), bench, plays, spots: where }
 }

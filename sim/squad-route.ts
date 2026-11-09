@@ -695,6 +695,61 @@ async function main() {
     ok('the bench is still seven', stateOf(fake).bench.length, 7)
   }
 
+  head('14. WHERE EACH MAN STANDS — two centre-backs, saved and read back')
+  /**
+   * The case the recording showed. Two men of the same position trade
+   * places, so `positions` is identical before and after -- both still
+   * play CB. Unless the PLACES are stored as well, the whole thing is
+   * invisible to a save and dies with the page (Ola, 9 November).
+   */
+  {
+    fake.reset()
+    const players = fake.tables.players as Row[]
+    const XI = ['p01', 'p02', 'p03', 'p04', 'p05', 'p06', 'p07', 'p08', 'p09', 'p10', 'p11']
+    const BENCH = ['p12', 'p13', 'p14', 'p15', 'p16', 'p17', 'p18']
+    const mine = XI.map((playerId, i) => ({ playerId, slot: i }))
+    const sideOf = (places: { playerId: string; slot: number }[]) => ({
+      formation: '4-4-2', tactic: 'balanced', startingXI: XI, bench: BENCH,
+      positions: XI.map((playerId) => ({ playerId, plays: null })),
+      places,
+    })
+
+    const first = await post(route, sideOf(mine))
+    ok('an arrangement saves',
+      [first.status, first.body.ok, first.body.placesSaved], [200, true, true])
+
+    // p02 and p03 are the two centre-backs: they change places, nobody else does
+    const swapped = mine.map((p) =>
+      p.playerId === 'p02' ? { ...p, slot: 2 }
+        : p.playerId === 'p03' ? { ...p, slot: 1 } : p)
+    const again = await post(route, sideOf(swapped))
+    ok('and so does the swap', [again.status, again.body.ok], [200, true])
+
+    const back = await get(route)
+    const where = Object.fromEntries(
+      (back.players as Row[])
+        .filter((p) => p.squad_role === 'Starting XI')
+        .map((p) => [p.id as string, (p.pitch_slot as number | null) ?? null]),
+    )
+    ok('READING IT BACK PUTS THEM IN EACH OTHER’S PLACES',
+      [where.p02, where.p03], [2, 1])
+    ok('and nobody else moved',
+      XI.filter((id) => id !== 'p02' && id !== 'p03').map((id) => where[id]),
+      [0, 3, 4, 5, 6, 7, 8, 9, 10])
+    ok('while what they play is untouched, which is what the engine reads',
+      [stateOf(fake).plays.p02, stateOf(fake).plays.p03], [null, null])
+    ok('a man outside the eleven holds no place',
+      (players.find((p) => p.id === 'p19')!.pitch_slot as number | null) ?? null, null)
+
+    const twice = await post(route, sideOf(mine.map((p) => ({ ...p, slot: 0 }))))
+    ok('two men cannot be given one place',
+      [twice.status, twice.body.error],
+      [400, 'Two players cannot stand in the same place.'])
+    const far = await post(route, sideOf([{ playerId: 'p01', slot: 11 }]))
+    ok('and a place off the pitch is refused',
+      [far.status, far.body.error], [400, 'That is not a place on the pitch.'])
+  }
+
   head('VERDICT')
   console.log(`${pass} checks passed, ${fail} failed`)
   for (const f of failures) console.log('  FAIL  ' + f)

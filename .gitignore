@@ -70,3 +70,8 @@ match-data.json
 
 # what sim/onboarding-screens.ts photographs on its way past
 /onboarding-dashboard.png
+
+# the throwaway bench test account's credentials (sim/bench-squad-account.ts).
+# A generated password for an account on the rehearsal database, deleted at
+# teardown -- but a password in a repository is a password in a repository.
+.bench-test-account.local
