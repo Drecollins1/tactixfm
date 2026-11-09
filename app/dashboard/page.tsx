@@ -1320,20 +1320,27 @@ const css = `
 .tx-admin{display:flex;flex-direction:column;gap:13px}
 
 /* THE ORDER ON A PHONE.
-   Identity, then the season, then the match and everything that belongs to
-   it, then what has happened, then the things you go looking for.
+   Identity, then anything that stops him fielding a side, then the match
+   and everything that belongs to it, then the season behind it, then what
+   has happened, then the things you go looking for.
+
+   THE MATCH COMES BEFORE THE SEASON (Ola, 10 November: "At 375x812, the
+   current season card pushes Set Tactics below the first screen"). The
+   season summary answers a question a manager asks once a week; Set Tactics
+   is what he opened the page to press. The card has not shrunk and has not
+   lost a figure -- it has moved below the fixture it is the background to.
 
    .tx-ready appears twice on purpose. A side that cannot be fielded is the
-   first thing on the page, above the season and the match; a man retiring a
-   week on Sunday waits until after the match he is still available for. Two
-   classes beat one, so .isurgent wins without !important. */
+   first thing on the page, above the match; the rollover waits until after
+   the match those men are still available for. Two classes beat one, so
+   .isurgent wins without !important. */
 .tx-ticker{order:0}
 .tx-hero{order:1}
-.tx-callout{order:2}
-.tx-ready.isurgent{order:3}
-.tx-season{order:4}
-.tx-warn{order:5}
-.tx-prep{order:6}
+.tx-ready.isurgent{order:2}
+.tx-callout{order:3}
+.tx-warn{order:4}
+.tx-prep{order:5}
+.tx-season{order:6}
 .tx-ready{order:7}
 .tx-newscard{order:8}
 .tx-recent{order:9}
@@ -1504,7 +1511,8 @@ ${readinessCss}
     display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);
     grid-template-areas:
       'ticker ticker' 'hero hero' 'season season' 'callout callout' 'ready ready'
-      'warn warn' 'prep side' 'alerts side' 'recent side' 'foot foot';
+      'retire retire' 'warn warn' 'prep side' 'alerts side' 'recent side'
+      'foot foot';
     align-items:start;
   }
   .tx-hero{grid-area:hero;padding:62px 28px 22px;border-radius:20px}
@@ -1533,7 +1541,7 @@ ${readinessCss}
   /* grid areas place everything here, so the phone's order numbers are
      cleared rather than left to fight the template */
   .tx-hero,.tx-prep,.tx-newscard,.tx-recent,.tx-admin,.tx-ticker,
-  .tx-callout,.tx-season,.tx-warn,.tx-ready,.tx-ready.isurgent,
+  .tx-callout,.tx-season,.tx-warn,.tx-ready,.tx-ready.isurgent,.tx-ready.isfold,
   .tx-alerts,.tx-foot{order:0}
 
   /* the season card tucks up under the club panel, as the four plates it
@@ -1552,7 +1560,10 @@ ${readinessCss}
 
   .tx-ticker{grid-area:ticker}
   .tx-callout{grid-area:callout}
+  /* two rows now, because the panel is two sections: the urgent one and
+     the rollover fold, which on a phone sit at opposite ends of the page */
   .tx-ready,.tx-ready.isurgent{grid-area:ready}
+  .tx-ready.isfold{grid-area:retire}
   .tx-warn{grid-area:warn}
   .tx-prep{grid-area:prep;gap:18px}
   .tx-alerts{grid-area:alerts}

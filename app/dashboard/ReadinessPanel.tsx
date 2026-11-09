@@ -29,10 +29,14 @@ import type { ReadinessNote } from '../../lib/readiness'
  * were (Ola, 9 November: "Preserve the existing warning calculations,
  * accurate deadline wording and timezone information").
  */
-function Detail({ note }: { note: ReadinessNote }) {
+function Detail({ note, lines, squadLink }: {
+  note: ReadinessNote
+  lines: string[]
+  squadLink: boolean
+}) {
   return (
     <>
-      {note.lines.map((line) => (
+      {lines.map((line) => (
         <span key={line}>{line}</span>
       ))}
       {note.leaving.length > 0 ? (
@@ -50,7 +54,7 @@ function Detail({ note }: { note: ReadinessNote }) {
       ) : null}
       <div className="tx-readyacts">
         {note.canSign ? <Link href="/market">Sign a replacement</Link> : null}
-        <Link href="/squad">Open the squad</Link>
+        {squadLink ? <Link href="/squad">Open the squad</Link> : null}
       </div>
     </>
   )
@@ -71,33 +75,70 @@ function Detail({ note }: { note: ReadinessNote }) {
  * control to shut it ("Keep genuinely urgent problems... visible without
  * expansion"). Everything else is a man retiring a week on Sunday, which is
  * a summary with the detail a tap away.
+ *
+ * AND THEY ARE TWO SECTIONS, NOT ONE (Ola, 10 November: "In the urgent
+ * example, 'Your eleven has only 10 players' is followed by the entire
+ * retirement and transfer-window panel. That recreates the oversized
+ * warning and leaves 'They leave...' without an introduction").
+ *
+ * So the urgent block says what is wrong with the side TODAY and offers the
+ * one thing to do about it, and the rollover keeps its own labelled fold
+ * underneath -- the same fold a manager with no urgent problem sees, with
+ * the same contents. Nothing is hidden and nothing is dropped: every line
+ * is still rendered, each under a heading that introduces it.
  */
 export function ReadinessPanel({ note }: { note: ReadinessNote | null }) {
   if (!note) return null
 
-  if (note.urgent) {
-    return (
-      <section className="tx-ready isurgent">
-        <b>{note.headline}</b>
-        <Detail note={note} />
-      </section>
-    )
-  }
+  /**
+   * The rollover section shows whenever there is rollover to talk about --
+   * and always when the note is not urgent, because then it IS the note.
+   */
+  const rollover = note.leaving.length > 0 || note.laterLines.length > 0
+  const label = note.urgent
+    ? (note.retiringSummary ?? 'The transfer window')
+    : note.summary
 
   return (
-    <details className="tx-ready isfold">
-      <summary>
-        <b>{note.summary}</b>
-        <em>View details</em>
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
-          <path d="M7 10l5 5 5-5" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      </summary>
-      <div className="tx-readybody">
-        <Detail note={note} />
-      </div>
-    </details>
+    <>
+      {note.urgent ? (
+        <section className="tx-ready isurgent">
+          <b>{note.headline}</b>
+          {note.urgentLines.map((line) => (
+            <span key={line}>{line}</span>
+          ))}
+          {/* The fix for THIS problem, and only it. A short eleven is picked
+              on the squad page; a keeper the rollover is taking has to be
+              bought. The other actions stay with the detail below. */}
+          <div className="tx-readyacts">
+            <Link href="/squad">Open the squad</Link>
+            {!note.urgentNow && note.canSign ? (
+              <Link href="/market">Sign a replacement</Link>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {!note.urgent || rollover ? (
+        <details className="tx-ready isfold">
+          <summary>
+            <b>{label}</b>
+            <em>View details</em>
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
+              <path d="M7 10l5 5 5-5" fill="none" stroke="currentColor"
+                strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </summary>
+          <div className="tx-readybody">
+            <Detail
+              note={note}
+              lines={note.urgent ? note.laterLines : note.lines}
+              squadLink={!note.urgent}
+            />
+          </div>
+        </details>
+      ) : null}
+    </>
   )
 }
 

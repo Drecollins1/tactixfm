@@ -274,6 +274,88 @@ ok('and the next window is still named beside the one that is shutting',
 ok('so the summary never carries a deadline of its own',
   !/WAT|your time|shuts/.test(twoGoing?.summary ?? ''), twoGoing?.summary)
 
+rule('10. WHAT IS WRONG TODAY, AND WHAT THE ROLLOVER WILL DO')
+/**
+ * Ola, 10 November: "In the urgent example, 'Your eleven has only 10
+ * players' is followed by the entire retirement and transfer-window panel.
+ * That recreates the oversized warning and leaves 'They leave...' without
+ * an introduction."
+ *
+ * So the same lines are sorted into the two sections that render them. The
+ * rule these checks exist to hold: NOTHING MOVES OUT OF `lines`. The split
+ * is a view of that array, so if a line is ever written, re-worded or
+ * dropped, the sum below stops matching and this fails.
+ */
+const shortSide = readinessNote({
+  ...fine, xi: 10, afterRetirements: 23,
+  retiring: [man(), man({ id: 'b', name: 'B. Other' })],
+}, LAGOS)!
+
+ok('every line is still in lines, and the split adds up to it',
+  shortSide.urgentLines.length + shortSide.laterLines.length === shortSide.lines.length
+  && [...shortSide.urgentLines, ...shortSide.laterLines].every((l) => shortSide.lines.includes(l)),
+  JSON.stringify({ u: shortSide.urgentLines, l: shortSide.laterLines, all: shortSide.lines }))
+
+ok('the urgent section carries what is wrong with the side today',
+  shortSide.urgentLines.join(' ').includes('Pick a full side'),
+  JSON.stringify(shortSide.urgentLines))
+
+/* THE SENTENCE THAT HAD NO INTRODUCTION. */
+ok('"They leave on" is not in the urgent section',
+  !shortSide.urgentLines.some((l) => l.includes('They leave on')),
+  JSON.stringify(shortSide.urgentLines))
+ok('it is in the rollover section instead',
+  shortSide.laterLines.some((l) => l.includes('They leave on') && l.includes('15 Nov')),
+  JSON.stringify(shortSide.laterLines))
+ok('and so is the window, with the next one beside it',
+  shortSide.laterLines.some((l) => l.includes('window shuts'))
+  && shortSide.laterLines.some((l) => l.includes('next one opens')),
+  JSON.stringify(shortSide.laterLines))
+ok('the urgent section holds nothing about the rollover at all',
+  !/leave|window|retire/i.test(shortSide.urgentLines.join(' ')),
+  JSON.stringify(shortSide.urgentLines))
+
+/* THE ROLLOVER SECTION SAYS WHAT IT IS BEFORE IT IS OPENED. */
+ok('an urgent note still labels its rollover fold by the retirements',
+  shortSide.retiringSummary === '2 players retiring this Sunday', String(shortSide.retiringSummary))
+ok('while its own summary stays the urgent headline',
+  shortSide.summary === shortSide.headline, shortSide.summary)
+ok('and the headline is still the one the calculation produced',
+  shortSide.headline === 'Your eleven has only 10 players.', shortSide.headline)
+
+/* WHICH ACTION BELONGS AT THE TOP. */
+ok('a side to pick is a problem with today',
+  shortSide.urgentNow === true)
+const keeperGoing = readinessNote({
+  ...fine, keepersAfter: 0, afterRetirements: 24,
+  retiring: [man({ position: 'GK' })],
+}, LAGOS)!
+ok('a keeper the rollover is taking is not',
+  keeperGoing.urgent === true && keeperGoing.urgentNow === false,
+  `${keeperGoing.urgent} / ${keeperGoing.urgentNow}`)
+ok('and that one is urgent about the season turning, so it says so',
+  keeperGoing.headline.includes('retires when the season turns'), keeperGoing.headline)
+
+/* NOBODY RETIRING, BUT THE SIDE CANNOT BE FIELDED: no retirement label to
+   invent, and the leaving list is empty -- the fold must not claim one. */
+const noneGoing = readinessNote({ ...fine, keepers: 0, keepersAfter: 0, retiring: [] }, LAGOS)!
+ok('with nobody leaving there is no retirement label',
+  noneGoing.retiringSummary === null, String(noneGoing.retiringSummary))
+ok('and the urgent section still says a match cannot be played',
+  noneGoing.urgentLines.some((l) => l.includes('cannot be played')),
+  JSON.stringify(noneGoing.urgentLines))
+
+/* AND A QUIET CLUB IS UNCHANGED: not urgent, so everything stays in the one
+   fold it has always had -- urgentLines empty, lines whole. */
+const quiet = readinessNote({
+  ...fine, afterRetirements: 24, retiring: [man()],
+}, LAGOS)!
+ok('a note that is not urgent has no urgent lines to show',
+  quiet.urgent === false && quiet.urgentLines.length === 0,
+  JSON.stringify(quiet.urgentLines))
+ok('and its fold still gets every line it ever had',
+  quiet.laterLines.length === quiet.lines.length, JSON.stringify(quiet.lines))
+
 say()
 say(fail === 0 ? 'ALL CHECKS PASSED.' : `${fail} FAILED.`)
 if (fail) process.exit(1)
