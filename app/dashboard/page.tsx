@@ -585,7 +585,7 @@ export default function DashboardPage() {
               it in the wider column they need at 375px. Goals and points
               are NOT here -- they stay in the season card, so nothing is
               said twice. */}
-          <div className="tx-strip">
+          <div className="tx-recordform">
             <div className="tx-tile">
               <span>Record</span>
               {st
@@ -648,24 +648,28 @@ export default function DashboardPage() {
               </p>
             ) : null}
 
-            {/* WHAT IS LEFT ONCE THE HEADER HAS THE REST (Ola, 10 November:
-                "Remove duplicate position, record and form entries from the
-                lower season card. Keep points, goals and relevant season
-                context there").
+            {/* GOALS AS TWO FIGURES, NOT A SCORELINE (Ola, 10 November:
+                "Remove the combined Goals 6-7 display... do not present
+                season totals as though they are a match score").
 
-                Position, record and form have gone upstairs. Points and
-                goals stay here with the played count and the title race,
-                which is the context they are read against. */}
-            <div className="tx-figures">
-              <div>
-                <span>Points</span>
-                <b>{st ? st.points : 0}</b>
-              </div>
-              <div>
+                19-14 beside a fixture card reads as a result, and that is
+                exactly what it is not. This is the original dashboard own
+                arrangement, restored from it: the two goal figures each
+                labelled and divided by a rule, with the league points
+                beside them. */}
+            <div className="tx-tiles tx-tiles-b">
+              <div className="tx-tile tx-goals">
                 <span>Goals</span>
-                {st
-                  ? <b className="tx-gf">{st.goals_for}<i>&ndash;</i>{st.goals_against}</b>
-                  : <b className="tx-dim">—</b>}
+                {st ? (
+                  <div className="tx-goalpair">
+                    <div><em>{st.goals_for}</em><u>Scored</u></div>
+                    <div><em>{st.goals_against}</em><u>Conceded</u></div>
+                  </div>
+                ) : <b className="tx-dim">&mdash;</b>}
+              </div>
+              <div className="tx-tile tx-t-points">
+                <span>League points</span>
+                <b>{st ? st.points : 0}</b>
               </div>
             </div>
 
@@ -1394,7 +1398,7 @@ const css = `
 .tx-ticker{order:0}
 .tx-hero{order:1}
 .tx-ready.isurgent{order:2}
-.tx-strip{order:3}
+.tx-recordform{order:3}
 .tx-callout{order:4}
 .tx-warn{order:5}
 .tx-prep{order:6}
@@ -1421,24 +1425,28 @@ const css = `
 .tx-seasonrace{margin:0;display:flex;flex-direction:column;gap:2px}
 .tx-seasonrace b{font-size:14.5px;font-weight:600;color:var(--text)}
 .tx-seasonrace span{font-size:13px;color:var(--dim)}
-.tx-figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-.tx-figures>div{display:flex;flex-direction:column;gap:2px;min-width:0}
-.tx-figures>div+div{padding-left:12px;border-left:1px solid var(--line)}
-.tx-figures>div>span{font-size:10px;text-transform:uppercase;letter-spacing:.9px;
-  color:var(--dim);font-weight:600;white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis}
-.tx-figures b{font-size:19px;font-weight:700;letter-spacing:-.3px;line-height:1.15;
-  white-space:nowrap;font-variant-numeric:tabular-nums}
-/* the goal pair carries small grey letters between big numbers, so the
-   numbers stay the thing you read */
-.tx-gf{font-size:15px}
-.tx-gf i{font-style:normal;font-size:10px;margin:0 1px;color:var(--dim);font-weight:600}
+/* THE ORIGINAL STATISTICS TILES (Ola, 10 November: "Use the original
+   dashboard statistics layout as the reference"). Copied back from the
+   pre-redesign file rather than re-invented: goals take two thirds of the
+   row because they are two numbers, the points one. */
+.tx-tiles{position:relative;display:grid;gap:8px;align-items:stretch}
+.tx-tiles-b{grid-template-columns:2fr 1fr}
+.tx-goalpair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:1px}
+.tx-goalpair>div{display:flex;flex-direction:column;gap:1px;min-width:0}
+.tx-goalpair>div+div{padding-left:10px;border-left:1px solid var(--line)}
+.tx-goalpair em{font-style:normal;font-size:22px;font-weight:700;letter-spacing:-.3px;
+  color:var(--text);line-height:1.1}
+.tx-goalpair u{text-decoration:none;font-size:11px;font-weight:600;color:var(--dim);
+  text-transform:uppercase;letter-spacing:.7px}
 /* THE RECORD AND THE FORM, BACK UNDER THE BADGE (Ola, 10 November).
    The original two tiles, at their original sizes: record on the left,
    the five form pills in the wider column they need at 375px. The record
    keeps a space between each group so 10W 3D 1L does not read as one
    number. */
-.tx-strip{position:relative;display:grid;grid-template-columns:1fr 1.15fr;gap:8px;
+/* NOT .tx-strip: that name was already the recent-results row, and this
+   rule was quietly turning it into a two-column grid of big cards (Ola,
+   10 November). The results row is pre-redesign code and is untouched. */
+.tx-recordform{position:relative;display:grid;grid-template-columns:1fr 1.15fr;gap:8px;
   align-items:stretch}
 .tx-tile{background:rgba(5,12,9,.56);border:1px solid var(--line);border-radius:11px;
   padding:8px 9px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);min-width:0}
@@ -1614,7 +1622,7 @@ ${readinessCss}
   /* grid areas place everything here, so the phone's order numbers are
      cleared rather than left to fight the template */
   .tx-hero,.tx-prep,.tx-newscard,.tx-recent,.tx-admin,.tx-ticker,
-  .tx-callout,.tx-season,.tx-warn,.tx-ready,.tx-ready.isurgent,.tx-ready.isfold,.tx-strip,
+  .tx-callout,.tx-season,.tx-warn,.tx-ready,.tx-ready.isurgent,.tx-ready.isfold,.tx-recordform,
   .tx-alerts,.tx-foot{order:0}
 
   /* the season card tucks up under the club panel, as the four plates it
@@ -1625,14 +1633,12 @@ ${readinessCss}
     border:1px solid var(--line2);border-top:0;background:#070F0C;
     padding:16px 20px;gap:13px}
   /* room for a fifth column of air: the figures spread rather than stretch */
-  .tx-figures{grid-template-columns:repeat(2,minmax(0,190px));gap:0}
-  .tx-figures>div+div{padding-left:18px}
-  .tx-figures b{font-size:23px}
-  .tx-gf{font-size:19px}
+  .tx-goalpair{gap:14px}
+  .tx-goalpair em{font-size:26px}
 
   .tx-ticker{grid-area:ticker}
   .tx-callout{grid-area:callout}
-  .tx-strip{grid-area:strip;grid-template-columns:1fr 1fr;gap:18px}
+  .tx-recordform{grid-area:strip;grid-template-columns:1fr 1fr;gap:18px}
   /* two rows now, because the panel is two sections: the urgent one and
      the rollover fold, which on a phone sit at opposite ends of the page */
   .tx-ready,.tx-ready.isurgent{grid-area:ready}
