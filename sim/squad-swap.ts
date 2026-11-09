@@ -144,6 +144,20 @@ same('they stand where the other stood',
   [afterThree[back.id], afterThree[front.id]],
   [before[front.id], before[back.id]])
 same('two lines from home costs a quarter of a man', fitOf('CB', 'ST'), 0.75)
+/**
+ * ONE DECISION, TWO CHANGES, NOT THREE. Each man is named once, for the
+ * position he was sent to. Adding "and they also changed places" counts
+ * the same decision twice, which is what the first version of this did.
+ */
+{
+  const was = lineupOf(XI, WANT, F, 'balanced', [],
+    spotsOf(placeOnPitch(XI, WANT, slotsOf(F))))
+  const now = lineupOf(XI, three.want, F, 'balanced', [], three.spots)
+  const list = diffLineup(was, now)
+  say(`   ${list.length} change(s): ${list.map((c) => c.kind).join(', ')}`)
+  same('two changes, one for each man', list.length, 2)
+  ok('and neither of them is counted twice', list.every((c) => c.kind === 'moved'))
+}
 say(`   ${back.name} ${back.overall_rating} -> ${Math.round(back.overall_rating * 0.75)}`
   + ` at striker, ${front.name} ${front.overall_rating}`
   + ` -> ${Math.round(front.overall_rating * 0.75)} at centre-back`)

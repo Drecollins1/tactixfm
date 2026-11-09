@@ -561,12 +561,21 @@ export function diffLineup(saved: Lineup, now: Lineup): Change[] {
    * Only when the shape is the same. Picking a new formation rearranges
    * the whole side by design, and listing all eleven under a change the
    * manager can already read as "Formation to 3-5-2" is noise, not news.
-   * Men coming on or going off are left out for the same reason: standing
-   * where the man he replaced stood is part of the substitution.
+   *
+   * Men already named in another change are left out for the same reason.
+   * A substitute standing where the man he replaced stood is part of the
+   * substitution; a centre-back sent up front has already been told "to
+   * striker", and "and he also changed places" is the same decision
+   * counted twice -- which is how swapping a defender with a forward came
+   * out as three changes when a manager had made one.
    */
   if (now.formation === saved.formation) {
+    const named = new Set([
+      ...inSub,
+      ...out.flatMap((c) => (c.kind === 'moved' ? [c.id] : [])),
+    ])
     const stood = now.xi.filter(
-      (id) => saved.xi.includes(id) && !inSub.has(id)
+      (id) => saved.xi.includes(id) && !named.has(id)
         && (saved.spots?.[id] ?? -1) !== (now.spots?.[id] ?? -1),
     )
     if (stood.length > 0) out.push({ kind: 'stand', ids: stood })

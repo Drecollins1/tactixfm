@@ -473,6 +473,21 @@ export default function SquadPage() {
 
     if (aIn && bIn) {
       /**
+       * NOT THE KEEPER FOR AN OUTFIELDER (found 9 November, checking the
+       * swap on a phone).
+       *
+       * The rule below already guarded a man coming INTO the side, but two
+       * men already in it were waved straight through -- so the page
+       * offered "R. Diallo to right-back, A. Asante to goalkeeper", let it
+       * be swapped, and the manager found out when Save came back red with
+       * "Only a goalkeeper can play in goal" from positionWrites. This is
+       * the page saying up front what the server was always going to say.
+       */
+      if ((one.position === 'GK') !== (two.position === 'GK')) {
+        return { why: 'A goalkeeper can only be swapped for a goalkeeper in your eleven.' }
+      }
+
+      /**
        * Two men who play the SAME position swap their places on the pitch
        * and nothing else, so saying "to centre-back · to centre-back" was
        * the useless half of the bug written out in words: it described a
