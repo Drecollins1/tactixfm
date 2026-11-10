@@ -307,20 +307,70 @@ the scheduler's query -> playMatch -> CannotFieldSide -> the route's
 
 ### `sim/recover-below-the-floor.ts` — managers can recover
 
-**This file is not in the repository (checked 10 November, on the
-reconciled branch).** The output below was recorded when the rule was
-measured, but there is no committed harness that reproduces it, so it
-cannot be re-run. Outstanding before Release B is reviewed.
+**Written 10 November and now in the repository.** It had been named in this
+section since chat 60 and did not exist: the numbers below were measured once
+and nothing committed could reproduce them.
+
+The bench only, a scratch schema inside one transaction that is always rolled
+back, run with `TACTIX_ENFORCE_SHORT_SIDES=1` — because recovery is recovery
+from the rule that will be enforced, and `squadProblem()` returns null for
+everything while the switch is off.
+
+`buy_player`, `sell_player`, `player_price`, `sell_value` and `age_factor` are
+lifted verbatim out of 007 and 032 and rewritten only to live in the scratch
+schema, so the rule under test is the shipped rule. Whether the resulting side
+is playable is decided by `squadProblem()` imported from `lib/playMatch.ts` —
+the same function the scheduler calls before a fixture — not by the test's own
+opinion.
+
+The manager it starts from is the hard case: nineteen players, four fit
+outfield men, and **both goalkeepers injured**, so there is no fit keeper
+anywhere in the squad and no rearrangement that produces a legal side.
 
 ```
 buy_player    v_size >= 28     caps the TOP only
 sell_player   v_size <= 18     holds the floor
 
-a club trimmed to 14:  buy_player succeeded, sell_player -> SQUAD_TOO_SMALL
+a club trimmed to 12:  buy_player succeeded, sell_player -> SQUAD_TOO_SMALL
 ```
 
-Buying is open all the way down; selling is blocked at eighteen. A manager
-who loses players can always rebuild and cannot dig himself deeper.
+Buying is open all the way down; selling is blocked at eighteen, so a manager
+can always *name* eleven however many are hurt. He signs a fit keeper and
+three fit outfield men, names nine fit men, and the engine allows the side.
+Three further protections are asserted, as the other half of "cannot dig
+himself deeper":
+
+- a man in the Starting XI cannot be sold out from under it (`IN_XI`)
+- a club with two keepers cannot sell one (`NEED_TWO_KEEPERS`) — reached only
+  at nineteen, because the size check comes first
+- the price must match exactly (`PRICE_CHANGED`), and a manager with no coins
+  cannot buy at all (`NOT_ENOUGH_COINS`)
+
+#### Two assumptions, reported rather than assumed away
+
+**Affordability.** Recovery costs coins: the keeper 36,500, the four signings
+94,500 of 400,000. A manager with no coins cannot recover by buying. He can
+sell down to eighteen to raise some, which is the only reason that floor is a
+floor and not a wall.
+
+**The transfer window, and this is the one that matters.** `buy_player` and
+`sell_player` both begin with `if not transfer_window_open() then raise
+exception 'WINDOW_CLOSED'`, and that function reads the wall clock: Monday,
+Sunday from 09:15, and Thursday 18:00–22:00, Lagos. Sections 2 to 6 stub it
+open — otherwise the test would prove nothing on five days in seven — and
+**section 7 puts the real function back and asks what today's answer is.** Run
+on Wednesday 11 November it answered `false`, and `buy_player` raised
+`WINDOW_CLOSED`.
+
+So the sentence this section used to end on — "a manager who loses players can
+always rebuild" — is true only while the window is open. **On the other days a
+manager whose only goalkeepers are all injured cannot sign one, cannot
+rearrange his way to a legal side, and under enforcement would forfeit a
+fixture he had no way to avoid.** Selling is shut by the same gate, so he
+cannot even raise coins.
+
+Flagged, not decided. Whether enforcement should wait on the window, or the
+window open for a club below the minimum, or neither, is Ola's to answer.
 
 ---
 
