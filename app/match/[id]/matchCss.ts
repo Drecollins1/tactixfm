@@ -104,6 +104,19 @@ export const css = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/*
+  HIS OWN POSITION, BESIDE THE ONE HE IS PLAYING (Ola, 10 November: "Natural
+  position must remain distinguishable from assigned position"). Small, grey
+  and not a control: the dropdown beside it is the assignment.
+*/
+.ce-onat {
+  font-style: normal;
+  font-weight: 600;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  opacity: 0.62;
+  margin-left: 0.4rem;
+}
 .ce-orderlist select {
   background: var(--raised);
   color: var(--cream);
@@ -1211,6 +1224,15 @@ export const css = `
   display: flex; flex-direction: column; gap: 0.1rem;
 }
 .ce-tpsub.arriving { border-color: #1C8552; background: rgba(28, 133, 82, 0.12); }
+/*
+  A SUBSTITUTE YOU CAN TAP (Ola, 10 November). The chip becomes a button once
+  a man in the side is picked, so it has to lose the button chrome and keep
+  the chip's own; the ring says which ones are live, the same lamp colour the
+  picked man on the pitch already wears.
+*/
+button.ce-tpsub { font: inherit; color: inherit; cursor: pointer; }
+.ce-tpsub.pickable { border-color: var(--lamp); }
+.ce-tpsub.pickable:active { background: rgba(233, 180, 76, 0.14); }
 
 .ce-pill.now { border-color: #3C5244; color: var(--cream); }
 
