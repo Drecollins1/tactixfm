@@ -134,19 +134,50 @@ async function main() {
         where m.status = 'scheduled' and m.league_id = $1
           and ${legal.replace(/%C%/g, 'm.home_club_id')}
           and ${legal.replace(/%C%/g, 'm.away_club_id')}
-        order by m.match_date limit 3`, [league.id])
+        order by m.match_date limit 60`, [league.id])
 
-    if (fixtures.length < 3) {
-      console.error(`The bench has only ${fixtures.length} fixtures between clubs that`
-        + ' could field a legal side. Needs 3.')
+    /**
+     * SIX DISTINCT CLUBS, WHICH THE FIRST THREE FIXTURES ARE NOT.
+     *
+     * This took the first three and `limit 3` was the whole of the choosing.
+     * On the bench as it stands after the 1 November rollover, the three
+     * earliest fixtures in Bronze League 1 all have the same home club -- so
+     * thinning that club for the DOUBLE-forfeit fixture also thinned it in
+     * the SINGLE-forfeit one, and the fixture meant to name one side named
+     * both. Seven assertions failed and every one of them was the test
+     * contradicting its own setup: the rule was right throughout.
+     *
+     * A fixture list is league data and it changes every season, so the
+     * harness picks rather than assumes, and says plainly when it cannot.
+     * (chat 61)
+     */
+    const picked: typeof fixtures = []
+    const taken = new Set<string>()
+    for (const f of fixtures) {
+      const h = String(f.home_club_id)
+      const a = String(f.away_club_id)
+      if (taken.has(h) || taken.has(a)) continue
+      picked.push(f)
+      taken.add(h); taken.add(a)
+      if (picked.length === 3) break
+    }
+
+    if (picked.length < 3) {
+      console.error(`The bench has ${fixtures.length} fixtures between clubs that could`
+        + ` field a legal side, but only ${picked.length} of them can be chosen without`
+        + ' reusing a club. Needs 3 fixtures over 6 distinct clubs.')
       process.exit(2)
     }
 
-    const [one, two, three] = fixtures
+    const [one, two, three] = picked
     say(`   league   ${league.name}`)
     say(`   fixture  ${one.home} v ${one.away}   (one side will be short)`)
     say(`   fixture  ${two.home} v ${two.away}   (both sides will be short)`)
     say(`   fixture  ${three.home} v ${three.away}   (two sessions will race for it)`)
+
+    /* asserted, not assumed: a reused club silently turns case 1 into case 2 */
+    ok('the three fixtures are between six different clubs', taken.size === 6,
+      `${taken.size} distinct clubs`)
 
     /**
      * THE UNDO IS REGISTERED BEFORE ANYTHING IS CHANGED.
