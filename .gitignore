@@ -75,3 +75,8 @@ match-data.json
 # A generated password for an account on the rehearsal database, deleted at
 # teardown -- but a password in a repository is a password in a repository.
 .bench-test-account.local
+
+# sim/live-manual-sub-e2e.ts: the recorded bench rows it puts back, plus its
+# screenshots and recording. Generated every run, and the recorded file holds
+# a copy of bench rows -- never committed.
+/.live-sub-e2e/
