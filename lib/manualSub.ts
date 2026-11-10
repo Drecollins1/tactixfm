@@ -104,13 +104,31 @@ export function bringOnFromBench(
   offId: string,
   man: BenchMan,
   changesLeft: number,
+  /**
+   * HE MAY ALREADY BE COMING ON SOMEWHERE ELSE (found on the bench, 10
+   * November: auto-pick's own 4-3-3 had already brought the bench striker on
+   * at ST, so tapping him for the man at LW meant "move him", not "refuse").
+   *
+   * Pass the man he is currently replacing and he is MOVED: that man goes
+   * back into the slot he was losing, and the substitute takes the new one.
+   * It is still one change -- the same substitute, a different man making
+   * way. Without this the caller is told he is already coming on, which is
+   * true and useless.
+   */
+  movedFrom?: ReturnTo,
 ): SubResult {
   const out = draft.placings.find((p) => p.id === offId)
   if (!out) return { ok: false, why: 'That man is not in your side.' }
   if (out.id === man.id) return { ok: false, why: `${man.name} is already on the pitch.` }
   if (man.injured) return { ok: false, why: `${man.name} is injured and cannot come on.` }
   if (draft.subs.some((s) => s.onId === man.id)) {
-    return { ok: false, why: `${man.name} is already coming on.` }
+    if (!movedFrom) return { ok: false, why: `${man.name} is already coming on.` }
+    const freed = sendBackToBench(draft, man.id, movedFrom)
+    if (!freed.ok) return freed
+    /** the man he was standing in for is back; now place him properly */
+    return bringOnFromBench(
+      { placings: freed.placings, subs: freed.subs }, offId, man, changesLeft,
+    )
   }
 
   /** was the man going off himself a substitute this draft wanted? */
@@ -169,10 +187,20 @@ export function bringOnFromBench(
  * The man he was replacing comes back into the same slot, with the rating he
  * is worth there, so the draft returns to exactly what it was before.
  */
+/** The man a substitute is standing in for, as he was before. */
+export interface ReturnTo {
+  id: string
+  name: string
+  position: string
+  rating: number
+  freshness: number
+  plays?: string | null
+}
+
 export function sendBackToBench(
   draft: Draft,
   onId: string,
-  wasOn: { id: string; name: string; position: string; rating: number; freshness: number; plays?: string | null },
+  wasOn: ReturnTo,
 ): SubResult {
   const sub = draft.subs.find((s) => s.onId === onId)
   if (!sub) return { ok: false, why: 'He is not one of the changes you have made.' }

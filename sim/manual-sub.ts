@@ -149,6 +149,37 @@ if (second.ok) {
     !second.placings.some((p) => p.id === 'toure'))
 }
 
+rule('4b. A SUBSTITUTE AUTO-PICK IS ALREADY BRINGING ON CAN BE MOVED')
+/**
+ * Found on the bench, 10 November. Auto-pick's own 4-3-3 had already brought
+ * the bench striker on at ST; tapping him for the man standing at LW could
+ * only mean "put him there instead". Refusing with "he is already coming on"
+ * was true and useless, and sending him back was worse -- it undid a change
+ * the manager had not asked to undo.
+ */
+const atSt = bringOnFromBench(draft, 'st', toure, 5)
+ok('the striker is first brought on at ST', atSt.ok === true)
+if (atSt.ok) {
+  const moved = bringOnFromBench(atSt, 'rw', toure, 5, {
+    id: 'st', name: 'M. Mensah', position: 'ST', rating: 88, freshness: 90, plays: 'ST',
+  })
+  ok('and can then be moved to RW instead', moved.ok === true,
+    moved.ok ? '' : moved.why)
+  if (moved.ok) {
+    ok('he is at RW now', moved.placings.find((p) => p.id === 'toure')?.to === 'RW',
+      String(moved.placings.find((p) => p.id === 'toure')?.to))
+    ok('the man he was standing in for at ST is back',
+      moved.placings.find((p) => p.id === 'st')?.to === 'ST')
+    ok('the man at RW is the one making way now',
+      moved.subs.length === 1 && moved.subs[0].offId === 'rw', JSON.stringify(moved.subs))
+    ok('and it is still ONE change', moved.subs.length === 1, JSON.stringify(moved.subs))
+    ok('the eleven is still eleven', moved.placings.length === 11, String(moved.placings.length))
+  }
+  const blind = bringOnFromBench(atSt, 'rw', toure, 5)
+  ok('without being told who he was replacing, it still refuses rather than guessing',
+    blind.ok === false, blind.ok ? 'allowed' : blind.why)
+}
+
 rule('5. THE LIMITS IT MUST NEVER STEP OVER')
 const injured = bringOnFromBench(draft, 'rw', hurt, 5)
 ok('an injured substitute cannot come on', injured.ok === false,

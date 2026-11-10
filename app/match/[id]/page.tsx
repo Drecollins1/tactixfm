@@ -737,18 +737,28 @@ export default function MatchPage() {
     const man = squad.find((p) => p.id === id)
     if (!man) return
 
-    /** already coming on: this is a tap to send him back */
+    /**
+     * He may already be coming on, because auto-pick's proposal reaches the
+     * bench too. With a man picked in the eleven, the tap means "put him
+     * HERE instead" and he is moved; with nobody picked, it means "I don't
+     * want this change" and he goes back to the bench.
+     */
     const coming = proposal.subs.find((s) => s.onId === id)
-    if (coming) {
-      const wasOn = squad.find((p) => p.id === coming.offId)
-      if (!wasOn) return
-      const back = sendBackToBench(proposal, id, {
+    const wasOn = coming ? squad.find((p) => p.id === coming.offId) : null
+    const asReturn = wasOn
+      ? {
         id: wasOn.id, name: wasOn.name, position: wasOn.position,
         rating: wasOn.overall_rating,
         freshness: typeof wasOn.freshness === 'number' ? wasOn.freshness : 100,
         plays: wasOn.plays ?? null,
-      })
+      }
+      : undefined
+
+    if (coming && !adjust) {
+      if (!asReturn) return
+      const back = sendBackToBench(proposal, id, asReturn)
       if (!back.ok) { setNotice(back.why); return }
+      setNotice(null)
       setProposal({ ...proposal, mode: 'manual', placings: back.placings, subs: back.subs })
       setAdjust(null)
       return
@@ -765,7 +775,7 @@ export default function MatchPage() {
       rating: man.overall_rating,
       freshness: typeof man.freshness === 'number' ? man.freshness : 100,
       injured: (man.injured_for ?? 0) > 0,
-    }, left)
+    }, left, asReturn)
     if (!done.ok) { setNotice(done.why); return }
     setNotice(null)
     setProposal({ ...proposal, mode: 'manual', placings: done.placings, subs: done.subs })
@@ -2198,6 +2208,25 @@ export default function MatchPage() {
                               <ul className="ce-orderlist">
                                 {men.map((p) => {
                                   const at = p.plays ?? p.position
+                                  /**
+                                   * THE SLOTS THE ROUTE WILL ACTUALLY TAKE.
+                                   *
+                                   * /api/match 'orders' moves a man within
+                                   * his OWN line -- "He can only be moved
+                                   * within his own line" -- which is his
+                                   * natural line, not the one he is playing
+                                   * in. Now that this list groups him by
+                                   * where he plays, offering the slots of
+                                   * THAT line would offer moves the server
+                                   * refuses. So the choices are his natural
+                                   * line's, plus wherever he is standing now
+                                   * if that is somewhere else -- which is
+                                   * also what stops a select from showing a
+                                   * value it does not contain.
+                                   */
+                                  const home = LINES.find((l) => l.positions.includes(p.position))
+                                  const choices = (LINE_SLOTS[home?.label ?? ''] ?? [])
+                                  const slots = choices.includes(at) ? choices : [at, ...choices]
                                   return (
                                     <li key={p.id}>
                                       <span className="ce-oname">
@@ -2225,7 +2254,7 @@ export default function MatchPage() {
                                           )
                                         }}
                                       >
-                                        {(LINE_SLOTS[line.label] ?? []).map((slot) => (
+                                        {slots.map((slot) => (
                                           <option key={slot} value={slot}>
                                             {slot}
                                           </option>

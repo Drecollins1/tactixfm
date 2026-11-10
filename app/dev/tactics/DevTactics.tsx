@@ -216,14 +216,16 @@ export default function DevTactics() {
     const man = BENCH.find((p) => p.id === id)
     if (!man) return
     const coming = proposal.subs.find((s) => s.onId === id)
-    if (coming) {
-      const wasOn = [...xi, ...BENCH].find((p) => p.id === coming.offId)
-      if (!wasOn) return
-      const back = sendBackToBench(proposal, id, {
-        id: wasOn.id, name: wasOn.name, position: wasOn.position,
-        rating: wasOn.overall_rating, freshness: wasOn.freshness ?? 100,
-        plays: wasOn.plays ?? null,
-      })
+    const wasOn = coming ? [...xi, ...BENCH].find((p) => p.id === coming.offId) : null
+    const asReturn = wasOn ? {
+      id: wasOn.id, name: wasOn.name, position: wasOn.position,
+      rating: wasOn.overall_rating, freshness: wasOn.freshness ?? 100,
+      plays: wasOn.plays ?? null,
+    } : undefined
+    /* picked a man first? then this is a move. otherwise, send him back. */
+    if (coming && !adjust) {
+      if (!asReturn) return
+      const back = sendBackToBench(proposal, id, asReturn)
       if (!back.ok) { setRefused(back.why); return }
       setRefused(null)
       setProposal({ ...proposal, mode: 'manual', placings: back.placings, subs: back.subs })
@@ -236,7 +238,7 @@ export default function DevTactics() {
       id: man.id, name: man.name, position: man.position,
       rating: man.overall_rating, freshness: man.freshness ?? 100,
       injured: (man.injured_for ?? 0) > 0,
-    }, left)
+    }, left, asReturn)
     if (!done.ok) { setRefused(done.why); return }
     setRefused(null)
     setLog([`${man.name} comes on for the man at ${
