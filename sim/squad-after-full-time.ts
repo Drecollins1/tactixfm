@@ -40,6 +40,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { Client } from 'pg'
 import { shapeFor } from '../lib/lineup'
 
 const PRODUCTION_REF = 'wsqkmdopnqsipteswngx'
@@ -83,6 +84,12 @@ if (!SUPA.includes(BENCH_REF) || SUPA.includes(PRODUCTION_REF) || !SECRET || !AN
 }
 /* the dev server's own secret, read and never printed */
 const CRON = readEnvFile('.env.local').CRON_SECRET ?? ''
+/* a direct connection, used only to take a grant away and give it back */
+const PG = test.TEST_PG ?? ''
+if (!PG.includes(BENCH_REF) || PG.includes(PRODUCTION_REF)) {
+  console.error('REFUSING TO RUN: TEST_PG is not the bench.')
+  process.exit(2)
+}
 const db: SupabaseClient = createClient(SUPA, SECRET, { auth: { persistSession: false } })
 
 const MUTABLE = [
@@ -187,10 +194,11 @@ void (async () => {
   say(`   ${club.name} · claimed, so repairAiLineups never touches it`)
 
   const { data: fixtures } = await db.from('matches')
-    .select('*').eq('home_club_id', club.id).eq('status', 'scheduled').order('match_date').limit(3)
-  if (!fixtures || fixtures.length < 3) throw new Error('needs three scheduled home fixtures on the bench')
-  const [A, B, C] = fixtures as Row[]
-  say(`   fixtures: A ${String(A.id).slice(0, 8)} · B ${String(B.id).slice(0, 8)} · C ${String(C.id).slice(0, 8)}`)
+    .select('*').eq('home_club_id', club.id).eq('status', 'scheduled').order('match_date').limit(4)
+  if (!fixtures || fixtures.length < 4) throw new Error('needs four scheduled home fixtures on the bench')
+  const [A, B, C, D] = fixtures as Row[]
+  say(`   fixtures: A ${String(A.id).slice(0, 8)} · B ${String(B.id).slice(0, 8)}`
+    + ` · C ${String(C.id).slice(0, 8)} · D ${String(D.id).slice(0, 8)}`)
 
   const probe = await fetch(`${BASE}/api/match?id=${A.id}`, { headers: { Authorization: `Bearer ${token}` } })
     .catch((e: Error) => { throw new Error(`no dev server at ${BASE}: ${e.message}`) })
@@ -200,10 +208,25 @@ void (async () => {
     process.exit(2)
   }
 
+  /**
+   * THE BENCH IS NOT PRODUCTION, and this is the column it was missing. Its
+   * notifications table predates migration 057 -- manager_id and url, no
+   * club_id -- so the first run of part B asserted against a table the insert
+   * could never reach. Said plainly here rather than discovered there.
+   */
+  const { error: noTable } = await db.from('notifications').select('club_id').limit(1)
+  if (noTable) {
+    console.error('REFUSING TO RUN: this bench\'s notifications table is not production\'s.'
+      + `\n   ${noTable.message}`
+      + '\n   It needs migration 057\'s columns: club_id, href, subject_id, read_at,'
+      + '\n   plus the notifications_once unique index on (club_id, kind, subject_id).')
+    process.exit(2)
+  }
+
   const before = await squadOf(club.id as string)
   const saved: Saved = {
     clubId: club.id as string, club: club as Row,
-    matches: [A, B, C], players: before, from: startedAt,
+    matches: [A, B, C, D], players: before, from: startedAt,
   }
   fs.writeFileSync(RECORDED, JSON.stringify(saved, null, 1))
   say(`   recorded the club, three fixtures and ${before.length} players`)
@@ -457,6 +480,86 @@ void (async () => {
       .select('id').eq('club_id', club.id).eq('kind', 'squad_covered').gte('created_at', startedAt)
     ok('a second scheduler tick does not announce it again', (again ?? []).length === 1,
       String((again ?? []).length))
+
+    /* ------------------------------- PART C: when the notice cannot be written */
+    rule('C1. THE COVER SUCCEEDS AND THE NOTICE FAILS')
+    /**
+     * Ola, 10 November: "verify one failure case: cover_injuries succeeds,
+     * but inserting the notification fails."
+     *
+     * Made to fail for real rather than mocked: service_role loses INSERT on
+     * the table for the length of one scheduler tick, so the insert is
+     * refused by the database exactly as a permission or schema fault would
+     * refuse it. The grant is put back in the `finally` below whatever
+     * happens.
+     */
+    const pg = new Client({ connectionString: PG })
+    await pg.connect()
+    let revoked = false
+    try {
+      const spare = (await xiOf()).find((p) => LINE[p.position] === 'M' && !twoMids.some((m) => m.id === p.id))
+      if (!spare) throw new Error('no midfielder left in the eleven to injure')
+      await db.from('players').update({ injured_for: 3 }).eq('id', spare.id)
+      say(`   hurt: ${spare.position} ${spare.name}`)
+
+      await pg.query('revoke insert on public.notifications from service_role')
+      revoked = true
+      await db.from('matches').update({ match_date: new Date(Date.now() + 60_000).toISOString() })
+        .eq('id', D.id as string)
+      const xiBefore = (await xiOf()).map((p) => p.id).sort().join(',')
+      await tick()
+
+      const coveredAgain = await xiOf()
+      ok('the replacement still happened', !coveredAgain.some((p) => p.id === spare.id),
+        lineup(coveredAgain))
+      ok('and the eleven is still eleven', coveredAgain.length === 11, String(coveredAgain.length))
+      const { data: none } = await db.from('notifications')
+        .select('id').eq('club_id', club.id).eq('kind', 'squad_covered').eq('subject_id', D.id as string)
+      ok('but no notice was written', (none ?? []).length === 0, JSON.stringify(none))
+      ok('and the eleven did change, so this is the case we meant to make',
+        xiBefore !== coveredAgain.map((p) => p.id).sort().join(','))
+
+      rule('C2. THE NEXT SCHEDULER RUN, WITH THE WRITE WORKING AGAIN')
+      await pg.query('grant insert on public.notifications to service_role')
+      revoked = false
+      const xiNow = (await xiOf()).map((p) => p.id).sort().join(',')
+      await tick()
+      const { data: late } = await db.from('notifications')
+        .select('id, body').eq('club_id', club.id).eq('kind', 'squad_covered')
+        .eq('subject_id', D.id as string)
+      /**
+       * THE ANSWER, AND IT IS NO. cover_injuries is idempotent: on this tick
+       * it looks for injured men IN THE ELEVEN, finds none because it moved
+       * them last time, and returns an empty `changes`. The pairing it
+       * returned lives only in the failed request's memory, so there is
+       * nothing left to announce. The notice for this fixture is lost.
+       *
+       * Recovering it means remembering the pairing somewhere that survives
+       * the request -- which is the migration described in the PR, not a
+       * retry.
+       */
+      ok('the lost notice is NOT recovered on the next run', (late ?? []).length === 0,
+        JSON.stringify(late))
+      ok('the squad is not changed a second time',
+        (await xiOf()).map((p) => p.id).sort().join(',') === xiNow)
+
+      rule('C3. AND THE MATCH KICKS OFF REGARDLESS')
+      await db.from('matches').update({ match_date: new Date(Date.now() - 1000).toISOString() })
+        .eq('id', D.id as string)
+      await tick()
+      const d = await matchRow(D.id as string)
+      ok('fixture D is live', d?.status === 'live', String(d?.status))
+      const snapD = (d?.lineup_before as Row | null)?.home as { xi: string[] } | undefined
+      ok('with the covered eleven, eleven men',
+        snapD?.xi?.length === 11, JSON.stringify(snapD?.xi?.length))
+      ok('a failed notice never stood between a side and its kickoff', d?.status === 'live')
+    } finally {
+      if (revoked) await pg.query('grant insert on public.notifications to service_role')
+      const { rows } = await pg.query(
+        "select has_table_privilege('service_role', 'public.notifications', 'INSERT') as ins")
+      say(`   service_role can insert again: ${rows[0].ins}`)
+      await pg.end()
+    }
   } catch (e) {
     failures++
     say()
