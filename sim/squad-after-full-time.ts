@@ -106,7 +106,18 @@ interface Man {
   push: number | null; injured_for: number | null
 }
 type Row = Record<string, unknown>
-interface Saved { clubId: string; club: Row; matches: Row[]; players: Man[]; from?: string }
+interface Parked { id: string; match_date: string }
+interface Saved {
+  clubId: string; club: Row; matches: Row[]
+  players: Man[]
+  /* the opponents in those four fixtures: cover_injuries and
+     apply_match_fatigue reach their squads too, so they are recorded */
+  others: Man[]
+  otherClubs: string[]
+  /* every other fixture that could have come due, put out of reach */
+  parked: Parked[]
+  from?: string
+}
 
 const squadOf = async (clubId: string) => ((await db.from('players')
   .select('id, name, position, plays, squad_role, overall_rating, freshness, push, injured_for')
@@ -133,7 +144,7 @@ async function putBack(saved: Saved) {
     selected_formation: saved.club.selected_formation,
     selected_tactic: saved.club.selected_tactic,
   }).eq('id', saved.clubId)
-  for (const p of saved.players) {
+  for (const p of [...saved.players, ...(saved.others ?? [])]) {
     await db.from('players').update({
       squad_role: p.squad_role, plays: p.plays, push: p.push,
       freshness: p.freshness, injured_for: p.injured_for,
@@ -144,18 +155,37 @@ async function putBack(saved: Saved) {
     for (const k of MUTABLE) patch[k] = m[k]
     await db.from('matches').update(patch).eq('id', m.id as string)
   }
+  /* and every fixture that was moved out of the harness's way */
+  for (const f of saved.parked ?? []) {
+    await db.from('matches').update({ match_date: f.match_date }).eq('id', f.id)
+  }
   /* and the notices this run raised, which are its rows too */
   if (saved.from) {
     await db.from('notifications').delete()
       .eq('club_id', saved.clubId).eq('kind', 'squad_covered').gte('created_at', saved.from)
   }
-  const now = await squadOf(saved.clubId)
-  const same = saved.players.every((p) => {
-    const n = now.find((x) => x.id === p.id)
+  /* read every recorded row back out, field by field */
+  const seen = new Map<string, Man>()
+  for (const id of new Set([saved.clubId, ...(saved.otherClubs ?? [])])) {
+    for (const p of await squadOf(id)) seen.set(p.id, p)
+  }
+  const backAgain = (list: Man[]) => list.every((p) => {
+    const n = seen.get(p.id)
     return Boolean(n) && n!.squad_role === p.squad_role && (n!.plays ?? null) === (p.plays ?? null)
-      && (n!.injured_for ?? 0) === (p.injured_for ?? 0)
+      && (n!.injured_for ?? 0) === (p.injured_for ?? 0) && (n!.push ?? 0) === (p.push ?? 0)
+      && (n!.freshness ?? null) === (p.freshness ?? null)
   })
-  say(`   every player back to the recorded value: ${same}`)
+  const same = backAgain(saved.players)
+  const othersSame = backAgain(saved.others ?? [])
+  say(`   this club's ${saved.players.length} players back to the recorded value: ${same}`)
+  say(`   the opponents' ${(saved.others ?? []).length} players back to the recorded value: ${othersSame}`)
+
+  let parkedBack = 0
+  for (const f of saved.parked ?? []) {
+    const { data: r } = await db.from('matches').select('match_date').eq('id', f.id).maybeSingle()
+    if (r?.match_date === f.match_date) parkedBack++
+  }
+  say(`   fixtures put back out of the way and returned: ${parkedBack} of ${(saved.parked ?? []).length}`)
   for (const m of saved.matches) {
     const { data: r } = await db.from('matches')
       .select('status, subs_used, home_formation, lineup_before').eq('id', m.id as string).maybeSingle()
@@ -163,7 +193,7 @@ async function putBack(saved: Saved) {
       + ` · subs_used ${JSON.stringify(r?.subs_used)} · formation ${JSON.stringify(r?.home_formation)}`
       + ` · snapshot ${r?.lineup_before === null ? 'null' : 'set'}`)
   }
-  return same
+  return same && othersSame && parkedBack === (saved.parked ?? []).length
 }
 
 if (command === 'restore') {
@@ -223,13 +253,53 @@ void (async () => {
     process.exit(2)
   }
 
+  /**
+   * NOTHING ELSE MAY KICK OFF (Ola, 10 November: "Ensure its calls cannot
+   * start unrelated fixtures, including fixtures becoming due during the
+   * run").
+   *
+   * /api/simulate-due is the real scheduler, so a tick plays EVERY bench
+   * fixture whose time has come -- and the first version of this harness
+   * duly started one of the club's own later fixtures, which came due while
+   * the run was in progress and was not in the recorded set. So every other
+   * scheduled fixture that is due, or could fall due within two days, is
+   * moved a month out of reach first. Each one's own match_date is recorded
+   * before it is touched and put back at the end, and the run finishes by
+   * checking that nothing outside its four fixtures was started.
+   */
+  const reach = new Date(Date.now() + 2 * 24 * 3600_000).toISOString()
+  const ours = new Set([A, B, C, D].map((f) => String(f.id)))
+  const { data: dueSoon } = await db.from('matches')
+    .select('id, match_date').eq('status', 'scheduled').lte('match_date', reach)
+  const parked: Parked[] = (dueSoon ?? [])
+    .filter((m) => !ours.has(String(m.id)))
+    .map((m) => ({ id: String(m.id), match_date: String(m.match_date) }))
+  /* nothing is moved yet: the list is written to the recorded file first,
+     so a run killed outright can still be put back by `restore` */
+
+  /* the opponents' squads: cover_injuries and apply_match_fatigue reach them */
+  const otherClubs = [...new Set([A, B, C, D]
+    .flatMap((f) => [String(f.home_club_id), String(f.away_club_id)])
+    .filter((id) => id !== String(club.id)))]
+  const others: Man[] = []
+  for (const id of otherClubs) others.push(...await squadOf(id))
+  say(`   recorded ${otherClubs.length} opponent club(s), ${others.length} players`)
+
   const before = await squadOf(club.id as string)
   const saved: Saved = {
     clubId: club.id as string, club: club as Row,
-    matches: [A, B, C, D], players: before, from: startedAt,
+    matches: [A, B, C, D], players: before, others, otherClubs, parked, from: startedAt,
   }
   fs.writeFileSync(RECORDED, JSON.stringify(saved, null, 1))
-  say(`   recorded the club, three fixtures and ${before.length} players`)
+  say(`   recorded the club, four fixtures, ${before.length} players,`
+    + ` ${others.length} opponents' players and ${parked.length} fixture date(s)`)
+
+  /* now that every row is written down, move the others out of reach */
+  const outOfReach = new Date(Date.now() + 30 * 24 * 3600_000).toISOString()
+  for (const f of parked) {
+    await db.from('matches').update({ match_date: outOfReach }).eq('id', f.id)
+  }
+  say(`   ${parked.length} other fixture(s) moved out of reach for the run`)
 
   let restored = false
   const restore = async () => {
@@ -553,6 +623,19 @@ void (async () => {
       ok('with the covered eleven, eleven men',
         snapD?.xi?.length === 11, JSON.stringify(snapD?.xi?.length))
       ok('a failed notice never stood between a side and its kickoff', d?.status === 'live')
+
+      rule('C4. AND NOTHING ELSE ON THE BENCH WAS PLAYED')
+      /* the isolation this harness owes the rest of the database, measured
+         rather than assumed: the real scheduler plays everything due, so the
+         only fixtures it may have started are the four this run recorded */
+      const { data: started } = await db.from('matches')
+        .select('id, status, started_at, home_club_id, away_club_id')
+        .gte('started_at', startedAt)
+      const strays = (started ?? []).filter((m) => !ours.has(String(m.id)))
+      ok('no fixture outside this run\'s four was started',
+        strays.length === 0,
+        JSON.stringify(strays.map((m) => [String(m.id).slice(0, 8), m.started_at])))
+      say(`   fixtures started by this run: ${(started ?? []).length}, all of them its own`)
     } finally {
       if (revoked) await pg.query('grant insert on public.notifications to service_role')
       const { rows } = await pg.query(
