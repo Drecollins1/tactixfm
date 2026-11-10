@@ -23,7 +23,7 @@ import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { kickoffText, clocksFor, showsTwoClocks, sharedOffsetNote } from '../../lib/matchClock'
 import { useDeviceZone } from '../../lib/useDeviceZone'
-import { forfeitNote } from '../../lib/forfeit'
+import { forfeitNote, leagueForfeitNote } from '../../lib/forfeit'
 
 interface Fixture {
   id: string
@@ -119,8 +119,18 @@ interface LeagueMatch {
   kickoff: string | null
   home: string
   away: string
+  /** the score PLAYED: nought each for a fixture nobody turned up to */
   homeScore: number
   awayScore: number
+  /**
+   * AND WHAT IT WAS GIVEN (Ola, 10 November). Optional, so a cached response
+   * from the old route renders exactly as it does today rather than as a
+   * row of blanks.
+   */
+  awardedHome?: number
+  awardedAway?: number
+  forfeit?: 'home' | 'away' | 'both' | null
+  abandonedAt?: number | null
   mine: boolean
 }
 
@@ -705,9 +715,34 @@ export default function FixturesPage() {
                           </span>
                           <span className="ce-todayside home">{m.home}</span>
                           <span className="ce-todayscore">
-                            {m.homeScore}&ndash;{m.awayScore}
+                            {/*
+                              THE AWARD IS THE RESULT, which is what the score
+                              column is for -- the same choice the manager's own
+                              fixture row makes. For every ordinary match these
+                              are the same two numbers.
+                            */}
+                            {m.awardedHome ?? m.homeScore}&ndash;{m.awardedAway ?? m.awayScore}
                           </span>
                           <span className="ce-todayside">{m.away}</span>
+                          {/*
+                            AND WHY (Ola, 10 November: league-wide results
+                            should identify awarded and abandoned matches,
+                            archived ones included). A 3-0 with no goalscorers
+                            behind it is the most confusing thing this policy
+                            can show, and it was showing it here: the table
+                            marked an F and this list read it as a score.
+                          */}
+                          {m.forfeit && (
+                            <small className="ce-forfeitnote ce-todaynote">
+                              {leagueForfeitNote(
+                                m.forfeit,
+                                { home: m.homeScore, away: m.awayScore },
+                                m.abandonedAt ?? null,
+                                m.home,
+                                m.away,
+                              )}
+                            </small>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -1121,6 +1156,15 @@ const css = `
 .ce-todaylist li {
   display: flex;
   align-items: center;
+  /*
+    SO THE NOTE GETS A LINE OF ITS OWN. This is a flex row of four fixed
+    things -- time, home, score, away -- and a fifth child would have taken
+    its width out of the club names. That is the same mistake the F column
+    nearly made in the league table, where an extra column did not widen the
+    table and simply packed the others tighter; it is cheaper to avoid it here
+    than to measure it afterwards.
+  */
+  flex-wrap: wrap;
   gap: 0.5rem;
   padding: 0.6rem 0.4rem;
   border-bottom: 1px solid #1C2A22;
@@ -1316,6 +1360,26 @@ const css = `
   /* it wraps rather than pushing the score off the row on a phone */
   white-space: normal;
   max-width: 24rem;
+}
+
+/*
+  the same note in the league results list: a whole line under the tie,
+  indented past the time column so it reads as belonging to that fixture
+*/
+.ce-todaynote {
+  /*
+    THE BASIS HAS TO PAY FOR THE INDENT. A basis of 100% with a 3.6rem left
+    margin is 100% PLUS the margin, because a margin sits outside the basis --
+    measured at 375px it pushed the page 32px wider than the screen and gave
+    the whole fixtures list a sideways scroll. Taking the indent out of the
+    basis is the fix.
+  */
+  flex: 1 1 calc(100% - 3.6rem);
+  min-width: 0;
+  margin-top: 0;
+  margin-left: 3.6rem;
+  max-width: none;
+  overflow-wrap: anywhere;
 }
 
 a.ce-result:hover .ce-outcome,

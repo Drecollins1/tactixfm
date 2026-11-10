@@ -93,3 +93,7 @@ lib/engine/match-engine.before.ts
 # rows and definitions, regenerated every run -- useful beside a run, never
 # committed.
 /.bench-schema/
+
+# sim/league-results-labels.ts: the bench rows it puts back. Generated every
+# run and holding a copy of bench rows -- never committed.
+/.league-labels/

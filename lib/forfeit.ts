@@ -109,7 +109,7 @@ export function standingFor(
 }
 
 /** 63rd, not 63th. */
-function ordinal(n: number): string {
+export function ordinal(n: number): string {
   const last = n % 10
   const teen = n % 100 >= 11 && n % 100 <= 13
   const suffix = teen ? 'th' : last === 1 ? 'st' : last === 2 ? 'nd' : last === 3 ? 'rd' : 'th'
@@ -170,4 +170,52 @@ export function forfeitNote(
   return `Abandoned in the ${ordinal(abandonedAt)} minute at ${us}–${them}:`
     + ` ${who.toLowerCase()} went below the minimum side.`
     + ` Awarded ${ours ? 'against' : 'to'} us.`
+}
+
+/**
+ * THE SAME THING SAID ABOUT SOMEBODY ELSE'S MATCH (Ola, 10 November:
+ * "league-wide results should identify awarded and abandoned matches,
+ * including archived results. Reuse the existing club-fixture terminology").
+ *
+ * forfeitNote() above is written from one club's point of view -- "we", "they",
+ * "awarded to us" -- because it sits on that manager's own fixture row. The
+ * league results list is every club's matches, so there is no "us": the same
+ * sentences, with the clubs named.
+ *
+ * SAME WORDS, SAME RULE, NO NEW RULE. Walkover, double forfeit, "below the
+ * minimum side", "the score it stopped at stands" are forfeitNote's wording
+ * unchanged, and which club was awarded what is read from the stored award
+ * rather than worked out here.
+ */
+export function leagueForfeitNote(
+  side: ForfeitSide,
+  played: Played,
+  abandonedAt: number | null,
+  homeName: string,
+  awayName: string,
+): string {
+  if (side === 'both') {
+    return abandonedAt === null
+      ? 'Double forfeit: neither club could field a side. No points to either.'
+      : `Abandoned after ${abandonedAt} minutes: neither club could carry on.`
+        + ' Double forfeit, no points to either.'
+  }
+
+  /* the side named in `forfeit` is the one that could not play */
+  const shortOf = side === 'home' ? homeName : awayName
+  const given = side === 'home' ? awayName : homeName
+
+  if (abandonedAt === null) {
+    return `Walkover: ${shortOf} could not field the minimum side.`
+      + ` Awarded to ${given}.`
+  }
+
+  if (!awardChangedIt(side, played)) {
+    return `Abandoned in the ${ordinal(abandonedAt)} minute: ${shortOf} went below`
+      + ' the minimum side. The score it stopped at stands.'
+  }
+
+  return `Abandoned in the ${ordinal(abandonedAt)} minute at`
+    + ` ${Number(played.home) || 0}–${Number(played.away) || 0}:`
+    + ` ${shortOf} went below the minimum side. Awarded to ${given}.`
 }

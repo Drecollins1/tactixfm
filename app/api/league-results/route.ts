@@ -118,13 +118,28 @@ export async function GET(request: Request) {
       away_score: number | null
       home_name?: string | null
       away_name?: string | null
+      /**
+       * A FIXTURE THAT WAS NOT PLAYED OUT (Ola, 10 November). Read from all
+       * THREE paths below, not two: `matches` for the season being played,
+       * `match_archive` for a finished one, and `match_archive` again for the
+       * part of the current season a rollover has already drained.
+       *
+       * `abandoned_minute` is the lined-up name because that is what the
+       * archive stores; `matches` keeps the whole stopping in a jsonb column
+       * and only the minute is wanted here.
+       */
+      forfeit: 'home' | 'away' | 'both' | null
+      abandoned_minute: number | null
+      awarded_home: number | null
+      awarded_away: number | null
     }
     let all: Row[] = []
 
     if (season.is_current) {
       const q = supabaseAdmin
         .from('matches')
-        .select('id, round, match_date, home_club_id, away_club_id, home_score, away_score')
+        .select('id, round, match_date, home_club_id, away_club_id, home_score, away_score,'
+          + ' forfeit, abandoned, awarded_home, awarded_away')
         .eq('status', 'completed')
         .eq('season_id', season.season_id)
       if (season.league_id) q.eq('league_id', season.league_id)
@@ -132,7 +147,20 @@ export async function GET(request: Request) {
         .order('match_date', { ascending: false })
         .limit(1200)
       if (matchErr) throw new Error(`Could not read the results: ${matchErr.message}`)
-      all = (data ?? []) as Row[]
+      all = ((data ?? []) as unknown as Record<string, unknown>[]).map((m) => ({
+        id: m.id as string,
+        round: m.round as number | null,
+        match_date: (m.match_date as string) ?? null,
+        home_club_id: (m.home_club_id as string) ?? null,
+        away_club_id: (m.away_club_id as string) ?? null,
+        home_score: m.home_score as number | null,
+        away_score: m.away_score as number | null,
+        forfeit: ((m.forfeit as Row['forfeit']) ?? null),
+        abandoned_minute:
+          ((m.abandoned as { minute?: number } | null)?.minute ?? null) as number | null,
+        awarded_home: (m.awarded_home as number | null) ?? null,
+        awarded_away: (m.awarded_away as number | null) ?? null,
+      }))
 
       /**
        * AND WHATEVER HAS ALREADY BEEN ARCHIVED (073).
@@ -156,14 +184,16 @@ export async function GET(request: Request) {
        */
       const aq = supabaseAdmin
         .from('match_archive')
-        .select('id, round, played_at, home_club_id, home_name, home_score, away_club_id, away_name, away_score')
+        .select('id, round, played_at, home_club_id, home_name, home_score,'
+          + ' away_club_id, away_name, away_score,'
+          + ' forfeit, abandoned_minute, awarded_home, awarded_away')
         .eq('season_id', season.season_id)
       if (season.league_id) aq.eq('league_id', season.league_id)
       const { data: alsoArchived } = await aq.order('played_at', { ascending: false }).limit(1200)
 
       if (alsoArchived && alsoArchived.length > 0) {
         const have = new Set(all.map((m) => m.id))
-        for (const m of alsoArchived as Record<string, unknown>[]) {
+        for (const m of alsoArchived as unknown as Record<string, unknown>[]) {
           if (have.has(m.id as string)) continue
           all.push({
             id: m.id as string,
@@ -175,6 +205,10 @@ export async function GET(request: Request) {
             away_score: m.away_score as number | null,
             home_name: (m.home_name as string) ?? null,
             away_name: (m.away_name as string) ?? null,
+            forfeit: ((m.forfeit as Row['forfeit']) ?? null),
+            abandoned_minute: (m.abandoned_minute as number | null) ?? null,
+            awarded_home: (m.awarded_home as number | null) ?? null,
+            awarded_away: (m.awarded_away as number | null) ?? null,
           })
         }
       }
@@ -182,7 +216,9 @@ export async function GET(request: Request) {
       const q = supabaseAdmin
         .from('match_archive')
         .select(
-          'id, round, played_at, home_club_id, home_name, home_score, away_club_id, away_name, away_score',
+          'id, round, played_at, home_club_id, home_name, home_score,'
+          + ' away_club_id, away_name, away_score,'
+          + ' forfeit, abandoned_minute, awarded_home, awarded_away',
         )
         .eq('season_id', season.season_id)
       if (season.league_id) q.eq('league_id', season.league_id)
@@ -190,7 +226,7 @@ export async function GET(request: Request) {
         .order('played_at', { ascending: false })
         .limit(1200)
       if (archiveErr) throw new Error(`Could not read the results: ${archiveErr.message}`)
-      all = ((data ?? []) as Record<string, unknown>[]).map((m) => ({
+      all = ((data ?? []) as unknown as Record<string, unknown>[]).map((m) => ({
         id: m.id as string,
         round: m.round as number | null,
         match_date: (m.played_at as string) ?? null,
@@ -200,6 +236,10 @@ export async function GET(request: Request) {
         away_score: m.away_score as number | null,
         home_name: (m.home_name as string) ?? null,
         away_name: (m.away_name as string) ?? null,
+        forfeit: ((m.forfeit as Row['forfeit']) ?? null),
+        abandoned_minute: (m.abandoned_minute as number | null) ?? null,
+        awarded_home: (m.awarded_home as number | null) ?? null,
+        awarded_away: (m.awarded_away as number | null) ?? null,
       }))
     }
 
@@ -246,16 +286,32 @@ export async function GET(request: Request) {
       })),
       round,
       rounds,
-      matches: rows.map((m) => ({
-        id: m.id,
-        round: m.round,
-        kickoff: m.match_date,
-        home: m.home_name ?? names.get(m.home_club_id ?? '') ?? '',
-        away: m.away_name ?? names.get(m.away_club_id ?? '') ?? '',
-        homeScore: Number(m.home_score ?? 0),
-        awayScore: Number(m.away_score ?? 0),
-        mine: m.home_club_id === club.id || m.away_club_id === club.id,
-      })),
+      matches: rows.map((m) => {
+        const played = { home: Number(m.home_score ?? 0), away: Number(m.away_score ?? 0) }
+        /**
+         * TWO NUMBERS, THE SAME WAY /api/fixtures KEEPS THEM. homeScore and
+         * awayScore stay the score PLAYED; awardedHome/Away carry what the
+         * league table was given. A pre-match forfeit has no award column of
+         * its own -- resolve_forfeit writes the 3-0 straight into the score,
+         * because no football existed -- so the award falls back to the score,
+         * which is the same fallback the club's own fixture row makes.
+         */
+        const hasAward = m.awarded_home !== null || m.awarded_away !== null
+        return {
+          id: m.id,
+          round: m.round,
+          kickoff: m.match_date,
+          home: m.home_name ?? names.get(m.home_club_id ?? '') ?? '',
+          away: m.away_name ?? names.get(m.away_club_id ?? '') ?? '',
+          homeScore: played.home,
+          awayScore: played.away,
+          awardedHome: hasAward ? Number(m.awarded_home ?? 0) : played.home,
+          awardedAway: hasAward ? Number(m.awarded_away ?? 0) : played.away,
+          forfeit: m.forfeit,
+          abandonedAt: m.abandoned_minute,
+          mine: m.home_club_id === club.id || m.away_club_id === club.id,
+        }
+      }),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Could not load the results.'
