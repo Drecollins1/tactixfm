@@ -461,9 +461,33 @@ async function main() {
      */
     say(`   (nine named because nine are fit; the squad page asks for eleven`
       + ` NAMES, which the eighteen-player floor always allows)`)
+    /**
+     * WHAT IT ACTUALLY TOOK, counted from the market log rather than from a
+     * sentence written afterwards. The first write-up of this test said "a
+     * keeper and three outfield men" and the centre-back signed in section 3
+     * had been dropped from the count, which made four fit men plus five
+     * signings read as eight when the test had named nine. A number that is
+     * retold is a number that drifts; this one is measured.
+     */
+    const bought = await q<{ position: string; coins: number }>(
+      `select p.position, l.coins from rec.market_log l
+         join rec.players p on p.id = l.player_id
+        where l.club_id = $1 and l.action = 'buy'`, [CLUB])
+    const keepers = bought.filter((b) => b.position === 'GK').length
+    const paid = bought.reduce((t, b) => t + Number(b.coins), 0)
+    say(`   signings: ${bought.length} (${keepers} keeper, ${bought.length - keepers}`
+      + ` outfield) · paid ${paid.toLocaleString()} coins in all`)
     ok('AND HE GOT THERE THROUGH buy_player AND sell_player, NOTHING ELSE',
       (await q<{ n: string }>(`select count(*) n from rec.market_log
          where club_id = $1 and action in ('buy','sell')`, [CLUB]))[0].n !== '0')
+    /**
+     * The arithmetic, asserted, so the report cannot disagree with the run:
+     * four fit outfield men to begin with, plus the outfield signings, plus
+     * exactly one keeper, is the side the engine allowed.
+     */
+    ok('four fit men at the start + the outfield signings + one keeper = the side named',
+      4 + (bought.length - keepers) + 1 === fitNow.length,
+      `4 + ${bought.length - keepers} + 1 vs ${fitNow.length} fit`)
 
     /**
      * AND HE CANNOT UNDO IT BY ACCIDENT. The side he has just saved is

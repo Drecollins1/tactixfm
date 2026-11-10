@@ -335,8 +335,18 @@ a club trimmed to 12:  buy_player succeeded, sell_player -> SQUAD_TOO_SMALL
 ```
 
 Buying is open all the way down; selling is blocked at eighteen, so a manager
-can always *name* eleven however many are hurt. He signs a fit keeper and
-three fit outfield men, names nine fit men, and the engine allows the side.
+can always *name* eleven however many are hurt.
+
+**What it actually takes, counted from the market log rather than retold.**
+He starts with **four** fit outfield men and no fit keeper. He sells one
+injured reserve (nineteen to eighteen), then signs **five** players — one
+goalkeeper and four outfield — for **164,000 coins** in all. That leaves
+eight fit outfield men and one fit keeper: **nine**, which the engine allows,
+and the test asserts the arithmetic (`4 + 4 + 1 = 9`) so this paragraph cannot
+drift from the run again. An earlier write-up said "a keeper and three
+outfield men" and had dropped the centre-back signed in section 3, which made
+the totals read as eight against a run that named nine.
+
 Three further protections are asserted, as the other half of "cannot dig
 himself deeper":
 
@@ -348,10 +358,13 @@ himself deeper":
 
 #### Two assumptions, reported rather than assumed away
 
-**Affordability.** Recovery costs coins: the keeper 36,500, the four signings
-94,500 of 400,000. A manager with no coins cannot recover by buying. He can
-sell down to eighteen to raise some, which is the only reason that floor is a
-floor and not a wall.
+**Affordability.** Recovery costs coins: **164,000 for the five signings**,
+the goalkeeper alone 36,500, against a starting balance of 400,000 in the
+test. A manager with no coins cannot recover by buying — `NOT_ENOUGH_COINS`
+is asserted. He can sell down to eighteen to raise some, which is the only
+reason that floor is a floor and not a wall. The figures are a measurement of
+one constructed squad at Bronze prices, not a tariff: what a real recovery
+costs depends on who is on the shelf.
 
 **The transfer window, and this is the one that matters.** `buy_player` and
 `sell_player` both begin with `if not transfer_window_open() then raise
