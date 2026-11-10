@@ -303,6 +303,157 @@ ok('a retirement still reads the same',
 ok('and no line mentions injuries, because nothing said there were any',
   !oldRetiring!.lines.some((l) => l.includes('injured')),
   JSON.stringify(oldRetiring?.lines))
+rule('9. THE ONE LINE THE PANEL IS WORTH WHEN IT IS SHUT')
+/**
+ * Ola, 9 November: "Start with a concise summary such as '2 players retiring
+ * this Sunday · View details'". `summary` is the only thing a manager sees
+ * until he opens it, so it has to be true on its own -- and it must never
+ * become the place the deadlines are quietly re-worded.
+ */
+const twoGoing = readinessNote({
+  ...fine, afterRetirements: 23, retiring: [man(), man({ id: 'b', name: 'B. Other' })],
+}, LAGOS)
+ok('it counts them and names the day',
+  twoGoing?.summary === '2 players retiring this Sunday', twoGoing?.summary)
+
+const oneGoing = readinessNote({
+  ...fine, afterRetirements: 24, retiring: [man()],
+}, LAGOS)
+ok('one of them is a player, not players',
+  oneGoing?.summary === '1 player retiring this Sunday', oneGoing?.summary)
+
+/* a rollover further off than a week has no useful weekday to offer */
+const farOff = readinessNote({
+  ...fine, afterRetirements: 24, retiring: [man()],
+  retiresAt: '2026-12-20T21:00:00.000Z',
+}, LAGOS)
+ok('beyond a week it stops pretending to be a weekday',
+  farOff?.summary === '1 player retiring when the season turns', farOff?.summary)
+
+const noDate = readinessNote({
+  ...fine, afterRetirements: 24, retiring: [man()], retiresAt: null,
+}, LAGOS)
+ok('and a missing date does not print null',
+  noDate?.summary === '1 player retiring when the season turns', noDate?.summary)
+
+/**
+ * THE URGENT ONE IS NOT TEASED. It renders open, with no control to shut it,
+ * so its summary is its headline word for word -- if these two ever drift,
+ * the panel would be promising one thing and showing another.
+ */
+const noKeeper = readinessNote({
+  ...fine, keepers: 0, keepersAfter: 0, retiring: [],
+}, LAGOS)
+ok('an unplayable side summarises as its own headline',
+  noKeeper?.urgent === true && noKeeper?.summary === noKeeper?.headline,
+  `${noKeeper?.summary} / ${noKeeper?.headline}`)
+
+/**
+ * AND THE DEADLINES STAY WHERE THEY WERE. The summary is a teaser; every
+ * instant keeps its full wording and its zone in `lines`, including the one
+ * that stops "last chance" meaning "last chance ever" (Ola, chat 60).
+ */
+/* In Nigeria there is only one clock, so kickoffText gives the WAT half
+   alone -- the second half would repeat it. Away from Nigeria both are
+   named, and that is the case worth asserting. */
+ok('the exact rollover is still in the detail, in WAT',
+  Boolean(twoGoing?.lines.some((l) => l.includes('15 Nov') && l.includes('WAT'))),
+  JSON.stringify(twoGoing?.lines))
+const abroad = readinessNote({
+  ...fine, afterRetirements: 23, retiring: [man()],
+}, 'Pacific/Auckland')
+ok('and a manager abroad is given both zones',
+  Boolean(abroad?.lines.some((l) => l.includes('WAT') && l.includes('your time'))),
+  JSON.stringify(abroad?.lines))
+ok('while his summary still names only a weekday',
+  !/WAT|your time/.test(abroad?.summary ?? ''), abroad?.summary)
+ok('and the next window is still named beside the one that is shutting',
+  Boolean(twoGoing?.lines.some((l) => l.includes('next one opens'))),
+  JSON.stringify(twoGoing?.lines))
+ok('so the summary never carries a deadline of its own',
+  !/WAT|your time|shuts/.test(twoGoing?.summary ?? ''), twoGoing?.summary)
+
+rule('10. WHAT IS WRONG TODAY, AND WHAT THE ROLLOVER WILL DO')
+/**
+ * Ola, 10 November: "In the urgent example, 'Your eleven has only 10
+ * players' is followed by the entire retirement and transfer-window panel.
+ * That recreates the oversized warning and leaves 'They leave...' without
+ * an introduction."
+ *
+ * So the same lines are sorted into the two sections that render them. The
+ * rule these checks exist to hold: NOTHING MOVES OUT OF `lines`. The split
+ * is a view of that array, so if a line is ever written, re-worded or
+ * dropped, the sum below stops matching and this fails.
+ */
+const shortSide = readinessNote({
+  ...fine, xi: 10, afterRetirements: 23,
+  retiring: [man(), man({ id: 'b', name: 'B. Other' })],
+}, LAGOS)!
+
+ok('every line is still in lines, and the split adds up to it',
+  shortSide.urgentLines.length + shortSide.laterLines.length === shortSide.lines.length
+  && [...shortSide.urgentLines, ...shortSide.laterLines].every((l) => shortSide.lines.includes(l)),
+  JSON.stringify({ u: shortSide.urgentLines, l: shortSide.laterLines, all: shortSide.lines }))
+
+ok('the urgent section carries what is wrong with the side today',
+  shortSide.urgentLines.join(' ').includes('Pick a full side'),
+  JSON.stringify(shortSide.urgentLines))
+
+/* THE SENTENCE THAT HAD NO INTRODUCTION. */
+ok('"They leave on" is not in the urgent section',
+  !shortSide.urgentLines.some((l) => l.includes('They leave on')),
+  JSON.stringify(shortSide.urgentLines))
+ok('it is in the rollover section instead',
+  shortSide.laterLines.some((l) => l.includes('They leave on') && l.includes('15 Nov')),
+  JSON.stringify(shortSide.laterLines))
+ok('and so is the window, with the next one beside it',
+  shortSide.laterLines.some((l) => l.includes('window shuts'))
+  && shortSide.laterLines.some((l) => l.includes('next one opens')),
+  JSON.stringify(shortSide.laterLines))
+ok('the urgent section holds nothing about the rollover at all',
+  !/leave|window|retire/i.test(shortSide.urgentLines.join(' ')),
+  JSON.stringify(shortSide.urgentLines))
+
+/* THE ROLLOVER SECTION SAYS WHAT IT IS BEFORE IT IS OPENED. */
+ok('an urgent note still labels its rollover fold by the retirements',
+  shortSide.retiringSummary === '2 players retiring this Sunday', String(shortSide.retiringSummary))
+ok('while its own summary stays the urgent headline',
+  shortSide.summary === shortSide.headline, shortSide.summary)
+ok('and the headline is still the one the calculation produced',
+  shortSide.headline === 'Your eleven has only 10 players.', shortSide.headline)
+
+/* WHICH ACTION BELONGS AT THE TOP. */
+ok('a side to pick is a problem with today',
+  shortSide.urgentNow === true)
+const keeperGoing = readinessNote({
+  ...fine, keepersAfter: 0, afterRetirements: 24,
+  retiring: [man({ position: 'GK' })],
+}, LAGOS)!
+ok('a keeper the rollover is taking is not',
+  keeperGoing.urgent === true && keeperGoing.urgentNow === false,
+  `${keeperGoing.urgent} / ${keeperGoing.urgentNow}`)
+ok('and that one is urgent about the season turning, so it says so',
+  keeperGoing.headline.includes('retires when the season turns'), keeperGoing.headline)
+
+/* NOBODY RETIRING, BUT THE SIDE CANNOT BE FIELDED: no retirement label to
+   invent, and the leaving list is empty -- the fold must not claim one. */
+const noneGoing = readinessNote({ ...fine, keepers: 0, keepersAfter: 0, retiring: [] }, LAGOS)!
+ok('with nobody leaving there is no retirement label',
+  noneGoing.retiringSummary === null, String(noneGoing.retiringSummary))
+ok('and the urgent section still says a match cannot be played',
+  noneGoing.urgentLines.some((l) => l.includes('cannot be played')),
+  JSON.stringify(noneGoing.urgentLines))
+
+/* AND A QUIET CLUB IS UNCHANGED: not urgent, so everything stays in the one
+   fold it has always had -- urgentLines empty, lines whole. */
+const quiet = readinessNote({
+  ...fine, afterRetirements: 24, retiring: [man()],
+}, LAGOS)!
+ok('a note that is not urgent has no urgent lines to show',
+  quiet.urgent === false && quiet.urgentLines.length === 0,
+  JSON.stringify(quiet.urgentLines))
+ok('and its fold still gets every line it ever had',
+  quiet.laterLines.length === quiet.lines.length, JSON.stringify(quiet.lines))
 
 say()
 say(fail === 0 ? 'ALL CHECKS PASSED.' : `${fail} FAILED.`)

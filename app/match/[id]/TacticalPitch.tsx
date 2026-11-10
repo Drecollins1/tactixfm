@@ -141,6 +141,16 @@ export interface TacticalPitchProps {
   onBench: PitchMan[]
   onPropose: (formation: string) => void
   onSwap: (id: string) => void
+  /**
+   * MANUAL REACHES THE BENCH (Ola, 10 November: "Manual must let me choose
+   * the team I want").
+   *
+   * Tap a man in the proposed eleven, then tap a substitute: he takes that
+   * place in the DRAFT. Tapping a substitute who is already coming on sends
+   * him back again. Without this handler the bench stays what it was, a list
+   * to read, which is what left a manager tapping a striker to no effect.
+   */
+  onBenchPick?: (id: string) => void
   onConfirm: () => void
   onCancel: () => void
   /**
@@ -257,7 +267,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
   const {
     open, onToggle, working, playingNow, savedFormation, formations,
     proposal, adjust, mode, onMode, subsMade, subsTotal, subsQueued, pausesLeft,
-    onPitch, onBench, onPropose, onSwap, onConfirm, onCancel,
+    onPitch, onBench, onPropose, onSwap, onBenchPick, onConfirm, onCancel,
     stickyFoot = 'low',
   } = props
 
@@ -388,7 +398,9 @@ export default function TacticalPitch(props: TacticalPitchProps) {
           {proposal && (
             <p className="ce-tphint">
               {adjust
-                ? 'Now tap the man he should change places with.'
+                ? (onBenchPick
+                  ? 'Now tap the man he should change places with, or a substitute to bring on in his place.'
+                  : 'Now tap the man he should change places with.')
                 : 'Tap two men to swap their places.'}
             </p>
           )}
@@ -437,24 +449,62 @@ export default function TacticalPitch(props: TacticalPitchProps) {
             </ul>
           )}
 
-          {/* THE BENCH, read only: making a change is the queue's job */}
+          {/*
+            THE BENCH. It used to say of itself "read only: making a change is
+            the queue's job" -- and it was, a row of plain <div>s with no
+            handler, which is why tapping the striker you want did nothing at
+            all (Ola, 10 November).
+
+            It is still not where a substitution is MADE. Tapping a man here
+            edits the draft, exactly as swapping two men on the pitch does, and
+            the change goes to the same queue on Confirm and waits for the same
+            stoppage. What has changed is only that a manager can now say which
+            man, instead of auto-pick being the only thing allowed to reach
+            this row.
+          */}
           {onBench.length > 0 && (
             <div className="ce-tpbench">
-              <span className="ce-tplabel">Bench · {onBench.length}</span>
+              <span className="ce-tplabel">
+                Bench · {onBench.length}
+                {proposal && onBenchPick && adjust ? ' · tap one to bring him on' : ''}
+              </span>
               <div className="ce-tpbenchrow">
                 {onBench.map((p) => {
                   const hurt = (p.injured_for ?? 0) > 0
                   const left = typeof p.freshness === 'number' ? p.freshness : 100
                   const used = comingOn.has(p.id)
-                  return (
-                    <div className={`ce-tpsub${used ? ' arriving' : ''}`} key={p.id}>
+                  /** he can be tapped to come on for the picked man, or (if he
+                      is already coming on) to be sent back to the bench */
+                  const live = Boolean(proposal && onBenchPick && !working && !hurt && (adjust || used))
+                  const cls = 'ce-tpsub'
+                    + (used ? ' arriving' : '')
+                    + (live ? ' pickable' : '')
+                  const inside = (
+                    <>
                       <span className="ce-tpslot">{p.plays ?? p.position}</span>
                       <span className="ce-tpname">{p.name}</span>
                       <span className="ce-tpnums">{p.overall_rating}</span>
                       <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(left)}`}>
                         <i style={{ width: `${hurt ? 100 : left}%` }} />
                       </span>
-                    </div>
+                    </>
+                  )
+                  return live ? (
+                    <button
+                      type="button"
+                      className={cls}
+                      key={p.id}
+                      aria-label={
+                        used
+                          ? `${p.name}, ${p.position}, coming on. Send him back to the bench.`
+                          : `Bring on ${p.name}, ${p.position}, rated ${p.overall_rating}`
+                      }
+                      onClick={() => onBenchPick?.(p.id)}
+                    >
+                      {inside}
+                    </button>
+                  ) : (
+                    <div className={cls} key={p.id}>{inside}</div>
                   )
                 })}
               </div>

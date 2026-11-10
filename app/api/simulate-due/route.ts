@@ -28,6 +28,7 @@ import { keepMoving, readLive, LIVE_FIELDS, type MatchRow } from '../../../lib/l
 import { supabaseAdmin as db } from '../../../lib/supabaseAdmin'
 import { latestFriendlyKickoff } from '../../../lib/seasonGate'
 import { giveSquad } from '../../../lib/giveSquad'
+import { shapeFor } from '../../../lib/lineup'
 
 // Allow up to 60 seconds. The engine on Render sleeps when idle, and the
 // first match after it wakes takes 12-15 seconds.
@@ -218,24 +219,106 @@ async function giveWaitingSquads(): Promise<number> {
   return given
 }
 
+/**
+ * AND TELL HIM (10 November 2026, Ola: his saved 3-5-2 lined up as a 4-4-2
+ * and nothing on any screen said why).
+ *
+ * What happened to him, in order: apply_match_fatigue hurt two of his
+ * midfielders at full time -- silently, by design, no event and no line of
+ * commentary -- and two minutes before the next kickoff cover_injuries put
+ * out a legal side. His bench held exactly one midfielder, so the first was
+ * covered in kind and the second fell through the function's last resort,
+ * "then anyone", to a right-back. His eleven then counted four at the back,
+ * and shapeFor honours a chosen shape only when the men count to it, so the
+ * engine played 4-4-2 and the dashboard told him his eleven made 4-4-2 --
+ * both correct, and together they read as the game having lost his formation.
+ *
+ * cover_injuries has returned `changes` since migration 024 and this caller
+ * has always thrown them away. Nothing about WHO comes in changes here: the
+ * same man is chosen as before. He is simply told, once per fixture, which
+ * is what 024's own promise -- "he still sees the corrected side before it
+ * plays rather than finding out afterwards" -- needs to be true.
+ */
+interface Cover { off?: string; on?: string; position?: string }
+
+async function tellHim(club: string, matchId: string, changes: Cover[]) {
+  const names = changes
+    .map((c) => `${c.off} is injured, so ${c.on} comes in`)
+    .join('. ')
+
+  /* and what it does to his shape, which is the part he cannot see */
+  const [{ data: picked }, { data: xi }] = await Promise.all([
+    db.from('clubs').select('selected_formation').eq('id', club).maybeSingle(),
+    db.from('players').select('position, plays').eq('club_id', club).eq('squad_role', 'Starting XI'),
+  ])
+  const chosen = (picked?.selected_formation as string | null) ?? null
+  const playing = shapeFor(
+    (xi ?? []).map((p) => ({ position: String(p.position), plays: (p.plays as string | null) ?? null })),
+    chosen,
+  )
+  const shape = chosen && playing !== chosen
+    ? ` Your eleven now makes ${playing}, not the ${chosen} you picked, and ${playing} is what it will play.`
+    : ''
+
+  const { error } = await db.from('notifications').insert({
+    club_id: club,
+    kind: 'squad_covered',
+    title: 'Your eleven changed',
+    body: `${names}.${shape}`,
+    href: '/squad',
+    /* one notice per fixture: the index drops a retry or a second tick */
+    subject_id: matchId,
+  })
+  /**
+   * 23505 is that index doing its job on an overlapping tick, and means the
+   * manager has already been told. Anything else is a fault and is raised:
+   * supabase-js RETURNS errors rather than throwing them, so a caller that
+   * only wraps this in try/catch would never see one.
+   */
+  if (error && error.code !== '23505') {
+    throw new Error(`${error.code ?? 'insert'}: ${error.message}`)
+  }
+}
+
 async function coverInjuriesSoon() {
   const soon = new Date(Date.now() + 2 * 60 * 1000).toISOString()
 
   const { data } = await db
     .from('matches')
-    .select('home_club_id, away_club_id')
+    .select('id, home_club_id, away_club_id')
     .eq('status', 'scheduled')
     .lte('match_date', soon)
     .limit(20)
 
-  const clubs = new Set<string>()
+  /* the fixture each club is about to play, so a notice can be tied to it */
+  const clubs = new Map<string, string>()
   for (const m of data ?? []) {
-    clubs.add(m.home_club_id as string)
-    clubs.add(m.away_club_id as string)
+    if (!clubs.has(m.home_club_id as string)) clubs.set(m.home_club_id as string, m.id as string)
+    if (!clubs.has(m.away_club_id as string)) clubs.set(m.away_club_id as string, m.id as string)
   }
 
-  for (const club of clubs) {
-    await db.rpc('cover_injuries', { p_club: club })
+  /* who to tell: a computer club has no manager to read an inbox */
+  const { data: owned } = await db
+    .from('clubs').select('id, claimed_by').in('id', [...clubs.keys()])
+  const human = new Set((owned ?? []).filter((c) => c.claimed_by).map((c) => String(c.id)))
+
+  for (const [club, matchId] of clubs) {
+    const { data: result } = await db.rpc('cover_injuries', { p_club: club })
+    const changes = ((result ?? {}) as { changes?: Cover[] }).changes ?? []
+    if (changes.length === 0 || !human.has(club)) continue
+    try {
+      await tellHim(club, matchId, changes)
+    } catch (e) {
+      /**
+       * A notice is not worth failing the tick over -- the side has already
+       * been covered and the match must kick off -- but it IS worth saying
+       * so. A silent catch here hid the first version of this from its own
+       * test: the insert was failing and every screen looked exactly as it
+       * does when there was nothing to announce.
+       */
+      console.error('could not tell a manager his eleven changed:',
+        e instanceof Error ? e.message : e)
+    }
   }
 
   return clubs.size

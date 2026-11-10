@@ -307,6 +307,11 @@ the scheduler's query -> playMatch -> CannotFieldSide -> the route's
 
 ### `sim/recover-below-the-floor.ts` — managers can recover
 
+**This file is not in the repository (checked 10 November, on the
+reconciled branch).** The output below was recorded when the rule was
+measured, but there is no committed harness that reproduces it, so it
+cannot be re-run. Outstanding before Release B is reviewed.
+
 ```
 buy_player    v_size >= 28     caps the TOP only
 sell_player   v_size <= 18     holds the floor
@@ -464,6 +469,38 @@ Two things came out of it, and both are worth keeping:
 - **`sim/bench-dev.mjs` runs from a worktree** whose `.env.local` holds the
   bench and nothing else, so there is no production credential in that
   directory for any precedence rule to find.
+
+### Recorded, not yet built: the league-wide results list
+
+**Ola, 10 November: "league-wide results should identify awarded and
+abandoned matches, including archived results."** Recorded here as a
+requirement. It is not designed, not scoped and not in Release B as it
+stands.
+
+What the displays above cover is a manager's OWN fixtures, the league
+table and the dashboard form strip. The league-wide list is a fourth
+screen and it is not covered:
+
+- `app/api/league-results/route.ts` selects `home_score` and `away_score`
+  from `matches` and again from `match_archive`, and selects neither
+  `forfeit` nor `abandoned` from either.
+- `app/fixtures/page.tsx` reads that route in `loadToday`, into a
+  `LeagueMatch` shape that has no field for an awarded or abandoned
+  result.
+
+So an awarded fixture would appear in that list as an ordinary score, in
+the current season and in every archived one, while the table shows `F`
+and the manager's own row explains itself. The DATA is already there --
+085 and 086 put `forfeit`, `awarded_home`, `awarded_away` and the
+abandonment columns on both `matches` and `match_archive` -- so this is a
+reading-and-rendering gap, not a missing record.
+
+Two things are deliberately left open rather than decided here, because
+deciding them is Ola's:
+
+1. What the list should show for an awarded fixture -- the awarded score
+   with a mark, the played score, or both.
+2. Whether an archived season reads the same as the current one.
 
 ## 5. Recruitment: the gap is closed
 

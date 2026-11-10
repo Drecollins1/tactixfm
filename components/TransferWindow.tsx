@@ -260,8 +260,32 @@ export default function TransferWindowBar({ news }: { news: NewsItem[] }) {
 }
 
 const tickerCss = `
-   (Ola): it scrolled away with the page, and a manager halfway down his squad
-   is exactly the one who needs to know the window is coming. */
+/*
+  THE BAR STAYS WHERE IT CAN BE SEEN (chat 42)
+  (Ola): it scrolled away with the page, and a manager halfway down his squad
+  is exactly the one who needs to know the window is coming.
+
+  THE OPENING OF THIS COMMENT WAS MISSING (Ola, 9 November, of the dashboard
+  recording: "Remove the separate LATEST heading row").
+
+  There was no heading row to remove. This rule IS the ticker, and a
+  stylesheet beginning with the tail of a comment is a parse error: the
+  browser's error recovery swallows everything up to and including the first
+  brace block it finds, and that block was .ce-window itself. Read out of the
+  live page rather than guessed -- document.styleSheets held .ce-window.open
+  and .ce-window.news, and no plain .ce-window at all.
+
+  So the bar lost, silently and all at once:
+
+    display:flex     the tag stopped sitting beside the words and became a
+                     row of its own. That is the "LATEST heading row".
+    position:sticky  it scrolled away -- the very fault the note above was
+                     written to explain the fix for.
+    border-radius, overflow:hidden, margin, and the blue shut-window
+                     gradient.
+
+  Two characters, 72px tall where it should be 38.
+*/
 .ce-window {
   position: sticky;
   top: 0;

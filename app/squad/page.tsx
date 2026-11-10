@@ -44,10 +44,10 @@ import { useManager } from '../../lib/useManager'
 import { profileByName } from '../../lib/engine/attributes'
 import { shapeFor } from '../../lib/lineup'
 import {
-  bandsFor, bestBench, bestEleven, diffLineup, fitOf, lineupOf, placeOnPitch,
-  playsValue, reshape, reshuffled, slotsFor, wantOf,
+  bandsFor, bestBench, bestEleven, diffLineup, fitOf, lineOf, lineupOf, placeOnPitch,
+  playsValue, reshape, reshuffled, slotsFor, spotsOf, swapSpots, wantOf,
 } from '../../lib/squadShape'
-import type { Change, Lineup, Man, Move, Shape, Want } from '../../lib/squadShape'
+import type { Change, Lineup, Man, Move, Shape, Spots, Want } from '../../lib/squadShape'
 
 interface Player {
   id: string
@@ -61,11 +61,25 @@ interface Player {
   freshness?: number
   injured_for?: number
   plays?: string | null
+  /** where he stands on the pitch, as it was last saved */
+  pitch_slot?: number | null
   push?: number
   retiring?: boolean
   apps?: number
   training_focus?: boolean
 }
+
+/**
+ * EVERY PLACE A MAN CAN BE TOLD TO PLAY, in the order the grid draws them:
+ * the back line, the middle, the front. The goalkeeper is not among them --
+ * a keeper stays in goal and nobody else goes in it, which the server
+ * enforces too.
+ */
+const PLAYS_AS: string[] = [
+  'LWB', 'LB', 'CB', 'RB', 'RWB',
+  'LM', 'CDM', 'CM', 'CAM', 'RM',
+  'LW', 'ST', 'CF', 'RW',
+]
 
 /** The long name of a PLACE on the pitch: "to left wing". */
 const FULL: Record<string, string> = {
@@ -138,6 +152,29 @@ export default function SquadPage() {
   const [want, setWant] = useState<Want>(new Map())
   const [baseWant, setBaseWant] = useState<Want>(new Map())
 
+  /**
+   * WHERE EACH MAN STANDS, which is a different thing from what he plays
+   * and is why this exists at all.
+   *
+   * Swapping two centre-backs used to exchange what they play. Both play
+   * CB, so it exchanged CB for CB, and the pitch -- drawn from what they
+   * play -- came back identical: a button that did nothing (Ola, 9
+   * November, with a recording). The places are now held separately and
+   * swapped directly.
+   *
+   * null means "work it out", which is what a change of shape wants: slot
+   * numbers belong to a shape and cannot be carried from one to another.
+   */
+  const [spot, setSpot] = useState<Spots | null>(null)
+
+  /**
+   * WHETHER AN ARRANGEMENT CAN BE KEPT AT ALL. The server says so on every
+   * load: false when migration 087 has not been applied, and false when
+   * the database could not be asked. Either way a manager is told BEFORE
+   * he rearranges his side, rather than after he loses it.
+   */
+  const [canKeepPlaces, setCanKeepPlaces] = useState(true)
+
   /** the side as it was loaded, which is what "nothing to save" means */
   const [saved, setSaved] = useState<Lineup | null>(null)
 
@@ -191,6 +228,29 @@ export default function SquadPage() {
        */
       const stored: Want = new Map(xi.map((p) => [p.id, p.plays ?? p.position]))
 
+      /**
+       * AND THE PLACES THEY STOOD IN, the same way.
+       *
+       * The drawing is worked out only when there is nothing stored, or
+       * when what is stored is not a complete answer for these eleven men
+       * -- placeOnPitch decides that, not this. Either way `spot` ends up
+       * holding the arrangement actually drawn, so the diff below starts
+       * empty and opening the page still changes nothing.
+       *
+       * A club whose rows predate this -- or a database that has not had
+       * the column added yet -- simply has nothing stored, and gets the
+       * arrangement the page has always worked out.
+       */
+      const onPitch: Spots = new Map(
+        xi.filter((p) => typeof p.pitch_slot === 'number')
+          .map((p) => [p.id, p.pitch_slot as number]),
+      )
+      const board = slotsFor(
+        shape,
+        ((body.shapes ?? {}) as Record<string, Shape>)[shape] ?? DEFAULT_SHAPE,
+      )
+      const drawn = spotsOf(placeOnPitch(xi as Man[], stored, board, onPitch))
+
       setPlayers(all)
       setClubName(String(body.club?.name ?? ''))
       setSquadPicked(Boolean(body.club?.squadPicked))
@@ -204,8 +264,10 @@ export default function SquadPage() {
       setBenchIds(all.filter((p) => p.squad_role === 'Bench').map((p) => p.id))
       setWant(stored)
       setBaseWant(new Map(stored))
+      setSpot(drawn)
+      setCanKeepPlaces((body.arrangements?.available ?? true) === true)
       setSaved(lineupOf(xi as Man[], stored, shape, how,
-        all.filter((p) => p.squad_role === 'Bench').map((p) => p.id)))
+        all.filter((p) => p.squad_role === 'Bench').map((p) => p.id), drawn))
       setMoved([])
       setAutoNote(null)
       setPicked(null)
@@ -254,7 +316,12 @@ export default function SquadPage() {
     () => bandsFor(formation, shapes[formation] ?? DEFAULT_SHAPE).length,
     [formation, shapes],
   )
-  const placed = useMemo(() => placeOnPitch(xi as Man[], want, slots), [xi, want, slots])
+  const placed = useMemo(
+    () => placeOnPitch(xi as Man[], want, slots, spot),
+    [xi, want, slots, spot],
+  )
+  /** the arrangement actually drawn, which is what a swap starts from */
+  const here = useMemo(() => spotsOf(placed), [placed])
 
   /** the shape the eleven actually makes, from the engine's own function */
   const actual = useMemo(
@@ -270,8 +337,8 @@ export default function SquadPage() {
 
   const changes: Change[] = useMemo(() => {
     if (!saved) return []
-    return diffLineup(saved, lineupOf(xi as Man[], want, formation, tactic, benchIds))
-  }, [saved, xi, want, formation, tactic, benchIds])
+    return diffLineup(saved, lineupOf(xi as Man[], want, formation, tactic, benchIds, here))
+  }, [saved, xi, want, formation, tactic, benchIds, here])
 
   const dirty = changes.length > 0
 
@@ -296,6 +363,11 @@ export default function SquadPage() {
     if (c.kind === 'tactic') return `Tactic to ${sentence(c.to)}`
     if (c.kind === 'sub') return `${nameOf(c.onId)} on for ${nameOf(c.offId)}`
     if (c.kind === 'bench') return `${nameOf(c.onId)} to the bench, ${nameOf(c.offId)} to the reserves`
+    if (c.kind === 'stand') {
+      return c.ids.length === 2
+        ? `${nameOf(c.ids[0])} and ${nameOf(c.ids[1])} change places`
+        : `${c.ids.length} players change places on the pitch`
+    }
     const man = byId.get(c.id)
     return `${nameOf(c.id)} to ${role(c.to ?? man?.position ?? '')}`
   }
@@ -307,6 +379,10 @@ export default function SquadPage() {
     if (next === formation || busy) return
     const out = reshape(xi as Man[], baseWant, slotsFor(next, shapes[next] ?? DEFAULT_SHAPE))
     setWant(out.want)
+    // a place number belongs to a shape: 4-4-2's fifth place is a
+    // midfielder's and 3-5-2's is not, so the arrangement is dropped and
+    // the new one worked out, exactly as it was before places were held
+    setSpot(null)
     setFormation(next)
     setMoved(out.moved)
     setAutoNote(null)
@@ -344,6 +420,9 @@ export default function SquadPage() {
     setBenchIds(bestBench(rest as Man[]))
     setWant(out.want)
     setBaseWant(new Map(out.want))
+    // a different eleven: the old places belonged to men who may not be in
+    // it any more, so the arrangement is worked out for the side it picked
+    setSpot(null)
     setMoved([])
     setAutoNote(
       changed === 0
@@ -402,10 +481,35 @@ export default function SquadPage() {
     const bIn = xiIds.includes(two.id)
 
     if (aIn && bIn) {
+      /**
+       * NOT THE KEEPER FOR AN OUTFIELDER (found 9 November, checking the
+       * swap on a phone).
+       *
+       * The rule below already guarded a man coming INTO the side, but two
+       * men already in it were waved straight through -- so the page
+       * offered "R. Diallo to right-back, A. Asante to goalkeeper", let it
+       * be swapped, and the manager found out when Save came back red with
+       * "Only a goalkeeper can play in goal" from positionWrites. This is
+       * the page saying up front what the server was always going to say.
+       */
+      if ((one.position === 'GK') !== (two.position === 'GK')) {
+        return { why: 'A goalkeeper can only be swapped for a goalkeeper in your eleven.' }
+      }
+
+      /**
+       * Two men who play the SAME position swap their places on the pitch
+       * and nothing else, so saying "to centre-back · to centre-back" was
+       * the useless half of the bug written out in words: it described a
+       * change that was not one, under a button that did not work.
+       */
+      const at = wantOf(one as Man, want)
+      const to = wantOf(two as Man, want)
       return {
         kind: 'places',
         label: 'Swap Players',
-        detail: `${one.name} to ${role(wantOf(two as Man, want))} · ${two.name} to ${role(wantOf(one as Man, want))}`,
+        detail: at === to
+          ? `They change places. Both still play ${role(at)}.`
+          : `${one.name} to ${role(to)} · ${two.name} to ${role(at)}`,
       }
     }
 
@@ -484,6 +588,17 @@ export default function SquadPage() {
       next.set(one.id, now); next.set(two.id, was)
       base.set(one.id, now); base.set(two.id, was)
       setWant(next); setBaseWant(base)
+      /**
+       * AND THEIR PLACES, which is the half that was missing. Exchanging
+       * what they play is not enough -- two centre-backs both play CB, so
+       * for them it is the only half, and without this the pitch came
+       * back exactly as it was.
+       *
+       * It starts from the arrangement actually drawn, so the nine men
+       * who were not selected keep the places they already had: only the
+       * two chosen men move.
+       */
+      setSpot(swapSpots(here, one.id, two.id))
     } else {
       const aIn = xiIds.includes(one.id)
       const off = aIn ? one : two
@@ -496,6 +611,13 @@ export default function SquadPage() {
       // the man going out takes the place the man coming on has left:
       // the bench if he was a substitute, the reserves if he was one
       setBenchIds(benchIds.map((x) => (x === on.id ? off.id : x)))
+      // and the man coming on stands exactly where the man he replaced
+      // was standing, so a substitution rearranges nobody
+      const roomFor: Spots = new Map(here)
+      const vacated = roomFor.get(off.id)
+      roomFor.delete(off.id)
+      if (vacated !== undefined) roomFor.set(on.id, vacated)
+      setSpot(roomFor)
     }
 
     setError(null)
@@ -503,9 +625,52 @@ export default function SquadPage() {
     clearPick()
   }
 
+  /**
+   * SEND ONE MAN SOMEWHERE ELSE — the "Plays as" grid (Ola, 9 November:
+   * "Managers must be able to choose an individual player's playing
+   * position directly, without having to swap him with someone else").
+   *
+   * It changes what HE plays and nothing else. Every other man keeps both
+   * the position he plays and the place he stands in, because the
+   * arrangement is held rather than worked out again -- which is how the
+   * page used to quietly rearrange a side around one change.
+   *
+   * He keeps his own place too. Telling a centre-back to play up front
+   * makes the side a 3-4-3 and the page already says so; it does not
+   * invent a forward's place for him that the shape has not got.
+   *
+   * Nothing is written here. It joins the list of changes and goes with
+   * Save, and Undo all puts it back, like every other change on the pitch.
+   */
+  function playAs(p: Player, pos: string) {
+    if (busy) return
+    if (!xiIds.includes(p.id)) return
+    if (p.position === 'GK' || pos === 'GK') return
+    if (wantOf(p as Man, want) === pos) return
+    const next: Want = new Map(want)
+    const base: Want = new Map(baseWant)
+    next.set(p.id, pos)
+    base.set(p.id, pos)
+    setSpot(here)
+    setWant(next)
+    setBaseWant(base)
+    setMoved([])
+    setError(null)
+    setFlash(null)
+  }
+
   // ---------------------------------------------------------------- saving
 
-  async function post(payload: Record<string, unknown>, done: string): Promise<boolean> {
+  /**
+   * `done` may be a function, because what a save should SAY is not always
+   * knowable before it happens: a side can save while the arrangement on
+   * the pitch does not, and "Saved." would then be a lie (Ola, 9 November:
+   * "Never report an unsaved swap as saved").
+   */
+  async function post(
+    payload: Record<string, unknown>,
+    done: string | ((body: Record<string, unknown>) => string),
+  ): Promise<boolean> {
     setBusy(true)
     setError(null)
     setFlash(null)
@@ -524,7 +689,7 @@ export default function SquadPage() {
 
       // read it back rather than trusting what we sent
       await load()
-      setFlash(done)
+      setFlash(typeof done === 'function' ? done(body as Record<string, unknown>) : done)
       return true
     } catch {
       setError('Could not reach the server. Check your connection.')
@@ -546,8 +711,27 @@ export default function SquadPage() {
           playerId: p.player.id,
           plays: playsValue(p.player.position, p.plays),
         })),
+        /**
+         * And where each of them stands. Two centre-backs trading sides
+         * changes nothing in `positions` -- both still play CB -- so
+         * without this the swap would not survive the page being closed.
+         */
+        places: placed.map((p) => ({ playerId: p.player.id, slot: p.index })),
       },
-      changes.length === 1 ? 'Saved.' : `Saved ${changes.length} changes.`,
+      /**
+       * WHAT THE SAVE SAYS IS DECIDED BY WHAT CAME BACK, not by what was
+       * sent. A database without migration 087 stores the side and not the
+       * arrangement, and the manager has to be told that the men he just
+       * moved will be back where they were tomorrow -- not "Saved."
+       */
+      (body) => {
+        const moved = changes.some((c) => c.kind === 'stand')
+        const kept = body.placesSaved === true
+        const plain = changes.length === 1 ? 'Saved.' : `Saved ${changes.length} changes.`
+        if (kept || !moved) return plain
+        return `Saved your side — but where your men stand could not be kept,`
+          + ` so they will be back as they were next time you open this page.`
+      },
     )
   }
 
@@ -719,6 +903,14 @@ export default function SquadPage() {
           </p>
         ) : null}
 
+        {!canKeepPlaces ? (
+          <p className="sq-warn">
+            You can move your men about, but <b>where they stand cannot be saved
+            just now</b> — a swap of two players in the same position will be back
+            as it was next time you open this page. Everything else saves normally.
+          </p>
+        ) : null}
+
         {autoNote ? <p className="sq-moved">{autoNote}</p> : null}
 
         {actual !== formation ? (
@@ -881,8 +1073,75 @@ export default function SquadPage() {
                   </p>
                 ) : null}
 
+                {/*
+                  PLAYS AS (restored 9 November, Ola: the grid "is missing").
+                  A manager can send one man to any outfield place without
+                  having to find somebody to swap him with. It is above the
+                  gate below on purpose: it changes nothing by itself and
+                  goes with Save, so it has to work while a side has unsaved
+                  changes -- which is exactly when a manager is arranging one.
+                */}
+                {chosenIn && chosen.position !== 'GK' ? (
+                  <div className="sq-plays">
+                    <span className="sq-lbl">PLAYS AS</span>
+                    <div className="sq-grid" role="group" aria-label="Plays as">
+                      {PLAYS_AS.map((pos) => {
+                        const on = chosenAt === pos
+                        const mine = chosen.position === pos
+                        const f = fitOf(chosen.position, pos)
+                        const worth = Math.round(chosen.overall_rating * f)
+                        return (
+                          <button
+                            key={pos}
+                            type="button"
+                            className={`sq-pos${on ? ' on' : ''}${mine ? ' own' : ''}${f < 1 ? ' cost' : ''}`}
+                            disabled={busy || on}
+                            onClick={() => playAs(chosen, pos)}
+                            aria-pressed={on}
+                            aria-label={`Play him at ${role(pos)}${mine ? ', his own position' : ''}, worth ${worth} of his ${chosen.overall_rating}`}
+                          >
+                            <b>{pos}</b>
+                            <small>{mine ? 'his own' : worth}</small>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {/*
+                      The number under each place is his rating times the
+                      engine's own slotFit and nothing else. A move inside
+                      his own line reads the same as his rating because the
+                      engine charges nothing for it -- saying otherwise
+                      would be inventing a penalty the match does not apply.
+                    */}
+                    <p className="hint">
+                      What he would be worth in each place. Moving him inside his own
+                      line costs nothing; the engine only charges for changing line.
+                      {chosenAt && chosenAt !== chosen.position
+                        ? ` He is a ${who(chosen.position)}, playing ${role(chosenAt)}.`
+                        : ''}
+                    </p>
+                  </div>
+                ) : chosenIn && chosen.position === 'GK' ? (
+                  <p className="hint">
+                    A goalkeeper stays in goal, and nobody else goes in it — so there
+                    is nowhere else to put him.
+                  </p>
+                ) : null}
+
                 {dirty ? (
-                  <p className="hint">Save your side first to change his instructions.</p>
+                  /*
+                    INSTRUCTIONS AND FOCUS SAVE ON THEIR OWN, which is why
+                    they are held back here rather than quietly thrown away
+                    with the rest. Saying which controls, and that they come
+                    straight back, beats "save your side first" -- a manager
+                    could not tell what had gone or whether it was broken.
+                  */
+                  <p className="hint">
+                    <b>Hold back / Normal / Push up</b> and <b>training focus</b> are
+                    saved the moment you tap them, so they wait while you have{' '}
+                    {changes.length} unsaved {changes.length === 1 ? 'change' : 'changes'}{' '}
+                    on the pitch. Save or Undo all and they come straight back.
+                  </p>
                 ) : (
                   <>
                     {chosenIn && chosen.position !== 'GK' ? (
@@ -1224,6 +1483,28 @@ const css = `
 .sq-bar.swapping{padding:11px 12px 2px;margin:0 -12px;background:#070F0C;
   border-top:1px solid var(--line2);border-radius:14px 14px 0 0;
   box-shadow:0 -10px 24px rgba(0,0,0,.55)}
+
+/* PLAYS AS: fourteen places in three rows that match the pitch -- the back
+   line, the middle, the front. Five to a row at 375px leaves each button
+   about 62px wide and 44px tall, which is a thumb; auto-fit rather than a
+   fixed five so a wider phone fills the row instead of leaving a gap.
+   The last row has four places and is deliberately left ragged: centring
+   it would put CF under CM and read as a column of related things. */
+.sq-plays{margin-top:11px}
+.sq-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-top:5px}
+.sq-pos{min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  padding:4px 2px;border-radius:9px;border:1px solid var(--line2);background:rgba(255,255,255,.03);
+  color:var(--text);cursor:pointer;font-family:inherit}
+.sq-pos b{font-size:12.5px;font-weight:700;letter-spacing:.3px;line-height:1}
+.sq-pos small{font-size:9.5px;line-height:1;color:var(--dim)}
+/* his own position is marked, not coloured: a wall of green said nothing */
+.sq-pos.own b{color:var(--lime)}
+.sq-pos.own small{color:var(--lime)}
+/* a place that costs him something says so in amber, and only then */
+.sq-pos.cost small{color:var(--gold)}
+.sq-pos.on{border-color:#55D98E;background:linear-gradient(180deg,#45C77F,#1C8552);opacity:1}
+.sq-pos.on b,.sq-pos.on small{color:#04140B}
+.sq-pos:disabled{cursor:default}
 
 .sq-seg{display:flex;gap:6px;margin-top:10px}
 .sq-seg button{flex:1;min-height:44px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;

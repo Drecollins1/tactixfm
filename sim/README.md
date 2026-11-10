@@ -94,3 +94,30 @@ this file would have survived it.
 - **Goals do not rise with tier.** Chat 39 recorded Bronze 2.6, Gold 2.85,
   Elite 3.05. Every tier measures flat, around 2.66 at every tier now that the attribute bias is fixed, and 2.6
   without. That recorded gradient does not reproduce either way.
+
+## The harnesses that do write — the bench only
+
+Most of this directory measures pure functions and touches no database. A few
+scripts cannot: a substitution that waits for a real whistle, or a manager
+overriding auto-pick in the page, only exists end to end.
+
+| script | what it plays |
+|---|---|
+| `queue-e2e.ts` | changes queued during play, made at the engine's own next stoppage |
+| `live-manual-sub-e2e.ts` | Manual reaching the bench, and Positions & instructions agreeing with the pitch |
+
+The rules they all keep:
+
+- **the bench project only** (`rollover-bench`). The connection comes from
+  `.env.test.local` and the project ref is checked by name before the first
+  write; production is refused. A dev server's env is *not* the script's env,
+  so `live-manual-sub-e2e.ts` also asks the server through its own route
+  whether it can see a bench fixture, and stops if it cannot.
+- **no credentials in the repository.** Keys come from `.env.test.local`, the
+  test manager's sign-in from `.bench-test-account.local`
+  (`bench-squad-account.ts setup` writes it); both are gitignored, and neither
+  value is printed.
+- **recorded before, put back after.** Every row to be touched is written to a
+  gitignored file first, restored in a `finally` and on Ctrl-C, then read back
+  and reported field by field. `live-manual-sub-e2e.ts restore` finishes the
+  job if the process was killed outright.
