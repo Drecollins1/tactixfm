@@ -29,6 +29,7 @@
  */
 
 import { useState } from 'react'
+import { bringOnFromBench, sendBackToBench } from '../../../lib/manualSub'
 import { css } from '../../match/[id]/matchCss'
 import PendingChanges from '../../match/[id]/PendingChanges'
 import TacticalPitch, {
@@ -205,6 +206,48 @@ export default function DevTactics() {
   }
 
   /**
+   * THE BENCH TAP (Ola, 10 November). The same pure helper the live match
+   * calls, so what this fixture demonstrates is what a manager gets: pick a
+   * man in the proposed eleven, tap a substitute, and he takes that place in
+   * the draft. Tapping one who is already coming on sends him back.
+   */
+  function benchPick(id: string) {
+    if (!proposal) return
+    const man = BENCH.find((p) => p.id === id)
+    if (!man) return
+    const coming = proposal.subs.find((s) => s.onId === id)
+    const wasOn = coming ? [...xi, ...BENCH].find((p) => p.id === coming.offId) : null
+    const asReturn = wasOn ? {
+      id: wasOn.id, name: wasOn.name, position: wasOn.position,
+      rating: wasOn.overall_rating, freshness: wasOn.freshness ?? 100,
+      plays: wasOn.plays ?? null,
+    } : undefined
+    /* picked a man first? then this is a move. otherwise, send him back. */
+    if (coming && !adjust) {
+      if (!asReturn) return
+      const back = sendBackToBench(proposal, id, asReturn)
+      if (!back.ok) { setRefused(back.why); return }
+      setRefused(null)
+      setProposal({ ...proposal, mode: 'manual', placings: back.placings, subs: back.subs })
+      setAdjust(null)
+      return
+    }
+    if (!adjust) { setRefused('Tap the man he should replace first.'); return }
+    const left = Math.max(0, SUBS_TOTAL - queue.length - made)
+    const done = bringOnFromBench(proposal, adjust, {
+      id: man.id, name: man.name, position: man.position,
+      rating: man.overall_rating, freshness: man.freshness ?? 100,
+      injured: (man.injured_for ?? 0) > 0,
+    }, left, asReturn)
+    if (!done.ok) { setRefused(done.why); return }
+    setRefused(null)
+    setLog([`${man.name} comes on for the man at ${
+      proposal.placings.find((p) => p.id === adjust)?.to ?? '?'} · draft only`, ...log])
+    setProposal({ ...proposal, mode: 'manual', placings: done.placings, subs: done.subs })
+    setAdjust(null)
+  }
+
+  /**
    * The real check, and then the real decision about what gets stored.
    *
    * A proposal that wants changes is TWO things, and they happen at
@@ -284,7 +327,11 @@ export default function DevTactics() {
           mode={mode}
           onMode={(m) => {
             setMode(m)
-            if (proposal) propose(proposal.formation, m)
+            setAdjust(null)
+            if (!proposal) return
+            /* Manual keeps the draft; only auto-pick recomputes it */
+            if (m === 'auto') propose(proposal.formation, m)
+            else setProposal({ ...proposal, mode: 'manual' })
           }}
           subsMade={made}
           subsTotal={SUBS_TOTAL}
@@ -294,6 +341,7 @@ export default function DevTactics() {
           onBench={BENCH}
           onPropose={(f) => propose(f)}
           onSwap={swap}
+          onBenchPick={benchPick}
           onConfirm={confirm}
           onCancel={() => { setProposal(null); setAdjust(null); setRefused(null) }}
         />

@@ -54,6 +54,7 @@ import TacticalPitch, {
   legsClass, type Placing, type Proposal, type SubOffOn, type ArrangeMode,
 } from './TacticalPitch'
 import { bestFit, effectiveRating, type Candidate } from '../../../lib/arrangeXi'
+import { bringOnFromBench, sendBackToBench } from '../../../lib/manualSub'
 import { supabase } from '../../../lib/supabase'
 import { kickoffText } from '../../../lib/matchClock'
 import { useDeviceZone } from '../../../lib/useDeviceZone'
@@ -715,6 +716,69 @@ export default function MatchPage() {
           : p.id === b.id ? { ...p, to: a.to, moved: p.from !== a.to }
             : p),
     })
+    setAdjust(null)
+  }
+
+  /**
+   * BRING A SUBSTITUTE ON BY HAND (Ola, 10 November).
+   *
+   * The second half of the two-tap gesture the pitch already has: a man in
+   * the proposed eleven is picked, and this is the bench tap that puts
+   * somebody else in his place. Tapping a man who is ALREADY coming on sends
+   * him back instead, which is how a single choice is undone without
+   * throwing the whole proposal away.
+   *
+   * It edits the draft and nothing else. The substitution itself is still
+   * queued by Confirm and still made at the next eligible stoppage by the
+   * machinery that was already there -- this changes who, never when.
+   */
+  function benchPick(id: string) {
+    if (!proposal) return
+    const man = squad.find((p) => p.id === id)
+    if (!man) return
+
+    /**
+     * He may already be coming on, because auto-pick's proposal reaches the
+     * bench too. With a man picked in the eleven, the tap means "put him
+     * HERE instead" and he is moved; with nobody picked, it means "I don't
+     * want this change" and he goes back to the bench.
+     */
+    const coming = proposal.subs.find((s) => s.onId === id)
+    const wasOn = coming ? squad.find((p) => p.id === coming.offId) : null
+    const asReturn = wasOn
+      ? {
+        id: wasOn.id, name: wasOn.name, position: wasOn.position,
+        rating: wasOn.overall_rating,
+        freshness: typeof wasOn.freshness === 'number' ? wasOn.freshness : 100,
+        plays: wasOn.plays ?? null,
+      }
+      : undefined
+
+    if (coming && !adjust) {
+      if (!asReturn) return
+      const back = sendBackToBench(proposal, id, asReturn)
+      if (!back.ok) { setNotice(back.why); return }
+      setNotice(null)
+      setProposal({ ...proposal, mode: 'manual', placings: back.placings, subs: back.subs })
+      setAdjust(null)
+      return
+    }
+
+    if (!adjust) {
+      setNotice('Tap the man he should replace first.')
+      return
+    }
+    /** the five, less those already made and already waiting at the break */
+    const left = Math.max(0, (control?.subsLeft ?? 0) - plan.length)
+    const done = bringOnFromBench(proposal, adjust, {
+      id: man.id, name: man.name, position: man.position,
+      rating: man.overall_rating,
+      freshness: typeof man.freshness === 'number' ? man.freshness : 100,
+      injured: (man.injured_for ?? 0) > 0,
+    }, left, asReturn)
+    if (!done.ok) { setNotice(done.why); return }
+    setNotice(null)
+    setProposal({ ...proposal, mode: 'manual', placings: done.placings, subs: done.subs })
     setAdjust(null)
   }
 
@@ -1949,12 +2013,26 @@ export default function MatchPage() {
                       proposal={proposal}
                       adjust={adjust}
                       mode={mode}
+                      /*
+                        MANUAL KEEPS WHAT IS ON SCREEN (Ola, 10 November:
+                        "Switch from Auto-pick to Manual while retaining that
+                        proposed arrangement").
+
+                        It used to ask the server to arrange the side again,
+                        which answered with a different eleven: auto-pick's
+                        proposal vanished at the very moment a manager reached
+                        for Manual to edit it. Manual is now what its name says
+                        -- the draft as it stands, his to change. Auto-pick
+                        still recomputes, because that is what IT means, and a
+                        manager with no proposal yet still gets one from the
+                        server when he picks a shape.
+                      */
                       onMode={(m) => {
                         setMode(m)
-                        if (proposal) {
-                          if (m === 'auto') proposeAuto(proposal.formation)
-                          else void propose(proposal.formation)
-                        }
+                        setAdjust(null)
+                        if (!proposal) return
+                        if (m === 'auto') proposeAuto(proposal.formation)
+                        else setProposal({ ...proposal, mode: 'manual' })
                       }}
                       subsMade={MAX_SUBS - (control.subsLeft ?? MAX_SUBS)}
                       subsTotal={MAX_SUBS}
@@ -1978,6 +2056,7 @@ export default function MatchPage() {
                         else void propose(f)
                       }}
                       onSwap={swapInProposal}
+                      onBenchPick={benchPick}
                       onConfirm={() => void confirmProposal()}
                       onCancel={() => { setProposal(null); setAdjust(null) }}
                     />
@@ -2090,10 +2169,37 @@ export default function MatchPage() {
                       >
                         {showOrders ? 'Hide positions & instructions' : 'Positions & instructions'}
                       </button>
+                      {/*
+                        WHERE HE IS PLAYING, NOT WHERE HE WAS BORN (Ola, 10
+                        November: "The first video shows a 4-3-3 tactical
+                        arrangement while Positions & Instructions presents a
+                        4-4-2-like grouping").
+
+                        The engine was never playing a 4-4-2. This list was
+                        grouping men by `p.position`, the natural position on
+                        the squad card, while the tactical pitch above draws
+                        them by `plays` -- the role they hold in this match. A
+                        side of four midfielders, three of them pushed forward
+                        into a 4-3-3, therefore read as four midfielders here
+                        and three attackers there, from the same eleven.
+
+                        Worse, the dropdown offered that natural line's slots.
+                        A CAM playing RW was filed under Midfield, whose slots
+                        are LM/CDM/CM/CAM/RM -- "RW" was not among them, so the
+                        browser fell back to the first option and the control
+                        announced him as an LM. That is the "LM" Ola saw
+                        against O. Babatunde while the pitch had him at RW.
+
+                        Grouping by the assigned role fixes both at once: the
+                        line always holds the slot he is in, so the select can
+                        always show it, and the natural position is printed
+                        beside his name whenever the two differ.
+                      */}
                       {showOrders &&
                         LINES.filter((l) => l.label !== 'Goalkeeper').map((line) => {
                           const men = squad.filter(
-                            (p) => p.squad_role === 'Starting XI' && line.positions.includes(p.position),
+                            (p) => p.squad_role === 'Starting XI'
+                              && line.positions.includes(p.plays ?? p.position),
                           )
                           if (men.length === 0) return null
                           return (
@@ -2102,9 +2208,35 @@ export default function MatchPage() {
                               <ul className="ce-orderlist">
                                 {men.map((p) => {
                                   const at = p.plays ?? p.position
+                                  /**
+                                   * THE SLOTS THE ROUTE WILL ACTUALLY TAKE.
+                                   *
+                                   * /api/match 'orders' moves a man within
+                                   * his OWN line -- "He can only be moved
+                                   * within his own line" -- which is his
+                                   * natural line, not the one he is playing
+                                   * in. Now that this list groups him by
+                                   * where he plays, offering the slots of
+                                   * THAT line would offer moves the server
+                                   * refuses. So the choices are his natural
+                                   * line's, plus wherever he is standing now
+                                   * if that is somewhere else -- which is
+                                   * also what stops a select from showing a
+                                   * value it does not contain.
+                                   */
+                                  const home = LINES.find((l) => l.positions.includes(p.position))
+                                  const choices = (LINE_SLOTS[home?.label ?? ''] ?? [])
+                                  const slots = choices.includes(at) ? choices : [at, ...choices]
                                   return (
                                     <li key={p.id}>
-                                      <span className="ce-oname">{p.name}</span>
+                                      <span className="ce-oname">
+                                        {p.name}
+                                        {/* his own position, kept visible and
+                                            kept apart from the role he holds */}
+                                        {p.position !== at
+                                          ? <i className="ce-onat">{p.position}</i>
+                                          : null}
+                                      </span>
                                       <select
                                         value={at}
                                         disabled={working}
@@ -2122,7 +2254,7 @@ export default function MatchPage() {
                                           )
                                         }}
                                       >
-                                        {(LINE_SLOTS[line.label] ?? []).map((slot) => (
+                                        {slots.map((slot) => (
                                           <option key={slot} value={slot}>
                                             {slot}
                                           </option>
@@ -2159,6 +2291,27 @@ export default function MatchPage() {
                         <p className="ce-note">
                           &uarr; push up, &darr; hold back. Changes take effect from the
                           next minute and last for this match only.
+                        </p>
+                      )}
+                      {/*
+                        AND THIS IS THE SIDE ON THE PITCH (Ola, 10 November:
+                        "Draft or queued changes must remain distinguishable
+                        from the team currently playing"). A proposal in Team
+                        Management and a substitution waiting for a stoppage
+                        are both things that have not happened yet, so neither
+                        appears in this list -- which is worth saying while one
+                        of them is outstanding, rather than leaving a manager
+                        to wonder why his new man is not here.
+                      */}
+                      {showOrders
+                        && (proposal !== null
+                          || plan.length > 0
+                          || (control.queue?.subs?.length ?? 0) > 0) && (
+                        <p className="ce-note">
+                          This is the side on the pitch now.{' '}
+                          {proposal
+                            ? 'Your proposed arrangement is in Team Management and is not shown here.'
+                            : 'Substitutions waiting for a stoppage are not shown here until they are made.'}
                         </p>
                       )}
                     </div>
