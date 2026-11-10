@@ -18,6 +18,7 @@
  */
 import './env'
 import { Client } from 'pg'
+import { requireBenchConnection, requireBenchServer } from './benchOnly'
 import { readFileSync } from 'node:fs'
 
 for (const line of readFileSync('.env.test.local', 'utf8').split(/\r?\n/)) {
@@ -141,10 +142,18 @@ type Row = {
 }
 
 ;(async () => {
-  const conn = String(process.env.TEST_PG ?? '')
-  if (!conn) throw new Error('TEST_PG is not set; this runs against the bench only')
+  const conn = process.env.TEST_PG
+  /**
+   * WHICH DATABASE WILL THIS REACH? The address is checked BEFORE the
+   * client is built, so a wrong one is never even dialled; the cluster
+   * that answers is checked before the first `create schema`. A scratch
+   * schema inside a rolled-back transaction says what is written, not
+   * where (chat 61).
+   */
+  const ref = requireBenchConnection(conn)
   const db = new Client({ connectionString: conn })
   await db.connect()
+  await requireBenchServer(db, ref)
   say(`FORFEIT RULES   ${new Date().toISOString()}`)
   say(`bench: ${String(process.env.TEST_SUPABASE_URL).replace('https://', '').split('.')[0]}`)
   say('scratch schema inside a rolled-back transaction; nothing is applied')

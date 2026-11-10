@@ -88,3 +88,8 @@ lib/engine/match-engine.before.ts
 # screenshots and recording. Generated every run, and the recorded file holds
 # a copy of bench rows -- never committed.
 /.live-sub-e2e/
+
+# sim/apply-to-bench.ts records the bench's schema before it changes it. Bench
+# rows and definitions, regenerated every run -- useful beside a run, never
+# committed.
+/.bench-schema/

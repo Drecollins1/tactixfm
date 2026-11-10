@@ -29,6 +29,7 @@
 import './env'
 import { Client } from 'pg'
 import { readFileSync } from 'node:fs'
+import { requireBenchConnection, requireBenchServer } from './benchOnly'
 import { awardedFrom, standingFor, forfeitNote, type ForfeitSide, type Played } from '../lib/forfeit'
 
 for (const line of readFileSync('.env.test.local', 'utf8').split(/\r?\n/)) {
@@ -85,7 +86,14 @@ create table ab.managers (id uuid primary key, coins int default 0);
  * of the rule that is not the one being shipped.
  */
 function fromMigration(file: string, startAt: string, endAt: string): string {
-  const src = readFileSync(file, 'utf8')
+  /**
+   * NORMALISED TO LF FIRST. The markers below contain newlines, and a fresh
+   * checkout on Windows gets CRLF ones -- so this threw "could not find
+   * ...save_advance(" in a new worktree while working perfectly in an older
+   * one. Neither the test nor the migration was wrong; the line endings
+   * were. (chat 61)
+   */
+  const src = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
   const a = src.indexOf(startAt)
   if (a < 0) throw new Error(`could not find "${startAt}" in ${file}`)
   const b = src.indexOf(endAt, a)
@@ -213,13 +221,14 @@ function commentaryFor(c: Case): string {
 
 async function main() {
   const url = process.env.TEST_PG
-  if (!url) {
-    console.error('TEST_PG is not set. This test needs the bench.')
-    process.exit(2)
-  }
+  /* the scratch schema says WHAT is written; this says WHERE (chat 61).
+     The address is checked before the client exists, so a wrong database
+     is not even connected to. */
+  const ref = requireBenchConnection(url)
 
   const c = new Client({ connectionString: url })
   await c.connect()
+  await requireBenchServer(c, ref)
   say('A MATCH THAT STOPPED   bench, scratch schema, rolled back')
 
   try {
