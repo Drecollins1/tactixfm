@@ -520,37 +520,62 @@ Two things came out of it, and both are worth keeping:
   bench and nothing else, so there is no production credential in that
   directory for any precedence rule to find.
 
-### Recorded, not yet built: the league-wide results list
+### The league-wide results list — built 10 November
 
 **Ola, 10 November: "league-wide results should identify awarded and
-abandoned matches, including archived results."** Recorded here as a
-requirement. It is not designed, not scoped and not in Release B as it
-stands.
+abandoned matches, including archived results. Reuse the existing
+club-fixture terminology for forfeits and abandonment, and the stored awarded
+scores."**
 
-What the displays above cover is a manager's OWN fixtures, the league
-table and the dashboard form strip. The league-wide list is a fourth
-screen and it is not covered:
+The gap was real: `app/api/league-results/route.ts` selected `home_score` and
+`away_score` and neither `forfeit` nor `abandoned`, from either table, so an
+awarded fixture read as an ordinary score while the table showed an `F` and
+the manager's own row explained itself one tab away. For an archived season
+that list is the only record of the fixture anybody can still look at.
 
-- `app/api/league-results/route.ts` selects `home_score` and `away_score`
-  from `matches` and again from `match_archive`, and selects neither
-  `forfeit` nor `abandoned` from either.
-- `app/fixtures/page.tsx` reads that route in `loadToday`, into a
-  `LeagueMatch` shape that has no field for an awarded or abandoned
-  result.
+**There are three data paths, not two**, and the third is the one nobody would
+think of:
 
-So an awarded fixture would appear in that list as an ordinary score, in
-the current season and in every archived one, while the table shows `F`
-and the manager's own row explains itself. The DATA is already there --
-085 and 086 put `forfeit`, `awarded_home`, `awarded_away` and the
-abandonment columns on both `matches` and `match_archive` -- so this is a
-reading-and-rendering gap, not a missing record.
+1. the season being played, from `matches`
+2. a finished season, from `match_archive`
+3. the season being played, from `match_archive` — a rollover drains the old
+   season in batches over many cron ticks, so for the length of the drain a
+   *current* season has some results in each table and the route reads and
+   merges both. A label that worked in each table separately could still be
+   lost on the way through that merge.
 
-Two things are deliberately left open rather than decided here, because
-deciding them is Ola's:
+All three carry `forfeit`, the abandoned minute and the stored award, and
+`sim/league-results-labels.ts` asserts all three — the last by planting an
+archive row for the current season and watching it come back through the
+merge intact. Every bench row it touches is recorded before it is changed and
+read back afterwards.
 
-1. What the list should show for an awarded fixture -- the awarded score
-   with a mark, the played score, or both.
-2. Whether an archived season reads the same as the current one.
+**Two numbers, the way `/api/fixtures` already keeps them.** `homeScore` and
+`awayScore` stay the score *played*; `awardedHome` and `awardedAway` carry
+what the table was given. A pre-match forfeit has no award column of its own,
+so the award falls back to the score. The row shows the award, because that is
+the result; the note under it says where the award came from.
+
+**The wording is the club row's wording with the clubs named.**
+`forfeitNote()` says "we" and "us" because it sits on one manager's own
+fixture; a league-wide list has no "us". `leagueForfeitNote()` reuses the same
+sentences — Walkover, Double forfeit, "went below the minimum side", "the
+score it stopped at stands" — and names the clubs instead. No new outcome
+rule: which club was awarded what is read from the stored award, and whether
+the award changed the score is `awardChangedIt()`, which already decides it.
+
+Read off the real page at 375px, signed in against the bench:
+
+> Club 10 **3–0** Club 1
+> *Abandoned in the 63rd minute at 2–2: Club 1 went below the minimum side.
+> Awarded to Club 10.*
+
+The note needed a line of its own — the row is a flex line of four fixed
+things, and a fifth child would have taken its width out of the club names,
+which is the mistake the F column nearly made in the table. The first attempt
+at that line gave it a basis of 100% *and* a 3.6rem left margin, which is 100%
+plus the margin: at 375px it pushed the page 32px wider than the screen. Found
+by measuring the rendered row, not by reading the CSS.
 
 ## 5. Recruitment: the gap is closed
 
