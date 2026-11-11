@@ -34,6 +34,7 @@
 
 import { slotsFor, type Slot } from '../../../lib/squadShape'
 import { FORMATIONS } from '../../../lib/engine/match-engine'
+import { CardMark } from './CardMark'
 
 /** The three bands the squad page uses, so a bar means the same thing. */
 export function legsClass(freshness: number): string {
@@ -172,7 +173,17 @@ export interface TacticalPitchProps {
    * over the same inch of screen is exactly what this change is meant to stop.
    */
   stickyFoot?: 'low' | 'high' | 'none'
+  /**
+   * WHAT THIS MAN IS CARRYING IN THIS MATCH (chat 93).
+   *
+   * A function rather than a map, so the caller owns how bookings are read
+   * and this component only asks. Absent, nothing is marked and the screen
+   * behaves exactly as it did before.
+   */
+  bookingFor?: (id: string) => { yellows: number; sentOff: boolean }
 }
+
+const NO_CARDS = { yellows: 0, sentOff: false }
 
 /** A man as he stands now, in the same shape a Placing has. */
 const asPlacing = (p: PitchMan): Placing => ({
@@ -269,6 +280,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
     proposal, adjust, mode, onMode, subsMade, subsTotal, subsQueued, pausesLeft,
     onPitch, onBench, onPropose, onSwap, onBenchPick, onConfirm, onCancel,
     stickyFoot = 'low',
+    bookingFor,
   } = props
 
   const shown = proposal ? proposal.formation : playingNow
@@ -356,6 +368,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
             {placed.map(({ man: p, slot }) => {
               const hurt = hurtOf(p.id)
               const off = p.effective !== p.rating
+              const cards = bookingFor?.(p.id) ?? NO_CARDS
               return (
                 <button
                   key={p.id}
@@ -364,14 +377,21 @@ export default function TacticalPitch(props: TacticalPitchProps) {
                     'ce-tpman'
                     + (adjust === p.id ? ' picked' : '')
                     + (comingOn.has(p.id) ? ' arriving' : '')
+                    + (cards.sentOff ? ' ce-off' : '')
                   }
                   style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                  disabled={!proposal || working}
+                  /* A man who has been sent off cannot be moved, swapped or
+                     replaced -- he is not on the pitch to be rearranged. */
+                  disabled={!proposal || working || cards.sentOff}
                   aria-pressed={adjust === p.id}
                   aria-label={
                     `${p.name}, ${p.position}, playing ${p.to}`
                     + (off ? `, worth ${p.effective} here of his own ${p.rating}` : `, rated ${p.rating}`)
                     + (comingOn.has(p.id) ? ', coming on' : '')
+                    + (cards.sentOff
+                      ? ', sent off, he cannot be brought back or replaced'
+                      : cards.yellows === 1 ? ', booked, one yellow card'
+                      : cards.yellows > 1 ? `, booked, ${cards.yellows} yellow cards` : '')
                   }
                   onClick={() => onSwap(p.id)}
                 >
@@ -385,7 +405,16 @@ export default function TacticalPitch(props: TacticalPitchProps) {
                     <span className="ce-tpslot">
                       {p.position === p.to ? p.to : `${p.position}→${p.to}`}
                     </span>
-                    <span className="ce-tpname">{p.name}</span>
+                    <span className="ce-tpname">
+                      {p.name}
+                      {/* the words as well as the colour: "Sent off" is the
+                          one marker a manager must not have to infer */}
+                      <CardMark
+                        yellows={cards.yellows}
+                        sentOff={cards.sentOff}
+                        withWords={cards.sentOff}
+                      />
+                    </span>
                     <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(p.freshness)}`}>
                       <i style={{ width: `${hurt ? 100 : p.freshness}%` }} />
                     </span>
@@ -473,16 +502,25 @@ export default function TacticalPitch(props: TacticalPitchProps) {
                   const hurt = (p.injured_for ?? 0) > 0
                   const left = typeof p.freshness === 'number' ? p.freshness : 100
                   const used = comingOn.has(p.id)
+                  const cards = bookingFor?.(p.id) ?? NO_CARDS
                   /** he can be tapped to come on for the picked man, or (if he
-                      is already coming on) to be sent back to the bench */
-                  const live = Boolean(proposal && onBenchPick && !working && !hurt && (adjust || used))
+                      is already coming on) to be sent back to the bench.
+                      A man sent off in this match is none of those: he cannot
+                      be brought back on (chat 93). */
+                  const live = Boolean(
+                    proposal && onBenchPick && !working && !hurt && !cards.sentOff && (adjust || used),
+                  )
                   const cls = 'ce-tpsub'
                     + (used ? ' arriving' : '')
                     + (live ? ' pickable' : '')
+                    + (cards.sentOff ? ' ce-off' : '')
                   const inside = (
                     <>
                       <span className="ce-tpslot">{p.plays ?? p.position}</span>
-                      <span className="ce-tpname">{p.name}</span>
+                      <span className="ce-tpname">
+                        {p.name}
+                        <CardMark yellows={cards.yellows} sentOff={cards.sentOff} withWords={cards.sentOff} />
+                      </span>
                       <span className="ce-tpnums">{p.overall_rating}</span>
                       <span className={`ce-legs ${hurt ? 'hurtbar' : legsClass(left)}`}>
                         <i style={{ width: `${hurt ? 100 : left}%` }} />

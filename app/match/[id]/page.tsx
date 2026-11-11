@@ -55,6 +55,8 @@ import TacticalPitch, {
 } from './TacticalPitch'
 import { bestFit, effectiveRating, type Candidate } from '../../../lib/arrangeXi'
 import { bringOnFromBench, sendBackToBench } from '../../../lib/manualSub'
+import { readBookings, bookingOf } from '../../../lib/bookings'
+import { CardMark } from './CardMark'
 import { supabase } from '../../../lib/supabase'
 import { kickoffText } from '../../../lib/matchClock'
 import { useDeviceZone } from '../../../lib/useDeviceZone'
@@ -1695,6 +1697,26 @@ export default function MatchPage() {
 
   const onPitch = squad.filter((p) => p.squad_role === 'Starting XI')
   const onBench = squad.filter((p) => p.squad_role === 'Bench')
+
+  /**
+   * WHO IS CARRYING A CARD (chat 93, Ola: "I cannot identify him while
+   * making substitutions unless I remember his name from commentary").
+   *
+   * Read from `shown` rather than `events`, for the same reason the thinned
+   * pitch shape is: during a live match a card exists for the manager at
+   * the moment it is read out, not when the engine wrote it. In a finished
+   * match `shown` is every event, so the markers are complete.
+   *
+   * The WHOLE squad goes in, not the eleven: a booked man who has been
+   * substituted still carries his card, and a sent-off man has to stay
+   * identifiable wherever he is listed.
+   */
+  const bookings = readBookings(shown, squad)
+  const bookingFor = (id: string) => {
+    const b = bookingOf(bookings, id)
+    return { yellows: b.yellows, sentOff: b.sentOff }
+  }
+
   const canPlay = (formation: string) => {
     const want = shapeOf(formation)
     if (!want) return true
@@ -2055,6 +2077,7 @@ export default function MatchPage() {
                         if (mode === 'auto') proposeAuto(f)
                         else void propose(f)
                       }}
+                      bookingFor={bookingFor}
                       onSwap={swapInProposal}
                       onBenchPick={benchPick}
                       onConfirm={() => void confirmProposal()}
@@ -2228,7 +2251,7 @@ export default function MatchPage() {
                                   const choices = (LINE_SLOTS[home?.label ?? ''] ?? [])
                                   const slots = choices.includes(at) ? choices : [at, ...choices]
                                   return (
-                                    <li key={p.id}>
+                                    <li key={p.id} className={bookingFor(p.id).sentOff ? 'ce-off' : undefined}>
                                       <span className="ce-oname">
                                         {p.name}
                                         {/* his own position, kept visible and
@@ -2236,10 +2259,18 @@ export default function MatchPage() {
                                         {p.position !== at
                                           ? <i className="ce-onat">{p.position}</i>
                                           : null}
+                                        {/* and what he is carrying (chat 93) */}
+                                        <CardMark
+                                          yellows={bookingFor(p.id).yellows}
+                                          sentOff={bookingFor(p.id).sentOff}
+                                          withWords={bookingFor(p.id).sentOff}
+                                        />
                                       </span>
                                       <select
                                         value={at}
-                                        disabled={working}
+                                        /* a man sent off is not somewhere a
+                                           manager can move (chat 93) */
+                                        disabled={working || bookingFor(p.id).sentOff}
                                         aria-label={`Where ${p.name} plays`}
                                         onChange={(e) => {
                                           const slot = e.target.value

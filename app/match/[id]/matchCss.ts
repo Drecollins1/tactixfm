@@ -1394,4 +1394,54 @@ button.ce-tpsub { font: inherit; color: inherit; cursor: pointer; }
   color: var(--muted);
 }
 .ce-pendsums b { color: var(--cream); font-size: 0.9rem; }
+
+/* ---------------------------------------------------------------- cards
+   The marker a manager looks for while picking a substitute (chat 93).
+   Sized to be legible on a phone without crowding the name beside it. */
+.ce-cardmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  margin-left: 0.3rem;
+  vertical-align: -0.08em;
+}
+.ce-card {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.62rem;
+  height: 0.86rem;
+}
+.ce-card svg { width: 100%; height: 100%; display: block; }
+.ce-card svg rect { stroke: rgba(0, 0, 0, 0.45); stroke-width: 0.7; }
+.ce-card-yellow svg rect { fill: #f3c623; }
+.ce-card-red svg rect { fill: #d7263d; }
+.ce-cardcount {
+  position: absolute;
+  font-size: 0.5rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #2b2000;
+}
+.ce-cardword {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ce-cardmark-off .ce-cardword { color: #ff8d9b; }
+
+/* A man who has been sent off is not a man you can pick. He stays on the
+   list, named and marked, because hiding him would read as a bug. */
+.ce-off {
+  opacity: 0.55;
+  filter: grayscale(0.4);
+}
+.ce-off button, button.ce-off { pointer-events: none; }
+.ce-tpman.ce-off .ce-tpdisc {
+  border-color: #d7263d;
+  box-shadow: 0 0 0 2px rgba(215, 38, 61, 0.35);
+}
 `

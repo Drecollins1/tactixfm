@@ -35,6 +35,7 @@ import PendingChanges from '../../match/[id]/PendingChanges'
 import TacticalPitch, {
   type Placing, type Proposal, type SubOffOn, type ArrangeMode,
 } from '../../match/[id]/TacticalPitch'
+import { readBookings, bookingOf } from '../../../lib/bookings'
 import {
   arrange, bestFit, checkArrangement, ordersFor, effectiveRating,
   type Man, type Candidate,
@@ -81,8 +82,38 @@ const BENCH: Player[] = [
 const SHAPES = ['4-4-2', '4-3-3', '3-5-2', '5-3-2', '4-2-3-1', '4-5-1', '5-4-1']
 const SAVED = '4-3-3'
 
+/**
+ * CARDS, IN THE SHAPE THE ENGINE WRITES THEM (chat 93).
+ *
+ * Real commentary events, not a prop invented for a demo -- these go
+ * through lib/bookings.ts exactly as a live match's do, so what the pitch
+ * shows here is what it will show there.
+ *
+ * Deliberately mixed: cards carrying an id, and one old-style card carrying
+ * only a name, to show that a recording made before cards had ids is still
+ * read when that name belongs to exactly one man.
+ */
+const CARD_EVENTS = [
+  { minute: 18, type: 'yellow_card', team: 'home' as const, player: 'S. Chukwu', playerId: 'p7' },
+  { minute: 23, type: 'foul', team: 'home' as const, player: 'A. Babatunde', playerId: 'p9' },
+  { minute: 31, type: 'yellow_card', team: 'home' as const, player: 'A. Babatunde', playerId: 'p9' },
+  { minute: 52, type: 'yellow_card', team: 'home' as const, player: 'A. Babatunde', playerId: 'p9' },
+  { minute: 40, type: 'yellow_card', team: 'home' as const, player: 'K. Okonkwo', playerId: 'b2' },
+  { minute: 57, type: 'yellow_card', team: 'home' as const, player: 'F. Okafor', playerId: 'p5' },
+  { minute: 64, type: 'red_card', team: 'home' as const, player: 'F. Okafor', playerId: 'p5' },
+  // an old recording: a name, and no id at all
+  { minute: 71, type: 'yellow_card', team: 'home' as const, player: 'G. Keita' },
+]
+
 export default function DevTactics() {
   const [xi, setXi] = useState<Player[]>(XI)
+
+  /** read the same way the live screen reads them */
+  const bookings = readBookings(CARD_EVENTS, [...xi, ...BENCH])
+  const bookingFor = (id: string) => {
+    const b = bookingOf(bookings, id)
+    return { yellows: b.yellows, sentOff: b.sentOff }
+  }
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [adjust, setAdjust] = useState<string | null>(null)
   const [confirmed, setConfirmed] = useState<string | null>(null)
@@ -333,6 +364,7 @@ export default function DevTactics() {
             if (m === 'auto') propose(proposal.formation, m)
             else setProposal({ ...proposal, mode: 'manual' })
           }}
+          bookingFor={bookingFor}
           subsMade={made}
           subsTotal={SUBS_TOTAL}
           subsQueued={queue.length}

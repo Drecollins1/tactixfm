@@ -785,10 +785,22 @@ function simulateMinute(
     events.push({ minute, type: "foul", team: foulSide, player: fouler.name, commentary: getCommentary("foul", fouler.name, defendingTeam.name, minute) });
     if (rand() < 0.20) {
       defStats.yellowCards++;
-      events.push({ minute, type: "yellow_card", team: foulSide, player: fouler.name, commentary: getCommentary("yellow_card", fouler.name, defendingTeam.name, minute) });
+      /**
+       * THE CARD SAYS WHICH MAN, NOT JUST WHICH NAME (chat 93).
+       *
+       * Goals have been credited by row since chat 59, after a squad
+       * replaced mid-match put a goal on the wrong S. Adjei. Cards never
+       * were, so a manager could only tell who was booked by remembering
+       * the name from commentary -- and two men in a squad can share one.
+       *
+       * This is the same `playerId` the goal events already carry. Nothing
+       * else changes: who gets booked, and how often, is exactly as it was.
+       * lib/bookings.ts reads it back.
+       */
+      events.push({ minute, type: "yellow_card", team: foulSide, player: fouler.name, playerId: fouler.id ?? null, commentary: getCommentary("yellow_card", fouler.name, defendingTeam.name, minute) });
       if (rand() < 0.04) {
         defStats.redCards++;
-        events.push({ minute, type: "red_card", team: foulSide, player: fouler.name, commentary: getCommentary("red_card", fouler.name, defendingTeam.name, minute) });
+        events.push({ minute, type: "red_card", team: foulSide, player: fouler.name, playerId: fouler.id ?? null, commentary: getCommentary("red_card", fouler.name, defendingTeam.name, minute) });
       }
     }
   }
