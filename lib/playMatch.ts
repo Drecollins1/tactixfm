@@ -340,13 +340,36 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
      * sheet that explains a shortage and the side that plays the football
      * disagreeing, which is the mistake takeField() exists to avoid.
      *
-     * FRIENDLIES TOO, AND THAT IS AN INTERPRETATION. The approved policy
-     * says friendlies neither generate nor serve a ban; it does not say
-     * whether a banned man may play in one. He may not, here: one rule
-     * everywhere is what set_lineup can enforce -- it is squad-wide and has
-     * no fixture to ask about -- and a friendly still cannot shorten his
-     * ban, which is the part that was approved. Say so if you want the
-     * other reading.
+     * IT RUNS FOR FRIENDLIES TOO, AND THAT IS **NOT APPROVED**. PENDING
+     * OLA'S DECISION.
+     *
+     * The approved policy says friendlies neither generate nor serve a ban.
+     * It says nothing about whether a banned man may appear in one, and
+     * blocking him is my reading, not his. It is written down here rather
+     * than left as a silence, because this loop is what makes it true.
+     *
+     * WHY IT IS THIS WAY ROUND FOR NOW: set_lineup is squad-wide and has no
+     * fixture to ask about, so the only rule it can enforce is "not at all".
+     * Allowing friendly appearances means moving every refusal to the
+     * fixture, and the smallest version of that is:
+     *
+     *   1. this loop skips a match with is_friendly true or league_id null
+     *   2. coverInjuriesSoon covers per FIXTURE rather than per club, so a
+     *      club with a friendly and a league match due is handled per match
+     *   3. make_sub, set_sub_queue and flush_sub_queue already take p_match,
+     *      so each gains the same one condition
+     *   4. set_lineup's refusal is REMOVED, and so is the Auto-pick
+     *      exclusion in bestEleven/bestBench -- they cannot know the fixture
+     *   5. the squad screen's badge changes from "Suspended" to "Suspended
+     *      -- league matches only", because his saved side will now be
+     *      covered every league week while his own selection stands
+     *
+     * Step 4 is the cost and it is a real one: his chosen eleven would
+     * differ from the one that plays every league match while he is banned,
+     * and the game would correct it silently each time but for the notice.
+     * Keeping the refusal AND allowing friendlies would need a per-fixture
+     * team sheet, which the game does not have -- one squad_role per player
+     * is the whole model.
      */
     for (const club of [match.home_club_id, match.away_club_id]) {
       const { error: coverErr } = await supabaseAdmin

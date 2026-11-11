@@ -109,11 +109,13 @@ interface Man {
   push: number | null; injured_for: number | null
   yellows_season: number | null; ban_matches: number | null
   ban_since: string | null; ban_reason: string | null
+  /** the sanctions he carries, one per offence (092) */
+  bans: unknown
 }
 
 const PLAYER_COLS =
   'id, name, position, plays, squad_role, overall_rating, freshness, push, injured_for,'
-  + ' yellows_season, ban_matches, ban_since, ban_reason'
+  + ' yellows_season, ban_matches, ban_since, ban_reason, bans'
 
 async function squadOf(clubId: string): Promise<Man[]> {
   const { data, error } = await db.from('players').select(PLAYER_COLS).eq('club_id', clubId)
@@ -152,6 +154,7 @@ async function putBack(saved: Saved) {
       freshness: p.freshness, injured_for: p.injured_for,
       yellows_season: p.yellows_season ?? 0, ban_matches: p.ban_matches ?? 0,
       ban_since: p.ban_since, ban_reason: p.ban_reason,
+      bans: p.bans ?? [],
     }).eq('id', p.id)
   }
   for (const m of saved.matches) {
@@ -201,7 +204,8 @@ async function putBack(saved: Saved) {
       && (n.freshness ?? null) === (p.freshness ?? null)
       && (n.yellows_season ?? 0) === (p.yellows_season ?? 0)
       && (n.ban_matches ?? 0) === (p.ban_matches ?? 0)
-      && (n.ban_reason ?? null) === (p.ban_reason ?? null))
+      && (n.ban_reason ?? null) === (p.ban_reason ?? null)
+      && JSON.stringify(n.bans ?? []) === JSON.stringify(p.bans ?? []))
   })
   const offMine = backAgain(saved.players)
   const offTheirs = backAgain(saved.others ?? [])
@@ -462,6 +466,7 @@ void (async () => {
         squad_role: inXi.has(p.id) ? 'Starting XI' : onBench.has(p.id) ? 'Bench' : 'Reserve',
         plays: null, push: 0, freshness: 100, injured_for: 0,
         yellows_season: 0, ban_matches: 0, ban_since: null, ban_reason: null,
+        bans: [],
       }).eq('id', p.id)
     }
     /* the opponents' bans cleared too: a ban of theirs would be served by
@@ -469,6 +474,7 @@ void (async () => {
     for (const p of others) {
       await db.from('players').update({
         yellows_season: 0, ban_matches: 0, ban_since: null, ban_reason: null,
+        bans: [],
       }).eq('id', p.id)
     }
 
@@ -625,11 +631,16 @@ void (async () => {
      * one the match gave him, not the one this experiment doubled. The claim
      * goes back on the fixture too.
      */
+    /* the list is set back with the counters, or the two would disagree:
+       since 092 the counters are DERIVED from it */
+    const sanction = (n: number, why: string) => [{ since: null, matches: n, why }]
     await db.from('players').update({
       ban_matches: 3, ban_reason: 'straight-red', yellows_season: 1,
+      bans: sanction(3, 'straight-red'),
     }).eq('id', RED.id)
     await db.from('players').update({
       ban_matches: 1, ban_reason: 'five-yellows', yellows_season: 0,
+      bans: sanction(1, 'five-yellows'),
     }).eq('id', YEL.id)
     await db.from('matches').update({ discipline_applied: true }).eq('id', A.id as string)
     say('   the counters are set back to what fixture A actually gave them')
@@ -927,6 +938,8 @@ void (async () => {
         'public.clear_discipline_at_rollover(uuid)',
         'public.cover_suspensions(uuid)',
         'public.is_suspended(uuid)',
+        'public.ban_summary(jsonb)',
+        'public.took_part(jsonb, text, uuid)',
       ]
       for (const sig of sigs) {
         const { rows } = await pg.query(

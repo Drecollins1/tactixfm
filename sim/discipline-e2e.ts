@@ -108,7 +108,7 @@ async function main() {
   if (!fixtures || fixtures.length < 5) throw new Error('need five fixtures for this club')
 
   const { data: squad } = await admin.from('players')
-    .select('id, name, position, squad_role, yellows_season, ban_matches')
+    .select('id, name, position, squad_role, yellows_season, ban_matches, ban_since, ban_reason, bans')
     .eq('club_id', club.id).order('id')
   if (!squad || squad.length < 4) throw new Error('squad too small')
 
@@ -122,9 +122,12 @@ async function main() {
     matches: fixtures.map((m) => ({
       id: m.id, status: m.status, commentary: m.commentary, is_friendly: m.is_friendly,
       forfeit: m.forfeit, abandoned: m.abandoned, discipline_applied: m.discipline_applied,
-      league_id: m.league_id,
+      league_id: m.league_id, lineup_before: m.lineup_before,
     })),
-    players: squad.map((p) => ({ id: p.id, yellows_season: p.yellows_season, ban_matches: p.ban_matches })),
+    players: squad.map((p) => ({
+      id: p.id, yellows_season: p.yellows_season, ban_matches: p.ban_matches,
+      ban_since: p.ban_since, ban_reason: p.ban_reason, bans: p.bans,
+    })),
     seasons: seasonRow ? [{ id: seasonRow.id, discipline_cleared_at: seasonRow.discipline_cleared_at }] : [],
   }
   writeFileSync(SAVE, JSON.stringify(saved, null, 1))
@@ -140,7 +143,13 @@ async function main() {
 
     const zero = async () => {
       for (const p of squad) {
-        await admin.from('players').update({ yellows_season: 0, ban_matches: 0 }).eq('id', p.id)
+        /* the list goes with the counters: since 092 they are derived from
+           it, and a stale list would serve a ban this suite thought it had
+           cleared */
+        await admin.from('players').update({
+          yellows_season: 0, ban_matches: 0, bans: [],
+          ban_since: null, ban_reason: null,
+        }).eq('id', p.id)
       }
     }
     const read = async (id: string) => (await admin.from('players')
@@ -149,7 +158,11 @@ async function main() {
     const league = async (m: Record<string, unknown>, commentary: unknown[], extra: Record<string, unknown> = {}) =>
       admin.from('matches').update({
         status: 'completed', is_friendly: false, forfeit: null, abandoned: null,
-        discipline_applied: false, commentary, ...extra,
+        /* NO TEAM SHEET, deliberately. 093 serves a ban only from a match
+           he was not part of, and a null lineup_before cannot say he played
+           -- the documented lenient edge, and what these fixtures need:
+           every one of them is a match he missed. */
+        discipline_applied: false, commentary, lineup_before: null, ...extra,
       }).eq('id', m.id as string)
 
     await zero()
@@ -181,7 +194,10 @@ async function main() {
     ok('a completed league match serves it', s.ban_matches === 0, `b=${s.ban_matches}`)
 
     // an unplayed forfeit
-    await admin.from('players').update({ ban_matches: 2 }).eq('id', a.id)
+    await admin.from('players').update({
+      ban_matches: 2, ban_reason: 'straight-red',
+      bans: [{ since: null, matches: 2, why: 'straight-red' }],
+    }).eq('id', a.id)
     await league(m4, [], { forfeit: 'home' })
     await admin.rpc('apply_match_discipline', { p_match: m4.id })
     s = await read(a.id)
@@ -194,7 +210,10 @@ async function main() {
     ok('a played abandonment serves one', s.ban_matches === 1, `b=${s.ban_matches}`)
 
     // a friendly
-    await admin.from('players').update({ ban_matches: 1 }).eq('id', a.id)
+    await admin.from('players').update({
+      ban_matches: 1, ban_reason: 'straight-red',
+      bans: [{ since: null, matches: 1, why: 'straight-red' }],
+    }).eq('id', a.id)
     await admin.from('matches').update({
       status: 'completed', is_friendly: true, league_id: null, forfeit: null,
       abandoned: null, discipline_applied: false,

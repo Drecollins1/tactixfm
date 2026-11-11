@@ -2,8 +2,13 @@
 
 Branch `cards-and-suspensions`, cut from `main` at `5f67b17`. **No production
 write, no migration applied to production, nothing merged or deployed, and
-Release B's minimum-side enforcement is still OFF.** Migrations 089, 090 and
-091 are on the bench (`zmbyehqbmvbooxrhxhkw`) only.
+Release B's minimum-side enforcement is still OFF.** Migrations 089 to 093 are
+on the bench (`zmbyehqbmvbooxrhxhkw`) only.
+
+**One thing is still waiting on you and is not implemented either way:**
+whether a league suspension should keep a player out of a *friendly*. It
+currently does, that was my reading and not your decision, and Part 6 says
+what the smallest change is to allow it.
 
 ---
 
@@ -104,7 +109,8 @@ does `SUSPENDED`.
 
 ## Part 3 — The approved policy, and where it bites
 
-Migration **090** holds the policy; **091** holds the enforcement.
+Migration **090** holds the policy, **091** the enforcement, and **092** and
+**093** the timing of it.
 
 ### What is kept
 
@@ -113,7 +119,8 @@ Migration **090** holds the policy; **091** holds the enforcement.
 | `players.yellows_season` | qualifying yellows this season |
 | `players.ban_matches` | league matches he must still miss |
 | `players.ban_reason` | `straight-red`, `second-yellow` or `five-yellows` |
-| `players.ban_since` | the match_date of the match that imposed the ban |
+| `players.ban_since` | the date of the sanction he is currently serving (derived since 092) |
+| `players.bans` | the sanctions he still has to serve, one per offence, each with the date it was earned |
 | `matches.discipline_applied` | the claim that makes it exactly once |
 | `seasons.discipline_cleared_at` | when the rollover wiped it, and the watermark |
 
@@ -148,12 +155,70 @@ inventing a number of matches.
 | substitutions | `make_sub`, `set_sub_queue` and `flush_sub_queue` refuse to bring him on |
 
 **A ban is served and imposed in that order**, so the match a man was sent off
-in cannot serve the ban it earned him. And `ban_since` closes the harder case:
-a completion processed **late** only serves a ban that was earned *before that
-match was played*, so a round-1 fixture disciplined after round 2 cannot
-consume a suspension round 2 created. Where bans overlap, `ban_since` holds the
-latest imposition — which can delay a sanction by a match but can never
-shorten one.
+in cannot serve the ban it earned him.
+
+### Overlapping bans, and the two things I got wrong
+
+091 held one `ban_since` per player — the date of the *latest* sanction
+imposed on him — and served a ban only from a match played after it. **That is
+fixed in 092 and 093, and the behaviour I reported as harmless was not.**
+
+**I said it "can delay a sanction by a match but can never shorten one", as
+though erring long were acceptable. It is not approved and it is not
+harmless.** With a one-match ban unserved and a three-match ban imposed on top
+of it, the single date moved to the later sanction and the fixture that should
+have served the earlier one served nothing — so he finished with a match still
+outstanding, a suspension stretched by football that was played and paid for.
+
+No scalar fixes it. Holding the *earliest* imposition instead goes wrong the
+other way: once the first sanction is served the date is stale, and a fixture
+played before the second offence serves it — a ban shortened. Two numbers
+cannot answer "which of his sanctions does this match serve", because they do
+not know he has more than one.
+
+**092 — he carries his sanctions.** `players.bans` is a list of
+`{since, matches, why}`: the date each was earned, how much is left, and what
+for. Every qualifying match serves one match of the **oldest sanction already
+earned** when that football was played. `ban_matches`, `ban_since` and
+`ban_reason` are unchanged in meaning and are now *derived* from the list, so
+`is_suspended`, `set_lineup`, `cover_suspensions`, Auto-pick, the squad screen
+and every message are untouched.
+
+**093 — a ban is served by a match he MISSED.** Writing the timeline out by
+hand and processing the same football in a different order found a second
+fault, mine again: 092 still decremented for every player of either club who
+had a ban, whether or not he was on the team sheet. Invisible in the ordinary
+flow, because a man with a ban is covered out before kickoff. Not invisible
+when a completion is late:
+
+> he is sent off in fixture 2 · fixture 2's completion is delayed, so nothing
+> has suspended him · he plays fixture 3 and is sent off again · both
+> completions are then processed
+
+Under 092, **fixture 3 — which he played, and was sent off in — served a match
+of his fixture-2 ban.** A suspension he sat out nothing for. 093 asks whether
+he was on that match's team sheet, and the evidence was already on the row:
+`matches.lineup_before` holds the eleven and the substitutes each manager had
+at kickoff, written by `playMatch`, read by `restore_lineups`, and not cleared
+afterwards. A man covered out is in neither list; a man who played is in one.
+
+Two guards now, answering different questions: **`took_part`** — was this a
+match he missed? **`since`** — had the sanction been earned when this football
+was played? Together they make the served count equal the imposed count in any
+processing order, and make each sanction served by matches he actually sat out.
+
+**What is still possible**, as a consequence of not knowing rather than a rule
+being broken: if a completion is delayed past the *next* kickoff, he is still
+carrying the ban at that kickoff and is covered out of that match too. He then
+misses more football than the sanction asks for, and nothing here can prevent
+it — at that kickoff nothing has yet told the game the earlier match was
+played. The scheduler applies discipline on the same tick that finishes a
+match and again on the backlog path, so the window is one tick.
+
+A ban with no list behind it — a row from before 092, or one set by hand at the
+SQL editor — is treated as one sanction of the length he has left, of unknown
+date, which serves normally. That is the one lenient edge, and refusing to
+serve on no evidence would make such a suspension permanent.
 
 ### The pre-kickoff cover
 
@@ -232,21 +297,106 @@ Two things the harness itself had to be told, both worth recording:
 
 ---
 
+## Part 5 — The evidence for the two checks you asked after
+
+### Concurrent and repeated discipline processing
+
+`sim/discipline-journey.ts` section 3, through the real routes and then
+tighter:
+
+- **two overlapping scheduler ticks** (`Promise.all([tick(), tick()])` against
+  `/api/simulate-due`): the ban was unchanged at 3, and **both ticks reported
+  `disciplined: 0`** — neither re-processed a match the other had finished.
+- **two `apply_match_discipline` calls fired together** on the same match,
+  with its claim deliberately lifted first so there was real work for exactly
+  one of them: **exactly one returned `already: true`**, and the ban rose by 3
+  and not by 6. Two HTTP ticks cannot be made to collide inside the claiming
+  UPDATE on demand; two rpc calls can, which is why this one is direct.
+- **a late retry after the rollover** (section 8): the claim is lifted on a
+  match whose season has been cleared, the scheduler processes it, and the
+  answer is `{"skipped":"SEASON_CLEARED"}` with no ban, and no yellow, coming
+  back.
+
+The guarantee underneath all three is one statement:
+`update matches set discipline_applied = true where id = $1 and
+discipline_applied = false`. At READ COMMITTED the loser of a race re-checks
+its own WHERE against the committed row, matches nothing, and is told it was
+already done.
+
+### Execute permissions on the new functions
+
+Measured on the bench with `has_function_privilege`, every function 090 to 093
+added:
+
+| function | anon | authenticated | PUBLIC | service_role |
+|---|---|---|---|---|
+| `apply_match_discipline(uuid)` | false | false | false | **true** |
+| `apply_due_discipline(integer)` | false | false | false | **true** |
+| `clear_discipline_at_rollover(uuid)` | false | false | false | **true** |
+| `cover_suspensions(uuid)` | false | false | false | **true** |
+| `is_suspended(uuid)` | false | false | false | **true** |
+| `ban_summary(jsonb)` | false | false | false | **true** |
+| `took_part(jsonb, text, uuid)` | false | false | false | **true** |
+
+The raw ACL is `{postgres=X/postgres,service_role=X/postgres}` — the same shape
+as the five functions PR #10 revoked, which is what that PR established as
+correct. And over HTTP with the anon key, `POST /rest/v1/rpc/apply_due_discipline`
+answers **404**: PostgREST will not expose a function it cannot execute.
+
+These seven assertions are in the journey, section 9, so they are checked on
+every run rather than measured once.
+
+---
+
+## Part 6 — Friendlies: PENDING, and what it would take
+
+**This is not approved and is not presented as agreed.** The approved policy
+says friendlies neither generate nor serve a ban. It says nothing about
+whether a league-suspended player may *appear* in one. **He currently may not,
+and that is my reading, not your decision.**
+
+Why it is that way round for now: `set_lineup` is squad-wide and has no
+fixture to ask about, so the only rule it can enforce is "not at all".
+
+**The smallest change to allow friendly appearances while still preventing
+league appearances, and while friendlies still neither generate nor serve:**
+
+1. `lib/playMatch.ts` — the kickoff cover loop skips a match with
+   `is_friendly` true or `league_id` null. One condition.
+2. `app/api/simulate-due/route.ts` — `coverInjuriesSoon` covers per **fixture**
+   rather than per club, so a club with a friendly and a league match both due
+   is handled per match. It currently keys a map by club.
+3. `make_sub`, `set_sub_queue`, `flush_sub_queue` — all three already take
+   `p_match`, so each gains the same one condition.
+4. `set_lineup`'s refusal is **removed**, and so is the Auto-pick exclusion in
+   `bestEleven`/`bestBench` — none of them can know which fixture is next.
+5. The squad badge changes from "Suspended" to "Suspended — league matches
+   only", because his saved side will now be covered every league week while
+   his own selection stands.
+
+**Step 4 is the cost, and it is real.** His chosen eleven would differ from the
+one that plays every league match while he is banned, and the game would
+correct it each week — announced by the existing notice, but still a side he
+did not pick. Keeping the selection refusal *and* allowing friendlies would
+need a per-fixture team sheet, which the game does not have: one
+`squad_role` per player is the whole model.
+
+Nothing in this section is built. Say which reading you want.
+
+---
+
 ## Remaining limitations
 
-**A suspended man may not play a friendly either, and that is an
-interpretation.** The approved policy says friendlies neither generate nor
-serve a ban. It does not say whether a banned man may appear in one. He may
-not, here: one rule everywhere is what `set_lineup` can enforce — it is
-squad-wide and has no fixture to ask about — and a friendly still cannot
-shorten his ban, which is the part that was approved. Say if you want the other
-reading.
-
 **A covered player is not put back automatically when his ban ends.** The
-cover moves him to `Reserve`; when the ban expires he is eligible again but his
-manager has to pick him. Restoring him on his own would mean overwriting a side
-the manager may have chosen since, which is a decision rather than a
-correction.
+cover moves him to `Reserve`; when the ban expires he is eligible again but
+his manager picks him. Restoring him on his own would overwrite a side the
+manager may have chosen since, which is a decision rather than a correction —
+and you have now said so explicitly.
+
+**A delayed completion can cost him more football than the sanction asks for**,
+as Part 3 describes. The count served is always exact; the number of matches he
+sits out can be one more if discipline arrives after the next kickoff. Nothing
+at that kickoff can know otherwise.
 
 **`cover_suspensions` runs after `cover_injuries` rather than inside it**, for
 the drift reason above. If `cover_injuries` sends on a suspended substitute, he
@@ -260,8 +410,6 @@ counted and reported and earn nothing. No guess at a length, no backfill.
 as follow-up items from the 11 November audit. None is started, and none is
 touched by this work.
 
----
-
 ## The harnesses
 
 | file | |
@@ -271,8 +419,10 @@ touched by this work.
 | `sim/sent-off-e2e.ts` | 12 checks against bench through the real functions. Records and restores. |
 | `sim/cards-live-shot.ts` | 10 checks on the real live page at 392×850, with screenshots. |
 | `sim/discipline-e2e.ts` | 21 checks on the policy itself, called directly. Records and restores. |
-| `sim/discipline-journey.ts` | 66 checks through the real routes: completion, ordering, retries, cover, selection, substitution, rollover, permissions. Records and restores. |
+| `sim/discipline-journey.ts` | 68 checks through the real routes: completion, ordering, retries, cover, selection, substitution, rollover, permissions. Records and restores. |
+| `sim/ban-timeline.ts` | 39 checks on which match serves which sanction, against a timeline written out by hand, with the same football processed in three orders. Records and restores. |
 | `sim/apply-bench-migration.ts` | puts a named migration on the bench, recording the previous definitions to `.<nnn>-bench/before.sql` first and refusing to overwrite one. |
 
-All five bench suites were re-run after 091: 24, 9, 12, 21 and 66, all
-passing. `npx next build` is clean.
+All six bench suites were re-run after 093: 24, 9, 12, 21, 39 and 68, all
+passing, each with its restoration read back field by field. `npx next build`
+is clean.
