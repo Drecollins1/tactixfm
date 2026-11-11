@@ -205,6 +205,38 @@ read-only production check with a full header, from chat 60, committed
 deliberately in `9c2b463` — **it is not a stray**. Worth moving next to
 `supabase/rollback/` one day; not worth touching during a review.
 
+### The rollback candidate was run, on the bench, and rolled back
+
+**A rollback that has never been executed is a document, not a rollback.** So
+`085-086-rollback-from-repo.sql` was run against the bench — which has 085 and
+086 applied, so it is the right shape to roll back from — inside a single
+transaction that was rolled back at the end. **The bench is unchanged**, and
+the connection's project ref was read from the parsed URL and checked against
+production's before the client was constructed.
+
+Before: `save_advance` with **twelve** arguments, plus `resolve_forfeit` and
+`awarded_from`. After the script ran:
+
+| check | |
+|---|---|
+| `save_advance` exists exactly once | ok — no ambiguous overload left behind |
+| back to **eleven** arguments | ok |
+| still `service_role=X`, no `anon` or `authenticated` | ok — the re-grant works |
+| `resolve_forfeit`, `awarded_from` dropped | ok |
+| `finish_matches`, `apply_match_fatigue`, `archive_match` present | ok |
+
+So the script parses, applies in the right order, and restores the signatures
+and the grant. **This is bench evidence about the script, not about
+production's bodies** — the two are different claims, and the second still
+needs query 1. What it rules out is the worst case: discovering during an
+incident that the way back does not run.
+
+One thing seen in passing, not touched: on the bench `archive_match()` carries
+EXECUTE for `public`, `anon` and `authenticated`, because 048 never revoked it
+— the Postgres default. It returns `trigger`, so calling it directly fails
+anyway, and neither migration changes it. Mentioned only so it is not mistaken
+later for something this release did.
+
 ---
 
 ## 2. Recording production as it is, and the way back
@@ -646,7 +678,7 @@ at each arrow.
 | the reviewed branch | **verified** — no runtime change since `d6cb1f1`; `npm run build`, `tsc --noEmit` and the pure sims green; the two eslint errors in a changed file are main's own and already in production |
 | migration order | **established from the definitions**: 086 reads `matches.forfeit` and writes `league_clubs.forfeited`, both from 085 |
 | ordinary-match equivalence, restoration, injury-cover | **tested on the bench**, with 085 and 086 applied. **Bench evidence. Not production evidence.** |
-| the rollback | **assembled** as a candidate from repository history, with the drop ordering and the grants in it |
+| the rollback | **assembled** as a candidate from repository history, and **run on the bench in a rolled-back transaction**: it parses, drops the twelve-argument `save_advance`, restores the eleven-argument one with its grant, and leaves no overload |
 
 ### Deployment prerequisites still outstanding — all of them yours
 
