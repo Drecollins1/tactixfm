@@ -97,3 +97,8 @@ lib/engine/match-engine.before.ts
 # sim/league-results-labels.ts: the bench rows it puts back. Generated every
 # run and holding a copy of bench rows -- never committed.
 /.league-labels/
+
+# cards-and-suspensions bench harnesses (chat 93)
+.sent-off-e2e/
+.cards-shots/
+.089-bench/

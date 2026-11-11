@@ -24,7 +24,7 @@ function side(tag: string, withIds: boolean): Team {
     position,
     overall_rating: 70 + (i % 7),
     freshness: 90,
-  } as Player))
+  } as unknown as Player))
   return { name: `${tag} FC`, players, tactic: 'balanced', formation: '4-4-2' } as Team
 }
 
