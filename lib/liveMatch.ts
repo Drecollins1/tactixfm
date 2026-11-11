@@ -538,6 +538,33 @@ export async function advanceLive(m: MatchRow): Promise<boolean> {
     ? new Date(startMs + (Number(whistle.minute) + 1) * SECONDS_PER_MINUTE * 1000).toISOString()
     : null
 
+  /**
+   * THE REFEREE STOPPED IT (chat 60).
+   *
+   * The engine decides this -- a side below MIN_ON_PITCH at the top or the
+   * bottom of a minute -- and carries it in its own state, so it survives
+   * every replay and every poll. Here it is simply passed on.
+   *
+   * It goes through save_advance rather than beside it DELIBERATELY. That
+   * function's guard is the state identity: of the two browsers and the
+   * scheduler all playing minute 63 at the same instant, exactly one holds
+   * a state matching the row, so exactly one writes. Recording the
+   * abandonment in the same statement makes it impossible to record twice,
+   * or to record it for a caller whose minutes were thrown away. The
+   * minute a match stopped in is then a fact that no retry can move.
+   *
+   * save_advance does NOT complete the match. It sets full_time_at to now,
+   * which puts the fixture in front of the ordinary ending machinery --
+   * restore_lineups, apply_match_fatigue, finish_matches -- on the next
+   * tick, exactly as a match that ran to ninety. One completion path, so
+   * the played minutes' statistics and fatigue are applied once however
+   * many times anything retries.
+   *
+   * Nothing is enforced while ENFORCE_SHORT_SIDES is off: result.abandoned
+   * is null on every match, and this reads as the null it reads today.
+   */
+  const abandoned = result.abandoned ?? null
+
   const { data, error } = await supabaseAdmin.rpc('save_advance', {
     p_match: m.id,
     p_from: state.fromMinute,
@@ -550,6 +577,7 @@ export async function advanceLive(m: MatchRow): Promise<boolean> {
     p_full_time_at: fullTimeAt,
     p_pause_minute: pauseAt,
     p_pause_seconds: PAUSE_SECONDS,
+    p_abandoned: abandoned,
   })
   if (error) throw new Error(`Could not play on: ${error.message}`)
   const wrote = Boolean(data)
@@ -571,7 +599,9 @@ export async function advanceLive(m: MatchRow): Promise<boolean> {
    * that covers several minutes may contain more than one, and the latest
    * is the one a manager would have seen go by.
    */
-  if (wrote && hasQueue(m)) {
+  // ...and a match that has just been abandoned makes no substitutions. The
+  // changes a manager had queued are for minutes that will not be played.
+  if (wrote && !abandoned && hasQueue(m)) {
     const fresh = result.events.slice(state.events.length)
     const stop = [...fresh].reverse().find((e) => STOPPAGES.includes(String(e.type)))
     if (stop) {

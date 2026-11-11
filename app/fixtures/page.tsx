@@ -23,6 +23,7 @@ import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { kickoffText, clocksFor, showsTwoClocks, sharedOffsetNote } from '../../lib/matchClock'
 import { useDeviceZone } from '../../lib/useDeviceZone'
+import { forfeitNote, leagueForfeitNote } from '../../lib/forfeit'
 
 interface Fixture {
   id: string
@@ -31,9 +32,22 @@ interface Fixture {
   status: string
   atHome: boolean
   opponent: string
+  /** the score PLAYED: nought each for a fixture that never started */
   us: number | null
   them: number | null
-  outcome: 'W' | 'D' | 'L' | null
+  /**
+   * The score the fixture was GIVEN, which is not always the one played: a
+   * match abandoned at 2-1 is awarded 3-0 (chat 60). Equal to us/them on
+   * every ordinary match and on every match played before the policy.
+   */
+  awardedUs?: number | null
+  awardedThem?: number | null
+  /** which side could not field a side, if either */
+  forfeit?: 'home' | 'away' | 'both' | null
+  /** the minute the referee stopped it; null if it never kicked off */
+  abandonedAt?: number | null
+  /** 'F' for a fixture neither club could play: never a D (chat 60) */
+  outcome: 'W' | 'D' | 'L' | 'F' | null
   /** a friendly: no round, no league (054) */
   friendly?: boolean
 }
@@ -105,8 +119,18 @@ interface LeagueMatch {
   kickoff: string | null
   home: string
   away: string
+  /** the score PLAYED: nought each for a fixture nobody turned up to */
   homeScore: number
   awayScore: number
+  /**
+   * AND WHAT IT WAS GIVEN (Ola, 10 November). Optional, so a cached response
+   * from the old route renders exactly as it does today rather than as a
+   * row of blanks.
+   */
+  awardedHome?: number
+  awardedAway?: number
+  forfeit?: 'home' | 'away' | 'both' | null
+  abandonedAt?: number | null
   mine: boolean
 }
 
@@ -691,9 +715,34 @@ export default function FixturesPage() {
                           </span>
                           <span className="ce-todayside home">{m.home}</span>
                           <span className="ce-todayscore">
-                            {m.homeScore}&ndash;{m.awayScore}
+                            {/*
+                              THE AWARD IS THE RESULT, which is what the score
+                              column is for -- the same choice the manager's own
+                              fixture row makes. For every ordinary match these
+                              are the same two numbers.
+                            */}
+                            {m.awardedHome ?? m.homeScore}&ndash;{m.awardedAway ?? m.awayScore}
                           </span>
                           <span className="ce-todayside">{m.away}</span>
+                          {/*
+                            AND WHY (Ola, 10 November: league-wide results
+                            should identify awarded and abandoned matches,
+                            archived ones included). A 3-0 with no goalscorers
+                            behind it is the most confusing thing this policy
+                            can show, and it was showing it here: the table
+                            marked an F and this list read it as a score.
+                          */}
+                          {m.forfeit && (
+                            <small className="ce-forfeitnote ce-todaynote">
+                              {leagueForfeitNote(
+                                m.forfeit,
+                                { home: m.homeScore, away: m.awayScore },
+                                m.abandonedAt ?? null,
+                                m.home,
+                                m.away,
+                              )}
+                            </small>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -743,6 +792,26 @@ export default function FixturesPage() {
                           {f.atHome ? 'Home' : 'Away'}
                           {f.kickoff && ` · ${kickoffText(f.kickoff, zone)}`}
                         </small>
+                        {/*
+                          WHY THERE IS A SCORE WITH NOTHING BEHIND IT
+                          (chat 60). A 3-0 and a W, and no goalscorers on
+                          the match page, is the single most confusing
+                          thing this policy can put in front of a manager.
+                          So the row says it in words, under the clubs,
+                          where he is already looking.
+                        */}
+                        {f.forfeit && (
+                          <small className="ce-forfeitnote">
+                            {forfeitNote(
+                              f.forfeit,
+                              f.atHome,
+                              f.atHome
+                                ? { home: f.us ?? 0, away: f.them ?? 0 }
+                                : { home: f.them ?? 0, away: f.us ?? 0 },
+                              f.abandonedAt ?? null,
+                            )}
+                          </small>
+                        )}
                       </span>
 
                       {f.status === 'live' ? (
@@ -755,7 +824,14 @@ export default function FixturesPage() {
                               too. Printing the manager's own goals first read
                               backwards on away days: "Dakar Pillars v Da
                               Newbreed FC, 2-1" beside a W (chat 40). */}
-                          {f.atHome ? f.us : f.them}&ndash;{f.atHome ? f.them : f.us}
+                          {/* THE AWARD IS THE RESULT, so the award is what
+                              the row shows. The played score is in the
+                              note underneath where it differs. */}
+                          {(() => {
+                            const u = f.awardedUs ?? f.us
+                            const t = f.awardedThem ?? f.them
+                            return <>{f.atHome ? u : t}&ndash;{f.atHome ? t : u}</>
+                          })()}
                           <span className={`ce-outcome ${f.outcome}`}>
                             {f.outcome}
                           </span>
@@ -1080,6 +1156,15 @@ const css = `
 .ce-todaylist li {
   display: flex;
   align-items: center;
+  /*
+    SO THE NOTE GETS A LINE OF ITS OWN. This is a flex row of four fixed
+    things -- time, home, score, away -- and a fifth child would have taken
+    its width out of the club names. That is the same mistake the F column
+    nearly made in the league table, where an extra column did not widen the
+    table and simply packed the others tighter; it is cheaper to avoid it here
+    than to measure it afterwards.
+  */
+  flex-wrap: wrap;
   gap: 0.5rem;
   padding: 0.6rem 0.4rem;
   border-bottom: 1px solid #1C2A22;
@@ -1261,6 +1346,41 @@ const css = `
 .ce-outcome.W { background: #2E7D52; }
 .ce-outcome.D { background: #4A5A50; }
 .ce-outcome.L { background: #7A3B2E; }
+/* NOT the drawn grey and not a result colour at all: nothing was won,
+   drawn or lost in a fixture neither club could field a side for (chat 60) */
+.ce-outcome.F { background: #2A2621; color: #9A8F7C; }
+
+/* the line that says why a score has nothing behind it */
+.ce-forfeitnote {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--lamp);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  /* it wraps rather than pushing the score off the row on a phone */
+  white-space: normal;
+  max-width: 24rem;
+}
+
+/*
+  the same note in the league results list: a whole line under the tie,
+  indented past the time column so it reads as belonging to that fixture
+*/
+.ce-todaynote {
+  /*
+    THE BASIS HAS TO PAY FOR THE INDENT. A basis of 100% with a 3.6rem left
+    margin is 100% PLUS the margin, because a margin sits outside the basis --
+    measured at 375px it pushed the page 32px wider than the screen and gave
+    the whole fixtures list a sideways scroll. Taking the indent out of the
+    basis is the fix.
+  */
+  flex: 1 1 calc(100% - 3.6rem);
+  min-width: 0;
+  margin-top: 0;
+  margin-left: 3.6rem;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
 
 a.ce-result:hover .ce-outcome,
 a.ce-result:focus-visible .ce-outcome { outline: 1px solid var(--lamp); }
@@ -1321,6 +1441,7 @@ a.ce-result:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px;
 .ce-outcome.W { background: #2E7D52; }
 .ce-outcome.D { background: #3A2E17; color: var(--lamp); }
 .ce-outcome.L { background: #7A3B2E; }
+.ce-outcome.F { background: #2A2621; color: #9A8F7C; }
 
 .ce-live { border-radius: 999px; padding: 0.2rem 0.55rem; }
 .ce-play { border-radius: 999px; padding: 0.4rem 1rem; }

@@ -107,7 +107,9 @@ export async function GET(request: Request) {
      */
     const { data: squad } = await supabaseAdmin
       .from('players')
-      .select('id, name, position, plays, squad_role, age, overall_rating, retiring')
+      // injured_for, because an injured keeper does not keep goal and an
+      // injured man does not count towards the minimum side (chat 60)
+      .select('id, name, position, plays, squad_role, age, overall_rating, retiring, injured_for')
       .eq('club_id', club.id)
 
     const squadRows = squad ?? []
@@ -174,6 +176,22 @@ export async function GET(request: Request) {
 
     const keepers = squadRows.filter((p) => p.position === 'GK')
     const bench = squadRows.filter((p) => p.squad_role === 'Bench')
+
+    /**
+     * THE ELEVEN, NOT THE SQUAD (chat 60).
+     *
+     * `keepers` counts goalkeepers anywhere in the squad, which answers a
+     * different question. The rule a fixture turns on is EXACTLY ONE FIT
+     * GOALKEEPER IN THE STARTING XI, and a manager with three keepers in
+     * his squad and none in his side passes the squad test and still
+     * cannot start. He is the one who most needs telling.
+     *
+     * Injured men are excluded, because an injured keeper does not keep
+     * goal -- the same rule the match uses, so the warning and the fixture
+     * cannot disagree about whether the side is legal.
+     */
+    const fitXi = xi.filter((p) => Number(p.injured_for ?? 0) <= 0)
+    const keepersInXi = fitXi.filter((p) => p.position === 'GK').length
     const leaving = squadRows
       .filter((p) => p.retiring)
       .sort((a, b) => (b.overall_rating ?? 0) - (a.overall_rating ?? 0))
@@ -184,6 +202,9 @@ export async function GET(request: Request) {
       bench: bench.length,
       benchWanted: BENCH_WANTED,
       keepers: keepers.length,
+      /** fit men in the side he has actually named, and keepers among them */
+      fitXi: fitXi.length,
+      keepersInXi,
       /** what the squad will hold once everyone flagged has gone */
       afterRetirements: squadSize - leaving.length,
       /** and how many keepers it will have left */
@@ -310,7 +331,9 @@ export async function GET(request: Request) {
     const { data: played } = await supabaseAdmin
       .from('matches')
       .select(
-        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score',
+        // forfeit and the awarded score, because a form dot must not call a
+        // fixture nobody could field a side for a draw (chat 60)
+        'id, round, match_date, status, home_club_id, away_club_id, home_score, away_score, forfeit, awarded_home, awarded_away',
       )
       .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
       .eq('status', 'completed')
@@ -438,15 +461,41 @@ export async function GET(request: Request) {
       away_club_id: string
       home_score?: number | null
       away_score?: number | null
+      forfeit?: string | null
+      awarded_home?: number | null
+      awarded_away?: number | null
     }) {
       const atHome = m.home_club_id === club!.id
       const opponentId = atHome ? m.away_club_id : m.home_club_id
       const us = atHome ? m.home_score : m.away_score
       const them = atHome ? m.away_score : m.home_score
 
-      let outcome: 'W' | 'D' | 'L' | null = null
-      if (typeof us === 'number' && typeof them === 'number') {
-        outcome = us > them ? 'W' : us === them ? 'D' : 'L'
+      /**
+       * THE DOT FOLLOWS THE AWARD, AND A FORFEIT IS NOT A DRAW (chat 60).
+       *
+       * This derivation is the dashboard's own -- the fixtures API has a
+       * separate one, and the league table a third in lib/leagueForm.ts.
+       * Looking at the real dashboard on the bench with two double
+       * forfeits in the record, the table showed W F W F W and this strip
+       * showed W D W D W: the same two fixtures, called a forfeit in one
+       * place and a draw in the other, on two screens a tap apart.
+       *
+       * coalesce, not a branch: awarded_home is null on every ordinary
+       * match, so this is the played score for all of them.
+       */
+      const forfeit = (m.forfeit ?? null) as 'home' | 'away' | 'both' | null
+      const awardedUs = typeof m.awarded_home === 'number'
+        ? (atHome ? m.awarded_home : (m.awarded_away as number))
+        : us
+      const awardedThem = typeof m.awarded_home === 'number'
+        ? (atHome ? (m.awarded_away as number) : m.awarded_home)
+        : them
+
+      let outcome: 'W' | 'D' | 'L' | 'F' | null = null
+      if (forfeit === 'both') {
+        outcome = 'F'
+      } else if (typeof awardedUs === 'number' && typeof awardedThem === 'number') {
+        outcome = awardedUs > awardedThem ? 'W' : awardedUs === awardedThem ? 'D' : 'L'
       }
 
       return {

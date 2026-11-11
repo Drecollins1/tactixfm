@@ -22,7 +22,8 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { alertOwner } from '../../../lib/alert'
-import { playMatch, finishDueMatches } from '../../../lib/playMatch'
+import { playMatch, finishDueMatches, CannotFieldSide } from '../../../lib/playMatch'
+import type { ForfeitSide } from '../../../lib/forfeit'
 import { keepMoving, readLive, LIVE_FIELDS, type MatchRow } from '../../../lib/liveMatch'
 import { supabaseAdmin as db } from '../../../lib/supabaseAdmin'
 import { latestFriendlyKickoff } from '../../../lib/seasonGate'
@@ -415,6 +416,55 @@ async function repairAiLineups(): Promise<number> {
   return fixed
 }
 
+/**
+ * A FIXTURE NOBODY COULD PLAY (chat 60).
+ *
+ * Today a club with too few players throws out of playMatch, the fixture
+ * stays `scheduled`, and this cron picks it up again sixty seconds later --
+ * for the rest of the season. Nothing in the game forfeits a match, so an
+ * unplayable fixture stalls the league it is in and, on a Sunday, the
+ * rollover waiting behind it.
+ *
+ * ONCE AND ONLY ONCE. resolve_forfeit's guard is the claiming UPDATE
+ * itself:
+ *
+ *   update matches set status = 'completed', ... where id = $1
+ *     and status in ('scheduled', 'pending')
+ *
+ * At READ COMMITTED that statement takes the row lock and re-checks its own
+ * WHERE against the committed row, so of two overlapping ticks exactly one
+ * matches and the loser returns claimed false. The league table moves in
+ * the same transaction as the fixture, so neither can move without the
+ * other.
+ *
+ * THE RETRIES BELOW ARE A COURTESY, NOT THE SAFETY NET. They cover a
+ * dropped connection, nothing more. The real guarantee is that the function
+ * is safe to call twice and the cron runs every minute: if all three
+ * attempts fail, the fixture is still `scheduled` and the next tick resolves
+ * it. `claimed: false` is a success -- it means somebody else got there
+ * first, which is the outcome we wanted.
+ */
+async function resolveForfeit(
+  matchId: string,
+  side: ForfeitSide,
+): Promise<{ claimed: boolean; side: ForfeitSide }> {
+  let last = 'unknown error'
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data, error } = await db.rpc('resolve_forfeit', {
+      p_match: matchId,
+      p_side: side,
+    })
+    if (!error) {
+      const out = (data ?? {}) as { claimed?: boolean }
+      return { claimed: Boolean(out.claimed), side }
+    }
+    last = error.message
+  }
+
+  throw new Error(`Could not resolve the walkover: ${last}`)
+}
+
 async function run(limit: number, leagueId: string | null) {
   const started = Date.now()
 
@@ -548,6 +598,7 @@ async function run(limit: number, leagueId: string | null) {
 
     const played: unknown[] = []
     const failed: { matchId: string; error: string }[] = []
+    const walkovers: { matchId: string; side: ForfeitSide; claimed: boolean; why: string }[] = []
     let stoppedEarly = false
 
     for (const row of due ?? []) {
@@ -559,6 +610,32 @@ async function run(limit: number, leagueId: string | null) {
       try {
         played.push(await playMatch(row.id))
       } catch (err) {
+        /**
+         * A SQUAD TOO THIN TO START IS NOT A FAULT, so it is not retried
+         * for ever: the fixture is resolved and the league moves on.
+         * Everything else still falls through to `failed`, is alerted, and
+         * is tried again next minute -- a database that is briefly down
+         * must never cost anybody a 3-0.
+         */
+        if (err instanceof CannotFieldSide) {
+          try {
+            const out = await resolveForfeit(row.id, err.side)
+            walkovers.push({
+              matchId: row.id,
+              side: err.side,
+              claimed: out.claimed,
+              why: err.message,
+            })
+            continue
+          } catch (resolveErr) {
+            failed.push({
+              matchId: row.id,
+              error: resolveErr instanceof Error ? resolveErr.message : 'Unknown error',
+            })
+            continue
+          }
+        }
+
         // One bad squad should not stop the rest of the league playing.
         failed.push({
           matchId: row.id,
@@ -567,13 +644,35 @@ async function run(limit: number, leagueId: string | null) {
       }
     }
 
+    /**
+     * A WALKOVER IS NEWS, so Ola hears about it without having to read a
+     * cron's reply. A manager losing 3-0 for having too few players is the
+     * single most contentious thing this policy does, and the first he will
+     * be asked about. claim_alert's quiet window keeps a league-wide fault
+     * from becoming a thousand notifications.
+     */
+    const claimedOver = walkovers.filter((w) => w.claimed)
+    if (claimedOver.length > 0) {
+      await alertOwner(
+        'walkover',
+        `${claimedOver.length} fixture${claimedOver.length === 1 ? '' : 's'} resolved without being played`,
+        claimedOver
+          .slice(0, 4)
+          .map((w) => `${w.matchId} (${w.side}): ${w.why}`)
+          .join(' | ')
+          .slice(0, 500),
+      )
+    }
+
     // A backlog can produce matches whose full time is already past.
     if (played.length > 0) {
       await restoreFinished()
       finished += await finishDueMatches()
     }
 
-    const attempted = played.length + failed.length
+    // a walkover IS an attempt: the fixture is done with, so it must not be
+    // counted as still remaining or the reply reads as a stalled backlog
+    const attempted = played.length + failed.length + walkovers.length
     const remaining = Math.max((count ?? 0) - attempted, 0)
 
     /**
@@ -614,6 +713,8 @@ async function run(limit: number, leagueId: string | null) {
       repairedLineups: repaired,
       played: played.length,
       failed: failed.length,
+      walkovers: walkovers.length,
+      walkoverDetail: walkovers,
       remaining,
       stoppedEarly,
       seconds: Math.round((Date.now() - started) / 1000),

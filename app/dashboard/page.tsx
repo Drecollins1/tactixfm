@@ -72,7 +72,8 @@ interface Fixture {
   opponentColour?: string | null
   us: number | null
   them: number | null
-  outcome: 'W' | 'D' | 'L' | null
+  /** 'F' is a fixture neither club could field a side for: never a 'D' (chat 60) */
+  outcome: 'W' | 'D' | 'L' | 'F' | null
 }
 interface Standing {
   played: number; won: number; drawn: number; lost: number
@@ -1271,6 +1272,9 @@ const css = `
 .tx-pill.W{background:rgba(75,208,122,.2);color:var(--lime);box-shadow:inset 0 0 0 1px rgba(75,208,122,.3)}
 .tx-pill.D{background:rgba(233,180,76,.18);color:#F2CB85;box-shadow:inset 0 0 0 1px rgba(233,180,76,.28)}
 .tx-pill.L{background:rgba(214,88,70,.18);color:#E79585;box-shadow:inset 0 0 0 1px rgba(214,88,70,.28)}
+/* a fixture neither club could field a side for. Deliberately NOT the
+   drawn amber: nothing was won, drawn or lost in it (chat 60) */
+.tx-pill.F{background:rgba(154,143,124,.14);color:#9A8F7C;box-shadow:inset 0 0 0 1px rgba(154,143,124,.26)}
 
 /* ---------- the match ---------- */
 .tx-match{position:relative;overflow:hidden;border-color:var(--line2)}
@@ -1366,6 +1370,7 @@ const css = `
 .tx-res.o-W::before{background:var(--bright);opacity:1}
 .tx-res.o-D::before{background:var(--gold);opacity:1}
 .tx-res.o-L::before{background:#D65846;opacity:1}
+.tx-res.o-F::before{background:#9A8F7C;opacity:1}
 .tx-res u{text-decoration:none;font-size:17px;font-weight:700;letter-spacing:-.3px}
 .tx-res span{font-size:11.5px;color:var(--dim);text-align:center;line-height:1.22;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

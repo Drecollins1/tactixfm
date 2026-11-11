@@ -126,6 +126,65 @@ const m = (home: string, away: string, hs: number | null, as: number | null, d: 
     say(`      A ${run.get('A')?.join('')}  B ${run.get('B')?.join('')}  C ${run.get('C')?.join('')}  D ${run.get('D')?.join('')}`)
   }
 
+  // ---------------------------------------------------------------- 7b
+  rule('A FIXTURE THAT WAS NOT PLAYED OUT (chat 60)')
+  {
+    /**
+     * Ola: "If scores are stored as 0-0, it must not count or display as
+     * an ordinary draw." A grey D in a form strip is exactly that
+     * display, so the strip needs a letter of its own -- and an abandoned
+     * match has to follow the score it was AWARDED, or the strip and the
+     * table tell two different stories about one fixture.
+     */
+    const both = formByClub([
+      { ...m('A', 'B', 0, 0, 1), forfeit: 'both', awardedHome: 0, awardedAway: 0 },
+    ])
+    say(`      neither club could play:  A ${both.get('A')?.join('')}  B ${both.get('B')?.join('')}`)
+    ok('a double forfeit is F for both clubs',
+      both.get('A')?.join('') === 'F' && both.get('B')?.join('') === 'F',
+      `${both.get('A')} / ${both.get('B')}`)
+    ok('AND IT IS NOT A D', !both.get('A')?.includes('D') && !both.get('B')?.includes('D'))
+
+    const away = formByClub([
+      { ...m('A', 'B', 0, 0, 2), forfeit: 'away', awardedHome: 3, awardedAway: 0 },
+    ])
+    say(`      away could not play:      A ${away.get('A')?.join('')}  B ${away.get('B')?.join('')}`)
+    ok('a walkover is an ordinary W and L: somebody did win it',
+      away.get('A')?.join('') === 'W' && away.get('B')?.join('') === 'L')
+
+    // abandoned at 2-1 and awarded 3-0: a W either way, but the strip must
+    // follow the AWARD, which is the case that would hide a bug
+    const stillW = formByClub([
+      { ...m('A', 'B', 2, 1, 3), forfeit: 'away', awardedHome: 3, awardedAway: 0 },
+    ])
+    ok('abandoned at 2-1 and awarded 3-0 is a W', stillW.get('A')?.join('') === 'W')
+
+    // THE ONE THAT MATTERS: played 0-2, awarded 3-0. The played score says
+    // L and the award says W, so the strip proves which it follows.
+    const flipped = formByClub([
+      { ...m('A', 'B', 0, 2, 4), forfeit: 'away', awardedHome: 3, awardedAway: 0 },
+    ])
+    say(`      played 0-2, awarded 3-0:  A ${flipped.get('A')?.join('')}  B ${flipped.get('B')?.join('')}`)
+    ok('THE STRIP FOLLOWS THE AWARD, NOT THE SCORE PLAYED',
+      flipped.get('A')?.join('') === 'W' && flipped.get('B')?.join('') === 'L',
+      `${flipped.get('A')} / ${flipped.get('B')}`)
+
+    // and played 2-2 abandoned, awarded 3-0: a D would be wrong
+    const drawToWin = formByClub([
+      { ...m('A', 'B', 2, 2, 5), forfeit: 'away', awardedHome: 3, awardedAway: 0 },
+    ])
+    ok('a 2-2 abandoned and awarded 3-0 is a W, not a D',
+      drawToWin.get('A')?.join('') === 'W', String(drawToWin.get('A')))
+
+    // AND NOTHING CHANGES for a match with no forfeit fields at all, which
+    // is every match in the game today
+    const plain = formByClub([m('A', 'B', 2, 1, 6), m('B', 'A', 0, 0, 7)])
+    say(`      no forfeit fields:        A ${plain.get('A')?.join('')}  B ${plain.get('B')?.join('')}`)
+    ok('an ordinary win and an ordinary draw read exactly as they do today',
+      plain.get('A')?.join('') === 'WD' && plain.get('B')?.join('') === 'LD',
+      `${plain.get('A')} / ${plain.get('B')}`)
+  }
+
   // ---------------------------------------------------------------- 8
   rule('THE LABEL A SCREEN READER HEARS')
   {

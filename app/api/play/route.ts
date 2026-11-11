@@ -18,7 +18,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
-import { playMatch, MatchError } from '../../../lib/playMatch'
+import { playMatch, MatchError, CannotFieldSide } from '../../../lib/playMatch'
 
 export const maxDuration = 60
 
@@ -133,6 +133,35 @@ export async function POST(request: Request) {
       fullTimeAt: played.fullTimeAt,
     })
   } catch (err) {
+    /**
+     * A FIXTURE THAT WILL BE AWARDED, NOT PLAYED (chat 60).
+     *
+     * The Play button is a manual nudge for a match the scheduler has not
+     * got to. It deliberately does NOT resolve the walkover itself: a
+     * manager pressing a button should not be the thing that awards a 3-0,
+     * least of all against his own opponent. The cron owns that decision
+     * and will take it within the minute.
+     *
+     * What he gets instead is the reason, in words. Before this he would
+     * have been told "Da Newbreed FC has only 5 players in its Starting
+     * XI" and left to guess whether the match was ever going to happen.
+     */
+    if (err instanceof CannotFieldSide) {
+      return NextResponse.json(
+        {
+          ok: false,
+          walkover: true,
+          side: err.side,
+          error:
+            err.side === 'both'
+              ? `${err.message} Neither club can start, so this fixture will be`
+                + ' recorded as a double forfeit shortly.'
+              : `${err.message} This fixture will be awarded shortly.`,
+        },
+        { status: 409 },
+      )
+    }
+
     const message =
       err instanceof MatchError || err instanceof Error
         ? err.message

@@ -18,6 +18,18 @@ export interface Readiness {
   bench: number
   benchWanted: number
   keepers: number
+  /**
+   * THE SIDE HE HAS ACTUALLY NAMED (chat 60). `keepers` above counts
+   * goalkeepers anywhere in the squad and answers a different question: a
+   * manager with three keepers and none of them in his eleven passes that
+   * test and still cannot start a match. These two count only fit men in
+   * the Starting XI, which is what the fixture itself counts.
+   *
+   * Optional, so a caller that has not been updated gets exactly the
+   * behaviour it has today rather than a side reported as empty.
+   */
+  fitXi?: number
+  keepersInXi?: number
   /** the squad once everyone flagged to retire has gone */
   afterRetirements: number
   keepersAfter: number
@@ -174,12 +186,66 @@ export function readinessNote(
   const noKeeperAfter = r.keepersAfter === 0
   const shortAfter = r.afterRetirements < 11
 
+  /**
+   * THE ELEVEN HE HAS NAMED, AND THE GOALKEEPER IN IT (chat 60).
+   *
+   * Ola kept the exactly-one-goalkeeper requirement and asked for a clear
+   * warning, with the manager responsible for correcting the selection. So
+   * this is the panel saying it plainly, in advance, and naming the fix --
+   * rather than a 3-0 on Sunday being the first he hears of it.
+   *
+   * It is a SELECTION fault, not a squad fault, and the two want different
+   * words: "you have no goalkeeper" is wrong and unhelpful when he has
+   * three sitting in his reserves. Undefined counts are treated as fine, so
+   * nothing changes for a caller that does not send them.
+   */
+  const keepersNamed = r.keepersInXi
+  const noKeeperInXi = keepersNamed === 0 && r.xi > 0
+  const twoKeepersInXi = keepersNamed !== undefined && keepersNamed > 1
+  const spareKeeper = r.keepers > (keepersNamed ?? r.keepers)
+
+  /**
+   * MEN IN THE SIDE WHO CANNOT TAKE THE FIELD. An injured man left in the
+   * eleven is not a man: cover_injuries() swaps him for a fit substitute
+   * before kickoff, but only if the squad holds one, and a thin squad does
+   * not -- which is exactly the squad this panel is talking to.
+   *
+   * Urgent only below the minimum side. Eleven named with nine fit is a
+   * legal side and a manager's own business; nine named with five fit is
+   * a fixture he is about to lose.
+   */
+  const hurtInXi = r.fitXi !== undefined && r.xi > 0 && r.fitXi < r.xi
+  const belowMinimum = r.fitXi !== undefined && r.xi > 0 && r.fitXi < MIN_PLAYABLE
+
   let headline: string
   const urgent = noKeeperNow || shortXiNow || noKeeperAfter || shortAfter
+    || noKeeperInXi || twoKeepersInXi || belowMinimum
 
   if (noKeeperNow) {
     headline = 'Your squad has no goalkeeper.'
     say('A match cannot be played without one.', true)
+  } else if (noKeeperInXi) {
+    /**
+     * He HAS a keeper -- noKeeperNow would have caught him otherwise --
+     * he simply has not picked one, or the one he picked is injured.
+     */
+    headline = 'There is no goalkeeper in your eleven.'
+    say(
+      spareKeeper
+        ? 'A match cannot be played without one. Put a fit goalkeeper in your'
+          + ' side on the Squad page.'
+        : 'A match cannot be played without one. Your goalkeeper is injured,'
+          + ' so you need a fit one in the side.',
+      true,
+    )
+  } else if (twoKeepersInXi) {
+    headline = `You have ${keepersNamed} goalkeepers in your eleven.`
+    say(
+      'Exactly one may start. Move the other to the bench or your reserves'
+      + ' on the Squad page.',
+      true,
+    )
+
   } else if (shortXiNow) {
     headline = `Your eleven has only ${r.xi} ${r.xi === 1 ? 'player' : 'players'}.`
     say('Pick a full side before your next match.', true)
@@ -191,6 +257,15 @@ export function readinessNote(
     headline = n === 1
       ? 'One of your players retires when the season turns.'
       : `${n} of your players retire when the season turns.`
+  } else if (hurtInXi) {
+    /**
+     * NOTHING ELSE IS WRONG, BUT HE WOULD NOT START ELEVEN. Without a
+     * headline of its own this case produced no panel at all -- a full
+     * eleven named, a full bench, nobody retiring, so the function
+     * returned null and the injury line below could never be reached.
+     * sim/readiness-note.ts found that by asking for the case directly.
+     */
+    headline = `You would start with ${r.fitXi}, not eleven.`
   } else if (r.bench < r.benchWanted) {
     headline = `Your bench has ${r.bench} of ${r.benchWanted} substitutes.`
     say('Name the rest from your squad so you have a full set to bring on.', true)
@@ -264,6 +339,30 @@ export function readinessNote(
     say(`Your bench has ${r.bench} of ${r.benchWanted} substitutes.`)
   }
 
+  /**
+   * MEN IN THE SIDE WHO CANNOT PLAY (chat 60). An injured man left in the
+   * eleven is not a man: he does not take the field and he does not count
+   * towards the minimum. cover_injuries() swaps him for a fit substitute
+   * before kickoff, but only if the squad holds one -- and a thin squad
+   * does not, which is exactly the squad this panel is talking to.
+   *
+   * A note rather than a headline: the goalkeeper and the count above are
+   * the things that stop a match, and this is the thing that explains them.
+   */
+  if (hurtInXi) {
+    const hurt = r.xi - (r.fitXi as number)
+    const who = `${hurt === 1 ? 'One player' : `${hurt} players`} in your eleven`
+      + ` ${hurt === 1 ? 'is' : 'are'} injured`
+    // the count goes in only when the headline has not already given it,
+    // the same rule the retirement lines follow above
+    say(
+      headline.includes('start with')
+        ? `${who}.`
+        : `${who}, so you would start with ${r.fitXi}.`,
+      true,
+    )
+  }
+
   if (MIN_PLAYABLE_ANNOUNCED && (shortAfter || r.afterRetirements < MIN_PLAYABLE)) {
     say(
       `A club that cannot field ${MIN_PLAYABLE} players and a goalkeeper`
@@ -297,7 +396,15 @@ export function readinessNote(
     canSign: r.windowOpen,
     summary,
     retiringSummary,
-    urgentNow: noKeeperNow || shortXiNow,
+    /**
+     * Every way today's side can be wrong, not just the two that existed
+     * before the goalkeeper-in-the-eleven and minimum-side checks arrived.
+     * Leaving them out would have put "There is no goalkeeper in your
+     * eleven" at the top of the page and then offered him the transfer
+     * market, which is not the fix.
+     */
+    urgentNow: noKeeperNow || shortXiNow
+      || noKeeperInXi || twoKeepersInXi || belowMinimum,
     urgentLines: lines.filter((_, i) => isNow[i]),
     laterLines: lines.filter((_, i) => !isNow[i]),
   }
