@@ -1,9 +1,11 @@
 # Release B — the deployment plan, with enforcement OFF
 
-**For review. Nothing in this document has been done.** No migration has been
-applied to production, nothing has been deployed, the enforcement switch is
-off and stays off, retirement replacements are untouched, and **no date here
-is approved** — every "then" is an ordering, not a calendar.
+**For review.** The read-only preflight in section 1a **has** been run — four
+checks, all reads, against production, Vercel and the branch. **Nothing else
+in this document has been done:** no migration has been applied, nothing has
+been deployed, nothing has been merged, the enforcement switch is off and
+stays off, retirement replacements are untouched, and **no date here is
+approved** — every "then" is an ordering, not a calendar.
 
 The companion documents are `MATCH-POLICY-PROPOSAL.md` (the rules, the tests
 and the recovery comparison) and PR #7, which stays a draft until this plan is
@@ -107,15 +109,121 @@ check in section 2 confirms it is actually present before anything is applied.
 
 | switch | where | state after this deploy |
 |---|---|---|
-| `ENFORCE_SHORT_SIDES` | `lib/engine/match-engine.ts` | **false**, as long as `TACTIX_ENFORCE_SHORT_SIDES` is unset: the switch reads `process.env.TACTIX_ENFORCE_SHORT_SIDES === '1'`. **Confirm in the Vercel project settings, before merging, that the variable is set in no environment** — it is not in the repository, so the code cannot prove it. Activation would then be a committed change to that line, visible in a diff. |
+| `ENFORCE_SHORT_SIDES` | `lib/engine/match-engine.ts` | **false — verified, not assumed.** See the preflight below. Activation would be a committed change to that line, visible in a diff. |
 | `MIN_PLAYABLE_ANNOUNCED` | `lib/readiness.ts` | **false.** The panel says nothing about a rule that is not in force. |
 | retirement replacements | `lib/ageing.ts` | **unchanged, still automatic.** |
+
+---
+
+## 1a. The preflight, run 11 November 2026 — read-only
+
+Four checks, all performed here with access that already existed, all reads.
+**No production write, no migration, no merge, no deploy.** What could not be
+reached is named as such rather than left as an instruction to Ola.
+
+### The production schema: the expected before-state, confirmed
+
+Read over PostgREST with the production service key —
+`GET …?select=<column>&limit=0`, which returns no rows and changes nothing.
+The project ref answering was `wsqkmdopnqsipteswngx`, checked before the
+requests were made.
+
+| column | present |
+|---|---|
+| `players.pitch_slot` | **yes** — 087 is applied |
+| `matches.forfeit`, `.abandoned`, `.awarded_home`, `.awarded_away` | no — `42703` |
+| `match_archive.forfeit`, `.abandoned_minute`, `.awarded_home`, `.awarded_away` | no — `42703` |
+| `league_clubs.forfeited` | no — `42703` |
+
+**Exactly the state the plan assumes**: 087 present, 085 and 086 absent, all
+nine of their columns missing. The 087 precondition is now established rather
+than argued from the migration numbering.
+
+### The function signatures, from the database rather than the repository
+
+One `GET /rest/v1/` for the OpenAPI document, with the service key. **No
+function was called** — the document describes them, it does not run them.
+
+| function | production says | what that settles |
+|---|---|---|
+| `save_advance` | **eleven arguments**: `p_match uuid`, `p_from`, `p_count`, `p_home`, `p_away` `integer`, `p_commentary`, `p_stats`, `p_state` `jsonb`, `p_full_time_at timestamptz`, `p_pause_minute`, `p_pause_seconds` `integer` | the names and types are **exactly** migration 052's, so 086's `drop function …(uuid, integer ×4, jsonb ×3, timestamptz, integer ×2)` names the function that is actually there |
+| `finish_matches` | no arguments | signature unchanged by 086 → `create or replace` replaces in place, grants survive |
+| `apply_match_fatigue` | `p_match uuid` | same |
+| `resolve_forfeit`, `awarded_from` | **not present** | 085 and 086 have not been applied, by a second independent route |
+| `archive_match` | not listed | expected — it returns `trigger`, so PostgREST never exposes it. **Unverified by this means**; query 1 of the recording covers it. |
+
+**One limit, stated rather than glossed.** The OpenAPI document lists each
+function's arguments alphabetically, so it proves the **set** of eleven
+name/type pairs and not their **order**. The order matters to the `drop`, and
+`p.oid::regprocedure` in query 1 of the recording prints it exactly. The set
+matching 052 pair for pair is strong, but it is not the same claim.
+
+### The grants: attempted, and **not** established
+
+The intended check was to fetch the same document with the publishable key and
+show that `save_advance`, `finish_matches` and `apply_match_fatigue` are
+invisible to an unprivileged caller — which would demonstrate the `revoke`
+half. **It returned 401.** The key itself is good (a plain table read with it
+answers 200), so the refusal is the endpoint's policy, not a bad key.
+
+The only other way to test an execute privilege from outside is to **call** the
+function, and all three of these write. **So the ACLs are genuinely not
+readable from here**, and query 2 of the recording is a real instruction, not
+a check being handed back. What is known: all three appear in the document for
+the service-role key, so service_role does hold EXECUTE.
+
+### The enforcement switch in Vercel: not set, in any environment
+
+`vercel env ls` against `ola-bc72/club-empire`, using the credentials already
+on this machine — a listing of variable **names** and environments; it returns
+no values, and none is reported here.
+
+**`TACTIX_ENFORCE_SHORT_SIDES` does not exist in the project.** Checked three
+ways: the all-environments listing (Production 8 variables, Preview 7,
+Development 1 — no match), and then each environment listed separately, each
+also no match. Nothing branch-scoped carries it either, since a branch
+override appears in that listing.
+
+Three more places it could have come from, all checked in the repository:
+`vercel.json` has no `env` block (only regions and the three crons),
+`next.config` sets no `env`, and no `.env*` file is committed. The switch
+therefore reads `undefined === '1'` → **false**, in production and in every
+preview.
+
+### The branch has gained no runtime change
+
+`git diff d6cb1f1..945024c` — **two files, both Markdown**
+(`MATCH-POLICY-PROPOSAL.md`, this plan). Nothing under `app/`, `lib/`, `sim/`
+or `supabase/` has moved since the checks in PR #7 were run. Against `main`
+the branch touches 42 files; the only two that are neither application code,
+test harness, migration nor documentation are `.claude/launch.json` and
+`.gitignore`.
+
+One observation, not a defect: `scratch-buy-player-check.sql` sits at the
+repository root rather than beside the other operational SQL. It is a proper
+read-only production check with a full header, from chat 60, committed
+deliberately in `9c2b463` — **it is not a stray**. Worth moving next to
+`supabase/rollback/` one day; not worth touching during a review.
 
 ---
 
 ## 2. Recording production as it is, and the way back
 
 ### 2a. The recording — read-only, and **Ola runs it**
+
+**Two files now carry this**, so it is an artifact rather than a passage in a
+document:
+
+- **`supabase/rollback/record-production-before-085-086.sql`** — the six
+  read-only queries below, with query 5 emitting the whole recording as a
+  single cell to be saved to a file.
+- **`supabase/rollback/085-086-rollback-from-repo.sql`** — the rollback
+  assembled from this repository's history: `save_advance` from 052,
+  `finish_matches` from 006, `apply_match_fatigue` from 083, `archive_match`
+  from 048, with the drop ordering and the grants in place. **It is a
+  candidate, not the rollback** — production may hold a hand-made definition
+  that never became a migration, which is exactly what query 1 is for. Where
+  the two differ, production wins.
 
 **Who runs it: Ola. Where: the Supabase SQL editor on the _production_ project
 `wsqkmdopnqsipteswngx`. What it does: reads only — four selects, no insert,
@@ -148,6 +256,13 @@ Expected: four rows — `archive_match`, `save_advance` (**eleven arguments**),
 are new in this release and should return nothing; **if either already exists,
 stop** — production is not in the state this plan assumes.
 
+**What the preflight has already settled here**: the three callable functions'
+signatures, and the absence of `resolve_forfeit` and `awarded_from`. **What
+only this query can give**: the function *bodies*, which are the rollback;
+`archive_match`, which PostgREST cannot show because it returns `trigger`; and
+the argument *order* of `save_advance`, which `regprocedure` prints and the
+OpenAPI document does not.
+
 **(ii) the privileges on them**, because a drop does not carry them
 
 ```sql
@@ -165,6 +280,14 @@ them. 086 drops `save_advance` — it has to, because the new twelfth parameter
 would otherwise leave two overloads and an ambiguous call — and re-grants it
 explicitly afterwards. **A rollback of that one function has to re-grant it
 too**, which is why its ACL is recorded and not just its body.
+
+**This is the one check the preflight could not do.** An execute privilege is
+not readable through PostgREST, and the only way to test one from outside is
+to call the function — which, for these three, writes. The repository says
+what the grants should be (`service_role` only, revoked from `public`, `anon`
+and `authenticated`, in 052, 006 and 083), and
+`085-086-rollback-from-repo.sql` re-states those lines; this query is what
+confirms production agrees before that script is trusted.
 
 **(iii) the columns, which also confirms 087 and the before-state**
 
@@ -184,6 +307,11 @@ select table_name, column_name, data_type, is_nullable, column_default
 Expected: **exactly one row, `players.pitch_slot`** — 087 present, 085 and 086
 absent. Any other row means the production schema already differs from this
 plan's assumption, and the plan needs revisiting before it is used.
+
+**This one has already been answered** — the preflight above read every one of
+these ten columns over PostgREST and got exactly that result. It stays in the
+file as a re-check to run immediately before applying, because what it guards
+against is the schema having moved in between, not the state on 11 November.
 
 **(iv) the archive trigger, so the rollback knows what it is restoring**
 
@@ -368,18 +496,69 @@ questions, and an honest account of what the game can answer today:
 So the measurement that matters most is the one nothing records. Stated
 plainly rather than glossed over:
 
-**What would have to be built, if this evidence is wanted** — a small
-read-only recorder on the scheduler's tick, writing one row per club per
-fixture: fit squad size, fit goalkeepers, fit XI size, the margin to seven,
-whether the window was open, whether an urgent readiness line would have been
-produced, and when the last open window before the fixture was. **That is a
-build item and it is not approved**; it is named here so the decision is taken
-deliberately rather than discovered at the end of the period.
+### The smallest thing that would capture it — described, **not built**
 
-**Without it**, the period still yields something: `squads-against-the-rule.ts`
-run on a schedule with its output kept gives the failure count over time at XI
-level — enough to say whether anybody reached the floor, and nothing about how
-close the rest came.
+Kept unbuilt at your instruction. This is the shape, so the decision can be
+taken on what it costs rather than on a guess.
+
+**One table and one call.** A table — call it `eligibility_log` — and a single
+insert in `coverInjuriesSoon()`, which already runs two minutes before every
+kickoff and has already loaded each club's squad. That is the whole of it: no
+new scheduler, no new cron, no new page, no change to any function a match
+depends on. If the insert fails it is swallowed like the injury notice is, so
+the recorder can never stop a match.
+
+**One row per club per fixture**, written before the match is played:
+
+| column | where it comes from | answers |
+|---|---|---|
+| `club_id`, `match_id`, `at` | the loop that is already there | — |
+| `fit_squad`, `fit_keepers` | the squad rows already read | failing, and **by how much** |
+| `fit_xi`, `xi_keepers` | the same rows | what the named side would have been |
+| `margin` | `fit_squad − 7` | **the margin, which nothing records today** |
+| `would_forfeit` | `squadProblem()`, the scheduler's own function, called with the switch forced on | **the counterfactual** |
+| `window_open` | `transfer_window_open()` | was recruitment even possible |
+| `last_window_before` | the same function walked back | **had there been an opportunity** |
+| `urgent_line` | `readinessNote()` on the same payload | was a warning **available** |
+| `notice_id` | the `squad_covered` notice for this fixture, if one was written | was a warning **delivered** |
+
+Roughly fifty lines, one migration for the table, and it writes only its own
+rows — nothing else reads it, so it cannot affect play.
+
+**What it still could not prove: that a manager saw anything.** `urgent_line`
+records that the panel *would have said* something to a manager who opened the
+dashboard. It does not record that he opened it. The nearest honest proxy in
+the game is `notifications.read_at`, and that covers only the injury-cover
+notice — which, as section 4 of the spec sets out, is written **only when a
+replacement was actually made**, so the case this policy is about (an injury
+the squad could not cover) produces no notice to read. **Warning available and
+warning seen are different claims, and only the first is recordable without
+instrumenting the dashboard itself**, which is a larger and more intrusive
+change than anything proposed here.
+
+So even fully built, the recorder answers "could he have known, and could he
+have acted" — not "did he know". That is still the difference between "cannot
+recruit at that moment" and "could not have prevented the shortage", and it is
+worth having; it is simply not a mind-reader.
+
+### An unrecorded season is not evidence of any of this
+
+Stated plainly because it would be easy to let a quiet season stand in for a
+measurement. **With enforcement off, nothing is forfeited and nothing is
+marked.** A club that would have failed plays its fixture normally and leaves
+no trace — no column, no log line, no notification. A season observed without
+the recorder therefore yields **nothing** about margins, about window state at
+the moment it mattered, or about what warning existed.
+
+What it would yield is narrower and should be described as what it is:
+`sim/squads-against-the-rule.ts`, run by hand or on a schedule with its output
+kept, gives **a count of clubs failing in the named XI at the moments it
+happened to be run**. That is a sampled snapshot of the named eleven, not a
+record of fixtures, and a club that was short on a Tuesday and recovered by
+Thursday is invisible to it. It can show that someone reached the floor. **It
+cannot show that nobody did, and it cannot show how close anyone came** — so
+"a season passed and nothing happened" is not a finding this plan will
+support.
 
 **What the period is for.** At its end, three things should be decidable from
 evidence rather than estimate: whether enforcement is safe to activate;
@@ -400,15 +579,32 @@ cannot meet it, that recruitment is bound to the transfer window and when that
 window is open, and from which rollover it starts. It should reach every
 managed club, not only the clubs that are short today.
 
-**There is no way to send it.** `notifications` rows are written in two
-places — by the scheduler (the injury-cover notice) and by a few database
-functions reacting to an event for one club (a friendly in 057, an offer in
-058). **Every one of them is one club reacting to one thing that happened to
-it. None is a broadcast**, and there is no admin route or any other path that
-writes a message to every managed club. An announcement therefore needs
-either a one-off insert per managed club — **a production write, needing its
-own approval** — or a small admin route. **Neither exists, and neither is
-built.**
+**Delivery is a decision, not a feature to build.** `notifications` rows are
+written in two places — by the scheduler (the injury-cover notice) and by a
+few database functions reacting to an event for one club (a friendly in 057,
+an offer in 058). Every one of them is one club reacting to one thing that
+happened to it; **none is a broadcast**, and no admin route writes to every
+managed club. **No broadcast feature is proposed here and none should be built
+for this.** The choice is between:
+
+- **The channel you already use to talk to managers**, outside the game. It
+  reaches them where they actually are, needs nothing built and nothing
+  approved beyond the wording, and leaves no record inside the game that a
+  manager was told.
+- **A one-off insert into the existing inbox** — the same table, the same
+  screen managers already read, one row per managed club, written once. It is
+  not a feature: it is an operation, and it is **a production write, so it
+  needs its own approval** and the usual care about what is written and to
+  whom. Its advantage over the first option is that `read_at` then records who
+  opened it, which is the only evidence of a warning being *seen* that this
+  game can produce at all (see section 4).
+- **A separately approved in-game mechanism**, if announcements are going to
+  be a recurring need rather than a one-off. That is a decision about the
+  product, not a prerequisite of this release, and it should not be smuggled
+  in as one.
+
+Whichever is chosen, it is a decision to take before activation and not
+before this deploy.
 
 **`MIN_PLAYABLE_ANNOUNCED` is not that announcement**, and it would be
 convenient but wrong to treat it as one. Flipping it adds one sentence — *"A
@@ -433,6 +629,78 @@ as the switch.
 **No date is proposed here.** The sequence is: deploy with enforcement off →
 observe → decide on the measurements → announce → activate, with an approval
 at each arrow.
+
+---
+
+## 6. Ready or not ready, for the deploy with enforcement OFF
+
+### Settled, and settled by checking rather than by argument
+
+| | |
+|---|---|
+| the production before-state | **verified** — 087 present, all nine of 085/086's columns absent |
+| `save_advance`'s real signature | **verified** — eleven arguments, name for name and type for type with 052, which is what 086's `drop` names |
+| `finish_matches`, `apply_match_fatigue` | **verified** unchanged in signature, so replaced in place with their grants intact |
+| 085 and 086 not yet applied | **verified twice** — by the missing columns, and by `resolve_forfeit` and `awarded_from` being absent |
+| the enforcement switch | **verified false** — no `TACTIX_ENFORCE_SHORT_SIDES` in any Vercel environment, none in `vercel.json`, none in `next.config`, no committed `.env` |
+| the reviewed branch | **verified** — no runtime change since `d6cb1f1`; `npm run build`, `tsc --noEmit` and the pure sims green; the two eslint errors in a changed file are main's own and already in production |
+| migration order | **established from the definitions**: 086 reads `matches.forfeit` and writes `league_clubs.forfeited`, both from 085 |
+| ordinary-match equivalence, restoration, injury-cover | **tested on the bench**, with 085 and 086 applied. **Bench evidence. Not production evidence.** |
+| the rollback | **assembled** as a candidate from repository history, with the drop ordering and the grants in it |
+
+### Deployment prerequisites still outstanding — all of them yours
+
+1. **Run the recording and save it.** Queries 1, 2 and 4 of
+   `record-production-before-085-086.sql`. This is the blocking one: until the
+   real function bodies and ACLs are in hand, `085-086-rollback-from-repo.sql`
+   is an untested guess at what production holds, and **a deploy whose
+   rollback has not been verified is not a deploy with a rollback.** Diff what
+   comes back against that file; where they differ, production wins.
+2. **Re-run queries 3 and 6 at the moment of applying** — the columns, to
+   confirm nothing moved since 11 November, and the live-match check, so
+   `save_advance` is not replaced under a match in flight.
+3. **Decide to apply and merge.** Not given, and not sought here.
+
+Nothing on that list needs code. **Everything that could be established
+without touching production has been established.**
+
+### Verdict
+
+**Ready to deploy with enforcement off, conditional on the recording being
+taken first.** The code is reviewed and unchanged, the switch is provably off,
+the schema is in exactly the state the migrations expect, and the one real gap
+— a rollback verified against the database rather than against git — is a
+read Ola can do in a few minutes.
+
+### Enforcement prerequisites — later, and **not** prerequisites of this deploy
+
+Listed so the two are not confused. None of these blocks the deploy above;
+all of them block activation.
+
+1. **A full season of ordinary play** on the new `save_advance`,
+   `finish_matches`, `apply_match_fatigue` and `archive_match`, with nothing
+   at stake. This is the thing the bench cannot give.
+2. **The observation-recorder decision** — build the small recorder in section
+   4, or accept that the period will produce only a sampled count of clubs
+   failing in the named XI and none of the margin, window or warning evidence.
+   Taken deliberately, not discovered afterwards.
+3. **The forfeiting-manager notice.** A forfeit must never be the first time a
+   manager learns the rule exists. Outside this release at your instruction,
+   and it cannot still be outside at activation.
+4. **The squad-page condition** the spec attaches to activation — that a
+   manager can see an illegal eleven and fix it before it costs him. The Team
+   Management work already shipped on main may well satisfy it; the spec names
+   the condition without recording that it was closed, so it needs confirming
+   rather than assuming.
+5. **The announcement delivery decision** — section 5. Existing channel,
+   one-off inbox insert, or a separately approved mechanism.
+6. **The recovery-while-closed decision** — recorded in the spec, with normal
+   windows recommended for the observation period and emergency recruitment
+   unapproved and unbuilt.
+7. **A season boundary** to activate on, never mid-season, with
+   `MIN_PLAYABLE_ANNOUNCED` thrown in the same commit.
+
+**No date is proposed for any of them.**
 
 ---
 
