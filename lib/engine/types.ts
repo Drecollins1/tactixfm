@@ -90,6 +90,23 @@ export type EventType = "goal"|"own_goal"|"shot_saved"|"shot_missed"|"shot_block
 
 export interface MatchEvent {
   minute: number; type: EventType; team: "home"|"away"|null; player: string|null; commentary: string;
+  /**
+   * WHICH KIND OF SENDING-OFF THIS WAS (chat 93). Only on `red_card`.
+   *
+   *   "straight"        the referee's own red
+   *   "second-yellow"   his second booking of the match
+   *
+   * They carry different suspensions -- three matches against one -- so the
+   * engine records which it meant at the moment it meant it, rather than
+   * leaving it to be guessed at afterwards.
+   *
+   * ABSENT on every red recorded before this existed, and that absence is
+   * left alone deliberately. In the old engine a red could only appear in
+   * the same minute as a fresh booking, so "a red with a yellow beside it"
+   * described EVERY red ever recorded. Reading those as second yellows
+   * would invent a distinction the engine never drew.
+   */
+  redKind?: "straight" | "second-yellow";
   /** who set up a goal, if anyone (chat 41) */
   assist?: string | null;
   /**

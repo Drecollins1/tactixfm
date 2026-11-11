@@ -555,6 +555,20 @@ function assister(team: Team, scorer: Player): Player | null {
   return pool[pool.length - 1];
 }
 
+/**
+ * The side without anyone who has been sent off.
+ *
+ * Returns the team unchanged when nobody has gone, which is almost every
+ * minute of almost every match. If filtering would leave nobody at all --
+ * which the laws of the game do not allow and the engine does not model --
+ * the full side is returned rather than handing an empty list to pick().
+ */
+function stillOn(team: Team, sentOff: Set<string>): Team {
+  if (sentOff.size === 0) return team;
+  const left = team.players.filter((p) => !p.id || !sentOff.has(p.id));
+  return left.length > 0 ? { ...team, players: left } : team;
+}
+
 function cardRecipient(team: Team): Player {
   const defenders = team.players.filter((p) => DEF_POSITIONS.includes(at(p)));
   const mids      = team.players.filter((p) => MID_POSITIONS.includes(at(p)));
@@ -572,13 +586,42 @@ function simulateMinute(
   minute: number, homeTeam: Team, awayTeam: Team,
   homeStr: TeamStrength, awayStr: TeamStrength, homePossession: number,
   homeStats: TeamStats, awayStats: TeamStats, homeMen: number, awayMen: number,
+  /**
+   * EVERY MAN ALREADY CARRYING A YELLOW IN THIS MATCH, by row (chat 93).
+   *
+   * Mutated here as bookings are shown, and built at the call site from the
+   * events already played -- so a resumed match knows who was booked before
+   * the pause, which is the whole point of keeping it outside this function.
+   *
+   * Only men with an `id` can be tracked. A sim harness that builds nameless
+   * sides therefore behaves exactly as it did before this existed.
+   */
+  onAYellow: Set<string>,
+  /**
+   * EVERYONE ALREADY SENT OFF IN THIS MATCH, by row. Mutated here as reds
+   * are shown, and built at the call site from the events already played,
+   * so a dismissal survives every pause, substitution and restart.
+   */
+  sentOff: Set<string>,
 ): MinuteResult {
   const events: MatchEvent[] = [];
   let homeGoals = 0, awayGoals = 0;
   const homeStadium   = homeTeam.stadium;
   const homeAttacks   = rand() * 100 < homePossession;
-  const attackingTeam = homeAttacks ? homeTeam : awayTeam;
-  const defendingTeam = homeAttacks ? awayTeam : homeTeam;
+  /**
+   * A MAN WHO HAS BEEN SENT OFF IS NOT ON THE PITCH (chat 93).
+   *
+   * Before this, a red card only decremented a count: the man stayed in
+   * team.players and could be picked again -- booked a third time, or
+   * credited with a goal, minutes after walking. Nobody had noticed because
+   * nothing ever said WHICH man had gone.
+   *
+   * Team STRENGTH is untouched and still comes from the full squad with the
+   * TEN_MEN multiplier doing the work, which is the calibration the engine
+   * was fitted to. This changes only who can be picked to do something.
+   */
+  const attackingTeam = stillOn(homeAttacks ? homeTeam : awayTeam, sentOff);
+  const defendingTeam = stillOn(homeAttacks ? awayTeam : homeTeam, sentOff);
   const attackingStr  = homeAttacks ? homeStr  : awayStr;
   const defendingStr  = homeAttacks ? awayStr  : homeStr;
   const side          = (homeAttacks ? "home" : "away") as "home" | "away";
@@ -798,9 +841,42 @@ function simulateMinute(
        * lib/bookings.ts reads it back.
        */
       events.push({ minute, type: "yellow_card", team: foulSide, player: fouler.name, playerId: fouler.id ?? null, commentary: getCommentary("yellow_card", fouler.name, defendingTeam.name, minute) });
-      if (rand() < 0.04) {
+
+      /**
+       * TWO YELLOWS IN ONE MATCH IS A SENDING-OFF (chat 93, approved).
+       *
+       * The straight-red roll below is UNCHANGED: still 4%, still taken on
+       * every booking, including one that is already a man's second. Taking
+       * it unconditionally is what keeps the straight-red rate exactly what
+       * it was -- 4% of bookings, not 4% of some smaller subset of them.
+       *
+       * Dismissals become more frequent, by exactly the rate at which one
+       * man is booked twice in a match. Nothing has been re-tuned to hide
+       * that, because nothing was approved to be re-tuned.
+       *
+       * ONE LABELLING CHOICE IS FLAGGED, NOT SETTLED. Where a man on a
+       * booking commits a foul that ALSO rolls the straight red, this
+       * records "straight" -- three matches rather than one -- on the
+       * reading that the foul was itself a dismissal offence and the
+       * heavier sanction should stand. The alternative is that a second
+       * booking is always a second-yellow dismissal whatever the roll. It
+       * affects roughly 4% of second-yellow dismissals. See
+       * CARDS-AND-SUSPENSIONS.md.
+       */
+      const second = fouler.id != null && onAYellow.has(fouler.id);
+      if (fouler.id != null) onAYellow.add(fouler.id);
+      const straight = rand() < 0.04;
+      if (straight || second) {
         defStats.redCards++;
-        events.push({ minute, type: "red_card", team: foulSide, player: fouler.name, playerId: fouler.id ?? null, commentary: getCommentary("red_card", fouler.name, defendingTeam.name, minute) });
+        // he is off from this moment, not from the next time the match is
+        // resumed: stillOn() reads this set on every following minute
+        if (fouler.id != null) sentOff.add(fouler.id);
+        events.push({
+          minute, type: "red_card", team: foulSide, player: fouler.name,
+          playerId: fouler.id ?? null,
+          redKind: straight ? "straight" : "second-yellow",
+          commentary: getCommentary("red_card", fouler.name, defendingTeam.name, minute),
+        });
       }
     }
   }
@@ -909,6 +985,28 @@ export function simulateMatch(
   };
 
   const allEvents: MatchEvent[] = resume ? [...resume.events] : [];
+
+  /**
+   * WHO IS ALREADY ON A YELLOW (chat 93).
+   *
+   * Built from the match as it stands, so a side resuming after a pause
+   * carries its bookings with it: a man booked in the 20th minute is still
+   * a booking away from a sending-off in the 70th, across any number of
+   * pauses, substitutions and reconnections.
+   */
+  const onAYellow = new Set<string>(
+    allEvents
+      .filter((e) => e.type === "yellow_card" && e.playerId)
+      .map((e) => e.playerId as string),
+  );
+
+  /** and everyone already sent off, read back the same way */
+  const sentOff = new Set<string>(
+    allEvents
+      .filter((e) => e.type === "red_card" && e.playerId)
+      .map((e) => e.playerId as string),
+  );
+
   let homeScore = resume ? resume.homeScore : 0;
   let awayScore = resume ? resume.awayScore : 0;
   /**
@@ -952,7 +1050,7 @@ export function simulateMatch(
     for (let m = from; m <= to; m++) {
       if (stopAt !== null && m > stopAt) return;
       if (checkMen(m)) return;
-      const { events } = simulateMinute(m, homeTeam, awayTeam, homeStr, awayStr, homePossessionBase, homeStats, awayStats, menOn(homeTeam, homeStats), menOn(awayTeam, awayStats));
+      const { events } = simulateMinute(m, homeTeam, awayTeam, homeStr, awayStr, homePossessionBase, homeStats, awayStats, menOn(homeTeam, homeStats), menOn(awayTeam, awayStats), onAYellow, sentOff);
       for (const ev of events) {
         account(ev);
         allEvents.push(ev);

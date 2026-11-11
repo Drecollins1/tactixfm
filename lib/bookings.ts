@@ -30,7 +30,20 @@ export interface BookingEvent {
   team?: 'home' | 'away' | null
   player?: string | null
   playerId?: string | null
+  redKind?: 'straight' | 'second-yellow'
 }
+
+/**
+ * Which kind of sending-off, where that is known.
+ *
+ * 'unknown' is not a shrug, it is a finding: the match was played before
+ * the engine distinguished the two, so the record cannot say. It must stay
+ * 'unknown' rather than being inferred from a yellow in the same minute --
+ * in the old engine EVERY red arrived beside a fresh booking, so that
+ * pattern distinguishes nothing, and reading it as a second yellow would
+ * turn three-match bans into one-match bans on no evidence.
+ */
+export type RedKind = 'straight' | 'second-yellow' | 'unknown'
 
 export interface BookingPerson {
   id: string
@@ -41,16 +54,16 @@ export interface BookingPerson {
 export interface Booking {
   /** yellow cards shown to him in this match */
   yellows: number
-  /**
-   * He has been sent off. The KIND of red -- straight, or a second yellow --
-   * is deliberately not decided here: the engine does not yet distinguish
-   * them, and the suspension each carries is not yet approved. Recording a
-   * guess would put a number of matches against a man's name on no
-   * authority at all.
-   */
+  /** he has been sent off */
   sentOff: boolean
   /** the minute of the red card, when there is one */
   sentOffAt: number | null
+  /**
+   * Which kind of red, as the ENGINE recorded it -- never inferred here.
+   * null when he is still on the pitch; 'unknown' when he was sent off in a
+   * match played before the engine said which kind it meant.
+   */
+  redKind: RedKind | null
 }
 
 export interface Unattributed {
@@ -67,7 +80,7 @@ export interface BookingRead {
   unattributed: Unattributed[]
 }
 
-const EMPTY: Booking = { yellows: 0, sentOff: false, sentOffAt: null }
+const EMPTY: Booking = { yellows: 0, sentOff: false, sentOffAt: null, redKind: null }
 
 /** What this man is carrying; a man with nothing carries nothing. */
 export function bookingOf(read: BookingRead, id: string | null | undefined): Booking {
@@ -103,7 +116,7 @@ export function readBookings(
   const take = (id: string): Booking => {
     const had = byId.get(id)
     if (had) return had
-    const fresh: Booking = { yellows: 0, sentOff: false, sentOffAt: null }
+    const fresh: Booking = { yellows: 0, sentOff: false, sentOffAt: null, redKind: null }
     byId.set(id, fresh)
     return fresh
   }
@@ -145,7 +158,12 @@ export function readBookings(
 
     const booking = take(id)
     if (type === 'yellow_card') booking.yellows++
-    else if (!booking.sentOff) { booking.sentOff = true; booking.sentOffAt = e.minute }
+    else if (!booking.sentOff) {
+      booking.sentOff = true
+      booking.sentOffAt = e.minute
+      // what the engine recorded, or nothing if it recorded nothing
+      booking.redKind = e.redKind ?? 'unknown'
+    }
   }
 
   return { byId, unattributed }
