@@ -382,8 +382,9 @@ rearrange his way to a legal side, and under enforcement would forfeit a
 fixture he had no way to avoid.** Selling is shut by the same gate, so he
 cannot even raise coins.
 
-Flagged, not decided. Whether enforcement should wait on the window, or the
-window open for a club below the minimum, or neither, is Ola's to answer.
+Flagged there, and answered in section 6: **“Recovery while transfers are
+closed — the comparison”.** Normal windows stand for the observation period;
+emergency recruitment is recorded, unapproved and unbuilt.
 
 ---
 
@@ -1084,12 +1085,137 @@ floor goes too, which means a human club can lose its last keeper — and the
 walkover is the only thing that then catches it. That is exactly why it is
 last in the order.
 
+### Recovery while transfers are closed — the comparison
+
+The question the recovery test left open in section 2, written down rather
+than left in a chat. **This is a record of a comparison, not a change.**
+Nothing here is built; emergency recruitment is unapproved and unimplemented,
+and the recommendation below applies to the observation period only.
+
+#### What is at risk, and what the production reading does not say
+
+`sim/squads-against-the-rule.ts`, read-only against production on 11 November:
+100 clubs, 2,613 players, 27 of them managed, and **no club with the wrong
+number of fit goalkeepers or with fewer than seven fit men**.
+
+**That is a count of clubs failing the rule today, and it is not a count of
+clubs close to failing it.** The two are different questions and only the
+first has been asked. The check reports failures and nothing else — there is
+no margin in its output, so a club one injury above the floor and a club five
+above it are equally invisible. It reads the **named eleven**, not the squad
+that `cover_injuries()` draws a replacement from two minutes before kickoff,
+which is the pool that actually decides whether a fixture can be played. And
+it is one snapshot on one afternoon, not a matchday. **Zero failures today is
+perfectly consistent with a dozen clubs sitting one injury above the line**,
+and nothing measured so far tells those two worlds apart. Measuring the margin
+is an observation-period item, not a claim this section is entitled to make.
+
+#### What a manager has now, stated at its real strength
+
+- **The readiness panel** names an urgent squad problem, and when the window
+  is shut it adds the next opening.
+- **The injury-cover notice** (shipped with #6) reports **a replacement that
+  was made**. `cover_injuries()` returns the changes it made and the notice is
+  written only when that list is non-empty, only for a human club, only for a
+  fixture within two minutes of kickoff, and at most twenty clubs a tick. **It
+  is not an injury alarm**: a man hurt on Monday generates nothing until his
+  club next plays, and **an injury the squad cannot cover produces no notice
+  at all**, because nothing was changed to report — which is precisely the
+  case this policy is about. **Delivery is best-effort by design**: the insert
+  is wrapped so a failed notice cannot stop a match kicking off, and a failure
+  is logged, not retried.
+- **Retirement** is flagged a season ahead, **the market goalkeeper floor**
+  means a manager told to buy a keeper can find one, and **the squad floors**
+  — eighteen players, two keepers — stop him selling himself into the hole.
+
+**These are opportunities, not guarantees.** A manager who first reads the
+panel on a Wednesday cannot act until Thursday evening however diligent he is,
+and every one of them depends on him opening the game at all.
+
+#### Two things that sound alike and are not
+
+**"Cannot recruit at that moment"** is a fact about the clock. The window is
+shut; it is knowable in advance, the same for everybody, and it is true on
+roughly five days in seven.
+
+**"Could not have prevented the shortage"** is a claim about one manager and
+one week, and it needs evidence: what he was shown and when, whether an open
+window fell between the warning and the fixture, and whether the market held
+what he needed at a price he could pay. **Nothing in the game records any of
+that today.** So the honest position is that when a forfeit first happens
+**we will not know which of the two it was**, unless the observation period is
+instrumented to tell us. This section therefore assumes neither: not that a
+forfeiting manager was warned, and not that he declined a remedy that existed.
+
+#### Option 1 — keep the normal window, apply the agreed forfeit rules
+
+**The manager's experience.** The panel names the problem and the next
+opening. If a fixture falls before that opening he forfeits 3–0, and under
+this release nothing tells him afterwards that it happened — the inbox notice
+for a forfeiting manager is still outside the work. The grievance is real;
+whether it is answerable depends on the evidence above, which does not exist
+yet.
+
+**The smallest implementation: none.** It is this branch as it stands. The
+only thing that changes at activation is `ENFORCE_SHORT_SIDES`, and
+`MIN_PLAYABLE_ANNOUNCED` with it.
+
+#### Option 2 — narrowly restricted emergency recruitment
+
+**The manager's experience.** A club that cannot field a legal side finds the
+market open to it, for the men it is missing, at full price. No forfeit it
+could have avoided. The cost is a second recruitment rule to explain and a
+permanent "why could he sign on a Wednesday" question from everybody else.
+
+**The smallest implementation: one migration, roughly sixty lines** —
+`emergency_signing()`, which is `buy_player` with the window check replaced by
+a gate. What it would have to settle, stated so the shape is on record:
+
+- **Eligibility** — computed server-side from the squad, never claimed by the
+  caller: the club's **fit squad** is below seven, or it holds no fit
+  goalkeeper. Squad, not the named eleven, so benching men qualifies nobody.
+- **Availability** — the existing market pool at the club's own tier. **No
+  generated players, no free agents, no automatic replacement**: if the shelf
+  is empty the club is not rescued, and the goalkeeper floor in section 5 is
+  what makes an empty shelf unlikely rather than impossible.
+- **Cost** — full `player_price`, paid from coins. `NOT_ENOUGH_COINS` still
+  bites, so a club that is both short and broke is not saved by this.
+- **The squad cap** — `SQUAD_FULL` at 28 stands, and the signing is capped at
+  what reaches the minimum: one keeper if none is fit, plus up to
+  `7 − fit outfield`. Never a rebuild.
+- **Deliberate weakening** — largely structural already. A manager cannot
+  manufacture the condition while the window is shut, because **selling is
+  shut by the same gate** and floored at eighteen players and two keepers. The
+  residue is selling thin during an open window and waiting, which gains him
+  nothing: the pool and the price are the same either way. Belt and braces
+  would be one emergency signing per fixture, logged as its own `market_log`
+  action, with an owner alert.
+
+#### The decision recorded
+
+**Normal transfer windows are the recommended approach for the observation
+period.** The exposure the exception would cover has not been measured yet —
+only the count of clubs failing today, which as set out above does not answer
+the question — and building a second recruitment path now means carrying a
+migration, a policy surface and an abuse question permanently, against a case
+that has not yet been shown to occur. The observation period is what produces
+that evidence, and it is cheap: it changes nothing a manager can see.
+
+**Emergency recruitment is unapproved and unbuilt.** It stays on the table for
+the end of the observation period, to be decided against what that period
+actually records — in particular whether any club reached the floor, whether
+the window was shut when it did, and what warning and opportunity it had.
+
+**Enforcement activation remains a separate decision**, unapproved, with no
+date. Nothing in this section advances it.
+
 ### Held at your instruction
 
 - **the automatic bench repair.** Eleven of 26 clubs carry four to six
   substitutes; under this policy that is theirs to fix, and the panel now
   tells them.
-- **the transfer window.** Unchanged. Worth noting for the record that it
+- **the transfer window.** Unchanged, and now compared rather than merely
+  noted — see “Recovery while transfers are closed” above. Worth noting for the record that it
   shuts Monday 23:00 UTC while matchday one kicks off Monday 09:00, so a
   club losing players at a Sunday rollover has only the overnight hours
   before it plays. Not changing it is a decision, not an oversight.
