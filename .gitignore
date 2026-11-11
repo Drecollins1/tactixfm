@@ -102,3 +102,5 @@ lib/engine/match-engine.before.ts
 .sent-off-e2e/
 .cards-shots/
 .089-bench/
+.discipline-e2e/
+.090-bench/

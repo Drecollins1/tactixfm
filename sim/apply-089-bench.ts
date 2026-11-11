@@ -19,8 +19,14 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
 
 const DRY = process.argv.includes('--dry-run')
-const MIGRATION = 'supabase/migrations/089_a_man_sent_off_takes_no_further_part.sql'
-const TOUCHES = ['sent_off_in', 'make_sub', 'set_sub_queue', 'flush_sub_queue']
+/** the migration to apply; 089 unless another is named on the command line */
+const MIGRATION = process.argv.find((a) => a.endsWith('.sql'))
+  ?? 'supabase/migrations/089_a_man_sent_off_takes_no_further_part.sql'
+/** every function the named migration defines, read out of the file itself */
+const TOUCHES = [...new Set(
+  [...readFileSync(MIGRATION, 'utf8').matchAll(/create or replace function public.([a-z_]+)/gi)]
+    .map((m) => m[1]),
+)]
 
 function env() {
   for (const file of ['.env.test.local', '.env.local']) {
@@ -58,13 +64,16 @@ async function main() {
       for (const row of r.rows) before.push(`-- ${name}\n${row.d};\n`)
       console.log(`   ${name.padEnd(16)} ${r.rows.length} definition(s) recorded`)
     }
-    mkdirSync('.089-bench', { recursive: true })
-    writeFileSync('.089-bench/before.sql', before.join('\n'))
-    console.log('   written to .089-bench/before.sql\n')
+    // one folder per migration, so applying 090 cannot overwrite what was
+    // recorded before 089 -- which is exactly what it did once
+    const dir = `.${(MIGRATION.split('/').pop() ?? 'mig').slice(0, 3)}-bench`
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(`${dir}/before.sql`, before.join('\n'))
+    console.log(`   written to ${dir}/before.sql\n`)
 
     if (DRY) { console.log('--dry-run: nothing applied.'); return }
 
-    console.log('APPLYING 089')
+    console.log(`APPLYING ${MIGRATION.split('/').pop()}`)
     await c.query(readFileSync(MIGRATION, 'utf8'))
     console.log('   applied\n')
 
