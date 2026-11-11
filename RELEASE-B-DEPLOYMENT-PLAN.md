@@ -1,11 +1,14 @@
 # Release B — the deployment plan, with enforcement OFF
 
-**For review.** The read-only preflight in section 1a **has** been run — four
-checks, all reads, against production, Vercel and the branch. **Nothing else
-in this document has been done:** no migration has been applied, nothing has
-been deployed, nothing has been merged, the enforcement switch is off and
-stays off, retirement replacements are untouched, and **no date here is
-approved** — every "then" is an ordering, not a calendar.
+**For review.** The read-only preflight in section 1a **has** been run, and
+Ola took the production recording on 11 November. **It found a defect that
+would have cut every manager's match earnings — section 1b, now fixed.**
+
+**Nothing else in this document has been done:** no migration has been applied
+to production, nothing has been deployed, nothing has been merged, the
+enforcement switch is off and stays off, retirement replacements are
+untouched, and **no date here is approved** — every "then" is an ordering, not
+a calendar.
 
 The companion documents are `MATCH-POLICY-PROPOSAL.md` (the rules, the tests
 and the recovery comparison) and PR #7, which stays a draft until this plan is
@@ -239,6 +242,110 @@ later for something this release did.
 
 ---
 
+## 1b. What the recording found — and why this release would have cut every manager's earnings
+
+Ola ran the recording on 11 November 2026 and returned queries 1, 2 and 4.
+**Three of the four definitions matched this repository. One did not, and it
+was not a cosmetic difference.**
+
+### `finish_matches` has been changed by hand, and no migration says so
+
+Production pays a human manager:
+
+```
+round((3000 * wins + 1000 * draws) * tier)   -- Silver 2.5, Gold 5.5,
+                                             -- Platinum 11.25, Elite 22.5
+```
+
+The newest version in this repository — migration 006 — pays `1500 * wins +
+500 * draws`, flat, with **no tier multiplier and no join to `leagues` at
+all**. Production's own comment says what happened: *"3,000 per win, 1,000 per
+draw (chat 41; was 1,500 and 500)"*. **No file under `supabase/migrations`
+contains those numbers.** It was made directly in the database.
+
+086 was written on top of 006. **Applying it as it stood would have silently
+reverted the change for every human manager:**
+
+| league tier | coins a win today | after the deploy | |
+|---|---|---|---|
+| Bronze | 3,000 | 1,500 | halved |
+| Silver | 7,500 | 1,500 | a fifth |
+| Gold | 16,500 | 1,500 | a eleventh |
+| Platinum | 33,750 | 1,500 | a twenty-second |
+| Elite | 67,500 | 1,500 | **a forty-fifth** |
+
+Nothing would have failed. No error, no alert — managers would simply have
+started earning a fraction of what they earn now, on a deploy whose entire
+promise is that it changes nothing anyone can see.
+
+**Fixed in 086**, by carrying production's rate and multiplier and applying
+them to this migration's own `cw`/`cd` counters, so that coins still follow
+football rather than an awarded result:
+
+```sql
+set coins = coalesce(mg.coins, 0) + round((3000 * t.cw + 1000 * t.cd)
+            * case lg.tier when 'Silver' then 2.5 when 'Gold' then 5.5
+              when 'Platinum' then 11.25 when 'Elite' then 22.5 else 1 end)::int
+  from totals t
+  join clubs c on c.id = t.club_id join leagues lg on lg.id = t.league_id
+```
+
+Restoring the drift is the conservative act here, not the bold one.
+
+### The rollback built from git was wrong in exactly the same place
+
+`085-086-rollback-from-repo.sql` restored 006's `finish_matches` — so **rolling
+back would itself have cut earnings**, and the incident would have been made
+worse by its own remedy. It is superseded by
+**`supabase/rollback/085-086-rollback-from-production.sql`**, built from the
+recorded definitions and their recorded ACLs. That one has also been run on
+the bench in a rolled-back transaction: it parses, restores the eleven-argument
+`save_advance` with its grant, and leaves no overload.
+
+### The test that should have caught it was comparing the wrong two things
+
+`sim/ordinary-matches-unchanged.ts` declared its control as `TODAY`, *"THE
+FUNCTIONS PRODUCTION IS RUNNING TODAY"*, and lifted it out of migration 006.
+It therefore proved 086 equivalent to a function the game stopped running long
+ago — a true statement about two files and an empty one about the game. **It
+now lifts the control from the recorded production definition**, seeds the
+league at Gold so the multiplier is actually exercised, and re-runs green:
+purses of 55,500, 22,500, 28,000 and 11,500 identical between the two
+versions, and correct against `500 + round((3000·W + 1000·D) × 5.5)`.
+
+**The bench could never have caught this either**: its `finish_matches` was
+the repository's 1,500/500, so bench and production had quietly diverged on
+the match-finishing economy. The bench now carries production's rule.
+
+One more thing fell out of doing it. `pg_get_functiondef` prints
+`SET search_path TO 'public'` in capitals, and the harness's schema rewrite
+matched only lower case — so the recorded function would have been installed
+still pointing at the **real** `public` schema and would have written to the
+bench's real tables instead of the scratch copy. The rewrite is now
+case-insensitive and asserts that nothing `public.`-qualified survives it.
+
+### The lesson, and an optional follow-up
+
+Four functions were recorded because four are being replaced. **Three matched
+and one did not, which is a 25% drift rate in the only sample anybody has
+taken.** Nothing here establishes whether other production functions have
+drifted too; this release does not touch them, so it is not a prerequisite.
+If you want to know, one read-only query answers it and is worth running at
+some quiet moment:
+
+```sql
+select p.oid::regprocedure as signature, pg_get_functiondef(p.oid) as definition
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+ where n.nspname = 'public' and p.prokind = 'f'
+ order by 1;
+```
+
+Diffing that against the migrations would say, once and for all, how much of
+production is written down.
+
+---
+
 ## 2. Recording production as it is, and the way back
 
 ### 2a. The recording — read-only, and **Ola runs it**
@@ -249,13 +356,14 @@ document:
 - **`supabase/rollback/record-production-before-085-086.sql`** — the six
   read-only queries below, with query 5 emitting the whole recording as a
   single cell to be saved to a file.
-- **`supabase/rollback/085-086-rollback-from-repo.sql`** — the rollback
-  assembled from this repository's history: `save_advance` from 052,
-  `finish_matches` from 006, `apply_match_fatigue` from 083, `archive_match`
-  from 048, with the drop ordering and the grants in place. **It is a
-  candidate, not the rollback** — production may hold a hand-made definition
-  that never became a migration, which is exactly what query 1 is for. Where
-  the two differ, production wins.
+- **`supabase/rollback/085-086-rollback-from-production.sql`** — **the
+  rollback.** Built from the definitions and ACLs recorded on 11 November,
+  with the drop ordering and the grants in place, and run on the bench in a
+  rolled-back transaction.
+- `supabase/rollback/085-086-rollback-from-repo.sql` — **superseded, kept for
+  the record.** It was assembled from this repository's history and was wrong
+  about `finish_matches`, which is precisely the thing query 1 existed to
+  catch. Do not run it.
 
 **Who runs it: Ola. Where: the Supabase SQL editor on the _production_ project
 `wsqkmdopnqsipteswngx`. What it does: reads only — four selects, no insert,
@@ -442,7 +550,7 @@ project with 085 and 086 applied. None of it is evidence about production.
 
 | harness | what it establishes |
 |---|---|
-| `sim/ordinary-matches-unchanged.ts` | an ordinary match through the new `save_advance` / `finish_matches` / `apply_match_fatigue` produces the same result, the same table movement and the same fatigue as before |
+| `sim/ordinary-matches-unchanged.ts` | an ordinary match through the new `save_advance` / `finish_matches` / `apply_match_fatigue` produces the same result, the same table movement, the same fatigue **and the same coins** as before — and since 11 November the control is **production's recorded `finish_matches`**, not migration 006's, which is the only version of this claim worth anything |
 | `sim/squad-after-full-time.ts` | `apply_match_fatigue` still injures, `restore_lineups` still restores, and the injury-cover notice is still written — **against 086** |
 | `sim/end-to-end-walkover.ts` | the enforced path, on real tables, over six distinct clubs |
 | `sim/forfeit.ts`, `sim/abandoned.ts` | the table arithmetic and once-only processing |
@@ -678,31 +786,49 @@ at each arrow.
 | the reviewed branch | **verified** — no runtime change since `d6cb1f1`; `npm run build`, `tsc --noEmit` and the pure sims green; the two eslint errors in a changed file are main's own and already in production |
 | migration order | **established from the definitions**: 086 reads `matches.forfeit` and writes `league_clubs.forfeited`, both from 085 |
 | ordinary-match equivalence, restoration, injury-cover | **tested on the bench**, with 085 and 086 applied. **Bench evidence. Not production evidence.** |
-| the rollback | **assembled** as a candidate from repository history, and **run on the bench in a rolled-back transaction**: it parses, drops the twelve-argument `save_advance`, restores the eleven-argument one with its grant, and leaves no overload |
+| the recording | **taken**, 11 November. Three definitions matched the repository; `finish_matches` did not — see section 1b |
+| the rollback | **built from the recording**, not from git, and **run on the bench in a rolled-back transaction**: it parses, drops the twelve-argument `save_advance`, restores the eleven-argument one with its grant, and leaves no overload |
+| the defect the recording found | **fixed in 086 and tested** — the equivalence harness now compares against production's own `finish_matches`, with the tier multiplier exercised, and passes |
 
 ### Deployment prerequisites still outstanding — all of them yours
 
-1. **Run the recording and save it.** Queries 1, 2 and 4 of
-   `record-production-before-085-086.sql`. This is the blocking one: until the
-   real function bodies and ACLs are in hand, `085-086-rollback-from-repo.sql`
-   is an untested guess at what production holds, and **a deploy whose
-   rollback has not been verified is not a deploy with a rollback.** Diff what
-   comes back against that file; where they differ, production wins.
-2. **Re-run queries 3 and 6 at the moment of applying** — the columns, to
+1. ~~Run the recording and save it.~~ **Done, 11 November.** Keep the saved
+   query 5 output with the deploy; the repository's copy is
+   `085-086-rollback-from-production.sql`.
+2. **Re-review 086.** It has changed since the branch was first read: the
+   coins clause now carries production's rate and tier multiplier (section
+   1b). It is one clause, and it is the clause that would otherwise have cut
+   every manager's earnings — but it is a change to a migration after review,
+   so it should be read rather than assumed.
+3. **Re-run queries 3 and 6 at the moment of applying** — the columns, to
    confirm nothing moved since 11 November, and the live-match check, so
    `save_advance` is not replaced under a match in flight.
-3. **Decide to apply and merge.** Not given, and not sought here.
+4. **Decide to apply and merge.** Not given, and not sought here.
 
-Nothing on that list needs code. **Everything that could be established
-without touching production has been established.**
+Nothing on that list needs new code.
 
 ### Verdict
 
-**Ready to deploy with enforcement off, conditional on the recording being
-taken first.** The code is reviewed and unchanged, the switch is provably off,
-the schema is in exactly the state the migrations expect, and the one real gap
-— a rollback verified against the database rather than against git — is a
-read Ola can do in a few minutes.
+**Ready to deploy with enforcement off**, which it was not two hours ago and
+nobody could have known.
+
+The recording did the job it was there for: three definitions matched the
+repository and one did not, and the one that did not would have cut every
+manager's match earnings — by a factor of forty-five in an Elite league — with
+no error and nothing on any screen to show it. The migration now carries
+production's own rule, the rollback is built from what production actually
+holds rather than from git, and the test that certified equivalence is
+comparing against the right function for the first time.
+
+What remains is a re-read of one clause, two cheap re-checks at the moment of
+applying, and your decision.
+
+**One honest caveat.** Three of four recorded definitions matched and one did
+not. That is the only sample anybody has taken of how much of production is
+written down, and it is not reassuring. It does not block this deploy —
+085 and 086 replace exactly these four, and all four are now accounted for —
+but the optional query at the end of section 1b is worth running before the
+next migration, whatever it is.
 
 ### Enforcement prerequisites — later, and **not** prerequisites of this deploy
 

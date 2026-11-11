@@ -54,7 +54,7 @@ const ok = (name: string, cond: boolean, got = '') => {
 const SCHEMA = `
 create schema ab;
 
-create table ab.leagues (id uuid primary key, name text);
+create table ab.leagues (id uuid primary key, name text, tier text);
 create table ab.clubs (id uuid primary key, name text, claimed_by uuid);
 create table ab.matches (
   id uuid primary key, league_id uuid, round int, match_date timestamptz,
@@ -148,7 +148,7 @@ function squad(club: string, tag: string): string {
 }
 
 const SEED = `
-insert into ab.leagues (id, name) values ('${L}', 'Bronze');
+insert into ab.leagues (id, name, tier) values ('${L}', 'Gold', 'Gold');
 insert into ab.managers (id, coins) values ('${MG_A}', 0), ('${MG_B}', 0);
 insert into ab.clubs (id, name, claimed_by) values
   ('${A}', 'Alpha FC', '${MG_A}'), ('${B}', 'Beta FC', '${MG_B}');
@@ -610,8 +610,15 @@ async function main() {
     ok('the loser takes the loss and the goal it scored',
       ord[1].lost === 1 && ord[1].goals_for === 1)
     ok('forfeited stays at nought for both', ord[0].forfeited === 0 && ord[1].forfeited === 0)
-    ok('AND THE COINS ARE STILL PAID: 1,500 for the win, 0 for the loss',
-      ordCoins === 1500, String(ordCoins))
+    /**
+     * 3,000 for a win at Gold's x5.5, which is 16,500 -- PRODUCTION'S rate,
+     * not the 1,500 this line used to expect. The repository's finish_matches
+     * pays 1,500 flat and production has not run that for a long time; the
+     * difference only came to light when production was recorded on
+     * 11 November 2026. (chat 61)
+     */
+    ok('AND THE COINS ARE STILL PAID: 3,000 for the win at x5.5, 0 for the loss',
+      ordCoins === 16500, String(ordCoins))
 
   } finally {
     await c.query('rollback')

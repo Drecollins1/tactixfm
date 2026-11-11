@@ -61,7 +61,10 @@ const ok = (name: string, cond: boolean, got = '') => {
 const tables = (s: string) => `
 create schema ${s};
 
-create table ${s}.leagues (id uuid primary key, name text);
+-- tier, because production's finish_matches multiplies a manager's coins by
+-- it. The repository's version does not have that clause at all, which is
+-- how it went unnoticed until production was recorded on 11 November 2026.
+create table ${s}.leagues (id uuid primary key, name text, tier text);
 create table ${s}.clubs (id uuid primary key, name text, claimed_by uuid);
 create table ${s}.matches (
   id uuid primary key, league_id uuid, round int, match_date timestamptz,
@@ -101,13 +104,26 @@ function fromMigration(file: string, startAt: string, endAt: string): string {
   return src.slice(a, b)
 }
 
-const M06 = 'supabase/migrations/006_coins_and_lineup.sql'
 const M83 = 'supabase/migrations/083_goals_are_credited_by_row.sql'
 const M86 = 'supabase/migrations/086_a_match_that_stopped.sql'
+/**
+ * NOT A MIGRATION. finish_matches as PRODUCTION actually holds it, recorded
+ * with pg_get_functiondef on 11 November 2026.
+ *
+ * This file used to lift it from 006 and call the result "what production is
+ * running today", and that was simply untrue: production pays 3,000 a win and
+ * 1,000 a draw multiplied by league tier, and no migration in this repository
+ * contains that clause. So the test compared 086 against a function the game
+ * stopped running long ago and reported them equivalent -- which they were,
+ * to each other, and to nothing that mattered.
+ *
+ * A control has to be what is actually there. (chat 61)
+ */
+const PROD = 'supabase/rollback/085-086-rollback-from-production.sql'
 
 /** THE FUNCTIONS PRODUCTION IS RUNNING TODAY. */
 const TODAY = [
-  fromMigration(M06, 'create or replace function public.finish_matches()',
+  fromMigration(PROD, 'CREATE OR REPLACE FUNCTION public.finish_matches()',
     '\nrevoke all on function public.finish_matches'),
   fromMigration(M83, 'create or replace function public.apply_match_fatigue(p_match uuid)',
     '\nrevoke all on function public.apply_match_fatigue'),
@@ -121,10 +137,23 @@ const PROPOSED = [
     '\nrevoke all on function public.apply_match_fatigue'),
 ]
 
-const intoSchema = (sql: string[], s: string) =>
-  sql.join('\n')
-    .replace(/set search_path (to 'public'|= public)/g, `set search_path to '${s}'`)
+/**
+ * CASE-INSENSITIVE, and checked afterwards. pg_get_functiondef prints
+ * `SET search_path TO 'public'` in capitals while a migration writes it in
+ * lower case, so the lower-case-only version of this silently left the
+ * recorded production function pointing at the REAL public schema -- which
+ * on a bench connection means the real matches and players tables, not the
+ * scratch copy. It would have written for real and proved nothing.
+ */
+const intoSchema = (sql: string[], s: string) => {
+  const out = sql.join('\n')
+    .replace(/set search_path (to 'public'|= public)/gi, `set search_path to '${s}'`)
     .replace(/public\./g, `${s}.`)
+  if (/search_path\s+(to\s+'public'|=\s*public)/i.test(out) || /\bpublic\./.test(out)) {
+    throw new Error('a function was not rewritten into the scratch schema')
+  }
+  return out
+}
 
 /* ----------------------------------------------------------------- data */
 
@@ -174,7 +203,9 @@ const FIXTURES: { h: number; a: number; hs: number; as: number; what: string }[]
 
 function seedFor(s: string): string {
   const out: string[] = [
-    `insert into ${s}.leagues (id, name) values ('${L}', 'Bronze');`,
+    // Gold, so the tier multiplier (x5.5) is actually exercised rather than
+    // falling through to the "else 1" branch the way Bronze would.
+    `insert into ${s}.leagues (id, name, tier) values ('${L}', 'Gold', 'Gold');`,
   ]
   for (const c of CLUBS) {
     if (c.manager) out.push(`insert into ${s}.managers (id, coins) values ('${c.manager}', 500);`)
@@ -383,22 +414,34 @@ async function main() {
     ok('every purse is identical',
       JSON.stringify(a.coins) === JSON.stringify(b.coins))
 
-    // 1,500 a win and 500 a draw, from 500 at the start
-    const coinsWanted = new Map(CLUBS.filter((c) => c.manager)
-      .map((c) => [c.manager as string, 500]))
+    /**
+     * 3,000 a win and 1,000 a draw, TIMES THE LEAGUE TIER, from 500 at the
+     * start. Gold is 5.5.
+     *
+     * The multiplication happens ONCE on the group total, not per fixture,
+     * because the function groups by (league_id, club_id) before it pays --
+     * so the wins and draws are counted first and the rate applied after.
+     * With these numbers every product is a whole number, so the rounding in
+     * round(...)::int has nothing to decide.
+     */
+    const TIER = 5.5
+    const tally = new Map(CLUBS.filter((c) => c.manager)
+      .map((c) => [c.manager as string, { w: 0, d: 0 }]))
     for (const f of FIXTURES) {
       const h = CLUBS[f.h].manager
       const aw = CLUBS[f.a].manager
-      if (f.hs > f.as) { if (h) coinsWanted.set(h, coinsWanted.get(h)! + 1500) }
-      else if (f.hs < f.as) { if (aw) coinsWanted.set(aw, coinsWanted.get(aw)! + 1500) }
+      if (f.hs > f.as) { if (h) tally.get(h)!.w++ }
+      else if (f.hs < f.as) { if (aw) tally.get(aw)!.w++ }
       else {
-        if (h) coinsWanted.set(h, coinsWanted.get(h)! + 500)
-        if (aw) coinsWanted.set(aw, coinsWanted.get(aw)! + 500)
+        if (h) tally.get(h)!.d++
+        if (aw) tally.get(aw)!.d++
       }
     }
+    const coinsWanted = new Map([...tally].map(([id, t]) =>
+      [id, 500 + Math.round((3000 * t.w + 1000 * t.d) * TIER)]))
     const coinsWrong = b.coins.filter((r) =>
       Number(r.coins) !== coinsWanted.get(String(r.id)))
-    ok('AND CORRECT: 1,500 a win, 500 a draw, nothing for a loss',
+    ok('AND CORRECT: 3,000 a win and 1,000 a draw at x5.5, nothing for a loss',
       coinsWrong.length === 0,
       JSON.stringify(coinsWrong.map((r) => ({ got: r.coins, want: coinsWanted.get(String(r.id)) }))))
     ok('and an AI club pays nobody: four purses for six clubs',

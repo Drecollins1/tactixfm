@@ -303,11 +303,21 @@ begin
     returning 1
   ),
   coins as (
-    -- human managers earn coins: 1,500 per win, 500 per draw, 0 per loss
+    -- PRODUCTION'S RATE, NOT THE REPOSITORY'S. 3,000 a win and 1,000 a draw,
+    -- multiplied by league tier (chat 41; was 1,500 and 500 flat). NO
+    -- MIGRATION IN THIS REPOSITORY CARRIES THAT -- it was made by hand in the
+    -- database, and recording production on 11 November 2026 is the only
+    -- reason this file knows about it. Written as 006's version, applying 086
+    -- would have cut every manager's match earnings: halved in Bronze, and
+    -- forty-five times smaller for an Elite club. Restoring the drift is the
+    -- conservative act here, not the bold one.
+    --
+    -- cw and cd rather than w and d: coins follow football, not an awarded
+    -- result, which is this migration's own change and is kept.
     update managers mg
-       set coins = coalesce(mg.coins, 0) + 1500 * t.cw + 500 * t.cd
+       set coins = coalesce(mg.coins, 0) + round((3000 * t.cw + 1000 * t.cd) * case lg.tier when 'Silver' then 2.5 when 'Gold' then 5.5 when 'Platinum' then 11.25 when 'Elite' then 22.5 else 1 end)::int
       from totals t
-      join clubs c on c.id = t.club_id
+      join clubs c on c.id = t.club_id join leagues lg on lg.id = t.league_id
      where c.claimed_by = mg.id
     returning 1
   )
