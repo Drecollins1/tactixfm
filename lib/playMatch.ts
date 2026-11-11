@@ -326,6 +326,38 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
     const away = clubs?.find((c) => c.id === match.away_club_id)
     if (!home || !away) throw new MatchError('One of the clubs is missing.')
 
+    /**
+     * NOBODY SUSPENDED TAKES THE FIELD, AND THIS IS THE LAST DOOR (chat 94).
+     *
+     * The scheduler covers suspensions two minutes before kickoff. This is
+     * the backstop for when that did not happen -- a skipped tick, a fixture
+     * played from another route, a ban imposed by a match that completed in
+     * the same tick as this one kicks off. It is idempotent: with nobody
+     * suspended it writes nothing, and run twice it lands on the same side.
+     *
+     * IT RUNS BEFORE THE SQUADS ARE READ, so the eleven below is the
+     * corrected one. Reading first and filtering afterwards would leave the
+     * sheet that explains a shortage and the side that plays the football
+     * disagreeing, which is the mistake takeField() exists to avoid.
+     *
+     * FRIENDLIES TOO, AND THAT IS AN INTERPRETATION. The approved policy
+     * says friendlies neither generate nor serve a ban; it does not say
+     * whether a banned man may play in one. He may not, here: one rule
+     * everywhere is what set_lineup can enforce -- it is squad-wide and has
+     * no fixture to ask about -- and a friendly still cannot shorten his
+     * ban, which is the part that was approved. Say so if you want the
+     * other reading.
+     */
+    for (const club of [match.home_club_id, match.away_club_id]) {
+      const { error: coverErr } = await supabaseAdmin
+        .rpc('cover_suspensions', { p_club: club })
+      /* a fixture must still be playable; a ban that was not enforced must
+         still be said out loud */
+      if (coverErr) {
+        console.error(`could not cover suspensions for ${club}:`, coverErr.message)
+      }
+    }
+
     const { data: allPlayers, error: playerErr } = await supabaseAdmin
       .from('players')
       // Supabase reads this string at COMPILE time to work out the row type,

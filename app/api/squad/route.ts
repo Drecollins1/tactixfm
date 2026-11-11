@@ -393,7 +393,7 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, plays, push, retiring, apps, training_focus, pace, shooting, passing, defending',
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, plays, push, retiring, apps, training_focus, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
@@ -746,7 +746,7 @@ export async function POST(request: Request) {
 
       const { data: squad, error: squadErr } = await supabaseAdmin
         .from('players')
-        .select('id, position, overall_rating, squad_role, injured_for, name')
+        .select('id, position, overall_rating, squad_role, injured_for, ban_matches, ban_reason, name')
         .eq('club_id', club.id)
 
       if (squadErr) throw new Error(`Could not read your squad: ${squadErr.message}`)
@@ -897,7 +897,12 @@ export async function POST(request: Request) {
 
       if (lineupErr) {
         throw new Error(
-          `Could not save your Starting XI: ${lineupErr.message.replace('BAD_LINEUP: ', '')}. Nothing was changed.`,
+          lineupErr.message.startsWith('SUSPENDED: ')
+            /* the reason and the matches remaining come straight from the
+               database, so the manager is told who and for how long rather
+               than that something was wrong (chat 94) */
+            ? `Could not save your Starting XI: ${lineupErr.message.replace('SUSPENDED: ', '')}. Nothing was changed.`
+            : `Could not save your Starting XI: ${lineupErr.message.replace('BAD_LINEUP: ', '')}. Nothing was changed.`,
         )
       }
 

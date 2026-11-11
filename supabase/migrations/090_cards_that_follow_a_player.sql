@@ -79,9 +79,14 @@ grant execute on function public.is_suspended(uuid) to service_role;
  * other two as already done.
  *
  * It is a SEPARATE claim from apply_ageing's aged_at on purpose: ageing and
- * discipline are different work, apply_ageing is one of the functions where
- * production and this repository are known to disagree, and reaching into
- * it to add a second responsibility is how that disagreement got there.
+ * discipline are different work, and the rollover relies on apply_ageing's
+ * own once-only guard. One claim covering two jobs would mean a retry could
+ * not do one without the other.
+ *
+ * (apply_ageing is NOT one of the functions where production and this
+ * repository disagree. That finding was WITHDRAWN in the 11 November audit.
+ * The three differences left outstanding there are apply_rollover,
+ * cover_injuries and announce_change.)
  */
 create or replace function public.clear_discipline_at_rollover(p_season uuid)
 returns jsonb

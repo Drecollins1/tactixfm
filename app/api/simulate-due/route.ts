@@ -239,12 +239,60 @@ async function giveWaitingSquads(): Promise<number> {
  * is what 024's own promise -- "he still sees the corrected side before it
  * plays rather than finding out afterwards" -- needs to be true.
  */
-interface Cover { off?: string; on?: string; position?: string }
+/**
+ * AND THE SAME FOR A SUSPENSION (chat 94).
+ *
+ * A ban nobody is told about is a formation that changed itself again. So
+ * cover_suspensions' changes come through this same notice, with the reason
+ * and the matches remaining, and so do the cases where nobody eligible was
+ * left to come in -- a shortage a manager can act on next week is worth more
+ * than a side that is quietly a man light.
+ */
+interface Cover {
+  off?: string
+  on?: string
+  position?: string
+  /** set by cover_suspensions only; absent means an injury */
+  reason?: string | null
+  matches?: number | null
+}
 
-async function tellHim(club: string, matchId: string, changes: Cover[]) {
+interface Shortage {
+  name?: string
+  position?: string
+  reason?: string | null
+  matches?: number | null
+}
+
+/** "suspended for 3 more matches (straight red)" */
+function banWords(c: { reason?: string | null; matches?: number | null }): string {
+  const n = Number(c.matches ?? 0)
+  const left = n > 0 ? `${n} more ${n === 1 ? 'match' : 'matches'}` : 'this match'
+  const why = c.reason
+    ? ` (${String(c.reason).replace(/-/g, ' ')})`
+    : ''
+  return `suspended for ${left}${why}`
+}
+
+async function tellHim(
+  club: string,
+  matchId: string,
+  changes: Cover[],
+  shortages: Shortage[] = [],
+) {
   const names = changes
-    .map((c) => `${c.off} is injured, so ${c.on} comes in`)
+    .map((c) => c.reason === undefined
+      ? `${c.off} is injured, so ${c.on} comes in`
+      : `${c.off} is ${banWords(c)}, so ${c.on} comes in`)
     .join('. ')
+
+  /* nobody eligible was left: he is told, and the suspended man still does
+     not play. Release B's minimum-side enforcement is OFF, so the side goes
+     out short rather than being forced up to eleven. */
+  const short = shortages
+    .map((s) => ` ${s.name} is ${banWords(s)} and your squad held nobody`
+      + ` eligible to take his place, so you are a man short.`)
+    .join('')
 
   /* and what it does to his shape, which is the part he cannot see */
   const [{ data: picked }, { data: xi }] = await Promise.all([
@@ -264,7 +312,9 @@ async function tellHim(club: string, matchId: string, changes: Cover[]) {
     club_id: club,
     kind: 'squad_covered',
     title: 'Your eleven changed',
-    body: `${names}.${shape}`,
+    /* the shape line last, so it describes the side after every change --
+       a cover and a shortage both move it */
+    body: `${names ? `${names}.` : ''}${short}${shape}`.trim(),
     href: '/squad',
     /* one notice per fixture: the index drops a retry or a second tick */
     subject_id: matchId,
@@ -305,9 +355,39 @@ async function coverInjuriesSoon() {
   for (const [club, matchId] of clubs) {
     const { data: result } = await db.rpc('cover_injuries', { p_club: club })
     const changes = ((result ?? {}) as { changes?: Cover[] }).changes ?? []
-    if (changes.length === 0 || !human.has(club)) continue
+
+    /**
+     * AND THEN THE SUSPENSIONS (chat 94), in this order and not the other.
+     *
+     * cover_injuries can send on a substitute who is himself suspended -- it
+     * has never heard of a ban -- so suspensions are covered second and
+     * correct its result. It is not reached into: cover_injuries is one of
+     * the three functions the 11 November audit recorded as materially
+     * different between production and this repository, and a bench change
+     * to it would carry the repository's text over differences nobody has
+     * explained yet.
+     *
+     * This asks nothing about whether the manager is online. An absent
+     * manager is the case it exists for.
+     */
+    const { data: banned, error: banErr } = await db.rpc('cover_suspensions', { p_club: club })
+    if (banErr) {
+      /* a side must still take the field, but a ban that was not enforced is
+         not something to swallow silently */
+      console.error('could not cover suspensions:', banErr.message)
+      await alertOwner('suspension-cover',
+        'A suspended player could not be covered',
+        `${club}: ${banErr.message}`)
+    }
+    const out = (banned ?? {}) as { changes?: Cover[]; shortages?: Shortage[] }
+    /* reason is present on every suspension change, which is what tells the
+       two kinds apart in the notice */
+    const all = [...changes, ...(out.changes ?? []).map((c) => ({ ...c, reason: c.reason ?? null }))]
+    const shortages = out.shortages ?? []
+
+    if ((all.length === 0 && shortages.length === 0) || !human.has(club)) continue
     try {
-      await tellHim(club, matchId, changes)
+      await tellHim(club, matchId, all, shortages)
     } catch (e) {
       /**
        * A notice is not worth failing the tick over -- the side has already
@@ -465,6 +545,37 @@ async function resolveForfeit(
   throw new Error(`Could not resolve the walkover: ${last}`)
 }
 
+/**
+ * CARDS BECOME SUSPENSIONS WITHOUT ANYBODY ASKING (chat 94).
+ *
+ * Its own pass, found by its own query, exactly as the fatigue pass is. Not
+ * folded into finish_matches, for two reasons: a tick that dies between
+ * finishing a match and disciplining it would otherwise leave a match that
+ * is never disciplined at all, and finish_matches carries the coin rates
+ * that were recorded off production by hand -- it is the last function in
+ * the game to rewrite for a reason that is not about league tables.
+ *
+ * OLDEST FIRST, inside the database, so bans are served and imposed in the
+ * order the football was played. players.ban_since is the backstop for when
+ * a completion is processed late anyway.
+ *
+ * Never allowed to fail the run. A suspension that is a minute late is a
+ * suspension; a league that stops moving is not.
+ */
+async function applyDueDiscipline(): Promise<number> {
+  try {
+    const { data, error } = await db.rpc('apply_due_discipline', { p_max: 50 })
+    if (error) throw new Error(error.message)
+    return Number((data as { processed?: number } | null)?.processed ?? 0)
+  } catch (e) {
+    console.error('could not apply discipline:', e instanceof Error ? e.message : e)
+    await alertOwner('discipline',
+      'Match discipline could not be applied',
+      e instanceof Error ? e.message : 'unknown error')
+    return 0
+  }
+}
+
 async function run(limit: number, leagueId: string | null) {
   const started = Date.now()
 
@@ -570,6 +681,17 @@ async function run(limit: number, leagueId: string | null) {
      */
     const { data: aiOffers } = await supabaseAdmin.rpc('ai_offers_round', { p_max: 2 })
 
+    /**
+     * ---- 1a. turn the cards of every finished match into suspensions -----
+     *
+     * BEFORE the two passes below, and that is the whole reason it sits
+     * here. repairAiLineups builds a computer club's side from its squad and
+     * has never heard of a ban; coverInjuriesSoon covers the sides about to
+     * play. Both need to know who is suspended, so the bans this round
+     * earned are imposed first.
+     */
+    const disciplined = await applyDueDiscipline()
+
     // ---- 1b. put right any computer side that cannot take the field -------
     const repaired = await repairAiLineups()
 
@@ -668,6 +790,9 @@ async function run(limit: number, leagueId: string | null) {
     if (played.length > 0) {
       await restoreFinished()
       finished += await finishDueMatches()
+      /* and discipline those too, rather than leaving them to the next tick:
+         the next kickoff may be inside two minutes */
+      await applyDueDiscipline()
     }
 
     // a walkover IS an attempt: the fixture is done with, so it must not be
@@ -709,6 +834,7 @@ async function run(limit: number, leagueId: string | null) {
       liveMoved: live.moved,
       liveErrors: live.failed,
       finished,
+      disciplined,
       coveredClubs: covered,
       repairedLineups: repaired,
       played: played.length,

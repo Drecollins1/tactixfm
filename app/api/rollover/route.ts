@@ -48,6 +48,49 @@ async function ageIfDue() {
   return { season: season.season_number, result: data, summary }
 }
 
+/**
+ * AND EVERY CARD OF THE SEASON IS WIPED (chat 94, Ola's amendment: "clear
+ * accumulated yellows and all remaining card suspensions, including
+ * red-card bans. No unserved suspension carries into the new season").
+ *
+ * ITS OWN PASS, not a line inside ageIfDue. A season is aged once under
+ * apply_ageing's own aged_at claim; were the clear part of that call and
+ * failed after it, seasonToAge would return null for ever and the clear
+ * would never happen. Found by its own query it is simply done on the next
+ * tick -- the same reason ageing is not inside the rollover itself.
+ *
+ * THE MOST RECENTLY CLOSED SEASON AND NO OTHER. Every season that closed
+ * before 090 existed also has a null discipline_cleared_at; migration 091
+ * marks those as cleared precisely so this cannot walk backwards through
+ * them, clearing every live suspension in the game once per tick. Asking
+ * for the newest closed season is the second half of the same thought.
+ *
+ * IT PRESERVES THE RECORD. clear_discipline_at_rollover zeroes counters on
+ * players. Every card ever shown stays in its match's own commentary and no
+ * match row is touched.
+ */
+async function clearDisciplineIfDue() {
+  const { data } = await supabaseAdmin
+    .from('seasons')
+    .select('id, season_number, discipline_cleared_at')
+    .eq('is_active', false)
+    .order('season_number', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (!data || data.discipline_cleared_at) return null
+
+  const { data: out, error } = await supabaseAdmin
+    .rpc('clear_discipline_at_rollover', { p_season: data.id })
+  if (error) {
+    /* not fatal: the season is closed either way and the next tick finds
+       this undone and does it. Said out loud, though -- a ban that should
+       have been lifted is a player a manager cannot pick. */
+    console.error('could not clear discipline at the rollover:', error.message)
+    return { season: data.season_number, error: error.message }
+  }
+  return { season: data.season_number, result: out }
+}
+
 // 120, not 60, since chat 41: the call that closes a season now ages it too
 export const maxDuration = 120
 
@@ -109,10 +152,12 @@ async function tooEarly(): Promise<boolean> {
 async function apply() {
   if (await tooEarly()) {
     const aged = await ageIfDue()
+    const cleared = await clearDisciplineIfDue()
     return NextResponse.json({
       ok: true,
       rolled: false,
       aged,
+      cleared,
       reason: 'The rollover waits until 22:00 WAT on the season\'s last Sunday.',
     })
   }
@@ -137,10 +182,12 @@ async function apply() {
 
   if (!run.rolled) {
     const aged = await ageIfDue()
+    const cleared = await clearDisciplineIfDue()
     return NextResponse.json({
       ok: true,
       rolled: false,
       aged,
+      cleared,
       drained: run.drained,
       remaining: run.remaining,
       batches: run.batches,
@@ -149,6 +196,7 @@ async function apply() {
   }
 
   const aged = await ageIfDue()
+  const cleared = await clearDisciplineIfDue()
 
   return NextResponse.json({
     ok: true,
@@ -158,6 +206,7 @@ async function apply() {
     drained: run.drained,
     batches: run.batches,
     aged,
+    cleared,
   })
 }
 

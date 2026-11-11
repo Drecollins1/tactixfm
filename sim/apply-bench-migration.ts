@@ -1,8 +1,8 @@
 /**
- * Tactix FM — put 089 on the bench
+ * Tactix FM — put a migration on the bench
  *
- *   npx --yes tsx sim/apply-089-bench.ts
- *   npx --yes tsx sim/apply-089-bench.ts --dry-run
+ *   npx --yes tsx sim/apply-bench-migration.ts supabase/migrations/091_x.sql
+ *   npx --yes tsx sim/apply-bench-migration.ts supabase/migrations/091_x.sql --dry-run
  *
  * THE BENCH ONLY (project zmbyehqbmvbooxrhxhkw). requireBenchConnection
  * asks the database which one it is before a single statement runs, so a
@@ -10,18 +10,35 @@
  * answer rather than by reading the string -- the lesson of the guard work
  * in PR #9, where a substring check accepted every project in the world.
  *
- * WHAT IT RECORDS FIRST. The current definitions of the four functions 089
- * replaces are written to .089-bench/before.sql before anything is applied,
- * so the bench can be put back exactly as it was without archaeology.
+ * WHAT IT RECORDS FIRST, AND WHY IT WILL NOT OVERWRITE IT.
+ *
+ * The current definitions of every function the migration replaces go to
+ * .<nnn>-bench/before.sql before anything is applied. ONE FOLDER PER
+ * MIGRATION, and an existing recording is REFUSED rather than replaced.
+ *
+ * Both rules are scar tissue. This script once wrote into a single fixed
+ * folder, so applying 090 destroyed the exact capture taken before 089, and
+ * 089's rollback had to be reconstructed from the migrations instead -- a
+ * claim about what the bench should have held, not a record of what it did.
+ * A second run of the SAME migration would do the same damage, recording the
+ * post-change definitions over the pre-change ones, which is why an existing
+ * file stops the run instead of being written through.
  */
 import { Client } from 'pg'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
 
 const DRY = process.argv.includes('--dry-run')
-/** the migration to apply; 089 unless another is named on the command line */
-const MIGRATION = process.argv.find((a) => a.endsWith('.sql'))
-  ?? 'supabase/migrations/089_a_man_sent_off_takes_no_further_part.sql'
+const FORCE = process.argv.includes('--keep-existing-recording')
+/** the migration to apply. It must be NAMED: guessing one is how the wrong
+ *  thing gets applied, and this script used to default to 089. */
+function named(): string {
+  const found = process.argv.find((a) => a.endsWith('.sql'))
+  if (found) return found
+  console.error('name the migration: npx tsx sim/apply-bench-migration.ts supabase/migrations/NNN_x.sql')
+  process.exit(1)
+}
+const MIGRATION = named()
 /** every function the named migration defines, read out of the file itself */
 const TOUCHES = [...new Set(
   [...readFileSync(MIGRATION, 'utf8').matchAll(/create or replace function public.([a-z_]+)/gi)]
@@ -68,8 +85,23 @@ async function main() {
     // recorded before 089 -- which is exactly what it did once
     const dir = `.${(MIGRATION.split('/').pop() ?? 'mig').slice(0, 3)}-bench`
     mkdirSync(dir, { recursive: true })
-    writeFileSync(`${dir}/before.sql`, before.join('\n'))
-    console.log(`   written to ${dir}/before.sql\n`)
+    const at = `${dir}/before.sql`
+    if (existsSync(at) && !FORCE) {
+      // the one already there was taken BEFORE the change; this one would be
+      // taken after it. Replacing the first with the second is how the
+      // pre-089 capture was lost.
+      throw new Error(
+        `${at} already exists and holds an EARLIER capture. Refusing to ` +
+        `overwrite it: a second run records post-change definitions. Move ` +
+        `it aside first, or pass --keep-existing-recording to apply without ` +
+        `recording again.`)
+    }
+    if (existsSync(at) && FORCE) {
+      console.log(`   ${at} kept as it is (earlier capture); nothing recorded now\n`)
+    } else {
+      writeFileSync(at, before.join('\n'))
+      console.log(`   written to ${at}\n`)
+    }
 
     if (DRY) { console.log('--dry-run: nothing applied.'); return }
 

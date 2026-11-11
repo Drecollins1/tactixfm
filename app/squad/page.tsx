@@ -60,6 +60,10 @@ interface Player {
   profile: string | null
   freshness?: number
   injured_for?: number
+  /** league matches he must still miss: he cannot be picked at all */
+  ban_matches?: number | null
+  /** straight-red, second-yellow or five-yellows */
+  ban_reason?: string | null
   plays?: string | null
   /** where he stands on the pitch, as it was last saved */
   pitch_slot?: number | null
@@ -778,6 +782,20 @@ export default function SquadPage() {
   const chosenFit = chosen && chosenAt ? fitOf(chosen.position, chosenAt) : 1
   const legs = (p: Player) => (typeof p.freshness === 'number' ? p.freshness : 100)
   const hurt = (p: Player) => (p.injured_for ?? 0) > 0
+  /**
+   * SUSPENDED, FOR HOW LONG, AND WHY (chat 94).
+   *
+   * Beside hurt() rather than folded into it. The two read alike on a screen
+   * -- he is not available -- but they are not the same thing and a manager
+   * acts on them differently: an injury is bad luck and heals, a ban is his
+   * own player's doing and is counted down in matches.
+   */
+  const banned = (p: Player) => (p.ban_matches ?? 0) > 0
+  const banWords = (p: Player) => {
+    const n = p.ban_matches ?? 0
+    const why = p.ban_reason ? ` (${p.ban_reason.replace(/-/g, ' ')})` : ''
+    return `Suspended — ${n} more ${n === 1 ? 'match' : 'matches'}${why}`
+  }
   const onFocus = players.filter((p) => p.training_focus).length
   const against = pairWith ? byId.get(pairWith) ?? null : null
   const plan = chosen && against ? swapPlan(chosen, against) : null
@@ -805,7 +823,9 @@ export default function SquadPage() {
           {p.apps ?? 0} {(p.apps ?? 0) === 1 ? 'app' : 'apps'}<br />
           {p.retiring ? <>Retiring after this season<br /></> : null}
           {roleOf(p)}<br />
-          {hurt(p)
+          {banned(p)
+            ? banWords(p)
+            : hurt(p)
             ? `Injured — out for ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
             : `Legs ${legs(p)} / 100`}
         </small>
@@ -1061,7 +1081,9 @@ export default function SquadPage() {
                 </span>
                 <p className={`sq-legstext${hurt(chosen) ? ' hurt' : ''}`}>
                   Legs {legs(chosen)} / 100
-                  {hurt(chosen)
+                  {banned(chosen)
+                    ? ` · ${banWords(chosen).replace('Suspended — ', 'suspended, ')}`
+                    : hurt(chosen)
                     ? ` · injured, out for ${chosen.injured_for} ${chosen.injured_for === 1 ? 'match' : 'matches'}`
                     : ''}
                 </p>
@@ -1247,7 +1269,9 @@ export default function SquadPage() {
                     <span className="nm">
                       <span>{p.name}</span>
                       <small>
-                        {hurt(p)
+                        {banned(p)
+                          ? banWords(p).replace('Suspended — ', 'Suspended · ')
+                          : hurt(p)
                           ? `Injured · ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
                           : `${p.age} yrs · legs ${legs(p)}`}
                         {p.profile ? ` · ${p.profile}` : ''}

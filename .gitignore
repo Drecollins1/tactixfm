@@ -104,3 +104,11 @@ lib/engine/match-engine.before.ts
 .089-bench/
 .discipline-e2e/
 .090-bench/
+
+# chat 94: the bench's definitions before 091, and the journey's recorded
+# rows. Both hold copies of bench rows or definitions -- never committed.
+# .091-bench/before.sql is the only EXACT pre-change capture there is, so it
+# is kept on disk rather than regenerated: a second run would record the
+# post-change definitions over it, which is how the pre-089 one was lost.
+.091-bench/
+.discipline-journey/

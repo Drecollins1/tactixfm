@@ -593,7 +593,21 @@ export function diffLineup(saved: Lineup, now: Lineup): Change[] {
 
 export interface Candidate extends Man {
   injured_for?: number | null
+  /** league matches he must still miss; > 0 means he cannot be picked at all */
+  ban_matches?: number | null
 }
+
+/**
+ * AVAILABLE TO BE PICKED AT ALL (chat 94).
+ *
+ * An injured man is left out of the eleven but may still sit on the bench --
+ * he will be fit again, and bestBench deliberately keeps him. A SUSPENDED
+ * man can be in neither list: set_lineup refuses a lineup containing him, so
+ * an Auto-pick that chose him would hand the manager an eleven he cannot
+ * save, which is the exact failure bestBench's keeper rule was written to
+ * avoid.
+ */
+const suspended = (p: Candidate) => (p.ban_matches ?? 0) > 0
 
 /**
  * The strongest available eleven for a shape.
@@ -611,7 +625,7 @@ export interface Candidate extends Man {
  * Ties break by id so the same squad always gives the same eleven.
  */
 export function bestEleven(squad: Candidate[], shape: Shape): string[] {
-  const fit = squad.filter((p) => (p.injured_for ?? 0) === 0).sort(byStrength)
+  const fit = squad.filter((p) => (p.injured_for ?? 0) === 0 && !suspended(p)).sort(byStrength)
   const want: [0 | 1 | 2 | 3, number][] = [[0, 1], [1, shape.def], [2, shape.mid], [3, shape.fwd]]
 
   const picked: Candidate[] = []
@@ -642,8 +656,8 @@ export function bestEleven(squad: Candidate[], shape: Shape): string[] {
  * Diallo to reserves but he is coming back to substitute").
  */
 export function bestBench(rest: Candidate[], size = 7): string[] {
-  const fit = rest.filter((p) => (p.injured_for ?? 0) === 0).sort(byStrength)
-  const hurt = rest.filter((p) => (p.injured_for ?? 0) > 0).sort(byStrength)
+  const fit = rest.filter((p) => (p.injured_for ?? 0) === 0 && !suspended(p)).sort(byStrength)
+  const hurt = rest.filter((p) => (p.injured_for ?? 0) > 0 && !suspended(p)).sort(byStrength)
   const bench = [...fit, ...hurt].slice(0, size)
 
   /**

@@ -570,10 +570,22 @@ grant execute on function public.flush_sub_queue(uuid, integer) to service_role;
 
 -- ------------------------------------------------------------ the way back
 --
--- Re-run 025's make_sub and 078/079/081's set_sub_queue and flush_sub_queue
--- to drop the three refusals, then:
+-- RECONSTRUCTED, NOT CAPTURED. The exact pre-change capture of the bench's
+-- own definitions was written to .089-bench/before.sql and then OVERWRITTEN
+-- by the 090 run, which used the same fixed folder. No exact record of what
+-- the bench held before 089 exists any more.
+--
+-- What follows is therefore a RECONSTRUCTION from this repository's
+-- migrations: a claim about what the bench SHOULD have held, not evidence of
+-- what it DID hold. Had the bench drifted from the migrations -- the very
+-- thing the production audit exists to measure -- this would restore the
+-- repository's version rather than the bench's.
+--
+--   re-run 025's make_sub, and 078/079/081's set_sub_queue and
+--   flush_sub_queue, to drop the three refusals, then:
 --
 --   drop function if exists public.sent_off_in(uuid, uuid);
 --
--- Nothing here stores anything, so there is nothing to lose by reverting: the
--- dismissals it reads were already in the commentary and stay there.
+-- Nothing here STORES anything, so reverting loses no data: the dismissals it
+-- reads were already in the commentary and stay there. That is a separate
+-- point from the definitions above, which are reconstructed.

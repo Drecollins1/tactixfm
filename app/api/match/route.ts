@@ -63,9 +63,25 @@ const MESSAGES: Record<string, string> = {
   NOT_A_SUBSTITUTE: 'Only your 7 substitutes can come on.',
   INJURED: 'That player is injured and cannot come on.',
   NEED_ONE_KEEPER: 'You must keep exactly one goalkeeper on the pitch.',
+  /**
+   * 089 and 091 both refuse, and until now neither had a sentence here --
+   * so a manager trying to bring back a man who had been sent off was told
+   * "Something went wrong: ... SENT_OFF", which is the database talking to
+   * itself in front of him.
+   */
+  SENT_OFF: 'That player has been sent off and takes no further part.',
+  SUSPENDED: 'That player is suspended and cannot play.',
 }
 
 const friendly = (message: string) => {
+  /**
+   * A SUSPENSION SAYS WHO AND FOR HOW LONG, and that detail is the whole
+   * point of it (chat 94). The table below would answer with one flat
+   * sentence and throw the count away, so a refusal that carries its own
+   * words is passed through as it stands.
+   */
+  const detailed = /SUSPENDED: (.+)$/.exec(message)
+  if (detailed) return `${detailed[1].trim().replace(/.$/, '')}.`
   for (const [code, text] of Object.entries(MESSAGES)) {
     if (message.includes(code)) return text
   }
