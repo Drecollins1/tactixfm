@@ -13,7 +13,7 @@
  *   CAPTURE_PG='<connection string>' npx --yes tsx sim/capture-definitions.ts --expect <ref>
  *       straight at the database, in a session the SERVER holds read-only.
  *
- * WHAT IT IS FOR. Migrations 089 to 097 replace functions that already
+ * WHAT IT IS FOR. Migrations 089 to 098 replace functions that already
  * exist and already have grants. Before any of that is applied to
  * production, the definitions and permissions that are there NOW have to
  * be captured -- because that capture is the rollback. The repository's own
@@ -47,7 +47,7 @@ const MIGRATIONS = path.join(ROOT, 'supabase', 'migrations')
 const OUT = path.join(ROOT, '.release')
 /** the migrations this release is made of */
 const RELEASE_FROM = 89
-const RELEASE_TO = 97
+const RELEASE_TO = 98
 
 const say = (s = '') => console.log(s)
 

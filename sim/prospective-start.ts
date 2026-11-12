@@ -19,6 +19,11 @@
  *   5. a second call changes nothing and says so
  *   6. and football played AFTER the boundary still earns a suspension,
  *      which is the half that makes the other five worth having
+ *   7. the pass is INERT between the boundary and the confirmation, which
+ *      is what removes the race with the new scheduler rather than
+ *      outrunning it
+ *   8. and a match the old engine played in that gap is excluded calmly,
+ *      by name, before discipline is allowed to begin
  *
  * THE BENCH ONLY. The project is checked by name before the first write;
  * every row touched is recorded to .prospective-start/ first and put back
@@ -137,6 +142,18 @@ async function main() {
     .neq('status', 'scheduled').order('match_date').limit(60)
   if (!history || history.length < 3) throw new Error('the bench has too little history')
 
+  /**
+   * EVERY FIXTURE ALREADY PAST ITS KICKOFF TIME.
+   *
+   * 098 refuses to draw the boundary while one exists, because the old
+   * scheduler would start it within the minute -- in the gap, with the old
+   * engine. The bench has a couple left lying around from other work, so
+   * they are recorded and moved out of reach for the run, exactly as the
+   * release would wait for them to play.
+   */
+  const { data: overdue } = await db.from('matches').select('*')
+    .eq('status', 'scheduled').lte('match_date', new Date().toISOString())
+
   /* and one fixture to play AFTER the boundary */
   const { data: ahead } = await db.from('matches').select('*')
     .eq('status', 'scheduled')
@@ -157,7 +174,9 @@ async function main() {
   const THIRD = (squad as Row[]).filter((p) => p.position !== 'GK')[2]
 
   mkdirSync('.prospective-start', { recursive: true })
-  const touched = [...(history as Row[]), FUTURE, OLD_ENGINE]
+  const touched = [...(history as Row[]), FUTURE, OLD_ENGINE,
+    ...((overdue ?? []) as Row[]).filter((m) =>
+      m.id !== FUTURE.id && m.id !== OLD_ENGINE.id)]
   const saved: Saved = {
     matches: touched.map((m) => {
       const row: Row = { id: m.id }
@@ -184,6 +203,8 @@ async function main() {
   }
   process.on('SIGINT', () => { void restore().then(() => process.exit(130)) })
 
+  const minsAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString()
+  const minsAhead = (n: number) => new Date(Date.now() + n * 60_000).toISOString()
   const matchNow = async (id: string) => (await db.from('matches')
     .select('*').eq('id', id).maybeSingle()).data as Row
   const manNow = async (id: string) => (await db.from('players')
@@ -227,7 +248,7 @@ async function main() {
       JSON.stringify((await matchNow(first.id as string)).commentary).includes('straight'))
 
     /* ====================================== 2. the settled window ====== */
-    rule('2. IT WILL NOT DRAW THE LINE WHILE A MATCH IS BEING PLAYED')
+    rule('2. IT WILL NOT DRAW THE LINE UNLESS THE WINDOW IS REALLY CLEAR')
     await db.from('matches').update({ status: 'live' }).eq('id', first.id as string)
     const refused = await db.rpc('activate_discipline')
     ok('a live match refuses the activation outright',
@@ -238,6 +259,43 @@ async function main() {
     ok('and nothing was written: no boundary, no exclusion',
       (none ?? 0) === 0, String(none ?? 0))
     await db.from('matches').update({ status: first.status }).eq('id', first.id as string)
+
+    /**
+     * AND A FIXTURE ALREADY PAST ITS KICKOFF TIME.
+     *
+     * This is the one that keeps the gap empty. A due fixture will be
+     * started by the scheduler within the minute, and in the gap that
+     * scheduler is the OLD one -- so the match would be played by the old
+     * engine and the release would have to deal with it afterwards.
+     */
+    await db.from('matches').update({ match_date: minsAgo(5) }).eq('id', FUTURE.id as string)
+    const dueOne = await db.rpc('activate_discipline')
+    ok('a fixture already due refuses it too',
+      /FIXTURES_ALREADY_DUE/.test(dueOne.error?.message ?? ''),
+      dueOne.error?.message ?? 'it went ahead')
+
+    /* AND TOO LITTLE ROOM BEFORE THE NEXT ONE.
+       Everything else due is moved out of reach first, or the refusal
+       above answers again -- which is the right precedence and the wrong
+       thing to be measuring here. */
+    for (const m of ((overdue ?? []) as Row[]).filter((x) => x.id !== FUTURE.id)) {
+      await db.from('matches').update({ match_date: minsAhead(60 * 24 * 7) })
+        .eq('id', m.id as string)
+    }
+    await db.from('matches').update({ match_date: minsAhead(10) }).eq('id', FUTURE.id as string)
+    const tooTight = await db.rpc('activate_discipline')
+    ok('and ten minutes to the next kickoff is not enough room',
+      /NOT_ENOUGH_CLEAR_TIME/.test(tooTight.error?.message ?? ''),
+      tooTight.error?.message ?? 'it went ahead')
+    ok('still nothing written by any of the three refusals',
+      ((await db.from('discipline_activation')
+        .select('one', { count: 'exact', head: true })).count ?? 0) === 0)
+
+    /* out of reach, as the release would simply wait for them to play */
+    for (const m of [...((overdue ?? []) as Row[]), FUTURE, OLD_ENGINE]) {
+      await db.from('matches').update({ match_date: minsAhead(60 * 24 * 7) })
+        .eq('id', m.id as string)
+    }
 
     /* and there is nothing for 097 to do while there is no boundary */
     const tooSoon = await db.rpc('exclude_old_engine_match', { p_match: first.id })
@@ -260,8 +318,8 @@ async function main() {
     const out = await db.rpc('activate_discipline')
     const said = (out.data ?? {}) as {
       already?: boolean; activatedAt?: string; matchesExcluded?: number
-      newestExcluded?: string; dueAndStillToPlay?: number
-      playersCarryingAtActivation?: number
+      newestExcluded?: string; nextKickoff?: string; minutesClear?: number
+      playersCarryingAtActivation?: number; appLiveAt?: string | null
     }
     ok('it ran, and says how many matches it excluded',
       !out.error && said.already === false && said.matchesExcluded === history.length,
@@ -269,6 +327,10 @@ async function main() {
     ok('and records the exact boundary',
       typeof said.activatedAt === 'string' && !Number.isNaN(Date.parse(said.activatedAt!)),
       String(said.activatedAt))
+    ok('with the room it had, written down beside it',
+      (said.minutesClear ?? 0) >= 45, String(said.minutesClear))
+    ok('and the application is NOT live yet',
+      said.appLiveAt === null || said.appLiveAt === undefined, String(said.appLiveAt))
     const { count: left } = await db.from('matches')
       .select('id', { count: 'exact', head: true })
       .eq('discipline_applied', false).neq('status', 'scheduled')
@@ -314,45 +376,21 @@ async function main() {
     ok('and there is still exactly one boundary on record',
       (rows ?? 0) === 1, String(rows ?? 0))
 
-    /* ============================================ 5. and from here ===== */
-    rule('5. BUT FOOTBALL PLAYED AFTER THE LINE STILL EARNS A SUSPENSION')
+    /* ================================== 5. the pass is inert yet ======= */
+    rule('5. AND NOTHING IS DISCIPLINED UNTIL THE NEW APP IS CONFIRMED LIVE')
     /**
-     * The half that makes the rest worth having. A fixture completed after
-     * the boundary, with a straight red in it, going through the real
-     * catch-up pass -- the same one that found nothing to do above.
-     */
-    const futureSide = FUTURE.home_club_id === club.id ? 'home' : 'away'
-    const later = new Date(Date.parse(said.activatedAt!) + 60_000).toISOString()
-    await db.from('matches').update({
-      status: 'completed', is_friendly: false, discipline_applied: false,
-      match_date: later, started_at: later, full_time_at: later,
-      stats_applied: true, lineup_before: null,
-      commentary: [card(50, 'red_card', NEW_MAN, futureSide, 'straight')],
-    }).eq('id', FUTURE.id as string)
-
-    const swept = await db.rpc('apply_due_discipline', { p_max: 50 })
-    const done = (swept.data ?? {}) as { processed?: number; matches?: unknown[] }
-    ok('the catch-up pass has exactly one match to do: the new one',
-      done.processed === 1, JSON.stringify(done.processed))
-    const newMan = await manNow(NEW_MAN.id as string)
-    ok('and the sending-off in it carries its three matches',
-      (newMan.ban_matches as number) === 3, String(newMan.ban_matches))
-    const stillClear = await manNow(OLD.id as string)
-    ok('while the man sent off before the line is still not suspended',
-      (stillClear.ban_matches as number) === 0, String(stillClear.ban_matches))
-
-    /* ======================= 6. the gap between the line and the deploy = */
-    rule('6. AND A MATCH THE OLD ENGINE PLAYED AFTER THE LINE, EXCLUDED BY HAND')
-    /**
-     * The one way a match can be treated as a fully supported
-     * post-activation match when it was not: the old application's
-     * scheduler starts a fixture in the minutes between activation and the
-     * deployment, plays it with no cover and no gate, and the new code
-     * then disciplines it as though it had been played properly.
+     * THE RACE, REMOVED RATHER THAN OUTRUN.
      *
-     * 097 is the named, guarded, recorded way to take that match out --
-     * and it is guarded at both ends, because "exclude a match" is
-     * otherwise indistinguishable from "cancel a suspension".
+     * Between the boundary and the deployment the OLD application is
+     * still running, and it can still start and finish a fixture. The
+     * first tick of the new code would discipline that match within the
+     * minute -- long before anybody could read a list and exclude it by
+     * hand, and excluding it afterwards is no answer, because by then
+     * real players are suspended.
+     *
+     * So the pass does nothing at all until confirm_app_live(). Here is
+     * that match, completed in the gap, and here is the pass declining to
+     * touch it.
      */
     const oldSide = OLD_ENGINE.home_club_id === club.id ? 'home' : 'away'
     const inTheGap = new Date(Date.parse(said.activatedAt!) + 120_000).toISOString()
@@ -362,6 +400,29 @@ async function main() {
       stats_applied: true, lineup_before: null,
       commentary: [card(60, 'red_card', THIRD, oldSide, 'straight')],
     }).eq('id', OLD_ENGINE.id as string)
+
+    const inert = await db.rpc('apply_due_discipline', { p_max: 50 })
+    const waited = (inert.data ?? {}) as { processed?: number; skipped?: string }
+    ok('the catch-up pass does nothing, and says what it is waiting for',
+      waited.processed === 0 && waited.skipped === 'AWAITING_APP_CONFIRMATION',
+      JSON.stringify(waited))
+    ok('so the sending-off in the old engine match imposed nothing',
+      ((await manNow(THIRD.id as string)).ban_matches as number) === 0,
+      String((await manNow(THIRD.id as string)).ban_matches))
+    const oneMatch = await db.rpc('apply_match_discipline', { p_match: OLD_ENGINE.id })
+    ok('and a direct call on that match is refused the same way',
+      ((oneMatch.data ?? {}) as { skipped?: string }).skipped === 'AWAITING_APP_CONFIRMATION',
+      JSON.stringify(oneMatch.data ?? oneMatch.error).slice(0, 120))
+    ok('the match is still unclaimed, so nothing has been half-done to it',
+      (await matchNow(OLD_ENGINE.id as string)).discipline_applied === false)
+
+    /* =========================== 6. excluded, and only then confirmed == */
+    rule('6. THE OLD-ENGINE MATCH IS EXCLUDED BY NAME, AND ONLY THEN DOES IT BEGIN')
+    const tooEarly = await db.rpc('confirm_app_live')
+    ok('confirming is refused while that match is outstanding, and it is named',
+      /OLD_ENGINE_MATCHES_OUTSTANDING/.test(tooEarly.error?.message ?? '')
+      && (tooEarly.error?.message ?? '').includes(String(OLD_ENGINE.id)),
+      (tooEarly.error?.message ?? 'it went ahead').slice(0, 160))
 
     const excluded = await db.rpc('exclude_old_engine_match', { p_match: OLD_ENGINE.id })
     const ex = (excluded.data ?? {}) as {
@@ -374,11 +435,23 @@ async function main() {
       (ex.oldEngineMatches ?? []).includes(OLD_ENGINE.id as string),
       JSON.stringify(ex.oldEngineMatches))
 
+    const live = await db.rpc('confirm_app_live')
+    const confirmed = (live.data ?? {}) as { appLiveAt?: string; outstandingAccepted?: number }
+    ok('now the application can be confirmed live',
+      !live.error && typeof confirmed.appLiveAt === 'string',
+      live.error?.message ?? JSON.stringify(confirmed).slice(0, 140))
+    ok('with nothing outstanding when it was',
+      confirmed.outstandingAccepted === 0, String(confirmed.outstandingAccepted))
+    const twiceLive = await db.rpc('confirm_app_live')
+    ok('and confirming twice changes nothing',
+      ((twiceLive.data ?? {}) as { already?: boolean }).already === true,
+      JSON.stringify(twiceLive.data ?? twiceLive.error).slice(0, 120))
+
     const sweptAgain = await db.rpc('apply_due_discipline', { p_max: 50 })
-    ok('so the catch-up pass has nothing left to do',
+    ok('the pass now runs, and has nothing left to do',
       ((sweptAgain.data ?? {}) as { processed?: number }).processed === 0,
-      JSON.stringify((sweptAgain.data ?? {}) as Row))
-    ok('and the sending-off in it imposed nothing',
+      JSON.stringify(sweptAgain.data ?? {}))
+    ok('the sending-off in the excluded match still imposed nothing',
       ((await manNow(THIRD.id as string)).ban_matches as number) === 0,
       String((await manNow(THIRD.id as string)).ban_matches))
 
@@ -403,6 +476,33 @@ async function main() {
     ok('and a fixture still to play is refused: it will be played in full',
       /NOT_STARTED/.test(unplayed.error?.message ?? ''),
       unplayed.error?.message ?? 'it went ahead')
+
+    /* ============================================ 7. and from here ===== */
+    rule('7. BUT FOOTBALL PLAYED AFTER THE LINE STILL EARNS A SUSPENSION')
+    /**
+     * The half that makes the rest worth having. A fixture completed after
+     * the boundary, with a straight red in it, going through the real
+     * catch-up pass -- the same one that found nothing to do above.
+     */
+    const futureSide = FUTURE.home_club_id === club.id ? 'home' : 'away'
+    const later = new Date(Date.parse(said.activatedAt!) + 60_000).toISOString()
+    await db.from('matches').update({
+      status: 'completed', is_friendly: false, discipline_applied: false,
+      match_date: later, started_at: later, full_time_at: later,
+      stats_applied: true, lineup_before: null,
+      commentary: [card(50, 'red_card', NEW_MAN, futureSide, 'straight')],
+    }).eq('id', FUTURE.id as string)
+
+    const swept = await db.rpc('apply_due_discipline', { p_max: 50 })
+    const done = (swept.data ?? {}) as { processed?: number; matches?: unknown[] }
+    ok('the catch-up pass has exactly one match to do: the new one',
+      done.processed === 1, JSON.stringify(done.processed))
+    const newMan = await manNow(NEW_MAN.id as string)
+    ok('and the sending-off in it carries its three matches',
+      (newMan.ban_matches as number) === 3, String(newMan.ban_matches))
+    const stillClear = await manNow(OLD.id as string)
+    ok('while the man sent off before the line is still not suspended',
+      (stillClear.ban_matches as number) === 0, String(stillClear.ban_matches))
   } finally {
     await restore()
   }

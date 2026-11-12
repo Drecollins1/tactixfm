@@ -557,10 +557,10 @@ minimum-side enforcement is still off.
 
 | | |
 |---|---|
-| migrations | 089 to **097**, in that order, then one call: `select public.activate_discipline();` |
+| migrations | 089 to **098**, in that order, then two calls with the deployment between them: `select public.activate_discipline();` before it, `select public.confirm_app_live();` after |
 | new columns | `players.yellows_season`, `ban_matches`, `ban_since`, `ban_reason`, `bans`; `matches.discipline_applied`; `seasons.discipline_cleared_at` |
 | new tables | `discipline_activation` — one row, the boundary and its count |
-| new functions | `sent_off_in`, `is_suspended`, `apply_match_discipline`, `apply_due_discipline`, `clear_discipline_at_rollover`, `cover_suspensions`, `ban_summary`, `took_part`, `activate_discipline`, `exclude_old_engine_match` — all `service_role` only |
+| new functions | `sent_off_in`, `is_suspended`, `apply_match_discipline`, `apply_due_discipline`, `clear_discipline_at_rollover`, `cover_suspensions`, `ban_summary`, `took_part`, `activate_discipline`, `exclude_old_engine_match`, `confirm_app_live` — all `service_role` only |
 | rewritten functions | `set_lineup`, `make_sub`, `set_sub_queue`, `flush_sub_queue` |
 | app | the scheduler's discipline pass and hold, `lib/kickoffGate.ts`, `/api/play`, the squad screen's badges and Auto-pick |
 
@@ -600,15 +600,19 @@ caller of the discipline pass is the route *in this branch*. Production's
 deployed scheduler has never heard of it. That is why the deploy is the
 last step and not the first.
 
-**And the gap itself has a rule**, because the old scheduler can still
-start a fixture after the boundary: a match the old engine played after
-activation is never left to be disciplined as though it had been covered.
-097 excludes it by name and writes the id onto the activation record, and
-the release stops rather than deploying into a round that has already
-started. The checks, the margin and the stop conditions are in
+**And the gap itself is closed rather than watched.** The old scheduler
+can still start a fixture after the boundary, and the first tick of the
+new code would discipline that match within the minute — faster than
+anyone could exclude it by hand, and excluding it afterwards is no answer
+because by then real players are suspended. So **098** makes the
+discipline pass inert while a boundary exists and the application has not
+been confirmed live: deploy, look at what started in the gap, exclude each
+one by name with **097**, and only then `confirm_app_live()`. Nothing has
+to be fast and nothing is reversed. The window guards, the per-stage stop
+conditions and the rollback are in
 [RELEASE-CARDS-AND-SUSPENSIONS.md](RELEASE-CARDS-AND-SUSPENSIONS.md).
 
-*Evidence: `sim/prospective-start.ts`, 24 checks — the refusal while a
+*Evidence: `sim/prospective-start.ts`, 37 checks — the refusal while a
 match is live, the exclusion and its recorded count, no ban and no yellow
 imposed by it, commentary and statistics identical field for field, a
 second call changing nothing, and a match completed after the boundary
@@ -676,7 +680,7 @@ touched by this work.
 | `sim/ban-timeline.ts` | 56 checks: which match serves which sanction, against a timeline written out by hand, with the same football processed in three orders; and section E, two fixtures of one club at the same time, run against 093's definition and 094's. Records and restores. |
 | `sim/kickoff-hold.ts` | 27 checks on the hold, through the real scheduler and the real Play button: the reason, the fixture left scheduled, other clubs playing on, a friendly not held, and recovery under two concurrent ticks. Records and restores. |
 | `sim/friendly-eligibility.ts` | 25 checks on a league ban being a league ban: Auto-pick with no database, then every door asked both ways against the bench's own functions. Records and restores. |
-| `sim/prospective-start.ts` | 24 checks on the release's own boundary step: the refusal while a match is played, the exclusion and its count, nothing imposed by it, the record intact, a safe retry, football after the line still earning a ban, and 097: a match the old engine played in the gap, excluded by name and refused for anything else. Records and restores. |
+| `sim/prospective-start.ts` | 37 checks on the release's own boundary step: the refusal while a match is played, the exclusion and its count, nothing imposed by it, the record intact, a safe retry, football after the line still earning a ban, the pass inert until the application is confirmed live, and a match the old engine played in the gap excluded by name before it. Records and restores. |
 | `sim/capture-definitions.ts` | reads a project's current definitions, grants and columns in a server-held read-only session, writes the rollback to `.release/`, and says which of them differ from the repository's last pre-089 text. |
 | `sim/badge-shot.ts` | 3 checks on what the squad screen actually says, signed in at 392x850, read out of the rendered page. Read-only. |
 | `sim/apply-bench-migration.ts` | puts a named migration on the bench, recording the previous definitions to `.<nnn>-bench/before.sql` first and refusing to overwrite one. |

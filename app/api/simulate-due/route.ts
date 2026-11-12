@@ -597,17 +597,29 @@ async function resolveForfeit(
  * every completed-and-unapplied match and not only the ones this run
  * finished. A match still LIVE is a different matter -- see playMatch.
  */
-async function applyDueDiscipline(): Promise<number> {
+async function applyDueDiscipline(): Promise<{ processed: number; waiting: boolean }> {
   try {
     const { data, error } = await db.rpc('apply_due_discipline', { p_max: 50 })
     if (error) throw new Error(error.message)
-    return Number((data as { processed?: number } | null)?.processed ?? 0)
+    const out = (data ?? {}) as { processed?: number; skipped?: string }
+    /**
+     * THE RELEASE IS MID-FLIGHT (098). A boundary has been drawn and the
+     * application has not been confirmed live yet, so the pass is inert
+     * on purpose: it is waiting for any fixture the OLD engine played in
+     * the gap to be excluded first. It is not a failure and not an alert
+     * -- but it must be visible in the reply, or a release left half
+     * finished would look exactly like a quiet league.
+     */
+    return {
+      processed: Number(out.processed ?? 0),
+      waiting: out.skipped === 'AWAITING_APP_CONFIRMATION',
+    }
   } catch (e) {
     console.error('could not apply discipline:', e instanceof Error ? e.message : e)
     await alertOwner('discipline',
       'Match discipline could not be applied',
       e instanceof Error ? e.message : 'unknown error')
-    return 0
+    return { processed: 0, waiting: false }
   }
 }
 
@@ -725,7 +737,8 @@ async function run(limit: number, leagueId: string | null) {
      * play. Both need to know who is suspended, so the bans this round
      * earned are imposed first.
      */
-    const disciplined = await applyDueDiscipline()
+    const discipline = await applyDueDiscipline()
+    const disciplined = discipline.processed
 
     // ---- 1b. put right any computer side that cannot take the field -------
     const repaired = await repairAiLineups()
@@ -850,6 +863,8 @@ async function run(limit: number, leagueId: string | null) {
       /* and discipline those too, rather than leaving them to the next tick:
          the next kickoff may be inside two minutes */
       await applyDueDiscipline()
+      /* (whether it is waiting is the same answer as the pass above,
+         and one field in the reply is enough to say so) */
     }
 
     // a walkover IS an attempt: the fixture is done with, so it must not be
@@ -920,6 +935,7 @@ async function run(limit: number, leagueId: string | null) {
       liveErrors: live.failed,
       finished,
       disciplined,
+      disciplineWaiting: discipline.waiting,
       coveredClubs: covered,
       repairedLineups: repaired,
       played: played.length,

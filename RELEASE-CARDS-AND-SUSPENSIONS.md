@@ -18,8 +18,8 @@ The policy, the evidence and the limitations are in
 |---|---|
 | branch | `cards-and-suspensions` |
 | commit | the tip of that branch — the commit this document arrived in |
-| migrations | **089, 090, 091, 092, 093, 094, 095, 096, 097** |
-| activation | one call: `select public.activate_discipline();` |
+| migrations | **089 to 098**, in that order |
+| activation | two calls, with the deployment between them: `select public.activate_discipline();` before, `select public.confirm_app_live();` after |
 | app | `lib/kickoffGate.ts` (new), `lib/playMatch.ts`, `lib/squadShape.ts`, `app/api/simulate-due/route.ts`, `app/api/play/route.ts`, `app/api/squad/route.ts`, `app/api/match/route.ts`, `app/squad/page.tsx` |
 | out of scope | Release B; the 11 November 2026 audit's three drifted functions (`apply_rollover`, `cover_injuries`, `announce_change`) and its six production-only ones; legacy reds without `redKind`, which stay unresolved |
 
@@ -31,7 +31,7 @@ a league kickoff; everything is cleared at the season rollover; and
 
 **The bench evidence, all with recorded originals and restoration read back
 field by field:** `kickoff-hold` 27, `friendly-eligibility` 25,
-`prospective-start` 24, `badge-shot` 3, `discipline-journey` 69,
+`prospective-start` 37, `badge-shot` 3, `discipline-journey` 69,
 `ban-timeline` 56, `discipline-e2e` 21, `sent-off-e2e` 12, `second-yellow`
 9, `cards-identity` 24, plus `queue-e2e` for the three substitution
 functions 095 rewrites. `npx next build` clean.
@@ -70,9 +70,20 @@ nothing.** It returns one row and one column — a JSON document. Click the
 cell, copy it, and save it in the worktree as `.release/production.json`.
 
 ```sql
+-- Tactix FM: what is on this project now, for the cards-and-suspensions release.
+--
+-- READ-ONLY. One row, one column, a JSON document. Run it in the SQL
+-- editor of the project being released to, click the cell, copy it, and
+-- save it as .release/production.json in the worktree.
+--
+-- It reads the catalogue and nothing else: no game row is touched, and
+-- nothing is written.
+
 select jsonb_pretty(jsonb_build_object(
   'capturedAt', now(),
   'database',   current_database(),
+  -- the bench carries this marker and production does not: it is how the
+  -- comparison knows which project it is looking at
   'benchMarker', to_regclass('public.__tactix_test_only')::text,
   'functions', coalesce((
     select jsonb_agg(jsonb_build_object(
@@ -96,12 +107,7 @@ select jsonb_pretty(jsonb_build_object(
       from pg_proc p
       join pg_namespace n on n.oid = p.pronamespace
      where n.nspname = 'public'
-       and p.proname in ('activate_discipline', 'apply_due_discipline',
-                         'apply_match_discipline', 'ban_summary',
-                         'clear_discipline_at_rollover', 'cover_suspensions',
-                         'exclude_old_engine_match', 'flush_sub_queue',
-                         'is_suspended', 'make_sub', 'sent_off_in',
-                         'set_lineup', 'set_sub_queue', 'took_part')), '[]'::jsonb),
+       and p.proname in ('activate_discipline', 'apply_due_discipline', 'apply_match_discipline', 'ban_summary', 'clear_discipline_at_rollover', 'confirm_app_live', 'cover_suspensions', 'exclude_old_engine_match', 'flush_sub_queue', 'is_suspended', 'make_sub', 'sent_off_in', 'set_lineup', 'set_sub_queue', 'took_part')), '[]'::jsonb),
   'columns', coalesce((
     select jsonb_agg(jsonb_build_object(
              'table_name', table_name, 'column_name', column_name)
@@ -116,12 +122,30 @@ select jsonb_pretty(jsonb_build_object(
 ))::text as capture;
 ```
 
+**Saving the answer.** It is one row and one column called `capture`, and
+the value is a JSON document a few hundred kilobytes long. In the Supabase
+SQL editor:
+
+1. run it, and the grid shows a single cell;
+2. click the cell to open it, then **select all of its text and copy** —
+   or use the grid's **Export → JSON / Download CSV** if you prefer;
+3. save it in the worktree as **`.release/production.json`**.
+
+Two things about the file. If you copy the cell, the file must be the JSON
+document itself, beginning `{` and ending `}`. If you export the row
+instead, the file will be a list wrapping it — `[{"capture": "{…}"}]` —
+which is fine, but then unwrap it first, or tell me and I will: the
+importer wants the document, not the row around it. Either way nothing
+about the capture is secret — it is function definitions and grants, no
+keys and no player data — so the file can sit in `.release/`, which is
+gitignored.
+
 That query is generated from the migrations, so it cannot go stale:
-`npx --yes tsx sim/capture-definitions.ts --print-sql` writes the current
-one to `.release/capture.sql`. It carries **definitions, signatures
-(`identity`), owners, security settings, `search_path` config, the raw ACL
-and the four grants that matter**, which is everything the comparison and
-the rollback need.
+`npx --yes tsx sim/capture-definitions.ts --print-sql` rewrites
+`.release/capture.sql` and the block above is spliced from it. It carries
+**definitions, signatures (`identity`), owners, security settings,
+`search_path` config, the raw ACL and the four grants that matter**, which
+is everything the comparison and the rollback need.
 
 Then, with the file saved, either of us runs this — it touches no database:
 
@@ -208,6 +232,7 @@ editor. They WRITE.** Each file whole, in this order, each one once:
 095_a_league_ban_is_a_league_ban.sql
 096_the_policy_starts_here.sql
 097_a_match_the_old_engine_played.sql
+098_until_the_new_app_is_live.sql
 ```
 
 Two of them write data as well as schema, and both are deliberate:
@@ -223,7 +248,7 @@ calls the new functions (see "why the gap is safe" below), and 089's
 dismissal rule is the one thing that starts applying immediately, which is
 approved policy and wanted either way.
 
-### Step 3 — the fresh window check, minutes before activating (a read)
+### Step 3 — look at the window (a read)
 
 **You run this on PRODUCTION. It READS only.** Immediately before
 activating — not an hour earlier, and not from the schedule in your head:
@@ -231,22 +256,25 @@ activating — not an hour earlier, and not from the schedule in your head:
 ```sql
 select
   (select count(*) from matches where status in ('live','in_progress')) as playing,
+  (select count(*) from matches
+    where status = 'scheduled' and match_date <= now())                 as already_due,
   (select min(match_date) from matches
     where status = 'scheduled' and match_date > now())                  as next_kickoff,
-  (select extract(epoch from (min(match_date) - now()))/60 from matches
+  (select round(extract(epoch from (min(match_date) - now()))/60) from matches
     where status = 'scheduled' and match_date > now())                  as minutes_to_next;
 ```
 
-**Both must hold, or you do not activate:**
+**All three must hold:** `playing` **0**, `already_due` **0**, and
+`minutes_to_next` **at least 45**.
 
-- `playing` is **0**; and
-- `minutes_to_next` is **at least 45**.
-
-Forty-five is not the length of the work — the activation is one statement
-and a merge takes a few minutes — it is the margin that makes the next two
-steps uninterruptible. If the number is smaller, wait for the next gap.
-`activate_discipline()` independently refuses while anything is live, but
-it cannot know what is about to kick off, which is why this check exists.
+This read is for your eyes; **the activation enforces the same three
+itself** and refuses otherwise — `NOT_A_SETTLED_WINDOW`,
+`FIXTURES_ALREADY_DUE`, `NOT_ENOUGH_CLEAR_TIME`. `already_due` is the one
+that keeps the gap empty: a fixture past its kickoff time will be started
+by the scheduler within the minute, and in the gap that scheduler is the
+OLD one. Forty-five minutes is not the length of the work — the activation
+is one statement and a deploy is a few minutes — it is the room the next
+two steps need.
 
 ### Step 4 — draw the boundary (WRITES)
 
@@ -259,31 +287,37 @@ select public.activate_discipline();
 ```
 
 Copy the answer into the release notes. It reports `activatedAt` (the
-boundary), `matchesExcluded`, `newestExcluded`, `dueAndStillToPlay` and
-`playersCarryingAtActivation`, **which must be 0**.
+boundary), `matchesExcluded`, `newestExcluded`, `nextKickoff`,
+`minutesClear` and `playersCarryingAtActivation`, **which must be 0**.
+`appLiveAt` comes back null: discipline does not begin here, and will not
+until step 7.
 
 What it does and does not do:
 
 - it marks every match whose status is not `scheduled` as already through
   discipline, so no ban and no yellow can come from football played before
   the boundary;
-- it **refuses** while any match is `live` or `in_progress`;
-- a **scheduled** fixture is never touched, including one already past its
-  kickoff time: it has not been played, so it is the first football the
-  policy applies to;
+- it **refuses** unless the window is clear on all three counts: nothing
+  live or in_progress, nothing already past its kickoff time, and at least
+  45 minutes before the next one;
+- a **scheduled** fixture is never touched: it has not been played, so it
+  is the first football the policy applies to;
 - it touches **nothing else** — commentary, statistics, scores, dates, the
   league table and the archive are exactly as they were;
 - run twice it changes nothing and answers `already`.
 
-### Step 5 — deploy, immediately (WRITES, and it is public)
+### Step 5 — deploy (WRITES, and it is public)
 
 Merging `cards-and-suspensions` into `main` deploys to production and
 reaches about sixteen real managers. That is yours to approve and yours to
-press. **It follows step 4 by minutes, in the same gap.**
+press. It follows step 4 in the same gap.
 
-### Step 6 — the gap check, the moment the deployment is live (a read)
+**Discipline is inert from step 4 until step 7**, whatever the scheduler
+does in between, so this step is not a race — see section 4.
 
-**You run this on PRODUCTION. It READS only.**
+### Step 6 — the gap check (a read)
+
+**You run this on PRODUCTION once the deployment is live. It READS only.**
 
 ```sql
 select m.id, m.status, m.started_at, m.match_date
@@ -293,13 +327,38 @@ select m.id, m.status, m.started_at, m.match_date
  order by coalesce(m.started_at, m.match_date);
 ```
 
-Every row is a match that started after the boundary. **Each one is either
-a match the NEW code started — fine, it is a post-activation match in full
-— or a match the old engine started in the gap, which must be excluded by
-name.** If the list is empty, there is nothing to do and the release is
-done.
+Every row is a match that started after the boundary. In a release that
+went as planned there are **none**: nothing was due and nothing could
+become due for 45 minutes. Each row that does appear is a fixture the old
+engine played in the gap, and is excluded by name:
 
-### Step 7 — watch the first round (reads)
+```sql
+select public.exclude_old_engine_match('<match id>');
+```
+
+There is no hurry: nothing is being disciplined yet.
+
+### Step 7 — let discipline begin (WRITES)
+
+**You run this on PRODUCTION, last, once step 6's list is empty or
+everything in it has been excluded. It WRITES one timestamp.**
+
+```sql
+select public.confirm_app_live();
+```
+
+It **refuses** — `OLD_ENGINE_MATCHES_OUTSTANDING` — while any match that
+started after the boundary has not been through discipline, and names
+them, so step 6 cannot be half done. `confirm_app_live(true)` is the
+deliberate way past that, for the case where the deployment was late
+enough that the NEW code itself played a fixture: those are
+post-activation matches in full and their cards count. Either way the
+answer is recorded on the activation row.
+
+Until this call, every tick reports `disciplineWaiting: true` and imposes
+nothing.
+
+### Step 8 — watch the first round (reads)
 
 The scheduler's reply now carries `disciplined`, `waiting` and
 `waitingDetail`. A fixture waiting a minute or two is ordinary; one waiting
@@ -311,60 +370,158 @@ number you can tie to red cards in that round's commentary.
 
 ## 4. The gap between activation and deployment
 
-### Why the gap is safe in itself
+### What the gap is
+
+`activate_discipline()` runs while the PREVIOUS application is still the
+one serving the game, and the deployment lands a few minutes later. Two
+different things can go wrong in those minutes, and they have different
+answers.
+
+### Nothing imposes the season's history, at any point in the gap
 
 `apply_due_discipline`, `apply_match_discipline`, `cover_suspensions`, the
-kickoff gate and `activate_discipline` have exactly one caller between
-them, and it is the code **in this branch**. The version running on
-production at step 4 has never heard of any of them: it finishes matches,
-covers injuries and kicks off, and that is all. So the new functions sit
-unused for as long as the gap lasts, and no tick can impose the season's
-history. **That is why the deploy is step 5 and not step 1.**
+kickoff gate and the activation functions have exactly one caller between
+them, and it is the code **in this branch**. The version running at step 4
+has never heard of any of them. So the gap can last as long as it likes
+and no tick will walk the season's history. **That is why the deploy is
+step 5 and not step 1.**
 
-### What is NOT safe about it, and the rule
+### And nothing disciplines an old-engine match, because the pass is inert
 
-The old scheduler **can still start a fixture** after
-`activate_discipline()` returns. That fixture would be played by the old
-engine — no pre-kickoff cover, no gate, nobody taken out of a side — and
-then, the moment the new code arrives, disciplined as though it had been
-played under the new rules. That is the one way a match can be silently
-treated as a fully supported post-activation match when it was not.
+The old scheduler can still start a fixture after the boundary — in the
+ordinary release it cannot, because nothing is due and nothing becomes due
+for 45 minutes, but a late deployment can outlast that. Such a fixture is
+played by the old engine: no pre-kickoff cover, no gate, nobody taken out
+of a side. **The first tick of the new code would discipline it within the
+minute**, which is faster than anyone can read a list and exclude it — and
+excluding it afterwards is no answer at all, because by then real players
+are suspended and nothing here will ever quietly un-suspend anybody.
 
-**The rule: a match the old engine played after the boundary is never left
-to be disciplined. It is excluded by name and written on the record, or the
-release does not proceed.**
+So the race is removed rather than outrun. **Migration 098: while a
+boundary exists and `confirm_app_live()` has not been called, the
+discipline pass does nothing** — not for one match, not for fifty, whether
+it is called by the scheduler or by hand. It returns
+`AWAITING_APP_CONFIRMATION` and claims nothing, so no match is even
+half-processed. The sequence is therefore:
 
-```sql
-select public.exclude_old_engine_match('<match id>');
-```
-
-**You run that on PRODUCTION. It WRITES**, the same single column the
-activation writes, and appends the id to
-`discipline_activation.old_engine_matches` so the release notes say which
-matches these were and why. It is guarded at both ends: it refuses a
-fixture that has not been played (`NOT_STARTED`), it refuses a match from
-before the boundary (`BEFORE_THE_BOUNDARY` — the activation covers that
-one), it refuses entirely if there is no boundary yet (`ACTIVATION_FIRST`),
-and run twice it changes nothing. It exists so that this is a named,
-guarded, recorded step rather than a hand-written UPDATE on production at
-the worst possible moment.
-
-### What stops the release
-
-| what happens | what you do |
+| | |
 |---|---|
-| step 3 says anything is `playing`, or under 45 minutes to the next kickoff | **do not activate.** Wait for the next gap. |
-| a fixture starts between step 4 and step 5 | **stop: do not merge.** Let the round finish under the old engine, exclude each of those matches with `exclude_old_engine_match`, then go back to step 3 and deploy in the next gap. |
-| the deployment fails, or is not confirmed live within 20 minutes of activation | treat it as the row above: **no merge**, watch for started fixtures, exclude any, retry from step 3 in the next gap. The database is already activated and that is harmless — nothing calls the new functions until the deploy lands. |
-| step 6 lists a match that started before the deployment was live | exclude it by name, before or immediately after it completes, and put the id in the release notes. |
-| anything else surprises you | the release is two statements and a merge; stopping costs nothing and the rollback in section 5 is there. |
+| activate | the boundary. Discipline is now **inert** |
+| deploy | the new code runs; its ticks report `disciplineWaiting: true` |
+| look | step 6: which matches started after the boundary |
+| exclude | `exclude_old_engine_match()` for each one the old engine played |
+| confirm | `confirm_app_live()` — and only now does discipline begin |
 
-**The one thing not to do** is deploy into a round that the old engine has
-already started. Nothing in the game will complain, the matches will be
-disciplined as though they had been covered, and the first anyone will know
-is a manager asking why a man he never saw sent off is suspended.
+`confirm_app_live()` refuses while anything post-boundary is still
+outstanding, so the exclusion cannot be forgotten, and both the refusal
+and the acceptance are written onto the activation row.
+
+**One consequence, and it is the safe direction.** Between the deployment
+and the confirmation, a completed match that has not been disciplined
+makes the kickoff gate hold that club's next fixture. If the confirmation
+is minutes later, as it should be, nobody sees it; if it is an hour later,
+those clubs' fixtures wait and the `kickoff-held` alert fires after
+twenty minutes. The game stops rather than getting it wrong.
+
+### Why `exclude_old_engine_match()` and not a hand-written UPDATE
+
+It is guarded at both ends and recorded: it refuses a fixture that has not
+been played (`NOT_STARTED`), one from before the boundary
+(`BEFORE_THE_BOUNDARY` — the activation covers that), and everything if
+there is no boundary (`ACTIVATION_FIRST`); run twice it changes nothing;
+and it appends the id to `discipline_activation.old_engine_matches` so the
+release notes say which matches these were.
 
 ---
+
+## 4a. Stopping: before the merge, and after it
+
+The two are different. Before the merge nothing is public and stopping
+costs nothing. After it, the merge is in `main` and the deployment is
+Vercel's to finish; "do not merge" is no longer available.
+
+### Stage A — before the boundary
+
+**Safe state:** migrations applied, nothing activated. The game is running
+on the old application and nothing in the release is doing anything.
+
+**Stop:** simply do not activate. There is nothing to undo. This state can
+sit for days: the new functions are unreachable from the running app, and
+089's dismissal rule, which does apply, is approved policy.
+
+### Stage B — activated, not merged
+
+**Safe state:** a boundary exists, `app_live_at` is null, discipline is
+inert, the old app is serving the game. **This is a stable state and can
+also sit for days.** The only thing that accumulates is old-engine
+matches: every fixture played from here on is after the boundary and
+nothing is disciplining it.
+
+**Stop:** do not merge. **Recovery when you come back to it:** run step 6's
+gap query first — it will now list every match played since the boundary —
+exclude each one with `exclude_old_engine_match()`, then start again at
+step 3 (the window check) and go on to the merge. Do not confirm until
+after the deployment.
+
+Nothing forces a re-activation: the boundary is still the boundary, and
+the matches played since it are excluded by name rather than by moving the
+line. If you would rather move the line instead, that is a rollback of 096
+and 097 and a fresh activation, which section 5 covers.
+
+### Stage C — merged, deployment not live yet
+
+This is the one "don't merge" cannot answer. **Safe state:** production is
+still serving the previous build; the database is activated and inert.
+
+- **If the window still holds** (nothing due, next kickoff still far
+  enough away): wait. A Vercel build is minutes.
+- **If the deployment is slow and a kickoff is approaching** — the rule is
+  the deployment must be live, or stopped, before `next_kickoff`. Cancel
+  the build in Vercel. Production keeps serving the previous build, you
+  are back in stage B, and the round that follows plays under the old
+  engine; exclude those matches afterwards and retry in the next gap.
+- **If the deployment fails outright:** you are in stage B with a commit on
+  `main` that is not live. Either fix forward and deploy in the next gap,
+  or `git revert` the merge and push, which deploys the previous code
+  again and leaves you in stage B cleanly.
+- **Do not confirm** in any of these cases. `confirm_app_live()` is the
+  step that starts discipline, and nothing should start it while the game
+  is being served by the old application.
+
+### Stage D — deployment live, not confirmed
+
+**Safe state:** the new app is serving the game, discipline is inert, the
+kickoff gate is holding any club with an unsettled result. This is safe
+but it is not a resting place — fixtures are waiting.
+
+**Recovery:** step 6, then step 7. If something is wrong with the new
+application itself, this is the cheapest moment to roll back: promote the
+previous deployment, and because nothing has been confirmed, **no
+suspension has been imposed at all** — `carrying` is still 0, so section
+5's application-only rollback is clean except for the dismissal refusals,
+which the captured definitions take out.
+
+### Stage E — confirmed
+
+The release is done and discipline is live. From here it is section 5's
+rollback, not an abort — and if an old-engine match was missed and has
+imposed a sanction, see below.
+
+### If a sanction has already been imposed from an old-engine match
+
+It can only happen if step 6 was skipped and step 7 run anyway, or if
+`confirm_app_live(true)` was used without reading the list. **There is no
+automatic reversal here and there will not be one**: a function that
+cancels real suspensions is a far worse thing to own than this mistake.
+
+What is true: the cards in that match were real and the sanction is the
+one the policy gives for them. What is not true is that the match was
+played under the new rules — it had no pre-kickoff cover, so a man already
+suspended may have played in it. The decision is yours and it is one of
+two: leave the sanctions and say so in the announcement, or roll the
+release back per section 5 (which removes the columns, and with them the
+bans) and release again later. I will carry out either; I will not write
+something that quietly undoes a suspension.
 
 ## 5. Rollback
 
@@ -408,9 +565,16 @@ rows freeze where they are.
 select count(*) as carrying from players where coalesce(ban_matches, 0) > 0;
 ```
 
-- **`carrying` is 0** — an application-only rollback is enough. Nobody can
-  hit a suspension refusal, and all that is left is 089's dismissal rule,
-  which is approved. Keep the schema; the release can be tried again.
+- **`carrying` is 0** — the frozen-ban problem is gone, and that is the
+  only part an application-only rollback settles. **It is still not a
+  return to pre-release behaviour:** 089's dismissal rule is live in
+  `make_sub`, `set_sub_queue` and `flush_sub_queue`, where the previous
+  application has no message for it, and those three are the replaced
+  definitions rather than the ones production had. If that is acceptable —
+  it is approved policy, and it is the one rule that bites with nobody
+  suspended — stop there and keep the schema. **If you want production as
+  it was, the captured definitions must be restored as well**, and that is
+  true whether or not anyone is carrying a ban.
 - **`carrying` is above 0** — an application-only rollback is **not**
   enough. Restore the captured definitions of the four functions as well
   (below), which is what takes the refusals out; the ban columns then sit
@@ -515,5 +679,15 @@ is no rollback and no evidence the release is not about to overwrite
 something nobody has explained.
 
 Everything else is ready: the bench suites are green, the build is clean,
-the boundary and its stop conditions are written down, and the only policy
-decision in the plan — whether this season counts — you have made.
+the race between the deployment and the first tick is closed in 098 rather
+than being watched for, stopping is written out for each stage of the day,
+and the only policy decision in the plan — whether this season counts —
+you have made.
+
+**Not a blocker, but yours to say before the day:** whether to run the
+release in two sittings. Stage B — activated, not merged — is stable
+indefinitely, so the migrations and the boundary can be done in one quiet
+gap and the deployment in the next, as long as every match played in
+between is excluded before the confirmation. It is slower and it is
+calmer, and section 4a is written so that either way is a procedure rather
+than an improvisation.
