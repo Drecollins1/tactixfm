@@ -225,3 +225,4 @@ lib/engine/match-engine.before.ts
 !.release/instructions/
 !.release/instructions/*.jpg
 !.release/instructions/*.md
+.transfer-attribution/
