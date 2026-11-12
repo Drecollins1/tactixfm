@@ -151,14 +151,23 @@ function captureSql(): string {
   const names = releaseFunctions().map((n) => `'${n}'`).join(', ')
   return `-- Tactix FM: what is on this project now, for the cards-and-suspensions release.
 --
--- READ-ONLY. One row, one column, a JSON document. Run it in the SQL
--- editor of the project being released to, click the cell, copy it, and
--- save it as .release/production.json in the worktree.
+-- READ-ONLY. It reads the catalogue and nothing else: no game row is
+-- touched, and nothing is written.
 --
--- It reads the catalogue and nothing else: no game row is touched, and
--- nothing is written.
+-- WHY IT COMES OUT AS BASE64 IN NUMBERED PIECES. The answer is a JSON
+-- document of a few hundred kilobytes, and the SQL editor will not hand
+-- that over intact: copying the cell gives its abbreviated preview, and
+-- Download CSV splits the value on its own commas, drops the JSON's
+-- line-ending commas and cuts long values in half at about 32,767
+-- characters. Base64 has no commas, no quotes and no newlines in it, so
+-- there is nothing in it for a CSV exporter to break, and the pieces are
+-- numbered so they can be put back in order and checked.
+--
+-- Run it, download the result as CSV, and give the file to
+-- sim/capture-definitions.ts --from <file>.
 
-select jsonb_pretty(jsonb_build_object(
+with doc as (
+  select jsonb_pretty(jsonb_build_object(
   'capturedAt', now(),
   'database',   current_database(),
   -- the bench carries this marker and production does not: it is how the
@@ -198,7 +207,15 @@ select jsonb_pretty(jsonb_build_object(
          ('players','bans'), ('players','yellows_season'),
          ('matches','discipline_applied'), ('seasons','discipline_cleared_at'))), '[]'::jsonb),
   'disciplineActivationTable', to_regclass('public.discipline_activation')::text
-))::text as capture;
+))::text as t),
+b64 as (
+  -- encode() breaks its output into 76-character lines; they go here
+  select replace(encode(convert_to(t, 'UTF8'), 'base64'), chr(10), '') as e from doc)
+select n                              as part,
+       substr(e, 1 + (n - 1) * 4000, 4000) as chunk
+  from b64,
+       generate_series(1, ceil(length(e)::numeric / 4000)::int) as n
+ order by n;
 `
 }
 
@@ -217,17 +234,67 @@ select jsonb_pretty(jsonb_build_object(
  * which one it is costs nothing next to asking somebody to do the export
  * again a different way.
  */
+/**
+ * The numbered base64 pieces, put back together.
+ *
+ * Accepts them as rows of `part,chunk` (a CSV download), as a JSON array
+ * of {part, chunk}, or as nothing but the base64 itself spread over
+ * lines. Base64 contains no comma, quote or newline, so whatever the
+ * exporter did to the layout, the payload is recoverable: everything
+ * outside the alphabet is dropped, and the result either decodes to the
+ * document or it does not.
+ */
+function fromPieces(text: string): Capture | null {
+  let pieces: { part: number; chunk: string }[] = []
+
+  if (text.startsWith('[')) {
+    const rows = JSON.parse(text) as { part?: number; chunk?: string }[]
+    if (!rows.every((r) => typeof r.chunk === 'string')) return null
+    pieces = rows.map((r, i) => ({ part: Number(r.part ?? i + 1), chunk: r.chunk! }))
+  } else {
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    if (lines.length === 0) return null
+    const body = /^"?part"?\s*,\s*"?chunk"?/i.test(lines[0]) ? lines.slice(1) : lines
+    for (const line of body) {
+      const m = /^"?(\d+)"?\s*,\s*"?([A-Za-z0-9+/=]+)"?\s*,*$/.exec(line)
+      if (!m) return null
+      pieces.push({ part: Number(m[1]), chunk: m[2] })
+    }
+  }
+  if (pieces.length === 0) return null
+
+  pieces.sort((a, b) => a.part - b.part)
+  for (let i = 0; i < pieces.length; i++) {
+    if (pieces[i].part !== i + 1) {
+      throw new Error(`the pieces are not 1..${pieces.length}: piece ${i + 1}`
+        + ` is numbered ${pieces[i].part}. One of them is missing.`)
+    }
+  }
+  const json = Buffer.from(pieces.map((p) => p.chunk).join(''), 'base64').toString('utf8')
+  const doc = JSON.parse(json) as Capture
+  say(`   ${pieces.length} piece(s), ${json.length} characters of JSON`)
+  return doc
+}
+
 function parseCapture(raw: string): Capture {
   const text = raw.replace(/^﻿/, '').trim()
+
+  /* the numbered base64 pieces the capture query returns */
+  if (/^"?part"?\s*,/i.test(text) || /^"?\d+"?\s*,\s*"?[A-Za-z0-9+/=]{40}/.test(text)) {
+    const doc = fromPieces(text)
+    if (doc) return doc
+  }
 
   if (text.startsWith('{')) return JSON.parse(text) as Capture
 
   if (text.startsWith('[')) {
+    const pieced = fromPieces(text)
+    if (pieced) return pieced
     const rows = JSON.parse(text) as { capture?: string }[]
     const one = rows[0]?.capture
     if (typeof one !== 'string') {
       throw new Error('that looks like an exported row, but there is no'
-        + ' "capture" column in it')
+        + ' "capture" or "chunk" column in it')
     }
     return JSON.parse(one) as Capture
   }
@@ -376,9 +443,13 @@ async function fromDatabase(conn: string): Promise<Capture> {
       throw new Error('could not make this session read-only; stopping')
     }
     say('   the session is read-only at the server')
+    /* the same query the SQL editor is given, so there is one of them */
     const sql = captureSql().split('\n').filter((l) => !l.startsWith('--')).join('\n')
     const out = await c.query(sql)
-    return JSON.parse(out.rows[0].capture as string) as Capture
+    const rows = out.rows as { part: number; chunk: string }[]
+    const doc = fromPieces(rows.map((r) => `${r.part},${r.chunk}`).join('\n'))
+    if (!doc) throw new Error('the capture query did not come back in pieces')
+    return doc
   } finally {
     await c.end()
   }

@@ -72,14 +72,23 @@ cell, copy it, and save it in the worktree as `.release/production.json`.
 ```sql
 -- Tactix FM: what is on this project now, for the cards-and-suspensions release.
 --
--- READ-ONLY. One row, one column, a JSON document. Run it in the SQL
--- editor of the project being released to, click the cell, copy it, and
--- save it as .release/production.json in the worktree.
+-- READ-ONLY. It reads the catalogue and nothing else: no game row is
+-- touched, and nothing is written.
 --
--- It reads the catalogue and nothing else: no game row is touched, and
--- nothing is written.
+-- WHY IT COMES OUT AS BASE64 IN NUMBERED PIECES. The answer is a JSON
+-- document of a few hundred kilobytes, and the SQL editor will not hand
+-- that over intact: copying the cell gives its abbreviated preview, and
+-- Download CSV splits the value on its own commas, drops the JSON's
+-- line-ending commas and cuts long values in half at about 32,767
+-- characters. Base64 has no commas, no quotes and no newlines in it, so
+-- there is nothing in it for a CSV exporter to break, and the pieces are
+-- numbered so they can be put back in order and checked.
+--
+-- Run it, download the result as CSV, and give the file to
+-- sim/capture-definitions.ts --from <file>.
 
-select jsonb_pretty(jsonb_build_object(
+with doc as (
+  select jsonb_pretty(jsonb_build_object(
   'capturedAt', now(),
   'database',   current_database(),
   -- the bench carries this marker and production does not: it is how the
@@ -119,31 +128,46 @@ select jsonb_pretty(jsonb_build_object(
          ('players','bans'), ('players','yellows_season'),
          ('matches','discipline_applied'), ('seasons','discipline_cleared_at'))), '[]'::jsonb),
   'disciplineActivationTable', to_regclass('public.discipline_activation')::text
-))::text as capture;
+))::text as t),
+b64 as (
+  -- encode() breaks its output into 76-character lines; they go here
+  select replace(encode(convert_to(t, 'UTF8'), 'base64'), chr(10), '') as e from doc)
+select n                              as part,
+       substr(e, 1 + (n - 1) * 4000, 4000) as chunk
+  from b64,
+       generate_series(1, ceil(length(e)::numeric / 4000)::int) as n
+ order by n;
 ```
 
-**Saving the answer: use the editor's own export, not a copy of the
-cell.** The answer is one row and one column called `capture`, holding a
-JSON document a few hundred kilobytes long — and the grid will not show
-you all of it. Copying what is on screen gives its *preview*: an ellipsis
-in the middle of one function body, the other fourteen functions missing,
-and still valid JSON, which is what makes it dangerous. We tried that
-first and it came to 791 bytes.
+**Why the answer comes back as base64 in numbered pieces.** We tried the
+obvious shapes first and the editor damaged both. Copying the cell gives
+its *preview* — an ellipsis through the middle of a function body, the
+other fourteen functions simply absent, and still valid JSON, which is
+what makes it dangerous; that file came to 791 bytes. **Download CSV** was
+worse in a quieter way: it split the value on the JSON's own commas into
+seventeen columns, dropped those commas, and cut a long function body in
+half at about 32,767 characters.
+
+Base64 has no comma, no quote and no newline in it, so there is nothing
+there for a CSV exporter to break, and the pieces are numbered so they can
+be put back in order and checked. A missing piece is an error by name, not
+a silent hole.
 
 So, in the Supabase SQL editor:
 
-1. run it; the grid shows a single cell;
+1. run the query above; the grid shows a few dozen short rows of
+   `part, chunk`;
 2. in the results pane use **Export → Download CSV** (the download arrow);
-3. save or move the file into **`.release/`** in the worktree, under any
-   name, and tell me which.
+3. move the file into **`.release/`** in the worktree, under any name, and
+   tell me which.
 
 `.release/` is gitignored, and nothing in the capture is secret: function
 definitions and grants, no keys and no player data.
 
-**Any of the three shapes is read as it comes** — the JSON document
-itself, the row around it (`[{"capture": "{…}"}]`), or a CSV of one row
-and one column. And a truncated preview is **refused by name** rather
-than compared: a shortened body would otherwise read as DIFFERS and a
+**Shapes it reads:** the numbered pieces as CSV or as exported JSON, and —
+for a project small enough that the editor hands it over whole — a plain
+JSON document or the row around it. **A truncated preview is refused by
+name** rather than compared: a shortened body would read as DIFFERS and a
 missing function as "not on this project yet", which are the two
 conclusions worth acting on and the two most dangerous to get wrong.
 
