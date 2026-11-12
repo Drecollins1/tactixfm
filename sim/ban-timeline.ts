@@ -24,8 +24,9 @@
  * field.
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { Client } from 'pg'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
-import { assertBenchHttpUrl } from './benchOnly'
+import { assertBenchHttpUrl, requireBenchConnection, requireBenchServer } from './benchOnly'
 
 const SAVE = '.ban-timeline/before.json'
 const RESTORE_ONLY = process.argv.includes('restore')
@@ -501,6 +502,241 @@ async function main() {
     const hand2 = await process1(7)
     ok('and the next match he missed serves the last of it',
       hand2.left === 0, String(hand2.left))
+
+    /* ---------------------------------------------------------------- */
+    /**
+     * E. TWO DIFFERENT FIXTURES, ONE PLAYER, AT THE SAME TIME.
+     *
+     * Everything above asks about ONE fixture: which sanction it serves,
+     * and whether a late completion can serve the wrong one. This asks the
+     * other question -- what serializes two DIFFERENT fixtures updating the
+     * same player -- because the match-level claim does not answer it. That
+     * claim stops the same fixture being processed twice. Two fixtures of
+     * one club are two different matches, each with its own claim, and both
+     * reach for the same rows.
+     *
+     * WHAT WAS ALREADY SAFE. Every read of players.bans that is followed by
+     * a write of it is taken "for update" -- the serving loop with
+     * "order by id ... for update", the imposing loop with its own select
+     * -- so the second writer waits, re-reads the committed row at READ
+     * COMMITTED, and applies its change on top of it. No sanction and no
+     * served match can be lost to a stale read of that column.
+     *
+     * WHAT WAS NOT. yellows_season on the second-yellow path, where the
+     * "+ r.yellows" update is skipped and so has not taken the row:
+     *
+     *     select yellows_season into v_more from players where id = r.pid;
+     *     while v_more >= 5 loop ... end loop;
+     *     update players set yellows_season = v_more where id = r.pid;
+     *
+     * A read with no lock, arithmetic, and a blind write of the result. A
+     * yellow committed by another fixture in that gap is overwritten. Not a
+     * sanction lost -- a FIFTH yellow lost, and so a five-yellow ban that
+     * never arrives.
+     *
+     * 094 takes every player of both clubs in id order before any of them
+     * is read. E1 is the regression: the same interleaving is run against
+     * 093's own definition, which loses the yellow, and then against 094's,
+     * which does not. A test that has only ever seen the fixed code cannot
+     * tell anybody whether it would have caught anything.
+     */
+    rule('E. TWO DIFFERENT FIXTURES OF ONE CLUB, AT THE SAME TIME')
+
+    const PG = process.env.TEST_PG
+    if (!PG) throw new Error('TEST_PG is needed for the concurrency checks')
+    requireBenchConnection(PG)
+
+    /** the text of apply_match_discipline exactly as a migration defines it */
+    const fnIn = (file: string) => {
+      const t = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+      const i = t.indexOf('create or replace function public.apply_match_discipline(p_match uuid)')
+      const j = t.indexOf('\n$fn$;', i)
+      if (i < 0 || j < 0) throw new Error(`no apply_match_discipline in ${file}`)
+      return t.slice(i, j + 6)
+    }
+    const WITH_LOCK = fnIn('supabase/migrations/094_two_fixtures_one_player.sql')
+    const NO_LOCK = fnIn('supabase/migrations/093_a_ban_is_served_by_a_match_he_missed.sql')
+
+    /* 094 must be 093 plus the lock and nothing else, or the comparison
+       below is between two different functions and proves nothing */
+    const CUT = '     for update;\n'
+    const cutStart = WITH_LOCK.indexOf('\n  /**\n   * THE ORDERED SQUAD LOCK')
+    const cutEnd = WITH_LOCK.indexOf(CUT, cutStart)
+    ok('094 is 093 plus the ordered squad lock, and nothing else',
+      cutStart > 0 && cutEnd > cutStart
+      && WITH_LOCK.slice(0, cutStart) + WITH_LOCK.slice(cutEnd + CUT.length) === NO_LOCK,
+      `${WITH_LOCK.length} chars with the lock, ${NO_LOCK.length} without`)
+
+    /** the two fixtures: the earlier dismisses him, the later books him */
+    const F_A = (fixtures as Row[])[0]
+    const F_B = (fixtures as Row[])[7]
+
+    /**
+     * Four yellows already against his name, and two fixtures he PLAYED --
+     * so neither serves anything, and this section is only about what they
+     * impose and what they do to each other.
+     *
+     *   F_A (d1)  two yellows and a SECOND-YELLOW dismissal -> 1 match, and
+     *             no card of its own, which is the unlocked path
+     *   F_B (d8)  two yellows -> 4 + 2 = 6, so a five-yellow ban, 1 left
+     */
+    const stageTogether = async (yellows: number) => {
+      await stage(false)
+      await db.from('players').update({
+        yellows_season: yellows, ban_matches: 0, ban_since: null,
+        ban_reason: null, bans: [],
+      }).eq('id', HIM.id)
+      await db.from('matches').update({
+        discipline_applied: false, match_date: day(1), lineup_before: sheet(F_A, true),
+        commentary: [card(40, F_A, 'yellow_card'), card(70, F_A, 'yellow_card'),
+                     card(70, F_A, 'red_card', 'second-yellow')],
+      }).eq('id', F_A.id as string)
+      await db.from('matches').update({
+        discipline_applied: false, match_date: day(8), lineup_before: sheet(F_B, true),
+        commentary: [card(30, F_B, 'yellow_card'), card(60, F_B, 'yellow_card')],
+      }).eq('id', F_B.id as string)
+    }
+    const himNow = async () => (await db.from('players')
+      .select('yellows_season, ban_matches, bans').eq('id', HIM.id).maybeSingle())
+      .data as { yellows_season: number; ban_matches: number; bans: Row[] }
+
+    const hold = new Client({ connectionString: PG })
+    const work = new Client({ connectionString: PG })
+    const ddl = new Client({ connectionString: PG })
+    await hold.connect(); await work.connect(); await ddl.connect()
+    await requireBenchServer(ddl, ref)
+
+    try {
+      /* ---- E1. the interleaving, against both definitions ----------- */
+      for (const v of [
+        { why: '093, the definition without the lock', sql: NO_LOCK, locked: false },
+        { why: '094, the definition with it', sql: WITH_LOCK, locked: true },
+      ]) {
+        let blocked = false
+        let after = { yellows_season: -1, ban_matches: -1, bans: [] as Row[] }
+        await ddl.query(v.sql)
+        try {
+          await stageTogether(4)
+          /* one fixture's yellow, committed late: held open here rather
+             than raced, so the interleaving is the same every run */
+          await hold.query('begin')
+          await hold.query(
+            'update players set yellows_season = yellows_season + 1 where id = $1', [HIM.id])
+          /* and the dismissal processed while it is still open */
+          let done = false
+          const running = work.query('select apply_match_discipline($1) as r', [F_A.id])
+            .then((r) => { done = true; return r })
+            .catch((e: unknown) => { done = true; throw e })
+          await new Promise((r) => setTimeout(r, 1500))
+          blocked = !done
+          await hold.query('commit')
+          await running
+          after = await himNow()
+        } finally {
+          await hold.query('rollback').catch(() => {})
+          await ddl.query(WITH_LOCK)        // 094 straight back on the bench
+        }
+        ok(`${v.why}: the two really did overlap`, blocked,
+          blocked ? 'the dismissal was still waiting after 1.5s' : 'it did not wait')
+        if (v.locked) {
+          ok('WITH the lock, the yellow committed beside it survives: five'
+            + ' yellows, so the dismissal carries a five-yellow ban as well',
+            after.yellows_season === 0 && after.ban_matches === 2,
+            `yellows ${after.yellows_season}, ban ${after.ban_matches}`)
+        } else {
+          ok('WITHOUT it, that yellow is overwritten -- so this is not a'
+            + ' vacuous test: 093 ends on four yellows and a ban of one',
+            after.yellows_season === 4 && after.ban_matches === 1,
+            `yellows ${after.yellows_season}, ban ${after.ban_matches}`)
+        }
+      }
+
+      const installed = (await ddl.query(
+        "select pg_get_functiondef('public.apply_match_discipline(uuid)'::regprocedure) as d"
+      )).rows[0].d as string
+      ok('and the bench is left with the locking definition on it',
+        installed.includes('order by id') && installed.includes('for update'))
+
+      /* ---- E2. the same two fixtures fired together ------------------ */
+      for (let round = 1; round <= 3; round++) {
+        await stageTogether(4)
+        const [ra, rb] = await Promise.all([
+          db.rpc('apply_match_discipline', { p_match: F_A.id }),
+          db.rpc('apply_match_discipline', { p_match: F_B.id }),
+        ])
+        const bad = [ra.error?.message, rb.error?.message].filter(Boolean).join(' | ')
+        const after = await himNow()
+        ok(`round ${round}: both fixtures answered, neither deadlocked`,
+          !bad, bad || 'no error')
+        /* whichever of them goes first: the dismissal's one match, the
+           five-yellow ban out of 4 + 2, and one yellow left over */
+        ok(`round ${round}: both sanctions imposed, and the yellows add up`,
+          after.yellows_season === 1 && after.ban_matches === 2
+          && (after.bans ?? []).length === 2,
+          `yellows ${after.yellows_season}, ban ${after.ban_matches},`
+          + ` ${JSON.stringify(after.bans)}`)
+      }
+
+      /* ---- E3. and a served match is not lost either ----------------- */
+      await stageTogether(0)
+      await db.from('players').update({
+        ban_matches: 2, ban_reason: 'straight-red', ban_since: day(0),
+        bans: [{ since: day(0), matches: 2, why: 'straight-red' }],
+      }).eq('id', HIM.id)
+      /* two fixtures he MISSED, with nothing in their commentary, so the
+         only thing either can do is take a match off the ban */
+      for (const m of [F_A, F_B]) {
+        await db.from('matches').update({
+          discipline_applied: false, commentary: [], lineup_before: sheet(m, false),
+        }).eq('id', m.id as string)
+      }
+      const [sa, sb] = await Promise.all([
+        db.rpc('apply_match_discipline', { p_match: F_A.id }),
+        db.rpc('apply_match_discipline', { p_match: F_B.id }),
+      ])
+      const servedBoth = ((sa.data as { served?: number } | null)?.served ?? 0)
+        + ((sb.data as { served?: number } | null)?.served ?? 0)
+      const over = await himNow()
+      ok('two matches he missed, processed together, serve one match each',
+        servedBoth === 2, `${servedBoth} served between them`)
+      ok('and the ban of two is finished, with nothing left in the list',
+        over.ban_matches === 0 && (over.bans ?? []).length === 0,
+        `${over.ban_matches} left, ${JSON.stringify(over.bans)}`)
+
+      /* ---- E4. and the SAME fixture from two transactions ------------ */
+      /**
+       * This is what serializes two overlapping catch-up passes, and it is
+       * why they cannot interleave their player locks at all. Each
+       * apply_due_discipline call is ONE transaction over the same
+       * completed-and-unapplied list in date order, and the second blocks
+       * HERE -- at the match row, before it has taken a single player row
+       * -- until the first has finished everything it claimed.
+       */
+      await stageTogether(4)
+      await hold.query('begin')
+      await hold.query('select apply_match_discipline($1) as r', [F_A.id])
+      let twoDone = false
+      const second = work.query('select apply_match_discipline($1) as r', [F_A.id])
+        .then((r) => { twoDone = true; return r })
+        .catch((e: unknown) => { twoDone = true; throw e })
+      await new Promise((r) => setTimeout(r, 1500))
+      const waited = !twoDone
+      await hold.query('commit')
+      const secondOut = (await second).rows[0].r as { already?: boolean }
+      ok('the second caller on the same fixture waits at the match row',
+        waited, waited ? 'still waiting after 1.5s' : 'it did not wait')
+      ok('and is then told the work was already done, imposing nothing',
+        secondOut.already === true, JSON.stringify(secondOut).slice(0, 90))
+      const once = await himNow()
+      ok('so the dismissal is imposed exactly once, not twice',
+        once.ban_matches === 1 && (once.bans ?? []).length === 1,
+        `ban ${once.ban_matches}, ${JSON.stringify(once.bans)}`)
+    } finally {
+      await ddl.query(WITH_LOCK).catch(() => {})
+      await hold.end().catch(() => {})
+      await work.end().catch(() => {})
+      await ddl.end().catch(() => {})
+    }
   } finally {
     await restore()
   }

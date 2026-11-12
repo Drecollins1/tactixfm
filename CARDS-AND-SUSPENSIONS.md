@@ -207,13 +207,15 @@ match he missed? **`since`** — had the sanction been earned when this football
 was played? Together they make the served count equal the imposed count in any
 processing order, and make each sanction served by matches he actually sat out.
 
-**What is still possible**, as a consequence of not knowing rather than a rule
-being broken: if a completion is delayed past the *next* kickoff, he is still
-carrying the ban at that kickoff and is covered out of that match too. He then
-misses more football than the sanction asks for, and nothing here can prevent
-it — at that kickoff nothing has yet told the game the earlier match was
-played. The scheduler applies discipline on the same tick that finishes a
-match and again on the backlog path, so the window is one tick.
+**WITHDRAWN: "a completion delayed past the next kickoff costs him an extra
+match, and nothing here can prevent it — the window is one tick".** I wrote
+that without reading the completion and kickoff paths. Having read them: a
+match is completed only by `finish_matches()`, whose only callers are the two
+`finishDueMatches()` calls in `/api/simulate-due`, and each is immediately
+followed by a discipline pass over every completed-and-unapplied match, oldest
+first, *before* that run kicks anything off. A completion that is merely late
+therefore costs him nothing. **Part 7 has the measured ordering, and the four
+ways it can still fail.**
 
 A ban with no list behind it — a row from before 092, or one set by hand at the
 SQL editor — is treated as one sanction of the length he has left, of unknown
@@ -385,6 +387,130 @@ Nothing in this section is built. Say which reading you want.
 
 ---
 
+## Part 7 — Two fixtures, one player; and what the next kickoff waits for
+
+### What serializes two different fixtures updating the same player
+
+Four separate things, and one of them was missing.
+
+**1. The same fixture, twice.** `apply_match_discipline` locks the match row
+and then claims it with `update matches set discipline_applied = true where
+id = $1 and discipline_applied = false`, so the loser of a race re-checks its
+own WHERE and is told `already`. That is the claim I reported before, and it
+answers only this question.
+
+**2. Two overlapping catch-up passes.** Each `apply_due_discipline` call is
+**one transaction** over the same completed-and-unapplied list in date order,
+so the second one blocks on the FIRST match they share — at the match row,
+before it has taken a single player row — until the first has finished
+everything it claimed. They do not interleave at all. *Evidence: ban-timeline
+E4 — with one caller's transaction held open, the second waited the full 1.5
+seconds, was then told `already: true`, and the dismissal was imposed once.*
+
+**3. Two different fixtures of one club, on `players.bans`.** Every read of
+that column that is followed by a write of it is taken `for update` — the
+serving loop with `order by id ... for update`, the imposing loop with its
+own select — so the second writer waits, re-reads the committed row at READ
+COMMITTED, and applies its change on top. *Evidence: E2, the same two fixtures
+fired together three times, both sanctions imposed each time; and E3, two
+matches he missed fired together, one match served each and nothing left in
+the list.*
+
+**4. What had no protection at all: `yellows_season`.** On the second-yellow
+path the `+ r.yellows` update is skipped, so the row has not been taken when
+the function reaches
+
+```sql
+select yellows_season into v_more from players where id = r.pid;
+while v_more >= 5 loop ... end loop;
+update players set yellows_season = v_more where id = r.pid;
+```
+
+An unlocked read, arithmetic, and a blind write of the result. A yellow
+committed by another fixture in that gap is overwritten — not a sanction lost,
+a **fifth yellow** lost, and so a five-yellow ban that never arrives. The
+serving and imposing loops could also take rows in different orders and
+deadlock; a deadlock loses nothing, because the claim rolls back with the
+transaction and the next tick redoes the work, but it costs an alert and a
+late suspension for no reason.
+
+**Migration 094** is one statement at the top of the work: every player of
+both clubs, locked in id order, before any of them is read. One global order,
+so two callers sharing a club queue instead of racing; and before the reads,
+so each statement that follows sees what the caller ahead committed. The body
+is otherwise 093's, and E0 asserts that character for character.
+
+*Evidence that the test is not vacuous: E1 runs the same interleaving against
+093's own definition and then 094's. A yellow is committed beside the
+dismissal while it is being processed.* **093 ends on four yellows and a ban
+of one — the yellow is gone. 094 ends on nought and a ban of two**, the
+dismissal having carried the fifth yellow as well.
+
+### What the next kickoff actually waits for
+
+**Also withdrawn: "the window is one tick".** The measured paths:
+
+- `finish_matches()` is the only thing in the game that completes a match. Its
+  only callers are `finishDueMatches()` at step 1 of `/api/simulate-due` and
+  again on its backlog path, and **each is immediately followed by
+  `applyDueDiscipline()`**.
+- The order inside one run: play on the live matches → put back each manager's
+  pre-kickoff XI → **finish** → **discipline** → repair any computer side →
+  cover injuries and suspensions → give squads to new managers → **kick off**.
+  So every kickoff in a run is preceded, in that run, by a pass over every
+  completed-and-unapplied match, oldest first — the whole backlog, not only
+  what this run finished.
+- Measured on the bench schedule: a round's ten fixtures kick off **six
+  minutes apart**, rounds are **two hours apart**, and a match stays live
+  **7.00 minutes** (90-odd minutes at four real seconds each). A club plays
+  once a round, so its previous match is completed and disciplined about an
+  hour and fifty minutes before its next kickoff.
+
+So the ordering is guaranteed for the ordinary case. **Four ways it can still
+fail, exactly, and what the smallest remedy for each would be. None is
+implemented: you said not to introduce a kickoff-delay policy, and three of
+the four are policy.**
+
+**1. An earlier match of that club is still LIVE at the next kickoff.** The
+one that actually matters. `apply_due_discipline` filters
+`status = 'completed'`; a live match's cards are already in `commentary` — the
+engine plays the whole match at kickoff and the result is revealed over the
+following minutes — but nothing has imposed them. `full_time_at` is a
+placeholder **a week** ahead until the whistle is reached, so a match whose
+reveal is stuck (the engine down, `moveLive` not advancing it) stays live, and
+the next kickoff two hours later can field a man who was sent off in it.
+*There is no purely technical remedy.* Imposing before completion would put
+"Suspended" on his manager's squad page before the sending-off has been
+revealed. The three options are all yours: accept it; hold that club's next
+kickoff until the earlier match completes; or impose at kickoff and accept the
+spoiler.
+
+**2. The 50-match cap.** `applyDueDiscipline` calls
+`apply_due_discipline(p_max: 50)` once. More than fifty completed matches
+outstanding — about a day and a half of fixtures, so an outage — and the
+oldest fifty are done while the rest wait for the next call, with this run's
+kickoffs going ahead in between. Smallest remedy: call it again while it
+reports a full fifty, bounded, or raise the cap. A few lines in the route, and
+not a delay policy — but it is a change to the scheduler, so it is yours.
+
+**3. The pass is not allowed to fail the run.** By design: a suspension a
+minute late is a suspension, a league that stops moving is not. If the rpc
+errors, that run's kickoffs still happen and the next tick retries. 094
+removes the deadlock that was the one plausible cause of such an error on this
+path. Beyond that the remedy is to skip the kickoffs, which is policy.
+
+**4. `/api/play`, the Play button.** It lets a manager kick off his own due
+fixture without waiting for the scheduler, calls `playMatch` directly, and has
+no discipline pass of its own. It does not add exposure of its own — every
+scheduler run leaves discipline up to date, so there is normally nothing
+outstanding when it is pressed — but it inherits 2 and 3. Smallest remedy: one
+`apply_due_discipline` call before `playMatch` in that route.
+
+**None of these loses a sanction.** 092 keeps the count and 093 keeps each
+served match to one he missed, so whenever the discipline does arrive he
+serves exactly what he was given. What is at risk in case 1 is the opposite:
+a match he should have missed, played.
+
 ## Remaining limitations
 
 **A covered player is not put back automatically when his ban ends.** The
@@ -393,10 +519,11 @@ his manager picks him. Restoring him on his own would overwrite a side the
 manager may have chosen since, which is a decision rather than a correction —
 and you have now said so explicitly.
 
-**A delayed completion can cost him more football than the sanction asks for**,
-as Part 3 describes. The count served is always exact; the number of matches he
-sits out can be one more if discipline arrives after the next kickoff. Nothing
-at that kickoff can know otherwise.
+**A match of that club still LIVE at the next kickoff can let a sent-off man
+play.** Not a delayed completion — an *absent* one: discipline is imposed from
+completed matches, and a match whose reveal is stuck stays live. Part 7 states
+it exactly, with the three remedies, all of which are policy and none of which
+is implemented. The count served is always exact either way.
 
 **`cover_suspensions` runs after `cover_injuries` rather than inside it**, for
 the drift reason above. If `cover_injuries` sends on a suspended substitute, he
@@ -420,9 +547,9 @@ touched by this work.
 | `sim/cards-live-shot.ts` | 10 checks on the real live page at 392×850, with screenshots. |
 | `sim/discipline-e2e.ts` | 21 checks on the policy itself, called directly. Records and restores. |
 | `sim/discipline-journey.ts` | 68 checks through the real routes: completion, ordering, retries, cover, selection, substitution, rollover, permissions. Records and restores. |
-| `sim/ban-timeline.ts` | 39 checks on which match serves which sanction, against a timeline written out by hand, with the same football processed in three orders. Records and restores. |
+| `sim/ban-timeline.ts` | 56 checks: which match serves which sanction, against a timeline written out by hand, with the same football processed in three orders; and section E, two fixtures of one club at the same time, run against 093's definition and 094's. Records and restores. |
 | `sim/apply-bench-migration.ts` | puts a named migration on the bench, recording the previous definitions to `.<nnn>-bench/before.sql` first and refusing to overwrite one. |
 
-All six bench suites were re-run after 093: 24, 9, 12, 21, 39 and 68, all
+All six bench suites were re-run after 094: 24, 9, 12, 21, 56 and 68, all
 passing, each with its restoration read back field by field. `npx next build`
 is clean.

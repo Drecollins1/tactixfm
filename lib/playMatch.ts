@@ -340,6 +340,16 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
      * sheet that explains a shortage and the side that plays the football
      * disagreeing, which is the mistake takeField() exists to avoid.
      *
+     * WHAT IT CANNOT KNOW, AND WHICH IS NOT A FAULT OF THIS BACKSTOP: a
+     * suspension is imposed from a COMPLETED match. A match of this club
+     * that is still live -- its cards already in commentary, because the
+     * engine plays the whole match at kickoff, but its full time not yet
+     * reached -- has suspended nobody. The ordinary schedule leaves close
+     * to two hours between a club's matches and a match stays live about
+     * seven minutes, so this needs a reveal that is stuck; part 7 of
+     * CARDS-AND-SUSPENSIONS.md states it and the three remedies, which are
+     * all policy and all awaiting Ola.
+     *
      * IT RUNS FOR FRIENDLIES TOO, AND THAT IS **NOT APPROVED**. PENDING
      * OLA'S DECISION.
      *

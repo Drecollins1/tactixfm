@@ -556,11 +556,29 @@ async function resolveForfeit(
  * the game to rewrite for a reason that is not about league tables.
  *
  * OLDEST FIRST, inside the database, so bans are served and imposed in the
- * order the football was played. players.ban_since is the backstop for when
- * a completion is processed late anyway.
+ * order the football was played. If a completion is processed late anyway,
+ * each sanction's own date decides what it may serve (092) and the team
+ * sheet decides whether it was a match he missed (093), so the count comes
+ * out the same in any order.
  *
  * Never allowed to fail the run. A suspension that is a minute late is a
  * suspension; a league that stops moving is not.
+ *
+ * TWO LIMITS THAT ARE REPORTED AND NOT PAPERED OVER, both in part 7 of
+ * CARDS-AND-SUSPENSIONS.md awaiting Ola's decision:
+ *
+ *   1. ONE CALL, 50 MATCHES. More than fifty completed matches outstanding
+ *      -- about a day and a half of fixtures, so an outage -- and the
+ *      oldest fifty are done here while the rest wait for the next call,
+ *      with this run's kickoffs going ahead in between. Calling again
+ *      while it reports a full fifty would close it.
+ *   2. AN ERROR HERE DOES NOT STOP THE KICKOFFS below, which is the
+ *      deliberate part above. The next tick retries.
+ *
+ * What this pass DOES guarantee is the ordering: it runs before
+ * repairAiLineups, coverInjuriesSoon and every kickoff in this run, over
+ * every completed-and-unapplied match and not only the ones this run
+ * finished. A match still LIVE is a different matter -- see playMatch.
  */
 async function applyDueDiscipline(): Promise<number> {
   try {
