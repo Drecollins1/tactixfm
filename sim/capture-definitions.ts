@@ -203,6 +203,100 @@ select jsonb_pretty(jsonb_build_object(
 }
 
 /* ===================================================================== *
+ *  READING THE ANSWER BACK, however the editor handed it over
+ * =================================================================== */
+
+/**
+ * The capture, from whatever the SQL editor produced.
+ *
+ *   {...}                      the cell's own text, copied
+ *   [{"capture": "{...}"}]     the row, exported as JSON
+ *   capture\n"{...}"           the row, downloaded as CSV
+ *
+ * All three are the same document with different wrapping, and guessing
+ * which one it is costs nothing next to asking somebody to do the export
+ * again a different way.
+ */
+function parseCapture(raw: string): Capture {
+  const text = raw.replace(/^﻿/, '').trim()
+
+  if (text.startsWith('{')) return JSON.parse(text) as Capture
+
+  if (text.startsWith('[')) {
+    const rows = JSON.parse(text) as { capture?: string }[]
+    const one = rows[0]?.capture
+    if (typeof one !== 'string') {
+      throw new Error('that looks like an exported row, but there is no'
+        + ' "capture" column in it')
+    }
+    return JSON.parse(one) as Capture
+  }
+
+  /* CSV: a header line, then one quoted field, with "" for a quote */
+  const nl = text.indexOf('\n')
+  const header = (nl < 0 ? text : text.slice(0, nl)).trim()
+  if (!/^"?capture"?$/i.test(header)) {
+    throw new Error(`cannot tell what that file is: it begins "${text.slice(0, 40)}"`)
+  }
+  let body = text.slice(nl + 1).trim()
+  if (body.startsWith('"')) body = body.slice(1, body.replace(/\s+$/, '').length - 1)
+  return JSON.parse(body.replace(/""/g, '"')) as Capture
+}
+
+/**
+ * A GRID'S PREVIEW IS NOT A CAPTURE, and this is the check that says so.
+ *
+ * The Supabase editor shows a long cell abbreviated: an ellipsis in the
+ * middle of a function body, whole functions missing, whole keys missing
+ * -- and still valid JSON, which is what makes it dangerous. Compared
+ * against the repository, a shortened body reads as DIFFERS, and a
+ * missing function reads as "not on this project yet". Both are wrong,
+ * and both are the kind of wrong that gets acted on.
+ */
+function complainIfIncomplete(cap: Capture): void {
+  const problems: string[] = []
+  const fns = cap.functions ?? []
+  if (fns.length === 0) problems.push('it lists no functions at all')
+
+  const keys: (keyof Fn)[] = ['name', 'identity', 'definition', 'body', 'owner',
+    'security', 'grants']
+  for (const f of fns) {
+    const missing = keys.filter((k) => f[k] === undefined || f[k] === null)
+    if (missing.length > 0) {
+      problems.push(`a function entry is missing ${missing.join(', ')}`)
+      break
+    }
+  }
+  const elided = fns.find((f) =>
+    (f.body ?? '').includes('…') || (f.definition ?? '').includes('…'))
+  if (elided) {
+    problems.push(`${elided.name ?? 'a function'}'s text contains an ellipsis,`
+      + ' so it was abbreviated for display')
+  }
+  const wanted = releaseFunctions()
+  const present = new Set(fns.map((f) => f.name))
+  const absent = wanted.filter((n) => !present.has(n))
+  /* every one of them missing is a project before the release; most of
+     them missing, with some there, is a truncated answer */
+  if (absent.length > 0 && absent.length < wanted.length - 1 && fns.length < 4) {
+    problems.push(`only ${fns.length} of the ${wanted.length} function names`
+      + ' came back, which is too few to be the whole answer')
+  }
+
+  if (problems.length === 0) return
+  console.error('REFUSING: that file is the editor\'s PREVIEW of the cell, not'
+    + ' the cell.')
+  for (const p of problems) console.error(`   - ${p}`)
+  console.error('\nTake it again with the editor\'s own export rather than a'
+    + ' copy of the grid:')
+  console.error('   Results pane -> Export (or the download arrow) -> Download CSV')
+  console.error('   or              Export -> Copy as JSON, pasted into a file')
+  console.error('\nEither is accepted here; a CSV of one row and one column is'
+    + ' read as it comes.')
+  process.exit(2)
+}
+
+/* ===================================================================== *
  *  THE REPORT AND THE ROLLBACK FILE, the same whichever way it was taken
  * =================================================================== */
 function emit(cap: Capture, ref: string): number {
@@ -312,7 +406,8 @@ async function main() {
   if (file) {
     say(`WHAT WAS ON ${expect}, from ${file}`)
     const raw = readFileSync(path.isAbsolute(file) ? file : path.join(ROOT, file), 'utf8')
-    cap = JSON.parse(raw) as Capture
+    cap = parseCapture(raw)
+    complainIfIncomplete(cap)
     /**
      * THE PROJECT HAS TO BE THE ONE THAT WAS ASKED FOR. The answer carries
      * no project ref -- a Postgres database does not know its own -- so the

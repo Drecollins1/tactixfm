@@ -122,23 +122,30 @@ select jsonb_pretty(jsonb_build_object(
 ))::text as capture;
 ```
 
-**Saving the answer.** It is one row and one column called `capture`, and
-the value is a JSON document a few hundred kilobytes long. In the Supabase
-SQL editor:
+**Saving the answer: use the editor's own export, not a copy of the
+cell.** The answer is one row and one column called `capture`, holding a
+JSON document a few hundred kilobytes long — and the grid will not show
+you all of it. Copying what is on screen gives its *preview*: an ellipsis
+in the middle of one function body, the other fourteen functions missing,
+and still valid JSON, which is what makes it dangerous. We tried that
+first and it came to 791 bytes.
 
-1. run it, and the grid shows a single cell;
-2. click the cell to open it, then **select all of its text and copy** —
-   or use the grid's **Export → JSON / Download CSV** if you prefer;
-3. save it in the worktree as **`.release/production.json`**.
+So, in the Supabase SQL editor:
 
-Two things about the file. If you copy the cell, the file must be the JSON
-document itself, beginning `{` and ending `}`. If you export the row
-instead, the file will be a list wrapping it — `[{"capture": "{…}"}]` —
-which is fine, but then unwrap it first, or tell me and I will: the
-importer wants the document, not the row around it. Either way nothing
-about the capture is secret — it is function definitions and grants, no
-keys and no player data — so the file can sit in `.release/`, which is
-gitignored.
+1. run it; the grid shows a single cell;
+2. in the results pane use **Export → Download CSV** (the download arrow);
+3. save or move the file into **`.release/`** in the worktree, under any
+   name, and tell me which.
+
+`.release/` is gitignored, and nothing in the capture is secret: function
+definitions and grants, no keys and no player data.
+
+**Any of the three shapes is read as it comes** — the JSON document
+itself, the row around it (`[{"capture": "{…}"}]`), or a CSV of one row
+and one column. And a truncated preview is **refused by name** rather
+than compared: a shortened body would otherwise read as DIFFERS and a
+missing function as "not on this project yet", which are the two
+conclusions worth acting on and the two most dangerous to get wrong.
 
 That query is generated from the migrations, so it cannot go stale:
 `npx --yes tsx sim/capture-definitions.ts --print-sql` rewrites
