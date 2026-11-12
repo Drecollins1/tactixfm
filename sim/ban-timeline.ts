@@ -25,7 +25,7 @@
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { Client } from 'pg'
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync } from 'node:fs'
 import { assertBenchHttpUrl, requireBenchConnection, requireBenchServer } from './benchOnly'
 
 const SAVE = '.ban-timeline/before.json'
@@ -557,6 +557,33 @@ async function main() {
     const WITH_LOCK = fnIn('supabase/migrations/094_two_fixtures_one_player.sql')
     const NO_LOCK = fnIn('supabase/migrations/093_a_ban_is_served_by_a_match_he_missed.sql')
 
+    /**
+     * AND THE DEFINITION THE BENCH IS SUPPOSED TO HAVE, which is the
+     * NEWEST one in the migrations and not 094's.
+     *
+     * This section takes the function off and puts it back, and the first
+     * version of it put 094's text back by name. That was true when 094
+     * was the last word on apply_match_discipline; 098 added the
+     * confirmation guard, so every run of this suite was quietly
+     * downgrading the bench and the next suite to look found the guard
+     * missing. The newest definition is found rather than named, so the
+     * next migration to touch this function does not have to remember
+     * this file.
+     */
+    const newestDefining = () => {
+      const dir = 'supabase/migrations'
+      const file = readdirSync(dir)
+        .filter((f) => /^\d{3}_.*\.sql$/.test(f))
+        .filter((f) => readFileSync(`${dir}/${f}`, 'utf8')
+          .includes('create or replace function public.apply_match_discipline(p_match uuid)'))
+        .sort()
+        .pop()
+      if (!file) throw new Error('no migration defines apply_match_discipline')
+      return { file, sql: fnIn(`${dir}/${file}`) }
+    }
+    const CURRENT = newestDefining()
+    say(`   the bench's definition comes from ${CURRENT.file}`)
+
     /* 094 must be 093 plus the lock and nothing else, or the comparison
        below is between two different functions and proves nothing */
     const CUT = '     for update;\n'
@@ -610,7 +637,7 @@ async function main() {
       /* ---- E1. the interleaving, against both definitions ----------- */
       for (const v of [
         { why: '093, the definition without the lock', sql: NO_LOCK, locked: false },
-        { why: '094, the definition with it', sql: WITH_LOCK, locked: true },
+        { why: CURRENT.file + ', the definition the bench carries', sql: CURRENT.sql, locked: true },
       ]) {
         let blocked = false
         let after = { yellows_season: -1, ban_matches: -1, bans: [] as Row[] }
@@ -634,7 +661,7 @@ async function main() {
           after = await himNow()
         } finally {
           await hold.query('rollback').catch(() => {})
-          await ddl.query(WITH_LOCK)        // 094 straight back on the bench
+          await ddl.query(CURRENT.sql)      // the newest definition, straight back
         }
         ok(`${v.why}: the two really did overlap`, blocked,
           blocked ? 'the dismissal was still waiting after 1.5s' : 'it did not wait')
@@ -651,11 +678,24 @@ async function main() {
         }
       }
 
+      /* prosrc, not pg_get_functiondef: Postgres stores the body verbatim
+         and reformats the signature, so the body is the part that can be
+         compared with the migration character for character */
       const installed = (await ddl.query(
-        "select pg_get_functiondef('public.apply_match_discipline(uuid)'::regprocedure) as d"
-      )).rows[0].d as string
-      ok('and the bench is left with the locking definition on it',
-        installed.includes('order by id') && installed.includes('for update'))
+        "select prosrc from pg_proc p join pg_namespace n on n.oid = p.pronamespace"
+        + " where n.nspname = 'public' and p.proname = 'apply_match_discipline'"
+      )).rows[0].prosrc as string
+      const wanted = CURRENT.sql.slice(
+        CURRENT.sql.indexOf('$fn$\n') + 4,
+        CURRENT.sql.lastIndexOf('\n$fn$;') + 1)
+      /* THE NEWEST ONE, not merely a locking one: this suite swaps the
+         function out, and leaving an older definition behind is how the
+         next suite to run finds a guard missing */
+      ok(`and the bench is left with ${CURRENT.file}'s definition on it`,
+        installed.trim() === wanted.trim(),
+        installed.trim() === wanted.trim()
+          ? `${installed.length} characters, body for body`
+          : `installed ${installed.length} chars, ${CURRENT.file} has ${wanted.length}`)
 
       /* ---- E2. the same two fixtures fired together ------------------ */
       for (let round = 1; round <= 3; round++) {
@@ -732,7 +772,7 @@ async function main() {
         once.ban_matches === 1 && (once.bans ?? []).length === 1,
         `ban ${once.ban_matches}, ${JSON.stringify(once.bans)}`)
     } finally {
-      await ddl.query(WITH_LOCK).catch(() => {})
+      await ddl.query(CURRENT.sql).catch(() => {})
       await hold.end().catch(() => {})
       await work.end().catch(() => {})
       await ddl.end().catch(() => {})
