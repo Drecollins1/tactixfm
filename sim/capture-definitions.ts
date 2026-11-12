@@ -1,50 +1,53 @@
 /**
  * Tactix FM — what is on a project NOW, before a release replaces it
  *
- *   npx --yes tsx sim/capture-definitions.ts --expect <project-ref>
- *   npx --yes tsx sim/capture-definitions.ts --expect wsqkmdopnqsipteswngx
+ * THREE WAYS IN, because the capture matters more than how it is taken:
  *
- *   the connection comes from CAPTURE_PG, or from TEST_PG when the project
- *   asked for is the bench. Nothing is read from .env.local.
+ *   npx --yes tsx sim/capture-definitions.ts --print-sql
+ *       writes .release/capture.sql -- one read-only query, one cell of
+ *       JSON -- for the Supabase SQL editor. No connection needed.
  *
- * WHAT IT IS FOR. Migrations 089 to 096 replace functions that already
+ *   npx --yes tsx sim/capture-definitions.ts --from .release/production.json --expect <ref>
+ *       reads that query's answer, saved to a file, and does the rest.
+ *
+ *   CAPTURE_PG='<connection string>' npx --yes tsx sim/capture-definitions.ts --expect <ref>
+ *       straight at the database, in a session the SERVER holds read-only.
+ *
+ * WHAT IT IS FOR. Migrations 089 to 097 replace functions that already
  * exist and already have grants. Before any of that is applied to
- * production, the definitions and the permissions that are there NOW have
- * to be captured -- because that capture is the rollback. The repository's
- * own text is NOT the rollback: it is what the repository believes
- * production holds, which is exactly the thing the 11 November 2026 audit
- * found to be untrue of three functions.
- *
- * STRICTLY READ-ONLY, and not by intention alone: the session is put into
- * `default_transaction_read_only`, so a write would be refused by the
- * server. It runs SELECTs against the catalogue and writes files on this
- * machine.
+ * production, the definitions and permissions that are there NOW have to
+ * be captured -- because that capture is the rollback. The repository's own
+ * text is NOT the rollback: it is what the repository believes production
+ * holds, which is exactly the thing the 11 November 2026 audit found to be
+ * untrue of three functions.
  *
  * WHAT IT PRODUCES, in .release/
  *
- *   <ref>-before.sql    every current definition, verbatim from
- *                       pg_get_functiondef, each followed by the grants
- *                       that are on it now. Running this file puts the
- *                       project back exactly as it was found.
- *   <ref>-before.json   the same, structured, plus the columns and tables
- *                       the release adds and whether they already exist.
+ *   <ref>-before.sql    every current definition, verbatim, each followed
+ *                       by the grants that are on it now. Running that file
+ *                       puts those functions back exactly as they were.
+ *   <ref>-before.json   the same, structured.
  *
  * AND WHAT IT REPORTS. For every function the release replaces, whether
  * the body on the project matches the repository's last definition of it
  * before 089. A difference is not necessarily wrong -- it is something
  * somebody has to look at before it is overwritten.
+ *
+ * It never writes to the database. On the direct path the session is put
+ * into `default_transaction_read_only` and the run stops if the server
+ * will not agree to it.
  */
 import { Client } from 'pg'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { refOfConnection, PRODUCTION_REF, BENCH_REF } from './benchOnly'
+import { refOfConnection, PRODUCTION_REF, BENCH_REF, MARKER } from './benchOnly'
 
 const ROOT = path.join(import.meta.dirname ?? __dirname, '..')
 const MIGRATIONS = path.join(ROOT, 'supabase', 'migrations')
 const OUT = path.join(ROOT, '.release')
 /** the migrations this release is made of */
 const RELEASE_FROM = 89
-const RELEASE_TO = 96
+const RELEASE_TO = 97
 
 const say = (s = '') => console.log(s)
 
@@ -65,7 +68,6 @@ function readEnvFile(name: string): Record<string, string> {
   return out
 }
 
-/** every migration file, in order, as text with LF endings */
 function migrations(): { n: number; name: string; text: string }[] {
   return readdirSync(MIGRATIONS)
     .filter((f) => /^\d{3}_.*\.sql$/.test(f))
@@ -88,19 +90,15 @@ function bodyOf(text: string, from: number): string | null {
 }
 
 /** names of every function the release creates or replaces */
-function releaseFunctions(): Map<string, string[]> {
-  const found = new Map<string, string[]>()
+function releaseFunctions(): string[] {
+  const found = new Set<string>()
   for (const m of migrations()) {
     if (m.n < RELEASE_FROM || m.n > RELEASE_TO) continue
     const re = /create (?:or replace )?function public\.([a-z_]+)\s*\(/g
     let hit: RegExpExecArray | null
-    while ((hit = re.exec(m.text)) !== null) {
-      const list = found.get(hit[1]) ?? []
-      if (!list.includes(m.name)) list.push(m.name)
-      found.set(hit[1], list)
-    }
+    while ((hit = re.exec(m.text)) !== null) found.add(hit[1])
   }
-  return found
+  return [...found].sort()
 }
 
 /** the repository's LAST definition of a function before the release */
@@ -120,167 +118,249 @@ function bodyBeforeRelease(name: string): { file: string; body: string } | null 
 
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 
-interface Captured {
+interface Grants {
+  anon: boolean | null
+  authenticated: boolean | null
+  service_role: boolean | null
+  public: boolean | null
+}
+interface Fn {
   name: string
   identity: string
   definition: string
   body: string
   owner: string
   security: string
+  config: string[] | null
   acl: string | null
-  grants: { role: string; execute: boolean }[]
+  grants: Grants
+}
+interface Capture {
+  capturedAt: string
+  database: string
+  benchMarker: string | null
+  functions: Fn[]
+  columns: { table_name: string; column_name: string }[]
+  disciplineActivationTable: string | null
 }
 
-async function main() {
-  const expect = arg('--expect')
-  if (!expect) {
-    console.error('name the project: --expect <ref>  (production is '
-      + `${PRODUCTION_REF}, the bench is ${BENCH_REF})`)
-    process.exit(2)
+/* ===================================================================== *
+ *  THE QUERY, generated from the migrations so it cannot go stale
+ * =================================================================== */
+function captureSql(): string {
+  const names = releaseFunctions().map((n) => `'${n}'`).join(', ')
+  return `-- Tactix FM: what is on this project now, for the cards-and-suspensions release.
+--
+-- READ-ONLY. One row, one column, a JSON document. Run it in the SQL
+-- editor of the project being released to, click the cell, copy it, and
+-- save it as .release/production.json in the worktree.
+--
+-- It reads the catalogue and nothing else: no game row is touched, and
+-- nothing is written.
+
+select jsonb_pretty(jsonb_build_object(
+  'capturedAt', now(),
+  'database',   current_database(),
+  -- the bench carries this marker and production does not: it is how the
+  -- comparison knows which project it is looking at
+  'benchMarker', to_regclass('public.${MARKER}')::text,
+  'functions', coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'name',       p.proname,
+             'identity',   p.oid::regprocedure::text,
+             'definition', pg_get_functiondef(p.oid),
+             'body',       p.prosrc,
+             'owner',      pg_get_userbyid(p.proowner),
+             'security',   case when p.prosecdef then 'definer' else 'invoker' end,
+             'config',     to_jsonb(p.proconfig),
+             'acl',        p.proacl::text,
+             'grants', jsonb_build_object(
+               'anon',          case when to_regrole('anon') is null then null
+                                     else has_function_privilege('anon', p.oid, 'EXECUTE') end,
+               'authenticated', case when to_regrole('authenticated') is null then null
+                                     else has_function_privilege('authenticated', p.oid, 'EXECUTE') end,
+               'service_role',  case when to_regrole('service_role') is null then null
+                                     else has_function_privilege('service_role', p.oid, 'EXECUTE') end,
+               'public',        has_function_privilege('public', p.oid, 'EXECUTE')))
+           order by p.proname, p.oid)
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and p.proname in (${names})), '[]'::jsonb),
+  'columns', coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'table_name', table_name, 'column_name', column_name)
+           order by table_name, column_name)
+      from information_schema.columns
+     where table_schema = 'public'
+       and (table_name, column_name) in (
+         ('players','ban_matches'), ('players','ban_since'), ('players','ban_reason'),
+         ('players','bans'), ('players','yellows_season'),
+         ('matches','discipline_applied'), ('seasons','discipline_cleared_at'))), '[]'::jsonb),
+  'disciplineActivationTable', to_regclass('public.discipline_activation')::text
+))::text as capture;
+`
+}
+
+/* ===================================================================== *
+ *  THE REPORT AND THE ROLLBACK FILE, the same whichever way it was taken
+ * =================================================================== */
+function emit(cap: Capture, ref: string): number {
+  const wanted = releaseFunctions()
+  const present = new Set(cap.functions.map((f) => f.name))
+  const missing = wanted.filter((n) => !present.has(n))
+
+  say()
+  say('FUNCTION                              may execute             vs the repository before 089')
+  say('-'.repeat(88))
+  const drift: string[] = []
+  for (const f of cap.functions) {
+    const before = bodyBeforeRelease(f.name)
+    let verdict: string
+    if (!before) verdict = 'new in this release (no earlier definition in the repo)'
+    else if (flat(before.body) === flat(f.body)) verdict = `same as ${before.file}`
+    else { verdict = `DIFFERS from ${before.file}`; drift.push(f.identity) }
+    const roles = (['anon', 'authenticated', 'service_role'] as const).filter((r) => f.grants[r])
+    const exec = [...roles, ...(f.grants.public ? ['PUBLIC'] : [])].join(',') || 'nobody'
+    say(`${f.identity.padEnd(38).slice(0, 38)}${exec.padEnd(24).slice(0, 24)}${verdict}`)
   }
-  const env = { ...readEnvFile('.env.test.local'), ...process.env } as Record<string, string>
-  const conn = env.CAPTURE_PG ?? (expect === BENCH_REF ? env.TEST_PG : undefined)
-  if (!conn) {
-    console.error('no connection string: set CAPTURE_PG to the project you named')
-    process.exit(2)
-  }
-  const ref = refOfConnection(conn)
-  if (ref !== expect) {
-    console.error(`REFUSING: that connection is ${ref ?? 'unreadable'}, not ${expect}.`)
-    process.exit(2)
+  for (const m of missing) {
+    say(`${(m + '(...)').padEnd(38)}${'-'.padEnd(24)}not on this project yet`)
   }
 
-  say(`WHAT IS ON ${ref} NOW   ${new Date().toISOString()}`)
+  say()
+  say('COLUMNS THE RELEASE ADDS, already present:')
+  say(cap.columns.length === 0 ? '   none'
+    : cap.columns.map((r) => `   ${r.table_name}.${r.column_name}`).join('\n'))
+  say(`TABLE discipline_activation: ${cap.disciplineActivationTable ?? 'not there yet'}`)
+
+  mkdirSync(OUT, { recursive: true })
+  const head = `-- ${ref} as it was at ${cap.capturedAt}\n`
+    + '--\n'
+    + '-- CAPTURED, NOT RECONSTRUCTED. Every definition below was read out of\n'
+    + '-- pg_proc on that project, with the grants that were on it. Running\n'
+    + '-- this file puts those functions back exactly as they were found.\n'
+    + '--\n'
+    + '-- It does NOT undo columns, tables or data: see the rollback section\n'
+    + '-- of each migration for those.\n\n'
+  const body = cap.functions.map((f) => {
+    const roles = (['anon', 'authenticated', 'service_role'] as const).filter((r) => f.grants[r])
+    return '-- ----------------------------------------------------------------\n'
+      + `-- ${f.identity}\n`
+      + `-- owner ${f.owner} · security ${f.security} · acl ${f.acl ?? '(default)'}\n`
+      + `${f.definition};\n\n`
+      + `revoke all on function ${f.identity} from public, anon, authenticated;\n`
+      + (f.grants.public ? `grant execute on function ${f.identity} to public;\n` : '')
+      + roles.map((r) => `grant execute on function ${f.identity} to ${r};\n`).join('')
+  }).join('\n')
+
+  const sqlPath = path.join(OUT, `${ref}-before.sql`)
+  const jsonPath = path.join(OUT, `${ref}-before.json`)
+  writeFileSync(sqlPath, head + body)
+  writeFileSync(jsonPath,
+    JSON.stringify({ ref, ...cap, driftFromRepositoryBefore089: drift }, null, 1))
+  say()
+  say(`   [${sqlPath}]`)
+  say(`   [${jsonPath}]`)
+  say()
+  say(drift.length === 0
+    ? 'Nothing on this project differs from the repository for what the release replaces.'
+    : `LOOK AT THESE BEFORE APPLYING: ${drift.join(', ')}`)
+  return drift.length
+}
+
+/* ===================================================================== *
+ *  the direct path
+ * =================================================================== */
+async function fromDatabase(conn: string): Promise<Capture> {
   const c = new Client({ connectionString: conn })
   await c.connect()
   try {
-    /* READ-ONLY AT THE SERVER, not merely by intention */
     await c.query('set session characteristics as transaction read only')
     const ro = await c.query('show default_transaction_read_only')
     if (ro.rows[0].default_transaction_read_only !== 'on') {
       throw new Error('could not make this session read-only; stopping')
     }
     say('   the session is read-only at the server')
-
-    const wanted = releaseFunctions()
-    say(`   ${wanted.size} function name(s) in migrations `
-      + `${String(RELEASE_FROM).padStart(3, '0')} to ${String(RELEASE_TO).padStart(3, '0')}`)
-
-    const captured: Captured[] = []
-    const missing: string[] = []
-    for (const name of [...wanted.keys()].sort()) {
-      const rows = (await c.query(
-        `select p.oid::regprocedure::text              as identity,
-                pg_get_functiondef(p.oid)              as definition,
-                p.prosrc                               as body,
-                pg_get_userbyid(p.proowner)            as owner,
-                case when p.prosecdef then 'definer' else 'invoker' end as security,
-                p.proacl::text                         as acl
-           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-          where n.nspname = 'public' and p.proname = $1
-          order by p.oid`, [name])).rows as Captured[]
-      if (rows.length === 0) { missing.push(name); continue }
-      for (const r of rows) {
-        const who = (await c.query(
-          `select r.rolname,
-                  has_function_privilege(r.rolname, $1::regprocedure, 'EXECUTE') as execute
-             from pg_roles r
-            where r.rolname in ('anon','authenticated','service_role','postgres',
-                                'authenticator','supabase_admin')
-            order by r.rolname`, [r.identity])).rows as { rolname: string; execute: boolean }[]
-        const pub = (await c.query(
-          `select has_function_privilege('public', $1::regprocedure, 'EXECUTE') as execute`,
-          [r.identity])).rows[0] as { execute: boolean }
-        captured.push({
-          ...r, name,
-          grants: [...who.map((g) => ({ role: g.rolname, execute: g.execute })),
-            { role: 'PUBLIC', execute: pub.execute }],
-        })
-      }
-    }
-
-    /* the columns and tables the release adds: do any exist already? */
-    const cols = (await c.query(
-      `select table_name, column_name
-         from information_schema.columns
-        where table_schema = 'public'
-          and (table_name, column_name) in (
-            ('players','ban_matches'), ('players','ban_since'), ('players','ban_reason'),
-            ('players','bans'), ('players','yellows_season'),
-            ('matches','discipline_applied'), ('seasons','discipline_cleared_at'))
-        order by 1, 2`)).rows as { table_name: string; column_name: string }[]
-    const tables = (await c.query(
-      `select to_regclass('public.discipline_activation')::text as t`)).rows[0] as { t: string | null }
-
-    /* ---- the report ------------------------------------------------- */
-    say()
-    say('FUNCTION                              may execute             vs the repository before 089')
-    say('-'.repeat(88))
-    const drift: string[] = []
-    for (const f of captured) {
-      const before = bodyBeforeRelease(f.name)
-      let verdict: string
-      if (!before) verdict = 'new in this release (no earlier definition in the repo)'
-      else if (flat(before.body) === flat(f.body)) verdict = `same as ${before.file}`
-      else { verdict = `DIFFERS from ${before.file}`; drift.push(f.identity) }
-      /* the roles that matter for a reachable function: postgres and
-         supabase_admin can execute everything and say nothing. The full set
-         is in the JSON. */
-      const exec = f.grants
-        .filter((g) => g.execute
-          && ['anon', 'authenticated', 'service_role', 'PUBLIC'].includes(g.role))
-        .map((g) => g.role).join(',') || 'nobody'
-      say(`${f.identity.padEnd(38).slice(0, 38)}${exec.padEnd(24).slice(0, 24)}${verdict}`)
-    }
-    for (const m of missing) say(`${(m + '(...)').padEnd(38)}${'-'.padEnd(24)}not on this project yet`)
-
-    say()
-    say('COLUMNS THE RELEASE ADDS, already present:')
-    say(cols.length === 0 ? '   none' : cols.map((r) => `   ${r.table_name}.${r.column_name}`).join('\n'))
-    say(`TABLE discipline_activation: ${tables.t ?? 'not there yet'}`)
-
-    /* ---- the rollback material -------------------------------------- */
-    mkdirSync(OUT, { recursive: true })
-    const head = `-- ${ref} as it was at ${new Date().toISOString()}\n`
-      + '--\n'
-      + '-- CAPTURED, NOT RECONSTRUCTED. Every definition below was read out of\n'
-      + '-- pg_proc on that project, with the grants that were on it. Running\n'
-      + '-- this file puts those functions back exactly as they were found.\n'
-      + '--\n'
-      + '-- It does NOT undo columns, tables or data: see the rollback section\n'
-      + '-- of each migration for those.\n\n'
-    const body = captured.map((f) => {
-      const gr = f.grants.filter((g) => g.execute && g.role !== 'PUBLIC')
-        .map((g) => `grant execute on function ${f.identity} to ${g.role};`)
-      const pub = f.grants.find((g) => g.role === 'PUBLIC')?.execute
-      return `-- ----------------------------------------------------------------\n`
-        + `-- ${f.identity}\n`
-        + `-- owner ${f.owner} · security ${f.security} · acl ${f.acl ?? '(default)'}\n`
-        + `${f.definition};\n\n`
-        + `revoke all on function ${f.identity} from public, anon, authenticated;\n`
-        + (pub ? `grant execute on function ${f.identity} to public;\n` : '')
-        + (gr.length ? gr.join('\n') + '\n' : '')
-    }).join('\n')
-    const sqlPath = path.join(OUT, `${ref}-before.sql`)
-    writeFileSync(sqlPath, head + body)
-    const jsonPath = path.join(OUT, `${ref}-before.json`)
-    writeFileSync(jsonPath, JSON.stringify({
-      ref, at: new Date().toISOString(),
-      functions: captured, missing, columnsAlreadyPresent: cols,
-      disciplineActivationTable: tables.t,
-      driftFromRepositoryBefore089: drift,
-    }, null, 1))
-
-    say()
-    say(`   [${sqlPath}]`)
-    say(`   [${jsonPath}]`)
-    say()
-    say(drift.length === 0
-      ? 'Nothing on this project differs from the repository for what the release replaces.'
-      : `LOOK AT THESE BEFORE APPLYING: ${drift.join(', ')}`)
+    const sql = captureSql().split('\n').filter((l) => !l.startsWith('--')).join('\n')
+    const out = await c.query(sql)
+    return JSON.parse(out.rows[0].capture as string) as Capture
   } finally {
     await c.end()
   }
+}
+
+async function main() {
+  if (process.argv.includes('--print-sql')) {
+    mkdirSync(OUT, { recursive: true })
+    const where = path.join(OUT, 'capture.sql')
+    writeFileSync(where, captureSql())
+    say(captureSql())
+    say(`   [${where}]`)
+    return
+  }
+
+  const expect = arg('--expect')
+  if (!expect) {
+    console.error('name the project: --expect <ref>  (production is '
+      + `${PRODUCTION_REF}, the bench is ${BENCH_REF})`)
+    process.exit(2)
+  }
+
+  const file = arg('--from')
+  let cap: Capture
+  if (file) {
+    say(`WHAT WAS ON ${expect}, from ${file}`)
+    const raw = readFileSync(path.isAbsolute(file) ? file : path.join(ROOT, file), 'utf8')
+    cap = JSON.parse(raw) as Capture
+    /**
+     * THE PROJECT HAS TO BE THE ONE THAT WAS ASKED FOR. The answer carries
+     * no project ref -- a Postgres database does not know its own -- so the
+     * bench marker is the check that can be made: it is on the bench and
+     * on no other project.
+     */
+    const isBench = cap.benchMarker !== null && cap.benchMarker !== undefined
+    if (isBench && expect !== BENCH_REF) {
+      console.error(`REFUSING: that capture carries the bench marker (${MARKER}),`
+        + ` so it is the bench and not ${expect}.`)
+      process.exit(2)
+    }
+    if (!isBench && expect === BENCH_REF) {
+      console.error('REFUSING: that capture has no bench marker, so it is not the bench.')
+      process.exit(2)
+    }
+    say(`   captured at ${cap.capturedAt} · ${cap.functions.length} function(s)`
+      + ` · bench marker ${cap.benchMarker ?? 'absent'}`)
+  } else {
+    /* CAPTURE_PG may be in the shell, or in .env.capture.local, which is
+       gitignored and exists only on the machine taking the capture. It is
+       never in this worktree's own env files. */
+    const env = {
+      ...readEnvFile('.env.test.local'),
+      ...readEnvFile('.env.capture.local'),
+      ...process.env,
+    } as Record<string, string>
+    const conn = env.CAPTURE_PG ?? (expect === BENCH_REF ? env.TEST_PG : undefined)
+    if (!conn) {
+      console.error('no connection string for that project. Either set CAPTURE_PG,'
+        + ' or take the capture in the SQL editor:'
+        + '\n  npx --yes tsx sim/capture-definitions.ts --print-sql'
+        + '\n  npx --yes tsx sim/capture-definitions.ts --from .release/production.json'
+        + ` --expect ${expect}`)
+      process.exit(2)
+    }
+    const ref = refOfConnection(conn)
+    if (ref !== expect) {
+      console.error(`REFUSING: that connection is ${ref ?? 'unreadable'}, not ${expect}.`)
+      process.exit(2)
+    }
+    say(`WHAT IS ON ${ref} NOW   ${new Date().toISOString()}`)
+    cap = await fromDatabase(conn)
+  }
+
+  say(`   ${releaseFunctions().length} function name(s) in migrations `
+    + `${String(RELEASE_FROM).padStart(3, '0')} to ${String(RELEASE_TO).padStart(3, '0')}`)
+  emit(cap, expect)
 }
 
 main().catch((e: unknown) => {

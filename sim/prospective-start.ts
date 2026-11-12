@@ -141,9 +141,11 @@ async function main() {
   const { data: ahead } = await db.from('matches').select('*')
     .eq('status', 'scheduled')
     .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
-    .order('match_date').limit(1)
-  if (!ahead || ahead.length < 1) throw new Error('needs a scheduled fixture')
+    .order('match_date').limit(2)
+  if (!ahead || ahead.length < 2) throw new Error('needs two scheduled fixtures')
   const FUTURE = (ahead as Row[])[0]
+  /** the one section 6 has the OLD engine play, after the boundary */
+  const OLD_ENGINE = (ahead as Row[])[1]
 
   const { data: squad } = await db.from('players')
     .select('id, name, position, ban_matches, ban_since, ban_reason, bans, yellows_season')
@@ -151,9 +153,11 @@ async function main() {
   if (!squad || squad.length < 2) throw new Error('that club has no players')
   const OLD = (squad as Row[]).find((p) => p.position !== 'GK')!
   const NEW_MAN = (squad as Row[]).filter((p) => p.position !== 'GK')[1]
+  /** sent off in the match the old engine played, and so not suspended */
+  const THIRD = (squad as Row[]).filter((p) => p.position !== 'GK')[2]
 
   mkdirSync('.prospective-start', { recursive: true })
-  const touched = [...(history as Row[]), FUTURE]
+  const touched = [...(history as Row[]), FUTURE, OLD_ENGINE]
   const saved: Saved = {
     matches: touched.map((m) => {
       const row: Row = { id: m.id }
@@ -234,6 +238,12 @@ async function main() {
     ok('and nothing was written: no boundary, no exclusion',
       (none ?? 0) === 0, String(none ?? 0))
     await db.from('matches').update({ status: first.status }).eq('id', first.id as string)
+
+    /* and there is nothing for 097 to do while there is no boundary */
+    const tooSoon = await db.rpc('exclude_old_engine_match', { p_match: first.id })
+    ok('and no match can be excluded by hand before the line exists',
+      /ACTIVATION_FIRST/.test(tooSoon.error?.message ?? ''),
+      tooSoon.error?.message ?? 'it went ahead')
 
     /* ============================================= 3. the boundary ===== */
     rule('3. THE LINE, DRAWN ONCE, WITH ITS COUNT WRITTEN DOWN')
@@ -330,6 +340,69 @@ async function main() {
     const stillClear = await manNow(OLD.id as string)
     ok('while the man sent off before the line is still not suspended',
       (stillClear.ban_matches as number) === 0, String(stillClear.ban_matches))
+
+    /* ======================= 6. the gap between the line and the deploy = */
+    rule('6. AND A MATCH THE OLD ENGINE PLAYED AFTER THE LINE, EXCLUDED BY HAND')
+    /**
+     * The one way a match can be treated as a fully supported
+     * post-activation match when it was not: the old application's
+     * scheduler starts a fixture in the minutes between activation and the
+     * deployment, plays it with no cover and no gate, and the new code
+     * then disciplines it as though it had been played properly.
+     *
+     * 097 is the named, guarded, recorded way to take that match out --
+     * and it is guarded at both ends, because "exclude a match" is
+     * otherwise indistinguishable from "cancel a suspension".
+     */
+    const oldSide = OLD_ENGINE.home_club_id === club.id ? 'home' : 'away'
+    const inTheGap = new Date(Date.parse(said.activatedAt!) + 120_000).toISOString()
+    await db.from('matches').update({
+      status: 'completed', is_friendly: false, discipline_applied: false,
+      match_date: inTheGap, started_at: inTheGap, full_time_at: inTheGap,
+      stats_applied: true, lineup_before: null,
+      commentary: [card(60, 'red_card', THIRD, oldSide, 'straight')],
+    }).eq('id', OLD_ENGINE.id as string)
+
+    const excluded = await db.rpc('exclude_old_engine_match', { p_match: OLD_ENGINE.id })
+    const ex = (excluded.data ?? {}) as {
+      already?: boolean; began?: string; oldEngineMatches?: string[]
+    }
+    ok('the match the old engine played can be excluded by id',
+      !excluded.error && ex.already === false,
+      excluded.error?.message ?? JSON.stringify(ex).slice(0, 140))
+    ok('and the record says which match it was',
+      (ex.oldEngineMatches ?? []).includes(OLD_ENGINE.id as string),
+      JSON.stringify(ex.oldEngineMatches))
+
+    const sweptAgain = await db.rpc('apply_due_discipline', { p_max: 50 })
+    ok('so the catch-up pass has nothing left to do',
+      ((sweptAgain.data ?? {}) as { processed?: number }).processed === 0,
+      JSON.stringify((sweptAgain.data ?? {}) as Row))
+    ok('and the sending-off in it imposed nothing',
+      ((await manNow(THIRD.id as string)).ban_matches as number) === 0,
+      String((await manNow(THIRD.id as string)).ban_matches))
+
+    const twiceOut = await db.rpc('exclude_old_engine_match', { p_match: OLD_ENGINE.id })
+    ok('excluding it twice changes nothing and says so',
+      ((twiceOut.data ?? {}) as { already?: boolean }).already === true,
+      JSON.stringify(twiceOut.data ?? twiceOut.error).slice(0, 140))
+
+    /* ---- and it cannot be used on anything else ---------------------- */
+    await db.from('matches').update({ discipline_applied: false })
+      .eq('id', first.id as string)
+    const tooOld = await db.rpc('exclude_old_engine_match', { p_match: first.id })
+    ok('a match from BEFORE the line is refused: the activation covers it',
+      /BEFORE_THE_BOUNDARY/.test(tooOld.error?.message ?? ''),
+      tooOld.error?.message ?? 'it went ahead')
+    await db.from('matches').update({ discipline_applied: true })
+      .eq('id', first.id as string)
+
+    const { data: notYet } = await db.from('matches').select('id')
+      .eq('status', 'scheduled').limit(1).maybeSingle()
+    const unplayed = await db.rpc('exclude_old_engine_match', { p_match: notYet?.id })
+    ok('and a fixture still to play is refused: it will be played in full',
+      /NOT_STARTED/.test(unplayed.error?.message ?? ''),
+      unplayed.error?.message ?? 'it went ahead')
   } finally {
     await restore()
   }
