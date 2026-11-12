@@ -40,7 +40,40 @@ functions 095 rewrites. `npx next build` clean.
 
 ## 2. The capture, which is the rollback
 
-### Why I have not taken it: a missing credential, not a refusal
+### TAKEN, 12 November 2026 — and nothing differs
+
+Ola ran the query on production and handed over its answer; the comparison
+and the rollback are done.
+
+| | |
+|---|---|
+| captured at | 2026-11-12T11:22:50Z, from `wsqkmdopnqsipteswngx` |
+| the rollback | `.release/wsqkmdopnqsipteswngx-before.sql` — the four functions with their grants, verbatim from `pg_proc` |
+| the comparison | **all four match the repository's pre-089 text, body for body** |
+| grants | `service_role` only, on every one of them — no `anon`, no `authenticated`, no PUBLIC |
+| security | `definer` on `set_sub_queue` and `flush_sub_queue`, `invoker` on `set_lineup` and `make_sub` — which is exactly what 095 declares |
+| `search_path` | `public` on all four, as the migrations set |
+| columns the release adds | **none present** |
+| `discipline_activation` | not there |
+| bench marker | absent, so it is production and not the bench |
+
+| function | on production | the repository's last pre-089 definition |
+|---|---|---|
+| `set_lineup(uuid, uuid[], uuid[])` | same | `006_coins_and_lineup.sql` |
+| `make_sub(uuid, uuid, uuid, uuid)` | same | `025_no_injured_substitute.sql` |
+| `set_sub_queue(uuid, uuid, jsonb)` | same | `078_substitutions_at_a_stoppage.sql` |
+| `flush_sub_queue(uuid, integer)` | same | `081_queued_substitutions_are_announced.sql` |
+
+**So nothing of production's is about to be overwritten unexplained**, and
+the rollback for the four is a file rather than a reconstruction. The
+11 November 2026 audit's three differences are elsewhere
+(`apply_rollover`, `cover_injuries`, `announce_change`) and this release
+does not touch them.
+
+The rest of this section is how it was taken, kept because it will be
+needed again the next time something replaces a function.
+
+### Why I could not take it myself: a missing credential, not a refusal
 
 Reading production is permitted and I would have run this. What is on this
 machine is:
@@ -699,15 +732,13 @@ Where it goes — the in-game notice, the inbox, or the group — is yours.
 
 ## 7. Blockers
 
-**One, and it is the capture.** Section 2 has not been done, and I cannot
-do it: there is no production database credential on this machine, and the
-service_role key cannot read the catalogue. It is a missing credential, not
-a prohibition — reading production is permitted, and either path in section
-2 clears it in ten minutes without a credential going into a chat message.
+**None left.** The capture was the last one and it is done: the four
+functions match, the grants and security settings are what the release
+expects, none of the new columns exists yet, and
+`.release/wsqkmdopnqsipteswngx-before.sql` is the rollback.
 
-Until the capture exists and those four functions have been compared, there
-is no rollback and no evidence the release is not about to overwrite
-something nobody has explained.
+What remains is yours to decide rather than mine to clear: **when to run
+it**, and whether in one sitting or two.
 
 Everything else is ready: the bench suites are green, the build is clean,
 the race between the deployment and the first tick is closed in 098 rather

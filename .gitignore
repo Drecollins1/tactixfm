@@ -123,8 +123,14 @@ lib/engine/match-engine.before.ts
 .friendly-eligibility/
 .badge-shot/
 .096-bench/
-.release/
+.release/*
 .prospective-start/
 .097-bench/
 .env.capture.local
 .098-bench/
+
+# the production capture IS the rollback: it is kept, and it holds
+# function definitions and grants -- no keys, no player data
+!.release/wsqkmdopnqsipteswngx-before.sql
+!.release/wsqkmdopnqsipteswngx-before.json
+!.release/production-pieces.csv
