@@ -730,7 +730,57 @@ Where it goes — the in-game notice, the inbox, or the group — is yours.
 
 ---
 
-## 7. Blockers
+## 7. The release log — 12 November 2026
+
+**Where it actually stands right now: the migrations are applied to
+production, the boundary is NOT drawn, and the application is NOT
+deployed.** That is a stable state and can sit indefinitely.
+
+| time (UTC) | what happened |
+|---|---|
+| 12:03 | Window read clear: nothing live, nothing overdue, 56 minutes to the 13:00 kickoff |
+| ~12:06 | **Migrations 089 to 098 applied to production** in the SQL editor, as one bundle, "Success. No rows returned" |
+| 12:12 | **Verified, read-only:** all seven columns present; `discipline_activation` present and **empty**; 091's backfill left no closed season unmarked; **1,003 played matches outstanding**; **nobody carrying a ban or a yellow**; every discipline function refused to the `anon` key; `ban_summary`, `took_part` and `is_suspended` reachable by `service_role` |
+| 12:15 | `select public.activate_discipline();` **REFUSED**: `NOT_ENOUGH_CLEAR_TIME: the next kickoff is in 42 minute(s), and 45 were asked for`. **No activation row written, no match marked.** The margin had been spent talking through the steps |
+| 12:20 | Ola: keep the 45-minute minimum, do not lower it. Wait for the next window |
+
+### What the refusal did and did not do
+
+**Did not:** write the activation row, mark any match as disciplined,
+impose a suspension, touch a player, a score, a card or the table.
+`discipline_activation` is still empty, which is also the guard that makes
+the retry safe.
+
+**Did:** confirm the margin check works against production, which is the
+first time it has been asked anything but a bench question.
+
+### What IS live on production as of now
+
+- **089's dismissal rule.** `sent_off_in` and the three substitution
+  functions are installed, so a man sent off takes no further part in that
+  match. This applies immediately and is approved policy. The deployed
+  application has no message for the refusal, so a manager who hits it in
+  the next round sees a bare failure rather than a sentence.
+- **The replaced definitions** of `set_lineup`, `make_sub`,
+  `set_sub_queue` and `flush_sub_queue`. Their league-only suspension
+  refusals are installed but **inert**: nobody is suspended.
+- **Nothing else.** No discipline is imposed or served, because the only
+  caller of the pass is the undeployed code. No pre-kickoff cover runs,
+  for the same reason. No kickoff is held.
+- **Release B's minimum-side enforcement is off**, as it was.
+
+### The next window
+
+Round 21 runs 13:00 to 13:54 — fifty fixtures — and is finished by about
+**14:02**. Round 22 is at 15:00, so the gap is **58 clear minutes**.
+
+**The window will be re-read at the time, not assumed**: nothing live,
+nothing overdue, at least 45 minutes before the next kickoff. If any of
+the three fails, the activation is not attempted.
+
+---
+
+## 8. Blockers
 
 **None left.** The capture was the last one and it is done: the four
 functions match, the grants and security settings are what the release
