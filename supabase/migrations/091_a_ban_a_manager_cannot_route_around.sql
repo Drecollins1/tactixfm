@@ -26,7 +26,7 @@
 --
 -- WHAT IS DELIBERATELY NOT TOUCHED
 --
---   cover_injuries(). It is one of the three functions the 11 November audit
+--   cover_injuries(). It is one of the three functions the 11 November 2026 audit
 --   left recorded as materially different between production and this
 --   repository (with apply_rollover and announce_change). A bench change to
 --   it would be built on the repository's text, so applying that to

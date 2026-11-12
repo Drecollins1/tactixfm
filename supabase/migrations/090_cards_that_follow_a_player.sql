@@ -84,7 +84,7 @@ grant execute on function public.is_suspended(uuid) to service_role;
  * not do one without the other.
  *
  * (apply_ageing is NOT one of the functions where production and this
- * repository disagree. That finding was WITHDRAWN in the 11 November audit.
+ * repository disagree. That finding was WITHDRAWN in the 11 November 2026 audit.
  * The three differences left outstanding there are apply_rollover,
  * cover_injuries and announce_change.)
  */

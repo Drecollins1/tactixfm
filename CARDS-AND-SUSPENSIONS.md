@@ -548,70 +548,82 @@ a match he should have missed, played.
 
 ## Part 8 — Release readiness
 
-**Where it stands: ready to propose, with one decision of yours still to
-make and one thing that must go into the release itself.** Nothing here has
-been applied to production, merged or deployed, and Release B's
+**The procedure, the order and the rollback are in
+[RELEASE-CARDS-AND-SUSPENSIONS.md](RELEASE-CARDS-AND-SUSPENSIONS.md).**
+Nothing has been applied to production, merged or deployed; Release B's
 minimum-side enforcement is still off.
 
 ### What would be released
 
 | | |
 |---|---|
-| migrations | 089, 090, 091, 092, 093, 094, 095 — in that order |
-| new columns | `players.ban_matches`, `ban_since`, `ban_reason`, `bans`; `matches.discipline_applied`; `seasons.discipline_cleared_at` |
-| new functions | `is_suspended`, `apply_match_discipline`, `apply_due_discipline`, `clear_discipline_at_rollover`, `cover_suspensions`, `ban_summary`, `took_part` — all `service_role` only |
-| rewritten functions | `set_lineup`, `make_sub`, `set_sub_queue`, `flush_sub_queue`, `sent_off_in` |
+| migrations | 089 to **096**, in that order, then one call: `select public.activate_discipline();` |
+| new columns | `players.yellows_season`, `ban_matches`, `ban_since`, `ban_reason`, `bans`; `matches.discipline_applied`; `seasons.discipline_cleared_at` |
+| new tables | `discipline_activation` — one row, the boundary and its count |
+| new functions | `sent_off_in`, `is_suspended`, `apply_match_discipline`, `apply_due_discipline`, `clear_discipline_at_rollover`, `cover_suspensions`, `ban_summary`, `took_part`, `activate_discipline` — all `service_role` only |
+| rewritten functions | `set_lineup`, `make_sub`, `set_sub_queue`, `flush_sub_queue` |
 | app | the scheduler's discipline pass and hold, `lib/kickoffGate.ts`, `/api/play`, the squad screen's badges and Auto-pick |
 
-### THE DECISION THAT IS STILL YOURS: does this season count?
+### THE DECISION, TAKEN: it starts here
 
-`matches.discipline_applied` arrives `false` on every row, including every
-match **already played this season**. So the first scheduler tick after the
-migration would walk the whole season's history, oldest first, fifty matches
-a tick — imposing a suspension for every red card and every fifth yellow
-that has already happened, weeks after the event. The gate would hold each
-club's next fixture while that backlog drains, which is minutes, but the
-bans themselves would be real and would start biting now.
+**Approved 12 November 2026: suspensions start prospectively at
+activation.** Nothing is imposed, and no yellow accumulated, from a match
+completed before the boundary.
 
-**That is a policy choice about sixteen real squads, so it is not mine.**
-Two readings:
+It had to be decided, because `matches.discipline_applied` arrives `false`
+on every row — including every match already played. Left alone, the first
+tick after the release would have walked the season's history fifty
+matches at a time, handing out a suspension for every red card and every
+fifth yellow that had already happened, weeks after the event.
 
-1. **The policy starts now.** One statement in the release migration marks
-   every already-completed match as done, and only football played after
-   the release can earn a ban. Nothing is retroactive and nobody loses a
-   player for something from three weeks ago.
-2. **This season counts.** Nothing is added, the backlog drains over the
-   first few ticks, and managers find men suspended for sendings-off they
-   had already forgotten.
+**Migration 096** is the answer, and it is deliberately two things:
 
-I would release (1), and say so in the game's own notice. Say which and it
-is one statement either way.
+- `discipline_activation`, one row, and `activate_discipline()`, which are
+  **schema and do nothing on their own**;
+- the **call**, which is a separate, reviewed step of the release — so the
+  boundary is a decision somebody takes at a known moment, with its
+  timestamp and its row count written down, rather than a side effect of
+  applying a file.
 
-### What else to know before the day
+What the call does: marks every match that is not still to be played as
+already through discipline; **refuses while any match is live or
+in_progress**, so no match falls between the old rules and the new; never
+touches a scheduled fixture, including one already past its kickoff time —
+that is the first football the policy applies to; writes nothing but
+`matches.discipline_applied` and its own record, so commentary, statistics,
+scores and the archive are untouched; and answers `already`, with the
+first call's own numbers, if it is ever run twice.
 
-**The migrations are run by you, in the Supabase SQL editor, on PRODUCTION
-(`wsqkmdopnqsipteswngx`) — and they WRITE.** 089 to 095 in order, as whole
-files, each one once. I will not run them. 091 also backfills
-`seasons.discipline_cleared_at = now()` for every closed season, which is
-what stops the first rollover tick walking backwards through old seasons
-and clearing live bans.
+**And nothing can impose a historical ban between the migrations landing
+and the boundary being drawn, however long that is**, because the only
+caller of the discipline pass is the route *in this branch*. Production's
+deployed scheduler has never heard of it. That is why the deploy is the
+last step and not the first.
 
-**Before applying, the four rewritten functions should be read off
-production and compared with this repository's pre-089 text.** 089 and 091
-regenerate `set_lineup`, `make_sub`, `set_sub_queue` and
-`flush_sub_queue` from the repository, so any production-only difference in
-those four would be overwritten. The 11 November audit found differences in
-`apply_rollover`, `cover_injuries` and `announce_change` — none of these
-four — but that audit is a month of commits old now and the check is ten
+*Evidence: `sim/prospective-start.ts`, 16 checks — the refusal while a
+match is live, the exclusion and its recorded count, no ban and no yellow
+imposed by it, commentary and statistics identical field for field, a
+second call changing nothing, and a match completed after the boundary
+still earning its three.*
+
+### Before the day
+
+**The capture comes first, and it is the rollback.** `sim/capture-definitions.ts`
+reads production's own definitions and grants for everything the release
+replaces, in a session the server itself holds read-only, and writes them to
+`.release/`. The repository's text is **not** the rollback: it is what the
+repository believes production holds, which is the exact thing the audit of
+**11 November 2026 — yesterday** — found to be untrue of three functions.
+The four this release rewrites (`set_lineup`, `make_sub`, `set_sub_queue`,
+`flush_sub_queue`) were not among them, and the check still takes ten
 minutes.
 
-**The window.** Between rounds, which on production are two hours apart,
-and after a round's matches have completed and been settled. Deploying
-mid-round would hold the clubs whose matches are still live — correctly,
-but there is no reason to.
+**The window** is the quiet hour and a half after a round has finished:
+ten fixtures six minutes apart, each live about seven minutes, two hours
+between rounds.
 
 **Still untouched and still outstanding**: the three drifted functions and
-the six production-only ones from the 11 November audit; Release B;
+the six production-only ones from the 11 November 2026 audit; Release B;
 legacy reds without `redKind`, which are counted, reported, and earn
 nothing.
 
@@ -640,7 +652,7 @@ where one would do, and the resulting side is the same.
 counted and reported and earn nothing. No guess at a length, no backfill.
 
 **Three drift differences and six production-only functions** remain recorded
-as follow-up items from the 11 November audit. None is started, and none is
+as follow-up items from the 11 November 2026 audit. None is started, and none is
 touched by this work.
 
 ## The harnesses
@@ -656,10 +668,12 @@ touched by this work.
 | `sim/ban-timeline.ts` | 56 checks: which match serves which sanction, against a timeline written out by hand, with the same football processed in three orders; and section E, two fixtures of one club at the same time, run against 093's definition and 094's. Records and restores. |
 | `sim/kickoff-hold.ts` | 27 checks on the hold, through the real scheduler and the real Play button: the reason, the fixture left scheduled, other clubs playing on, a friendly not held, and recovery under two concurrent ticks. Records and restores. |
 | `sim/friendly-eligibility.ts` | 25 checks on a league ban being a league ban: Auto-pick with no database, then every door asked both ways against the bench's own functions. Records and restores. |
+| `sim/prospective-start.ts` | 16 checks on the release's own boundary step: the refusal while a match is played, the exclusion and its count, nothing imposed by it, the record intact, a safe retry, and football after the line still earning a ban. Records and restores. |
+| `sim/capture-definitions.ts` | reads a project's current definitions, grants and columns in a server-held read-only session, writes the rollback to `.release/`, and says which of them differ from the repository's last pre-089 text. |
 | `sim/badge-shot.ts` | 3 checks on what the squad screen actually says, signed in at 392x850, read out of the rendered page. Read-only. |
 | `sim/apply-bench-migration.ts` | puts a named migration on the bench, recording the previous definitions to `.<nnn>-bench/before.sql` first and refusing to overwrite one. |
 
 Every suite was re-run after 095: 24, 9, 12, 21, 56, 69, 27, 25 and 3, all
-passing, each with its restoration read back field by field, plus
+passing, and 096 added `prospective-start` at 16, each with its restoration read back field by field, plus
 `sim/queue-e2e.ts` for the three substitution functions 095 rewrites.
 `npx next build` is clean.

@@ -377,7 +377,7 @@ async function coverInjuriesSoon() {
      * cover_injuries can send on a substitute who is himself suspended -- it
      * has never heard of a ban -- so suspensions are covered second and
      * correct its result. It is not reached into: cover_injuries is one of
-     * the three functions the 11 November audit recorded as materially
+     * the three functions the 11 November 2026 audit recorded as materially
      * different between production and this repository, and a bench change
      * to it would carry the repository's text over differences nobody has
      * explained yet.
