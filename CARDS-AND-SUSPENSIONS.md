@@ -2,13 +2,13 @@
 
 Branch `cards-and-suspensions`, cut from `main` at `5f67b17`. **No production
 write, no migration applied to production, nothing merged or deployed, and
-Release B's minimum-side enforcement is still OFF.** Migrations 089 to 093 are
+Release B's minimum-side enforcement is still OFF.** Migrations 089 to 095 are
 on the bench (`zmbyehqbmvbooxrhxhkw`) only.
 
-**One thing is still waiting on you and is not implemented either way:**
-whether a league suspension should keep a player out of a *friendly*. It
-currently does, that was my reading and not your decision, and Part 6 says
-what the smallest change is to allow it.
+**Both of the things that were waiting on you are now decided and built**
+(12 November): a league-suspended player **may play friendlies** (Part 6),
+and a club's next league fixture **waits** while its own earlier match is
+unfinished or unsettled (Part 7). Part 8 is where this stands for release.
 
 ---
 
@@ -350,40 +350,53 @@ every run rather than measured once.
 
 ---
 
-## Part 6 — Friendlies: PENDING, and what it would take
+## Part 6 — Friendlies: a league ban is a league ban
 
-**This is not approved and is not presented as agreed.** The approved policy
-says friendlies neither generate nor serve a ban. It says nothing about
-whether a league-suspended player may *appear* in one. **He currently may not,
-and that is my reading, not your decision.**
+**Approved by you on 12 November, and built.** A league-suspended player may
+play in a friendly. Friendlies still neither generate nor serve a suspension,
+and a man dismissed in a friendly still takes no further part in it.
 
-Why it is that way round for now: `set_lineup` is squad-wide and has no
-fixture to ask about, so the only rule it can enforce is "not at all".
+**What was mine and is now reversed.** 091 refused to let him be picked at
+all, in any match, and I reported that as following from the approved policy.
+It did not follow: the policy said nothing about whether he may appear in a
+friendly. **Migration 095** moves every refusal to the fixture, which is the
+only thing that knows which kind of match it is.
 
-**The smallest change to allow friendly appearances while still preventing
-league appearances, and while friendlies still neither generate nor serve:**
+| door | before | now |
+|---|---|---|
+| `set_lineup` | refused any side containing him | **no refusal at all** — it is squad-wide and has no fixture to ask about |
+| Auto-pick (`bestEleven`/`bestBench`) | left him out entirely | picks him **last**: never while eleven eligible men remain, and on the bench behind the fit and ahead of the injured |
+| `make_sub` | refused | refuses in a **league** match; allows him on in a friendly |
+| `set_sub_queue` | refused the plan | the same, when the plan is confirmed |
+| `flush_sub_queue` | dropped that change | the same, at the whistle |
+| the kickoff cover | ran for every fixture | runs for **league** fixtures only |
+| `coverInjuriesSoon` | covered per club | covers per club's **next fixture**, and suspensions only if it is a league one |
+| the squad badge | "Suspended — 2 more matches" | "Suspended — 2 more **league** matches" |
+| `apply_match_discipline` | already skipped a friendly | unchanged |
+| `sent_off_in` (089) | dismissal removes him from that match | unchanged, friendly included |
 
-1. `lib/playMatch.ts` — the kickoff cover loop skips a match with
-   `is_friendly` true or `league_id` null. One condition.
-2. `app/api/simulate-due/route.ts` — `coverInjuriesSoon` covers per **fixture**
-   rather than per club, so a club with a friendly and a league match both due
-   is handled per match. It currently keys a map by club.
-3. `make_sub`, `set_sub_queue`, `flush_sub_queue` — all three already take
-   `p_match`, so each gains the same one condition.
-4. `set_lineup`'s refusal is **removed**, and so is the Auto-pick exclusion in
-   `bestEleven`/`bestBench` — none of them can know which fixture is next.
-5. The squad badge changes from "Suspended" to "Suspended — league matches
-   only", because his saved side will now be covered every league week while
-   his own selection stands.
-
-**Step 4 is the cost, and it is real.** His chosen eleven would differ from the
-one that plays every league match while he is banned, and the game would
-correct it each week — announced by the existing notice, but still a side he
-did not pick. Keeping the selection refusal *and* allowing friendlies would
+**The cost, which is real and was the argument for the other reading.** His
+chosen eleven may now contain a suspended man, and on league day the cover
+takes that man out and sends somebody eligible on — a side he did not pick,
+announced by the existing notice. The badge is what stops that looking like a
+bug. Keeping the selection refusal *and* allowing friendly appearances would
 need a per-fixture team sheet, which the game does not have: one
 `squad_role` per player is the whole model.
 
-Nothing in this section is built. Say which reading you want.
+**Auto-pick is a judgment call inside the approval, and here it is.** It has
+a squad and a shape, not a fixture, so it cannot know which kind of match is
+next. League matches are nearly all of the football, so reaching for a
+suspended man would hand managers a side that gets corrected every week;
+leaving him out of a friendly costs one man in a match the manager can fix by
+hand, which is exactly what the policy now allows. So: eligible men first,
+every time, and him only where nobody else can fill the place.
+
+*Evidence: `sim/friendly-eligibility.ts`, 25 checks, each door asked BOTH
+ways — the same request on a league fixture and on a friendly — because "it
+is allowed now" is only half the statement. And `sim/kickoff-hold.ts`
+section 4 plays a real friendly through `/api/play` with a suspended man in
+the eleven: he is on the team sheet it writes, nobody covers him out, and his
+ban is untouched by it.*
 
 ---
 
@@ -466,50 +479,143 @@ dismissal having carried the fifth yellow as well.
   once a round, so its previous match is completed and disciplined about an
   hour and fifty minutes before its next kickoff.
 
-So the ordering is guaranteed for the ordinary case. **Four ways it can still
-fail, exactly, and what the smallest remedy for each would be. None is
-implemented: you said not to introduce a kickoff-delay policy, and three of
-the four are policy.**
+So the ordering is guaranteed for the ordinary case. **Four ways it could
+still fail — and all four are now held, approved by you on 12 November.**
 
-**1. An earlier match of that club is still LIVE at the next kickoff.** The
-one that actually matters. `apply_due_discipline` filters
-`status = 'completed'`; a live match's cards are already in `commentary` — the
-engine plays the whole match at kickoff and the result is revealed over the
-following minutes — but nothing has imposed them. `full_time_at` is a
-placeholder **a week** ahead until the whistle is reached, so a match whose
-reveal is stuck (the engine down, `moveLive` not advancing it) stays live, and
-the next kickoff two hours later can field a man who was sent off in it.
-*There is no purely technical remedy.* Imposing before completion would put
-"Suspended" on his manager's squad page before the sending-off has been
-revealed. The three options are all yours: accept it; hold that club's next
-kickoff until the earlier match completes; or impose at kickoff and accept the
-spoiler.
+### The gate: `lib/kickoffGate.ts`
 
-**2. The 50-match cap.** `applyDueDiscipline` calls
-`apply_due_discipline(p_max: 50)` once. More than fifty completed matches
-outstanding — about a day and a half of fixtures, so an outage — and the
-oldest fifty are done while the rest wait for the next call, with this run's
-kickoffs going ahead in between. Smallest remedy: call it again while it
-reports a full fifty, bounded, or raise the cap. A few lines in the route, and
-not a delay policy — but it is a change to the scheduler, so it is yours.
+One check, called inside `playMatch` **before the fixture is claimed**, so
+neither kickoff route can get past it and a third caller added later inherits
+it. It holds a league fixture while either club has:
 
-**3. The pass is not allowed to fail the run.** By design: a suspension a
-minute late is a suspension, a league that stops moving is not. If the rpc
-errors, that run's kickoffs still happen and the next tick retries. 094
-removes the deadlock that was the one plausible cause of such an error on this
-path. Beyond that the remedy is to skip the kickoffs, which is policy.
+- a league match of its own **still being played** (`live`, or
+  `in_progress` — the moment between a claim and a save); or
+- an earlier league match **completed but not yet disciplined**.
 
-**4. `/api/play`, the Play button.** It lets a manager kick off his own due
-fixture without waiting for the scheduler, calls `playMatch` directly, and has
-no discipline pass of its own. It does not add exposure of its own — every
-scheduler run leaves discipline up to date, so there is normally nothing
-outstanding when it is pressed — but it inherits 2 and 3. Smallest remedy: one
-`apply_due_discipline` call before `playMatch` in that route.
+That second condition is the 50-match cap, the swallowed error and the Play
+button all at once, because it asks the **database** what is outstanding
+rather than trusting the pass that was supposed to clear it. It cannot be
+fooled by a cap or an error, and it is true of both routes.
 
-**None of these loses a sanction.** 092 keeps the count and 093 keeps each
-served match to one he missed, so whenever the discipline does arrive he
-serves exactly what he was given. What is at risk in case 1 is the opposite:
+**What it does not do.** It does not impose discipline early and it reveals
+nothing: the reason names the club and says an earlier match is still being
+played, or still being settled — never a card, a score or a player. It never
+touches a friendly, which has nothing to wait for. And it holds **one
+fixture**: every other club in the round plays on.
+
+**A held fixture is left scheduled**, because the check runs before the
+claim. Nothing is half-started, the next tick finds it as it was, and when
+the blocker clears it kicks off once — the claim that follows is still
+`status = 'scheduled'` guarded.
+
+| where | what the manager or the log sees |
+|---|---|
+| the Play button | **409**, `waiting: true`, and the sentence: *"Club 1's earlier match is still being played. This fixture will kick off as soon as that one has finished."* |
+| the scheduler's reply | `waiting`, and `waitingDetail` with the fixture, the code and the same sentence |
+| after 20 minutes | an owner alert, `kickoff-held` — a hold is normal for a minute or two, and is a stuck reveal or a failing pass after twenty |
+
+### And one thing the first run of the test found
+
+The run that **loses a kickoff race** used to report "That match is already
+being played" as a *failed* match — so two overlapping ticks, which is
+ordinary and is most likely exactly when a held fixture is recovering, put a
+fixture in the failures and alerted you about the scheduler working. It is
+now a hold of its own, `ANOTHER_RUN_HAS_IT`, with no alert. The fixture
+still starts exactly once; the claim is still what decides.
+
+*Evidence: `sim/kickoff-hold.ts`, 27 checks. The hold through the real
+scheduler with another club's fixture kicking off in the same tick; the same
+answer from the Play button; the discipline-outstanding hold; a friendly not
+held; and recovery under two concurrent ticks — the earlier result disciplined
+once, the fixture started once, and the loser reporting a hold rather than a
+fault.*
+
+### What is left
+
+**A club's season stops while the hold lasts.** That is the approved
+trade-off — a fixture waiting is better than a side with a sent-off man in it
+— and the twenty-minute alert is what keeps it from being quiet. Nothing
+clears a genuinely stuck live match by itself.
+
+**The fixtures page still offers Play on a held fixture.** The button is
+honest when pressed — it answers with the reason — but the list does not say
+"waiting" before he presses it. One screen's worth of work, not done here.
+
+**None of this loses a sanction.** 092 keeps the count and 093 keeps each
+served match to one he missed, so whenever the discipline arrives he serves
+exactly what he was given. What the hold protects is the opposite case:
 a match he should have missed, played.
+
+## Part 8 — Release readiness
+
+**Where it stands: ready to propose, with one decision of yours still to
+make and one thing that must go into the release itself.** Nothing here has
+been applied to production, merged or deployed, and Release B's
+minimum-side enforcement is still off.
+
+### What would be released
+
+| | |
+|---|---|
+| migrations | 089, 090, 091, 092, 093, 094, 095 — in that order |
+| new columns | `players.ban_matches`, `ban_since`, `ban_reason`, `bans`; `matches.discipline_applied`; `seasons.discipline_cleared_at` |
+| new functions | `is_suspended`, `apply_match_discipline`, `apply_due_discipline`, `clear_discipline_at_rollover`, `cover_suspensions`, `ban_summary`, `took_part` — all `service_role` only |
+| rewritten functions | `set_lineup`, `make_sub`, `set_sub_queue`, `flush_sub_queue`, `sent_off_in` |
+| app | the scheduler's discipline pass and hold, `lib/kickoffGate.ts`, `/api/play`, the squad screen's badges and Auto-pick |
+
+### THE DECISION THAT IS STILL YOURS: does this season count?
+
+`matches.discipline_applied` arrives `false` on every row, including every
+match **already played this season**. So the first scheduler tick after the
+migration would walk the whole season's history, oldest first, fifty matches
+a tick — imposing a suspension for every red card and every fifth yellow
+that has already happened, weeks after the event. The gate would hold each
+club's next fixture while that backlog drains, which is minutes, but the
+bans themselves would be real and would start biting now.
+
+**That is a policy choice about sixteen real squads, so it is not mine.**
+Two readings:
+
+1. **The policy starts now.** One statement in the release migration marks
+   every already-completed match as done, and only football played after
+   the release can earn a ban. Nothing is retroactive and nobody loses a
+   player for something from three weeks ago.
+2. **This season counts.** Nothing is added, the backlog drains over the
+   first few ticks, and managers find men suspended for sendings-off they
+   had already forgotten.
+
+I would release (1), and say so in the game's own notice. Say which and it
+is one statement either way.
+
+### What else to know before the day
+
+**The migrations are run by you, in the Supabase SQL editor, on PRODUCTION
+(`wsqkmdopnqsipteswngx`) — and they WRITE.** 089 to 095 in order, as whole
+files, each one once. I will not run them. 091 also backfills
+`seasons.discipline_cleared_at = now()` for every closed season, which is
+what stops the first rollover tick walking backwards through old seasons
+and clearing live bans.
+
+**Before applying, the four rewritten functions should be read off
+production and compared with this repository's pre-089 text.** 089 and 091
+regenerate `set_lineup`, `make_sub`, `set_sub_queue` and
+`flush_sub_queue` from the repository, so any production-only difference in
+those four would be overwritten. The 11 November audit found differences in
+`apply_rollover`, `cover_injuries` and `announce_change` — none of these
+four — but that audit is a month of commits old now and the check is ten
+minutes.
+
+**The window.** Between rounds, which on production are two hours apart,
+and after a round's matches have completed and been settled. Deploying
+mid-round would hold the clubs whose matches are still live — correctly,
+but there is no reason to.
+
+**Still untouched and still outstanding**: the three drifted functions and
+the six production-only ones from the 11 November audit; Release B;
+legacy reds without `redKind`, which are counted, reported, and earn
+nothing.
+
+---
 
 ## Remaining limitations
 
@@ -519,11 +625,11 @@ his manager picks him. Restoring him on his own would overwrite a side the
 manager may have chosen since, which is a decision rather than a correction —
 and you have now said so explicitly.
 
-**A match of that club still LIVE at the next kickoff can let a sent-off man
-play.** Not a delayed completion — an *absent* one: discipline is imposed from
-completed matches, and a match whose reveal is stuck stays live. Part 7 states
-it exactly, with the three remedies, all of which are policy and none of which
-is implemented. The count served is always exact either way.
+**A fixture that is waiting does not play until its blocker clears.** The
+hold approved on 12 November is the remedy for a sent-off man taking the
+field, and its cost is that a club with a stuck live match sits still while
+the rest of the league plays. It is alerted after twenty minutes and the
+fixture stays scheduled; nothing here unsticks a live match by itself.
 
 **`cover_suspensions` runs after `cover_injuries` rather than inside it**, for
 the drift reason above. If `cover_injuries` sends on a suspended substitute, he
@@ -548,8 +654,12 @@ touched by this work.
 | `sim/discipline-e2e.ts` | 21 checks on the policy itself, called directly. Records and restores. |
 | `sim/discipline-journey.ts` | 68 checks through the real routes: completion, ordering, retries, cover, selection, substitution, rollover, permissions. Records and restores. |
 | `sim/ban-timeline.ts` | 56 checks: which match serves which sanction, against a timeline written out by hand, with the same football processed in three orders; and section E, two fixtures of one club at the same time, run against 093's definition and 094's. Records and restores. |
+| `sim/kickoff-hold.ts` | 27 checks on the hold, through the real scheduler and the real Play button: the reason, the fixture left scheduled, other clubs playing on, a friendly not held, and recovery under two concurrent ticks. Records and restores. |
+| `sim/friendly-eligibility.ts` | 25 checks on a league ban being a league ban: Auto-pick with no database, then every door asked both ways against the bench's own functions. Records and restores. |
+| `sim/badge-shot.ts` | 3 checks on what the squad screen actually says, signed in at 392x850, read out of the rendered page. Read-only. |
 | `sim/apply-bench-migration.ts` | puts a named migration on the bench, recording the previous definitions to `.<nnn>-bench/before.sql` first and refusing to overwrite one. |
 
-All six bench suites were re-run after 094: 24, 9, 12, 21, 56 and 68, all
-passing, each with its restoration read back field by field. `npx next build`
-is clean.
+Every suite was re-run after 095: 24, 9, 12, 21, 56, 69, 27, 25 and 3, all
+passing, each with its restoration read back field by field, plus
+`sim/queue-e2e.ts` for the three substitution functions 095 rewrites.
+`npx next build` is clean.

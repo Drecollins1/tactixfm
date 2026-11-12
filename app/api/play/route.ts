@@ -19,6 +19,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { playMatch, MatchError, CannotFieldSide } from '../../../lib/playMatch'
+import { KickoffHeld } from '../../../lib/kickoffGate'
 
 export const maxDuration = 60
 
@@ -133,6 +134,27 @@ export async function POST(request: Request) {
       fullTimeAt: played.fullTimeAt,
     })
   } catch (err) {
+    /**
+     * A FIXTURE THAT IS WAITING FOR AN EARLIER MATCH (chat 95).
+     *
+     * The same check the scheduler goes through, because it lives inside
+     * playMatch and not in either route: this button cannot get past it.
+     * Until his club' earlier match has finished and been through
+     * discipline, nobody knows who is suspended, so a side picked now
+     * could contain a man who was sent off in it.
+     *
+     * He is told WHY, in words, and the fixture is left scheduled. The
+     * reason names the club and the kind of wait -- never a card, a score
+     * or a player, because the earlier match has not been revealed to him
+     * yet.
+     */
+    if (err instanceof KickoffHeld) {
+      return NextResponse.json(
+        { ok: false, waiting: true, why: err.code, error: err.message },
+        { status: 409 },
+      )
+    }
+
     /**
      * A FIXTURE THAT WILL BE AWARDED, NOT PLAYED (chat 60).
      *

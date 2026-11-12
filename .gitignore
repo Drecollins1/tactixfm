@@ -117,3 +117,8 @@ lib/engine/match-engine.before.ts
 .093-bench/
 
 .094-bench/
+
+.kickoff-hold/
+.095-bench/
+.friendly-eligibility/
+.badge-shot/

@@ -794,7 +794,12 @@ export default function SquadPage() {
   const banWords = (p: Player) => {
     const n = p.ban_matches ?? 0
     const why = p.ban_reason ? ` (${p.ban_reason.replace(/-/g, ' ')})` : ''
-    return `Suspended — ${n} more ${n === 1 ? 'match' : 'matches'}${why}`
+    /* LEAGUE MATCHES ONLY, and said so here (chat 95, approved by Ola). He
+       may play a friendly, and he may be picked: the game takes him out of
+       the side on league day and says who came in. Telling him the length
+       of the ban without telling him what it applies to is what would make
+       that correction look like a bug. */
+    return `Suspended — ${n} more league ${n === 1 ? 'match' : 'matches'}${why}`
   }
   const onFocus = players.filter((p) => p.training_focus).length
   const against = pairWith ? byId.get(pairWith) ?? null : null

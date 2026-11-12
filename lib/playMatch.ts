@@ -39,6 +39,7 @@ import type { MatchEvent } from './engine/types'
 import { shapeFor } from './lineup'
 import { moraleForClubs } from './clubMorale'
 import type { ForfeitSide } from './forfeit'
+import { whyKickoffWaits, KickoffHeld } from './kickoffGate'
 import type { Team, Tactic, Position } from './engine/types'
 
 /** Real seconds per match minute while a match is live. */
@@ -291,15 +292,44 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
   try {
     const { data: match, error: matchErr } = await supabaseAdmin
       .from('matches')
-      .select('id, league_id, round, status, match_date, home_club_id, away_club_id')
+      .select('id, league_id, round, status, match_date, home_club_id, away_club_id, is_friendly')
       .eq('id', matchId)
       .maybeSingle()
 
     if (matchErr) throw new MatchError(`Could not read the match: ${matchErr.message}`)
     if (!match) throw new MatchError('That match does not exist.')
     if (match.status !== 'scheduled') {
+      /**
+       * RACED, NOT WRONG (chat 95). Two runs reaching the same fixture
+       * together is ordinary -- the scheduler runs every minute and a run
+       * can take most of one -- and the second to arrive finds it already
+       * kicking off. Nothing went wrong with it, so it is not a failure to
+       * be alerted and retried: it is somebody else's now. A match that is
+       * COMPLETED, or anything else, is a different matter and still an
+       * error.
+       */
+      if (match.status === 'in_progress' || match.status === 'live') {
+        throw new KickoffHeld('ANOTHER_RUN_HAS_IT', match.id, match.id,
+          'That match is already kicking off. It will appear on the match'
+          + ' page in a moment.')
+      }
       throw new MatchError(`That match is already ${match.status}.`)
     }
+
+    /**
+     * MAY IT KICK OFF AT ALL YET? (chat 95, approved by Ola.)
+     *
+     * BEFORE THE CLAIM, so a fixture that has to wait is left exactly as it
+     * was -- still scheduled, nothing half-started -- and the next tick
+     * finds it again. Inside playMatch rather than in either route, so the
+     * scheduler and the Play button cannot disagree and a third caller
+     * added later inherits it.
+     *
+     * The hold is one fixture's: every other club in the round plays on.
+     * lib/kickoffGate.ts says what it waits for and why.
+     */
+    const held = await whyKickoffWaits(match)
+    if (held) throw held
 
     const { data: claim, error: claimErr } = await supabaseAdmin
       .from('matches')
@@ -310,7 +340,12 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
 
     if (claimErr) throw new MatchError(`Could not start the match: ${claimErr.message}`)
     if (!claim || claim.length === 0) {
-      throw new MatchError('That match is already being played.')
+      /* the same race, caught at the claim itself: between the read above
+         and this update, another run took it. One fixture, one kickoff,
+         and nothing here to report as broken. */
+      throw new KickoffHeld('ANOTHER_RUN_HAS_IT', match.id, match.id,
+        'That match is already kicking off. It will appear on the match'
+        + ' page in a moment.')
     }
     claimed = true
 
@@ -340,48 +375,26 @@ export async function playMatch(matchId: string): Promise<PlayedMatch> {
      * sheet that explains a shortage and the side that plays the football
      * disagreeing, which is the mistake takeField() exists to avoid.
      *
-     * WHAT IT CANNOT KNOW, AND WHICH IS NOT A FAULT OF THIS BACKSTOP: a
-     * suspension is imposed from a COMPLETED match. A match of this club
-     * that is still live -- its cards already in commentary, because the
-     * engine plays the whole match at kickoff, but its full time not yet
-     * reached -- has suspended nobody. The ordinary schedule leaves close
-     * to two hours between a club's matches and a match stays live about
-     * seven minutes, so this needs a reveal that is stuck; part 7 of
-     * CARDS-AND-SUSPENSIONS.md states it and the three remedies, which are
-     * all policy and all awaiting Ola.
+     * A LEAGUE FIXTURE ONLY (chat 95, approved by Ola). A league suspension
+     * keeps him out of LEAGUE matches; he may play in a friendly, which
+     * neither generates nor serves a ban. So this loop asks the fixture
+     * first. It is the only door that can: set_lineup is squad-wide and has
+     * no fixture to ask about, which is why 095 took its refusal out
+     * altogether and left the enforcing here.
      *
-     * IT RUNS FOR FRIENDLIES TOO, AND THAT IS **NOT APPROVED**. PENDING
-     * OLA'S DECISION.
+     * HE MAY THEREFORE BE IN THE SAVED ELEVEN, and on league day this is
+     * what takes him out of it and sends somebody eligible on. The squad
+     * screen says "league matches only" so it is not a surprise, and the
+     * existing notice says who came in.
      *
-     * The approved policy says friendlies neither generate nor serve a ban.
-     * It says nothing about whether a banned man may appear in one, and
-     * blocking him is my reading, not his. It is written down here rather
-     * than left as a silence, because this loop is what makes it true.
-     *
-     * WHY IT IS THIS WAY ROUND FOR NOW: set_lineup is squad-wide and has no
-     * fixture to ask about, so the only rule it can enforce is "not at all".
-     * Allowing friendly appearances means moving every refusal to the
-     * fixture, and the smallest version of that is:
-     *
-     *   1. this loop skips a match with is_friendly true or league_id null
-     *   2. coverInjuriesSoon covers per FIXTURE rather than per club, so a
-     *      club with a friendly and a league match due is handled per match
-     *   3. make_sub, set_sub_queue and flush_sub_queue already take p_match,
-     *      so each gains the same one condition
-     *   4. set_lineup's refusal is REMOVED, and so is the Auto-pick
-     *      exclusion in bestEleven/bestBench -- they cannot know the fixture
-     *   5. the squad screen's badge changes from "Suspended" to "Suspended
-     *      -- league matches only", because his saved side will now be
-     *      covered every league week while his own selection stands
-     *
-     * Step 4 is the cost and it is a real one: his chosen eleven would
-     * differ from the one that plays every league match while he is banned,
-     * and the game would correct it silently each time but for the notice.
-     * Keeping the refusal AND allowing friendlies would need a per-fixture
-     * team sheet, which the game does not have -- one squad_role per player
-     * is the whole model.
+     * WHAT IT STILL CANNOT KNOW is handled before it now: a suspension is
+     * imposed from a COMPLETED match, so until this club's earlier match
+     * has finished and been through discipline, nobody here knows who is
+     * banned. lib/kickoffGate.ts holds the fixture until that is true
+     * rather than letting this loop guess.
      */
-    for (const club of [match.home_club_id, match.away_club_id]) {
+    const leagueMatch = match.league_id !== null && !match.is_friendly
+    for (const club of leagueMatch ? [match.home_club_id, match.away_club_id] : []) {
       const { error: coverErr } = await supabaseAdmin
         .rpc('cover_suspensions', { p_club: club })
       /* a fixture must still be playable; a ban that was not enforced must

@@ -37,8 +37,11 @@ import path from 'node:path'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { Client } from 'pg'
 /* Auto-pick lives in the browser: app/squad/page.tsx calls these two and
-   posts the answer, so testing "Auto-pick cannot pick him" means calling
-   the same functions and posting the same way. */
+   posts the answer, so asking what Auto-pick does with a suspended man
+   means calling the same functions and posting the same way. Since 095 he
+   CAN be picked -- he may play a friendly -- and these two rank him last,
+   so the question here is whether they reach for him while eleven eligible
+   men are available. */
 import { bestEleven, bestBench, type Candidate } from '../lib/squadShape'
 import { FORMATIONS } from '../lib/engine/match-engine'
 
@@ -753,27 +756,42 @@ void (async () => {
       JSON.stringify(shown?.ban_matches))
     ok('and why', shown?.ban_reason === 'straight-red', String(shown?.ban_reason))
 
-    /* MANUAL SELECTION: his manager puts him straight back in the eleven */
+    /**
+     * MANUAL SELECTION: his manager puts him straight back in the eleven,
+     * AND THAT IS NOW ALLOWED (095, approved by Ola 12 November).
+     *
+     * This section used to assert the opposite, and the assertion was
+     * mine: 091 refused any eleven containing him and I reported that as
+     * following from the approved policy. It did not. A league suspension
+     * keeps him out of LEAGUE matches, and he may play a friendly, so
+     * set_lineup -- which is squad-wide and has no fixture to ask about --
+     * cannot be the thing that refuses. What enforces the ban is the
+     * fixture: the pre-kickoff cover for a league match, which section 4
+     * above has just shown and section 6 below shows again.
+     */
     const legalXi = xiNow.map((p) => p.id)
     /* his own place taken back from whoever came in for him */
     const gaveWay = cameIn[0]?.id
     const withHim = [RED.id, ...legalXi.filter((id) => id !== gaveWay)].slice(0, 11)
     const benchIds = afterCover.filter((p) => p.squad_role === 'Bench').map((p) => p.id)
-    const refused = await postSquad({ startingXI: withHim, bench: benchIds })
-    ok('a hand-picked eleven containing him is refused',
-      refused.status !== 200 && /suspend/i.test(JSON.stringify(refused)),
-      JSON.stringify(refused).slice(0, 200))
-    ok('and the refusal tells him for how long and why',
-      /3 more matches/.test(JSON.stringify(refused)) && /straight-red/.test(JSON.stringify(refused)),
-      JSON.stringify(refused).slice(0, 200))
+    const byHand = await postSquad({ startingXI: withHim, bench: benchIds })
+    ok('a hand-picked eleven containing him SAVES now, which 091 refused',
+      byHand.status === 200, JSON.stringify(byHand).slice(0, 200))
+    const pickedHim = await squadOf(club.id as string)
+    ok('and he really is in the eleven his manager chose',
+      pickedHim.find((p) => p.id === RED.id)?.squad_role === 'Starting XI',
+      pickedHim.find((p) => p.id === RED.id)?.squad_role ?? 'gone')
+    ok('with the suspension still against his name, and its reason',
+      (pickedHim.find((p) => p.id === RED.id)?.ban_matches ?? 0) === 3
+      && pickedHim.find((p) => p.id === RED.id)?.ban_reason === 'straight-red',
+      String(pickedHim.find((p) => p.id === RED.id)?.ban_matches))
 
-    /* ON THE BENCH: a suspended man is not a substitute either */
+    /* ON THE BENCH: and as a substitute, for the same reason */
     const asSub = await postSquad({
       startingXI: legalXi, bench: [RED.id, ...benchIds].slice(0, 7),
     })
-    ok('nor may he be named among the substitutes',
-      asSub.status !== 200 && /suspend/i.test(JSON.stringify(asSub)),
-      JSON.stringify(asSub).slice(0, 160))
+    ok('and he may be named among the substitutes',
+      asSub.status === 200, JSON.stringify(asSub).slice(0, 160))
 
     /**
      * AUTO-PICK, as the button actually works: the page computes the
@@ -788,7 +806,8 @@ void (async () => {
     const squadForPick = (sq.players ?? []) as unknown as Candidate[]
     const autoXi = bestEleven(squadForPick, shape)
     const autoBench = bestBench(squadForPick.filter((p) => !autoXi.includes(p.id)))
-    ok('Auto-pick does not put him in the eleven', !autoXi.includes(RED.id),
+    ok('Auto-pick does not reach for him while eleven eligible men remain',
+      !autoXi.includes(RED.id),
       autoXi.includes(RED.id) ? 'he was picked' : `${autoXi.length} picked`)
     ok('nor among the substitutes it names', !autoBench.includes(RED.id),
       autoBench.includes(RED.id) ? 'he was named' : `${autoBench.length} named`)

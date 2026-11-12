@@ -23,6 +23,7 @@ import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { alertOwner } from '../../../lib/alert'
 import { playMatch, finishDueMatches, CannotFieldSide } from '../../../lib/playMatch'
+import { KickoffHeld } from '../../../lib/kickoffGate'
 import type { ForfeitSide } from '../../../lib/forfeit'
 import { keepMoving, readLive, LIVE_FIELDS, type MatchRow } from '../../../lib/liveMatch'
 import { supabaseAdmin as db } from '../../../lib/supabaseAdmin'
@@ -335,16 +336,29 @@ async function coverInjuriesSoon() {
 
   const { data } = await db
     .from('matches')
-    .select('id, home_club_id, away_club_id')
+    .select('id, home_club_id, away_club_id, league_id, is_friendly, match_date')
+    /* OLDEST FIRST, so the fixture a club is matched with below is the NEXT
+       one it plays and not whichever row came back first. It decides
+       whether that club's suspensions are covered, so it has to be the
+       right fixture (chat 95). */
+    .order('match_date', { ascending: true })
     .eq('status', 'scheduled')
     .lte('match_date', soon)
     .limit(20)
 
   /* the fixture each club is about to play, so a notice can be tied to it */
-  const clubs = new Map<string, string>()
+  const clubs = new Map<string, { matchId: string; league: boolean }>()
   for (const m of data ?? []) {
-    if (!clubs.has(m.home_club_id as string)) clubs.set(m.home_club_id as string, m.id as string)
-    if (!clubs.has(m.away_club_id as string)) clubs.set(m.away_club_id as string, m.id as string)
+    const next = {
+      matchId: m.id as string,
+      /* A FRIENDLY SERVES AND IMPOSES NOTHING, so nobody is covered out of
+         one: a league suspension keeps him out of league matches (chat 95,
+         approved by Ola). Injuries are covered either way -- an injured man
+         cannot play football of any kind. */
+      league: m.league_id !== null && !m.is_friendly,
+    }
+    if (!clubs.has(m.home_club_id as string)) clubs.set(m.home_club_id as string, next)
+    if (!clubs.has(m.away_club_id as string)) clubs.set(m.away_club_id as string, next)
   }
 
   /* who to tell: a computer club has no manager to read an inbox */
@@ -352,7 +366,8 @@ async function coverInjuriesSoon() {
     .from('clubs').select('id, claimed_by').in('id', [...clubs.keys()])
   const human = new Set((owned ?? []).filter((c) => c.claimed_by).map((c) => String(c.id)))
 
-  for (const [club, matchId] of clubs) {
+  for (const [club, next] of clubs) {
+    const { matchId, league } = next
     const { data: result } = await db.rpc('cover_injuries', { p_club: club })
     const changes = ((result ?? {}) as { changes?: Cover[] }).changes ?? []
 
@@ -370,7 +385,9 @@ async function coverInjuriesSoon() {
      * This asks nothing about whether the manager is online. An absent
      * manager is the case it exists for.
      */
-    const { data: banned, error: banErr } = await db.rpc('cover_suspensions', { p_club: club })
+    const { data: banned, error: banErr } = league
+      ? await db.rpc('cover_suspensions', { p_club: club })
+      : { data: null, error: null }
     if (banErr) {
       /* a side must still take the field, but a ban that was not enforced is
          not something to swallow silently */
@@ -724,7 +741,7 @@ async function run(limit: number, leagueId: string | null) {
 
     let query = supabaseAdmin
       .from('matches')
-      .select('id', { count: 'exact' })
+      .select('id, match_date', { count: 'exact' })
       .eq('status', 'scheduled')
       .lte('match_date', now)
       .order('match_date', { ascending: true })
@@ -739,6 +756,9 @@ async function run(limit: number, leagueId: string | null) {
     const played: unknown[] = []
     const failed: { matchId: string; error: string }[] = []
     const walkovers: { matchId: string; side: ForfeitSide; claimed: boolean; why: string }[] = []
+    /* fixtures that are not failing and are not being played: they are
+       waiting for an earlier match of their own club (chat 95) */
+    const waiting: { matchId: string; why: string; said: string; lateBy: number }[] = []
     let stoppedEarly = false
 
     for (const row of due ?? []) {
@@ -757,6 +777,25 @@ async function run(limit: number, leagueId: string | null) {
          * is tried again next minute -- a database that is briefly down
          * must never cost anybody a 3-0.
          */
+        /**
+         * WAITING, NOT FAILING (chat 95). An earlier match of one of these
+         * clubs is still being played, or its result has not been through
+         * discipline yet, so this fixture cannot know who is suspended. It
+         * is left SCHEDULED -- the check runs before the claim -- and tried
+         * again next tick. `continue`, so every other club plays on.
+         */
+        if (err instanceof KickoffHeld) {
+          waiting.push({
+            matchId: row.id,
+            why: err.code,
+            said: err.message,
+            lateBy: row.match_date
+              ? Math.round((Date.now() - new Date(row.match_date).getTime()) / 60000)
+              : 0,
+          })
+          continue
+        }
+
         if (err instanceof CannotFieldSide) {
           try {
             const out = await resolveForfeit(row.id, err.side)
@@ -815,6 +854,34 @@ async function run(limit: number, leagueId: string | null) {
 
     // a walkover IS an attempt: the fixture is done with, so it must not be
     // counted as still remaining or the reply reads as a stalled backlog
+    /**
+     * A FIXTURE THAT HAS BEEN WAITING TOO LONG IS NEWS (chat 95).
+     *
+     * A hold is normal for a minute or two -- a club's earlier match is
+     * still being revealed. It is not normal for twenty: that means a live
+     * match whose reveal has stuck, or a discipline pass that keeps
+     * failing, and the club's season has stopped moving while everybody
+     * else plays on. That is exactly the kind of quiet failure a field in
+     * a cron's reply does not surface.
+     */
+    /* a fixture another run is starting is not stuck: it IS kicking off */
+    const stuck = waiting.filter(
+      (w) => w.lateBy >= 20 && w.why !== 'ANOTHER_RUN_HAS_IT')
+    if (stuck.length > 0) {
+      const detail = stuck
+        .slice(0, 4)
+        .map((w) => `${w.matchId} (${w.why}, ${w.lateBy} min late)`)
+        .join(' | ')
+      await alertOwner(
+        'kickoff-held',
+        `${stuck.length} fixture${stuck.length === 1 ? '' : 's'} waiting on an earlier match`,
+        (stuck.length > 4 ? `${detail} | +${stuck.length - 4} more` : detail).slice(0, 500),
+      )
+    }
+
+    /* a fixture that is waiting was NOT attempted: it is still to play, and
+       counting it as attempted would make the reply read as though the
+       round were finished */
     const attempted = played.length + failed.length + walkovers.length
     const remaining = Math.max((count ?? 0) - attempted, 0)
 
@@ -859,6 +926,8 @@ async function run(limit: number, leagueId: string | null) {
       failed: failed.length,
       walkovers: walkovers.length,
       walkoverDetail: walkovers,
+      waiting: waiting.length,
+      waitingDetail: waiting,
       remaining,
       stoppedEarly,
       seconds: Math.round((Date.now() - started) / 1000),

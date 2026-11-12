@@ -593,19 +593,33 @@ export function diffLineup(saved: Lineup, now: Lineup): Change[] {
 
 export interface Candidate extends Man {
   injured_for?: number | null
-  /** league matches he must still miss; > 0 means he cannot be picked at all */
+  /** league matches he must still miss. He may be picked -- he may play a
+   *  friendly (chat 95) -- but only where nobody eligible can fill the place */
   ban_matches?: number | null
 }
 
 /**
- * AVAILABLE TO BE PICKED AT ALL (chat 94).
+ * SUSPENDED: PICKABLE, BUT LAST (chat 95, approved by Ola).
  *
- * An injured man is left out of the eleven but may still sit on the bench --
- * he will be fit again, and bestBench deliberately keeps him. A SUSPENDED
- * man can be in neither list: set_lineup refuses a lineup containing him, so
- * an Auto-pick that chose him would hand the manager an eleven he cannot
- * save, which is the exact failure bestBench's keeper rule was written to
- * avoid.
+ * 094 left him out of both lists, because set_lineup refused any side
+ * containing him and an Auto-pick that chose him would have handed the
+ * manager an eleven he could not save. 095 took that refusal out: a league
+ * suspension keeps him out of LEAGUE matches, and he may play a friendly.
+ *
+ * So he can be saved now, and the question is only whether Auto-pick should
+ * reach for him. It cannot know which kind of match is next -- it has a
+ * squad and a shape, not a fixture -- and league matches are nearly all of
+ * the football. Picked into a league eleven he would be taken out again by
+ * the pre-kickoff cover, which is a side the manager did not choose. Left
+ * out of a friendly he is one man short of the best available side, and the
+ * manager can put him in by hand, which is exactly what the policy now
+ * allows.
+ *
+ * So: eligible men first, every time, and a suspended man only where
+ * nobody else can fill the place. An injured man is still never in the
+ * eleven -- he cannot play football of any kind -- but may sit on the
+ * bench, behind a suspended man, because the ban will be served before the
+ * injury heals as often as not.
  */
 const suspended = (p: Candidate) => (p.ban_matches ?? 0) > 0
 
@@ -625,7 +639,13 @@ const suspended = (p: Candidate) => (p.ban_matches ?? 0) > 0
  * Ties break by id so the same squad always gives the same eleven.
  */
 export function bestEleven(squad: Candidate[], shape: Shape): string[] {
-  const fit = squad.filter((p) => (p.injured_for ?? 0) === 0 && !suspended(p)).sort(byStrength)
+  const able = squad.filter((p) => (p.injured_for ?? 0) === 0)
+  /* eligible men first and suspended men after them, so the order below is
+     unchanged whenever there are eleven eligible men to pick (chat 95) */
+  const fit = [
+    ...able.filter((p) => !suspended(p)).sort(byStrength),
+    ...able.filter((p) => suspended(p)).sort(byStrength),
+  ]
   const want: [0 | 1 | 2 | 3, number][] = [[0, 1], [1, shape.def], [2, shape.mid], [3, shape.fwd]]
 
   const picked: Candidate[] = []
@@ -657,8 +677,11 @@ export function bestEleven(squad: Candidate[], shape: Shape): string[] {
  */
 export function bestBench(rest: Candidate[], size = 7): string[] {
   const fit = rest.filter((p) => (p.injured_for ?? 0) === 0 && !suspended(p)).sort(byStrength)
-  const hurt = rest.filter((p) => (p.injured_for ?? 0) > 0 && !suspended(p)).sort(byStrength)
-  const bench = [...fit, ...hurt].slice(0, size)
+  /* he may play a friendly, so he is a substitute ahead of an injured man
+     and behind every eligible one (chat 95) */
+  const out = rest.filter((p) => (p.injured_for ?? 0) === 0 && suspended(p)).sort(byStrength)
+  const hurt = rest.filter((p) => (p.injured_for ?? 0) > 0).sort(byStrength)
+  const bench = [...fit, ...out, ...hurt].slice(0, size)
 
   /**
    * One place is always a fit goalkeeper's, where the squad has one to
