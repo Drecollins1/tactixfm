@@ -195,8 +195,20 @@ interface Capture {
   database: string
   benchMarker: string | null
   functions: Fn[]
-  columns: { table_name: string; column_name: string }[]
-  disciplineActivationTable: string | null
+  columns?: { table_name: string; column_name: string }[]
+  disciplineActivationTable?: string | null
+  /** later captures ask about their own columns, under their own name */
+  academyColumns?: { column_name: string; data_type: string }[]
+  playersTable?: { rlsEnabled: boolean; rlsForced: boolean; owner: string }
+  playersPolicies?: {
+    name: string
+    command: string
+    kind: string
+    roles: string
+    using: string | null
+    withCheck: string | null
+  }[]
+  playersGrants?: { grantee: string; privilege: string }[]
 }
 
 /* ===================================================================== *
@@ -472,10 +484,44 @@ function emit(cap: Capture, ref: string): number {
 
   say()
   say('COLUMNS THIS RELEASE ASKED ABOUT, already present:')
-  say(cap.columns.length === 0 ? '   none of them'
-    : cap.columns.map((r) => `   ${r.table_name}.${r.column_name}`).join('\n'))
-  say('TABLE discipline_activation (the cards release\'s, always reported):'
-    + ` ${cap.disciplineActivationTable ?? 'not there'}`)
+  const cols = cap.columns ?? []
+  const academy = cap.academyColumns ?? []
+  if (cap.columns === undefined && cap.academyColumns === undefined) {
+    say('   (this capture asked about none)')
+  } else if (cols.length === 0 && academy.length === 0) {
+    say('   none of them')
+  } else {
+    for (const r of cols) say(`   ${r.table_name}.${r.column_name}`)
+    for (const r of academy) say(`   players.${r.column_name}  ${r.data_type}`)
+  }
+  if (cap.disciplineActivationTable !== undefined) {
+    say('TABLE discipline_activation (the cards release\'s, always reported):'
+      + ` ${cap.disciplineActivationTable ?? 'not there'}`)
+  }
+
+  /**
+   * ROW LEVEL SECURITY, when the capture asked about it. A release that adds
+   * a POLICY needs the same thing a release that replaces a function needs:
+   * what was there before, so the rollback is "put that back" and not "guess".
+   */
+  if (cap.playersTable) {
+    say()
+    say(`TABLE players: rls ${cap.playersTable.rlsEnabled ? 'ENABLED' : 'disabled'}`
+      + `, ${cap.playersTable.rlsForced ? 'FORCED' : 'not forced'}`
+      + `, owner ${cap.playersTable.owner}`)
+    for (const pol of cap.playersPolicies ?? []) {
+      say(`   policy "${pol.name}"  ${pol.kind.toUpperCase()} ${pol.command} to ${pol.roles}`
+        + `  using (${pol.using})${pol.withCheck ? `  with check (${pol.withCheck})` : ''}`)
+    }
+    if ((cap.playersPolicies ?? []).length === 0) say('   no policies')
+    const byRole = new Map<string, string[]>()
+    for (const g of cap.playersGrants ?? []) {
+      byRole.set(g.grantee, [...(byRole.get(g.grantee) ?? []), g.privilege])
+    }
+    for (const [role, privs] of [...byRole].sort()) {
+      say(`   grant  ${role.padEnd(14)} ${privs.sort().join(' ')}`)
+    }
+  }
 
   mkdirSync(OUT, { recursive: true })
   const head = `-- ${ref} as it was at ${cap.capturedAt}\n`

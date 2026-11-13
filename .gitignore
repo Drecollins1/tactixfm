@@ -206,3 +206,6 @@ lib/engine/match-engine.before.ts
 # the rollback decoded from it.
 !.release/wsqkmdopnqsipteswngx-academy-before.sql
 !.release/wsqkmdopnqsipteswngx-academy-before.json
+!.release/academy-pieces.csv
+!.release/rollback-103-apply-ageing.sql
+!.release/rollback-103-set-training-focus.sql
