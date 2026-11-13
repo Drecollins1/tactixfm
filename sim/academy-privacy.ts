@@ -17,6 +17,12 @@
  *   3. The other shape -- for a table with no permissive SELECT policy of its
  *      own -- and that it hides an unpromoted prospect while leaving a senior
  *      graduate and every ordinary player publicly visible.
+ *
+ *      WHAT DECIDES THAT IS CURRENT MEMBERSHIP, not origin: the predicate is
+ *      `academy_club_id is null` and nothing else. `from_academy` is kept
+ *      separately, is never read by the policy, and a graduate is public
+ *      because his academy_club_id was cleared on promotion -- not because of
+ *      what from_academy says.
  *   4. An owner still gets his academy through the real application route;
  *      another manager gets nothing through that route, cannot promote
  *      through it, and cannot read the row directly either.
