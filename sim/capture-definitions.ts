@@ -330,27 +330,33 @@ function fromPieces(text: string): Capture | null {
   return doc
 }
 
-function parseCapture(raw: string): Capture {
+/**
+ * `pieced` travels with the document because it is what says whether its
+ * completeness was PROVEN (the numbered base64 pieces: 1..n with none
+ * missing, decoded, parsed) or merely looks plausible (a copy of the grid,
+ * which can be abbreviated and still be valid JSON).
+ */
+function parseCapture(raw: string): { cap: Capture; pieced: boolean } {
   const text = raw.replace(/^﻿/, '').trim()
 
   /* the numbered base64 pieces the capture query returns */
   if (/^"?part"?\s*,/i.test(text) || /^"?\d+"?\s*,\s*"?[A-Za-z0-9+/=]{40}/.test(text)) {
     const doc = fromPieces(text)
-    if (doc) return doc
+    if (doc) return { cap: doc, pieced: true }
   }
 
-  if (text.startsWith('{')) return JSON.parse(text) as Capture
+  if (text.startsWith('{')) return { cap: JSON.parse(text) as Capture, pieced: false }
 
   if (text.startsWith('[')) {
-    const pieced = fromPieces(text)
-    if (pieced) return pieced
+    const doc = fromPieces(text)
+    if (doc) return { cap: doc, pieced: true }
     const rows = JSON.parse(text) as { capture?: string }[]
     const one = rows[0]?.capture
     if (typeof one !== 'string') {
       throw new Error('that looks like an exported row, but there is no'
         + ' "capture" or "chunk" column in it')
     }
-    return JSON.parse(one) as Capture
+    return { cap: JSON.parse(one) as Capture, pieced: false }
   }
 
   /* CSV: a header line, then one quoted field, with "" for a quote */
@@ -361,7 +367,7 @@ function parseCapture(raw: string): Capture {
   }
   let body = text.slice(nl + 1).trim()
   if (body.startsWith('"')) body = body.slice(1, body.replace(/\s+$/, '').length - 1)
-  return JSON.parse(body.replace(/""/g, '"')) as Capture
+  return { cap: JSON.parse(body.replace(/""/g, '"')) as Capture, pieced: false }
 }
 
 /**
@@ -373,8 +379,18 @@ function parseCapture(raw: string): Capture {
  * against the repository, a shortened body reads as DIFFERS, and a
  * missing function reads as "not on this project yet". Both are wrong,
  * and both are the kind of wrong that gets acted on.
+ *
+ * `pieced` says the document arrived as the numbered base64 pieces this
+ * tool's own query returns. That path already PROVES completeness: the
+ * pieces must be 1..n with none missing, base64 either decodes or it does
+ * not, and the result either parses as JSON or it does not. So the one
+ * heuristic below that guesses at truncation from how MANY functions came
+ * back is skipped for it -- it is there for the copy-the-grid path, and on
+ * a release with few functions it fires on a complete answer. It did: the
+ * 100 capture names three functions and production legitimately holds two
+ * of them, which that rule read as a truncated answer.
  */
-function complainIfIncomplete(cap: Capture): void {
+function complainIfIncomplete(cap: Capture, pieced: boolean): void {
   const problems: string[] = []
   const fns = cap.functions ?? []
   if (fns.length === 0) problems.push('it lists no functions at all')
@@ -394,14 +410,23 @@ function complainIfIncomplete(cap: Capture): void {
     problems.push(`${elided.name ?? 'a function'}'s text contains an ellipsis,`
       + ' so it was abbreviated for display')
   }
-  const wanted = releaseFunctions()
-  const present = new Set(fns.map((f) => f.name))
-  const absent = wanted.filter((n) => !present.has(n))
-  /* every one of them missing is a project before the release; most of
-     them missing, with some there, is a truncated answer */
-  if (absent.length > 0 && absent.length < wanted.length - 1 && fns.length < 4) {
-    problems.push(`only ${fns.length} of the ${wanted.length} function names`
-      + ' came back, which is too few to be the whole answer')
+  /**
+   * The count heuristic, for the copy-the-grid path only. Every one of them
+   * missing is a project before the release; most of them missing, with some
+   * there, is a truncated answer.
+   *
+   * Functions named with --also-functions are left out of it: the release does
+   * not create them and "it is not there" is a legitimate answer about them,
+   * not a sign of a short read.
+   */
+  if (!pieced) {
+    const wanted = releaseFunctions().filter((n) => !ALSO_FUNCTIONS.includes(n))
+    const present = new Set(fns.map((f) => f.name))
+    const absent = wanted.filter((n) => !present.has(n))
+    if (absent.length > 0 && absent.length < wanted.length - 1 && fns.length < 4) {
+      problems.push(`only ${fns.length} of the ${wanted.length} function names`
+        + ' came back, which is too few to be the whole answer')
+    }
   }
 
   if (problems.length === 0) return
@@ -550,8 +575,9 @@ async function main() {
   if (file) {
     say(`WHAT WAS ON ${expect}, from ${file}`)
     const raw = readFileSync(path.isAbsolute(file) ? file : path.join(ROOT, file), 'utf8')
-    cap = parseCapture(raw)
-    complainIfIncomplete(cap)
+    const parsed = parseCapture(raw)
+    cap = parsed.cap
+    complainIfIncomplete(cap, parsed.pieced)
     /**
      * THE PROJECT HAS TO BE THE ONE THAT WAS ASKED FOR. The answer carries
      * no project ref -- a Postgres database does not know its own -- so the

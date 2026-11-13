@@ -1,0 +1,65 @@
+{
+ "ref": "wsqkmdopnqsipteswngx",
+ "label": "apply-match-fatigue",
+ "releaseFrom": 100,
+ "releaseTo": 100,
+ "columns": [
+  {
+   "table_name": "players",
+   "column_name": "assists"
+  },
+  {
+   "table_name": "players",
+   "column_name": "clean_sheets"
+  },
+  {
+   "table_name": "players",
+   "column_name": "goals"
+  }
+ ],
+ "database": "postgres",
+ "functions": [
+  {
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "body": "\r\ndeclare\r\n  v_m       matches%rowtype;\r\n  v_tired   integer := 0;\r\n  v_rested  integer := 0;\r\n  v_hurt    integer := 0;\r\n  v_healed  integer := 0;\r\nbegin\r\n  update matches set fatigue_applied = true\r\n   where id = p_match and fatigue_applied = false\r\n  returning * into v_m;\r\n\r\n  if not found then\r\n    return jsonb_build_object('ok', true, 'alreadyDone', true);\r\n  end if;\r\n\r\n  with played as (\r\n    update players p\r\n       set freshness = greatest(0, least(100,\r\n             p.freshness\r\n             + round((100 - p.freshness) * 0.20)::int\r\n             - greatest(4, round(\r\n                 (10 * (1.9 - (coalesce(p.stamina, 60)::numeric / 60))) + (random() * 4 - 2)\r\n               )::int))),\r\n           apps = coalesce(p.apps, 0) + 1\r\n     where p.club_id in (v_m.home_club_id, v_m.away_club_id)\r\n       and p.squad_role = 'Starting XI'\r\n       and coalesce(p.injured_for, 0) = 0\r\n    returning 1\r\n  )\r\n  select count(*) into v_tired from played;\r\n\r\n  with rested as (\r\n    update players p\r\n       set freshness = least(100, p.freshness + round((100 - p.freshness) * 0.50)::int)\r\n     where p.club_id in (v_m.home_club_id, v_m.away_club_id)\r\n       and (p.squad_role is distinct from 'Starting XI' or coalesce(p.injured_for, 0) > 0)\r\n    returning 1\r\n  )\r\n  select count(*) into v_rested from rested;\r\n\r\n  with hurt as (\r\n    update players p\r\n       set injured_for = 1 + floor(random() * 6)::int\r\n     where p.club_id in (v_m.home_club_id, v_m.away_club_id)\r\n       and p.squad_role = 'Starting XI'\r\n       and coalesce(p.injured_for, 0) = 0\r\n       and random() < (0.0025 + (100 - p.freshness)::numeric / 100 * 0.0175)\r\n    returning 1\r\n  )\r\n  select count(*) into v_hurt from hurt;\r\n\r\n  with healed as (\r\n    update players p\r\n       set injured_for = p.injured_for - 1\r\n     where p.club_id in (v_m.home_club_id, v_m.away_club_id)\r\n       and coalesce(p.injured_for, 0) > 0\r\n    returning 1\r\n  )\r\n  select count(*) into v_healed from healed;\r\n\r\n  update players p set goals = p.goals + x.n\r\n    from (\r\n      select case when e->>'team' = 'home' then v_m.home_club_id else v_m.away_club_id end as club_id,\r\n             nullif(e->>'playerId', '') as pid,\r\n             e->>'player' as name, count(*)::int as n\r\n        from jsonb_array_elements(coalesce(v_m.commentary, '[]'::jsonb)) e\r\n       where e->>'type' in ('goal', 'penalty_goal')\r\n       group by 1, 2, 3\r\n    ) x\r\n   where p.club_id = x.club_id\r\n     and case when x.pid is not null then p.id::text = x.pid else p.name = x.name end;\r\n\r\n  update players p set assists = p.assists + x.n\r\n    from (\r\n      select case when e->>'team' = 'home' then v_m.home_club_id else v_m.away_club_id end as club_id,\r\n             nullif(e->>'assistId', '') as pid,\r\n             e->>'assist' as name, count(*)::int as n\r\n        from jsonb_array_elements(coalesce(v_m.commentary, '[]'::jsonb)) e\r\n       where e->>'type' = 'goal' and coalesce(e->>'assist', '') <> ''\r\n       group by 1, 2, 3\r\n    ) x\r\n   where p.club_id = x.club_id\r\n     and case when x.pid is not null then p.id::text = x.pid else p.name = x.name end;\r\n\r\n  update players p set clean_sheets = p.clean_sheets + 1\r\n   where p.position = 'GK' and p.squad_role = 'Starting XI'\r\n     and ((p.club_id = v_m.home_club_id and coalesce(v_m.away_score, 0) = 0\r\n           and coalesce(v_m.forfeit, '') not in ('home', 'both'))\r\n       or (p.club_id = v_m.away_club_id and coalesce(v_m.home_score, 0) = 0\r\n           and coalesce(v_m.forfeit, '') not in ('away', 'both')));\r\n\r\n  return jsonb_build_object('ok', true, 'tired', v_tired, 'rested', v_rested,\r\n                            'hurt', v_hurt, 'recovering', v_healed);\r\nend;\r\n",
+   "name": "apply_match_fatigue",
+   "owner": "postgres",
+   "config": [
+    "search_path=public"
+   ],
+   "grants": {
+    "anon": false,
+    "public": false,
+    "service_role": true,
+    "authenticated": false
+   },
+   "identity": "apply_match_fatigue(uuid)",
+   "security": "invoker",
+   "definition": "CREATE OR REPLACE FUNCTION public.apply_match_fatigue(p_match uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'public'\nAS $function$\r\ndeclare\r\n  v_m       matches%rowtype;\r\n  v_tired   integer := 0;\r\n  v_rested  integer := 0;\r\n  v_hurt    integer := 0;\r\n  v_healed  integer := 0;\r\nbegin\r\n  update matches set fatigue_applied = true\r\n   where id = p_match and fatigue_applied = false\r\n  returning * into v_m;\r\n\r\n  if not found then\r\n    return jsonb_build_object('ok', true, 'alreadyDone', true);\r\n  end if;\r\n\r\n  with played as (\r\n    update players p\r\n       set freshness = greatest(0, least(100,\r\n             p.freshness\r\n             + round((100 - p.freshness) * 0.20)::int\r\n             - greatest(4, round(\r\n                 (10 * (1.9 - (coalesce(p.stamina, 60)::numeric / 60))) + (random() * 4 - 2)\r\n               )::int))),\r\n           apps = coalesce(p.apps, 0) + 1\r\n     where p.club_id in (v_m.home_club_id, v_m.away_club_id)\r\n       and p.squad_role = 'Starting XI'\r\n       and coalesce(p.injured_for, 0) = 0\r\n    returning 1\r\n  )\r\n  select count(*) into v_tired from played;\r\n\r\n  with rested as (\r\n    update players p\r\n       set freshness = least(100, p.freshness + round((100 - p.freshness) * 0.50)::int)\r\n     where p.club_id in (v_m.home_club_id, v_m.away_club_id)\r\n       and (p.squad_role is distinct from 'Starting XI' or coalesce(p.injured_for, 0) > 0)\r\n    returning 1\r\n  )\r\n  select count(*) into v_rested from rested;\r\n\r\n  with hurt as (\r\n    update players p\r\n       set injured_for = 1 + floor(random() * 6)::int\r\n     where p.club_id in (v_m.home_club_id, v_m.away_club_id)\r\n       and p.squad_role = 'Starting XI'\r\n       and coalesce(p.injured_for, 0) = 0\r\n       and random() < (0.0025 + (100 - p.freshness)::numeric / 100 * 0.0175)\r\n    returning 1\r\n  )\r\n  select count(*) into v_hurt from hurt;\r\n\r\n  with healed as (\r\n    update players p\r\n       set injured_for = p.injured_for - 1\r\n     where p.club_id in (v_m.home_club_id, v_m.away_club_id)\r\n       and coalesce(p.injured_for, 0) > 0\r\n    returning 1\r\n  )\r\n  select count(*) into v_healed from healed;\r\n\r\n  update players p set goals = p.goals + x.n\r\n    from (\r\n      select case when e->>'team' = 'home' then v_m.home_club_id else v_m.away_club_id end as club_id,\r\n             nullif(e->>'playerId', '') as pid,\r\n             e->>'player' as name, count(*)::int as n\r\n        from jsonb_array_elements(coalesce(v_m.commentary, '[]'::jsonb)) e\r\n       where e->>'type' in ('goal', 'penalty_goal')\r\n       group by 1, 2, 3\r\n    ) x\r\n   where p.club_id = x.club_id\r\n     and case when x.pid is not null then p.id::text = x.pid else p.name = x.name end;\r\n\r\n  update players p set assists = p.assists + x.n\r\n    from (\r\n      select case when e->>'team' = 'home' then v_m.home_club_id else v_m.away_club_id end as club_id,\r\n             nullif(e->>'assistId', '') as pid,\r\n             e->>'assist' as name, count(*)::int as n\r\n        from jsonb_array_elements(coalesce(v_m.commentary, '[]'::jsonb)) e\r\n       where e->>'type' = 'goal' and coalesce(e->>'assist', '') <> ''\r\n       group by 1, 2, 3\r\n    ) x\r\n   where p.club_id = x.club_id\r\n     and case when x.pid is not null then p.id::text = x.pid else p.name = x.name end;\r\n\r\n  update players p set clean_sheets = p.clean_sheets + 1\r\n   where p.position = 'GK' and p.squad_role = 'Starting XI'\r\n     and ((p.club_id = v_m.home_club_id and coalesce(v_m.away_score, 0) = 0\r\n           and coalesce(v_m.forfeit, '') not in ('home', 'both'))\r\n       or (p.club_id = v_m.away_club_id and coalesce(v_m.home_score, 0) = 0\r\n           and coalesce(v_m.forfeit, '') not in ('away', 'both')));\r\n\r\n  return jsonb_build_object('ok', true, 'tired', v_tired, 'rested', v_rested,\r\n                            'hurt', v_hurt, 'recovering', v_healed);\r\nend;\r\n$function$\n"
+  },
+  {
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "body": "\r\n  select case when p_lineup is null or p_lineup -> p_side is null then false\r\n              else exists (\r\n                select 1\r\n                  from jsonb_array_elements_text(\r\n                         coalesce(p_lineup -> p_side -> 'xi', '[]'::jsonb)\r\n                         || coalesce(p_lineup -> p_side -> 'bench', '[]'::jsonb)) t\r\n                 where t = p_player::text)\r\n         end;\r\n",
+   "name": "took_part",
+   "owner": "postgres",
+   "config": [
+    "search_path=public"
+   ],
+   "grants": {
+    "anon": false,
+    "public": false,
+    "service_role": true,
+    "authenticated": false
+   },
+   "identity": "took_part(jsonb,text,uuid)",
+   "security": "invoker",
+   "definition": "CREATE OR REPLACE FUNCTION public.took_part(p_lineup jsonb, p_side text, p_player uuid)\n RETURNS boolean\n LANGUAGE sql\n IMMUTABLE\n SET search_path TO 'public'\nAS $function$\r\n  select case when p_lineup is null or p_lineup -> p_side is null then false\r\n              else exists (\r\n                select 1\r\n                  from jsonb_array_elements_text(\r\n                         coalesce(p_lineup -> p_side -> 'xi', '[]'::jsonb)\r\n                         || coalesce(p_lineup -> p_side -> 'bench', '[]'::jsonb)) t\r\n                 where t = p_player::text)\r\n         end;\r\n$function$\n"
+  }
+ ],
+ "capturedAt": "2026-11-13T07:06:56.029168+00:00",
+ "benchMarker": null,
+ "disciplineActivationTable": "discipline_activation",
+ "driftFromRepositoryBefore100": [
+  "apply_match_fatigue(uuid)"
+ ]
+}

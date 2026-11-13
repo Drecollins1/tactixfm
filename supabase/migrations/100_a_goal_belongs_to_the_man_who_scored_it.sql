@@ -201,24 +201,68 @@
 --      `--label` is what keeps it from overwriting the cards release's
 --      capture, which is the only exact record of what was there before 089.
 --
--- The tool reports whether the body on production matches the repository's
--- last definition before 100 (which is 086's) and refuses a capture that is
--- the editor's abbreviated preview rather than the cell. A difference is not
--- necessarily wrong -- it is something to look at before it is overwritten.
--- `prosecdef` must be false and `provolatile` must be 'v'.
+-- ---------------------------------------------------------------------------
+-- THE CAPTURE HAS BEEN TAKEN. 13 November 2026, 07:06:56 UTC, by Ola in the
+-- SQL editor on production. It is committed at
 --
--- FOR REFERENCE ONLY, not as a substitute for the capture: 086's body with
--- carriage returns stripped is md5 afa7644b49c3c0ebc1773d7acef9c76d, 3980
--- characters, and the bench matched it character for character on 13 November
--- 2026.
+--     .release/wsqkmdopnqsipteswngx-apply-match-fatigue-before.sql
+--     .release/wsqkmdopnqsipteswngx-apply-match-fatigue-before.json
+--
+-- and running that SQL file is the rollback for this release. `benchMarker`
+-- came back null, so it is production and not the bench.
+--
+-- WHAT IT FOUND, and one thing in it is worth reading twice.
+--
+--   apply_match_fatigue   DIFFERS from 086's text in this repository --
+--                         and the difference is SEVEN COMMENT LINES and
+--                         nothing else. Every executable line is identical,
+--                         086's forfeit guard on the clean sheet included.
+--                         Diffed line by line and then again with all
+--                         comment lines stripped from both sides, which
+--                         come out equal.
+--
+--                         production  md5 d09ab4da5e054a9c3946fe90bc58cdce
+--                                     3558 characters
+--                         086         md5 afa7644b49c3c0ebc1773d7acef9c76d
+--                                     3980 characters
+--                         (both with carriage returns stripped; production's
+--                         copy is stored CRLF, the repository's LF)
+--
+--                         The missing lines are the two comment blocks above
+--                         the goals statement and above the clean sheet.
+--                         Somebody pasted a stripped copy at some point. It
+--                         changes no behaviour, and applying this migration
+--                         puts those comments back, which is also no change.
+--                         The bench, by contrast, held 086 character for
+--                         character.
+--
+--   took_part             same as 093. Immutable, invoker, search_path
+--                         public, service_role only.
+--   started_the_match     not on production. So the helper below is new
+--                         there, as intended, and the rollback's `drop
+--                         function` is safe.
+--   players.goals,
+--   .assists,
+--   .clean_sheets         all three present.
+--   apply_match_fatigue   owner postgres, security INVOKER, volatile,
+--                         search_path public, acl
+--                         {postgres=X/postgres,service_role=X/postgres}
+--
+-- That last line is what this migration reproduces: not SECURITY DEFINER,
+-- and service_role only. The tool refuses a capture that is the editor's
+-- abbreviated preview rather than the cell, and it will not overwrite a
+-- capture that already exists.
 --
 -- ===========================================================================
 -- ROLLBACK
 --
---   1. the function and its grants: run the captured file from step 3 above.
---      Do NOT reconstruct it from 086's text in this repository -- that is
---      what the capture exists to avoid, and it would overwrite any
---      production behaviour this release did not know about.
+--   1. the function and its grants: run
+--      .release/wsqkmdopnqsipteswngx-apply-match-fatigue-before.sql, which
+--      is production's own definition read out of pg_proc with the grants
+--      that were on it. Do NOT reconstruct it from 086's text in this
+--      repository: that text is not what production holds -- it carries
+--      seven comment lines production's copy does not -- and reconstructing
+--      is what the capture exists to avoid.
 --
 --   2. the helper, which nothing else uses:
 --

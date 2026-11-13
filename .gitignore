@@ -147,3 +147,11 @@ lib/engine/match-engine.before.ts
 # capture itself, which is the rollback -- is not committed from here: it is
 # taken on production by Ola and kept beside the cards release's capture.
 !.release/capture-apply-match-fatigue.sql
+
+# the production capture for the apply_match_fatigue release (100), taken by
+# Ola in the SQL editor on 13 November 2026. THE CAPTURE IS THE ROLLBACK, so
+# it is kept rather than regenerated: it holds function definitions and grants
+# read out of pg_proc -- no keys, no player data. Same reasoning as the cards
+# release's capture above.
+!.release/wsqkmdopnqsipteswngx-apply-match-fatigue-before.sql
+!.release/wsqkmdopnqsipteswngx-apply-match-fatigue-before.json
