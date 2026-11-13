@@ -14,11 +14,20 @@
 --  credited and injury-rolled. Reading restore_lineups' count protects
 --  against a STALE SHEET. It was never going to protect against this.
 --
---  And the door was open at all because set_lineup had no live-match guard,
---  while replace_squad (084) and complete_offer (050) both refuse outright.
---  084's reasoning applies here word for word -- the live engine re-reads the
---  Starting XI from `players` on every tick -- and was simply never applied
---  to this door.
+--  WHERE THAT SAVE COULD COME FROM, stated correctly, because an earlier
+--  version of this header had it wrong. The Squad PAGE was already shut
+--  during a live match: `lib/inPlay.ts` has refused a Starting XI, a bench,
+--  a formation or an arrangement since chat 43, for exactly the reason this
+--  migration restates -- "teamFor reads the eleven straight out of the
+--  players table every time the engine advances". So a manager at the Squad
+--  page could NOT trigger the race, and saying he could was an overstatement.
+--
+--  What was missing is the guard in the DATABASE. `set_lineup` is granted to
+--  service_role and is reachable by any server-side caller; the only thing
+--  stopping a mid-match write was one `if` in one route. replace_squad (084)
+--  refuses in the function, complete_offer (050) refuses in the function,
+--  and set_lineup refused only in the caller. That is the hole this closes:
+--  not a door standing open, but a door whose lock was on the outside.
 --
 --  SO: close the door, and make full time one act.
 --
@@ -29,16 +38,23 @@
 --     it or being refused. The guard is inside the function, in the same
 --     transaction as the write it protects: a check in the API route would
 --     be a different transaction and could go stale between the asking and
---     the writing. The route checks too, but only so the manager gets a
---     sentence instead of an error code.
+--     the writing. The route already checked -- lib/inPlay.ts, chat 43 --
+--     and 102 does not add a second check beside it. It widens that ONE
+--     sentence so it names Team Management and says nothing saved was
+--     lost, and maps the function's MATCH_IN_PLAY onto the same sentence
+--     for the case where the match goes live between the route asking and
+--     the function writing.
 --
 --     THE PERMANENT ELEVEN AND BENCH ONLY. Tactics, positions, instructions
 --     and substitutions keep working during a match, through their own
 --     doors: make_sub, set_pitch_slots, set_sub_queue, and the formation and
 --     tactic columns. Nothing below touches any of them.
 --
---  2. apply_full_time(p_match) does the restoration and the fatigue IN ONE
---     TRANSACTION, and requires restore_lineups to report back every side
+--  2. apply_full_time(p_match) decides ELIGIBILITY FIRST -- a fixture
+--     already counted, or one that is not live, is returned as a no-op
+--     with NOTHING restored -- and then does the restoration and the
+--     fatigue IN ONE TRANSACTION, requiring restore_lineups to report back
+--     every side
 --     that has an eleven recorded. If the restoration is short, or either
 --     step raises, the whole thing rolls back: no half-restored squad, no
 --     fatigue on the wrong men, and the fixture stays live with
@@ -227,6 +243,47 @@ begin
   select * into v_m from matches where id = p_match for update;
   if not found then
     raise exception 'NO_MATCH';
+  end if;
+
+  /*
+   * ELIGIBILITY IS DECIDED BEFORE ANYTHING IS RESTORED, and that order is
+   * the whole of this block.
+   *
+   * The first version called restore_lineups first and let
+   * apply_match_fatigue discover for itself that the match was already
+   * counted. Statistics were safe -- that claim is once-only -- but the
+   * RESTORATION was not: a stale or repeated call wrote the kickoff sheet
+   * back over an eleven the manager had saved since, and reported success
+   * while doing it. A caller that had been waiting on another transaction
+   * is exactly the caller that arrives with a stale idea of the match, so
+   * the re-read after the lock has to be the thing that decides.
+   *
+   * THE ALLOWED STATE, stated rather than implied. A fixture may be
+   * processed here only when all three are true of the row just locked:
+   *
+   *     fatigue_applied = false     it has not already been counted
+   *     status          = 'live'    it is still being played
+   *     stats_applied   = false     it has not been completed and tabled
+   *
+   * Anything else is returned as a no-op, not an error: a second tick
+   * finding the work done is ordinary, and should not raise an alert.
+   *
+   * A COMPLETED FIXTURE IS NOT A RECOVERY TARGET through this wrapper, and
+   * that is deliberate. The four fixtures on production that carry
+   * fatigue_applied = false are completed, days old, and their squads have
+   * moved on; restoring their kickoff sheets now would overwrite real
+   * selections, and crediting them by current squad_role would credit the
+   * wrong men. Whether to correct them at all is a separate decision, and
+   * it is not one this function should be able to take by accident.
+   */
+  if v_m.fatigue_applied then
+    return jsonb_build_object('ok', true, 'alreadyDone', true);
+  end if;
+
+  if v_m.status is distinct from 'live' or coalesce(v_m.stats_applied, false) then
+    return jsonb_build_object(
+      'ok', true, 'skipped', 'not-eligible',
+      'status', v_m.status, 'statsApplied', coalesce(v_m.stats_applied, false));
   end if;
 
   -- How many sides actually have an eleven recorded. jsonb_array_length

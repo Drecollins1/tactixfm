@@ -333,7 +333,12 @@ async function main() {
     /* ================================================================== *
      *  CASE 1 -- LIVE TEAM MANAGEMENT STILL WORKS
      * ================================================================== */
-    rule('case 1 -- live team management still works')
+    rule('case 1 -- live team management still works (at the database)')
+    say('   This is the database half only: the doors are open and 102 has not')
+    say('   redefined them. It does NOT prove a manager\'s buttons work --')
+    say('   that is sim/live-management-through-the-route.ts, which drives')
+    say('   app/api/match/route.ts itself for a substitution, the formation,')
+    say('   the instructions and the tactic.')
     await stage(await past())
     const shapeBefore = Number(((await q(
       `select count(*)::int n from players where club_id=$1 and plays is not null`, [H]))[0]).n)
@@ -409,13 +414,95 @@ async function main() {
     ok('connection B is BLOCKED -- it has not got in', settled === false)
     await other.query('commit')
     const bResult = await bPromise
-    say(`   connection A committed; connection B then: ${bResult.ok ? 'allowed' : bResult.message.split('\n')[0]}`)
     ok('B never landed between the restoration and the fatigue',
       (await appsOf(STARTER)) === before3.starter + 1)
     ok('and the man who did not play was not credited',
       (await appsOf(SUB)) === before3.sub)
     say('   That is the whole point: the two steps are one transaction, so')
     say('   there is no "between" for a save to arrive in.')
+
+    /* WHAT ACTUALLY HAPPENED TO B, asserted rather than narrated. An earlier
+       version of this case printed B's outcome and checked only the
+       attribution, which let "the save waits and is then allowed" stand as a
+       claim nothing tested. apply_full_time and finish_matches are SEPARATE
+       calls, so when A commits the fixture has been counted but is still
+       live -- and set_lineup refuses a live fixture. That is the real
+       answer, and it is only after completion that the save goes through. */
+    const stillLive = await matchNow()
+    say(`   after A committed: status ${String(stillLive.status)},`
+      + ` fatigue_applied ${String(stillLive.fatigue_applied)}`)
+    ok('the fixture is counted but NOT yet completed -- finish_matches is a'
+      + ' separate call', stillLive.status === 'live' && stillLive.fatigue_applied === true)
+    ok('so B is refused, and the reason is MATCH_IN_PLAY',
+      !bResult.ok && bResult.message.includes('MATCH_IN_PLAY'),
+      bResult.ok ? 'it was ALLOWED' : bResult.message.split('\n')[0])
+    const n3 = Number(((await q('select finish_matches() as n'))[0]).n)
+    ok('finish_matches then completes it', n3 === 1)
+    const afterDone = await setLineup(OTHER_XI, OTHER_BENCH)
+    ok('and only THEN does the save go through', afterDone.ok,
+      afterDone.message.split('\n')[0])
+
+    /* ================================================================== *
+     *  CASE 3b -- A STALE OR REPEATED CALL MUST NOT RESTORE ANYTHING
+     * ================================================================== *
+     *
+     * The hole this closes: apply_full_time used to call restore_lineups
+     * BEFORE apply_match_fatigue discovered the match was already counted.
+     * The statistics were safe -- that claim is once-only -- but the
+     * RESTORATION was not, so a second call wrote the kickoff sheet back
+     * over an eleven the manager had saved since.
+     */
+    rule('case 3b -- a repeated call does not write over a newly saved side')
+    /* the fixture above is completed and counted, and the save just went
+       through, so this is exactly the dangerous state */
+    const savedXi = await q(
+      `select id, squad_role from players where club_id=$1 order by id`, [H])
+    const savedEffects = await q(
+      `select id, apps, freshness, injured_for, goals, assists, clean_sheets
+         from players where club_id = any($1::uuid[]) order by id`, [[H, A]])
+    const again = (await q('select apply_full_time($1) as r', [M.id]))[0].r
+    say(`   apply_full_time returned: ${JSON.stringify(again)}`)
+    ok('it reports the work as already done', JSON.stringify(again).includes('alreadyDone'))
+    ok('the manager\'s newly saved XI and bench are UNTOUCHED',
+      JSON.stringify(savedXi) === JSON.stringify(await q(
+        `select id, squad_role from players where club_id=$1 order by id`, [H])))
+    ok('and not one appearance, injury, goal or point of freshness moved',
+      JSON.stringify(savedEffects) === JSON.stringify(await q(
+        `select id, apps, freshness, injured_for, goals, assists, clean_sheets
+           from players where club_id = any($1::uuid[]) order by id`, [[H, A]])))
+
+    /* and the same thing from a caller that WAITED on another transaction,
+       which is the caller most likely to hold a stale idea of the match */
+    await other.query('begin')
+    await other.query('select * from matches where id=$1 for update', [M.id])
+    let waited: unknown = null
+    const waiter = q('select apply_full_time($1) as r', [M.id])
+      .then((r) => { waited = r[0].r })
+    await new Promise((r) => setTimeout(r, 800))
+    ok('a second caller blocks on the locked match row', waited === null)
+    await other.query('commit')
+    await waiter
+    say(`   the caller that waited returned: ${JSON.stringify(waited)}`)
+    ok('it too reports already done, having restored nothing',
+      JSON.stringify(waited).includes('alreadyDone'))
+    ok('the saved XI survived the waiting caller as well',
+      JSON.stringify(savedXi) === JSON.stringify(await q(
+        `select id, squad_role from players where club_id=$1 order by id`, [H])))
+
+    /* and a COMPLETED fixture is not a recovery target through this door */
+    await db.query(
+      `update matches set fatigue_applied=false where id=$1`, [M.id])
+    const histXi = await q(
+      `select id, squad_role from players where club_id=$1 order by id`, [H])
+    const hist = (await q('select apply_full_time($1) as r', [M.id]))[0].r
+    say(`   a completed, uncounted fixture returns: ${JSON.stringify(hist)}`)
+    ok('a completed fixture is NOT made a recovery target',
+      JSON.stringify(hist).includes('not-eligible'))
+    ok('and its clubs\' squads are untouched by the attempt',
+      JSON.stringify(histXi) === JSON.stringify(await q(
+        `select id, squad_role from players where club_id=$1 order by id`, [H])))
+    ok('it is still uncounted, so nothing was silently credited',
+      (await matchNow()).fatigue_applied === false)
 
     /* ================================================================== *
      *  CASE 4 -- A FAILED PREREQUISITE LEAVES NOTHING BEHIND

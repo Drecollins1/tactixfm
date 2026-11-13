@@ -45,6 +45,20 @@ export async function matchInPlay(clubId: string): Promise<{ id: string } | null
   return data ? { id: data.id as string } : null
 }
 
-/** what to tell a manager who tried; it names where the door is */
+/**
+ * What to tell a manager who tried. It names where the door IS, which is the
+ * point of it: refusing without saying where to go is how a manager decides
+ * the page is broken.
+ *
+ * 102 widened it. It used to say only "change the side from the match
+ * screen"; it now names Team Management and what still works there, and says
+ * plainly that nothing he had saved was lost -- because the refusal arrives
+ * after he has arranged a side, and the first thing he will wonder is
+ * whether he has just lost it. He has not: nothing is written.
+ */
 export const IN_PLAY_MESSAGE =
-  'Your match is being played. Change the side from the match screen, where substitutions count.'
+  'Your match is being played, so your Starting XI and bench cannot be '
+  + 'changed until it ends. To change this match, use Team Management on the '
+  + 'match screen: substitutions, your shape, your tactic and where each man '
+  + 'stands all work while the match is running. Nothing you have saved has '
+  + 'been lost.'
