@@ -10,6 +10,67 @@
  */
 
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import Link from 'next/link'
+
+/**
+ * A TEMPORARY WORD ABOUT THE ACADEMY (Ola, 13 November 2026, the night it
+ * went live).
+ *
+ * It takes a turn in the rotation like the others and then stops existing.
+ * THE EXPIRY IS CHECKED ON EVERY TICK, not once on mount: the component
+ * already re-reads the clock every 30 seconds for the transfer window, so a
+ * page left open across Monday morning loses the line within 30 seconds of
+ * the cutoff without anybody reloading. That is the whole reason the cutoff
+ * lives here rather than in a build-time constant.
+ *
+ * WHEN IT IS GONE, DELETE THESE LINES. An expired announcement that is still
+ * in the file is a thing somebody has to read and dismiss every time they
+ * open this component.
+ */
+const ACADEMY_UNTIL = Date.parse('2026-11-16T08:00:00Z') // Monday 09:00 WAT
+const ACADEMY_TEXT =
+  'NEW: Your Youth Academy is here! Develop young talent and promote prospects to your squad.'
+const ACADEMY_HREF = '/academy'
+
+/**
+ * THE BAR HAS NEVER BEEN CLICKABLE, so there was no "existing interaction
+ * pattern" to follow and this invents the smallest one: on the academy's turn
+ * the whole bar becomes a link, and on every other turn it is the `div` it
+ * has always been. Nothing else gains a click.
+ *
+ * THE WORDS MOVE; THE TARGET DOES NOT. The anchor is the bar itself -- full
+ * width, 38px tall, stationary -- and only the text crawls inside it. Asking
+ * a thumb to catch a moving word on a phone would be the obvious way to get
+ * this wrong.
+ *
+ * role="status" is dropped on that turn and an aria-label added instead: a
+ * link that announces itself as a status region reads as neither.
+ */
+function Bar({
+  className,
+  link,
+  label,
+  children,
+}: {
+  className: string
+  link: string | null
+  label: string
+  children: ReactNode
+}) {
+  if (link) {
+    return (
+      <Link href={link} className={`${className} ce-wlink`} aria-label={label}>
+        {children}
+      </Link>
+    )
+  }
+  return (
+    <div className={className} role="status">
+      {children}
+    </div>
+  )
+}
 
 export interface NewsItem {
   id: string
@@ -70,8 +131,8 @@ function away(minutes: number): string {
   return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`
 }
 
-function TransferWindow({ news }: { news: NewsItem[] }) {
-  const [now, setNow] = useState(() => Date.now())
+function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: () => number }) {
+  const [now, setNow] = useState(() => clock())
 
   /**
    * THE TAG KEEPS UP WITH THE WORDS (chat 42, Ola: "open now remains and it
@@ -83,12 +144,14 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
    * then round again. Each turn lasts exactly as long as its words take to
    * cross, so the two can never drift apart.
    */
-  const [turn, setTurn] = useState<'window' | 'champions' | 'notice' | 'news'>('window')
+  const [turn, setTurn] = useState<'window' | 'academy' | 'champions' | 'notice' | 'news'>(
+    'window',
+  )
 
   useEffect(() => {
-    const tick = setInterval(() => setNow(Date.now()), 30_000)
+    const tick = setInterval(() => setNow(clock()), 30_000)
     return () => clearInterval(tick)
-  }, [])
+  }, [clock])
 
   const minute = lagosWeekMinute(now)
   const open = WINDOWS.find(([from, to]) => minute >= from && minute < to)
@@ -132,6 +195,14 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   const showNotice = turn === 'notice' && noticeLine.length > 0
   const showNews = turn === 'news' && newsLine.length > 0
 
+  /**
+   * `now` is the 30-second tick, so this goes false on its own. The line is
+   * then empty, `showAcademy` is false, and the rotation below steps straight
+   * over it -- no reload, no stuck turn, and nothing else in the bar moves.
+   */
+  const academyLine = now < ACADEMY_UNTIL ? ACADEMY_TEXT.toUpperCase() : ''
+  const showAcademy = turn === 'academy' && academyLine.length > 0
+
   const ticker = (line: string) => {
     const seconds = Math.max(12, Math.round(line.length / 7))
     return (
@@ -143,7 +214,19 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
           onAnimationIteration={() => {
             // hand over at the end of a pass, never in the middle of a word
             setTurn((t) => {
+              // the academy's turn is inserted after the window's and drops
+              // out of the chain by itself when academyLine goes empty
               if (t === 'window')
+                return academyLine
+                  ? 'academy'
+                  : titleLine
+                    ? 'champions'
+                    : noticeLine
+                      ? 'notice'
+                      : newsLine
+                        ? 'news'
+                        : 'window'
+              if (t === 'academy')
                 return titleLine ? 'champions' : noticeLine ? 'notice' : newsLine ? 'news' : 'window'
               if (t === 'champions') return noticeLine ? 'notice' : newsLine ? 'news' : 'window'
               if (t === 'notice') return newsLine ? 'news' : 'window'
@@ -163,9 +246,13 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
     const left = open[1] - minute
     const closing = left <= 30
     return (
-      <div
+      <Bar
+        link={showAcademy ? ACADEMY_HREF : null}
+        label={`${ACADEMY_TEXT} Open your academy.`}
         className={
-          showTitle
+          showAcademy
+            ? 'ce-window academy'
+            : showTitle
             ? 'ce-window champions'
             : showNotice
               ? 'ce-window notice'
@@ -175,10 +262,11 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
                   ? 'ce-window closing'
                   : 'ce-window open'
         }
-        role="status"
       >
         <span className="ce-wtag">
-          {showTitle
+          {showAcademy
+            ? 'NEW'
+            : showTitle
             ? 'CHAMPIONS'
             : showNotice
               ? 'NOTICE'
@@ -189,7 +277,9 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
                   : 'OPEN NOW'}
         </span>
         {ticker(
-          showTitle
+          showAcademy
+            ? academyLine
+            : showTitle
             ? titleLine
             : showNotice
               ? noticeLine
@@ -199,7 +289,7 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
                 ? `TRANSFER WINDOW SHUTS IN ${away(left)} \u00b7 LAST CHANCE TO BUY AND SELL`
                 : `TRANSFER WINDOW IS OPEN \u00b7 ${away(left)} LEFT \u00b7 BUY AND SELL BEFORE IT SHUTS`,
         )}
-      </div>
+      </Bar>
     )
   }
 
@@ -217,9 +307,13 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
   const mm = String(opensAt % 60).padStart(2, '0')
 
   return (
-    <div
+    <Bar
+      link={showAcademy ? ACADEMY_HREF : null}
+      label={`${ACADEMY_TEXT} Open your academy.`}
       className={
-        showTitle
+        showAcademy
+          ? 'ce-window academy'
+          : showTitle
           ? 'ce-window champions'
           : showNotice
             ? 'ce-window notice'
@@ -227,13 +321,22 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
               ? 'ce-window news'
               : 'ce-window'
       }
-      role="status"
     >
       <span className="ce-wtag">
-        {showTitle ? 'CHAMPIONS' : showNotice ? 'NOTICE' : showNews ? 'LATEST' : 'BREAKING'}
+        {showAcademy
+          ? 'NEW'
+          : showTitle
+            ? 'CHAMPIONS'
+            : showNotice
+              ? 'NOTICE'
+              : showNews
+                ? 'LATEST'
+                : 'BREAKING'}
       </span>
       {ticker(
-        showTitle
+        showAcademy
+          ? academyLine
+          : showTitle
           ? titleLine
           : showNotice
             ? noticeLine
@@ -246,15 +349,28 @@ function TransferWindow({ news }: { news: NewsItem[] }) {
                 // the zone is what makes the two agree out loud.
                 `TRANSFER WINDOW OPENS ${day.toUpperCase()} ${hh}:${mm} WAT \u00b7 ${away(soonest)} TO GO`,
       )}
-    </div>
+    </Bar>
   )
 }
 
-export default function TransferWindowBar({ news }: { news: NewsItem[] }) {
+/**
+ * `clock` is a seam, and it exists for one reason: the academy line has a
+ * cutoff, and "it disappears by itself on a page nobody reloaded" is a claim
+ * that cannot be tested by waiting until Monday. /dev/ticker hands in a clock
+ * it can move. Production passes nothing and gets Date.now, which is what the
+ * bar has always used.
+ */
+export default function TransferWindowBar({
+  news,
+  clock,
+}: {
+  news: NewsItem[]
+  clock?: () => number
+}) {
   return (
     <>
       <style>{tickerCss}</style>
-      <TransferWindow news={news} />
+      <TransferWindow news={news} clock={clock} />
     </>
   )
 }
@@ -307,6 +423,13 @@ const tickerCss = `
 
 /* the game speaking for itself: a new rule, or an apology */
 .ce-window.notice { background: linear-gradient(90deg, #3B1D6B, #7B3FBF); }
+
+/* the academy, while it is new: teal, and the whole bar is a link */
+.ce-window.academy { background: linear-gradient(90deg, #0E3B3A, #1C8F86); }
+
+.ce-window.ce-wlink { text-decoration: none; cursor: pointer; }
+/* a link has to show where it goes on a keyboard as well as under a thumb */
+.ce-window.ce-wlink:focus-visible { outline: 3px solid #7BE39F; outline-offset: 2px; }
 
 /* a title, and the clubs going up: gold, and it says so */
 .ce-window.champions {
