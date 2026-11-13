@@ -150,6 +150,7 @@ async function main() {
 
   let saved: Saved | null = null
   let added: string[] = []
+  let openGaps: string[] = []
   const q = async (s: string, p: unknown[] = []) => (await db.query(s, p)).rows as Row[]
 
   const putBack = async (s: Saved) => {
@@ -497,6 +498,100 @@ async function main() {
         where id = any($1::uuid[]) and fatigue_applied=false`, [pool.map((m) => m.id)]))[0]).n)
     ok('all twenty-two ended up counted', leftOver === 0, `${leftOver} left`)
 
+    /* ================================================================== *
+     *  KNOWN GAPS -- what these record is CURRENT behaviour, not desired
+     * ================================================================== *
+     *
+     * Everything above asserts something 101 claims. The two below assert
+     * what the code does TODAY, so that the behaviour is written down and
+     * so that anyone who fixes it finds a red test asking to be rewritten
+     * as the good behaviour. They are not passes.
+     */
+    const gaps: string[] = []
+    const xiAt = async (club: string) => (await q(
+      `select id from players where club_id=$1 and squad_role='Starting XI' order by id`,
+      [club])).map((r) => String(r.id))
+    const benchAt = async (club: string) => (await q(
+      `select id from players where club_id=$1 and squad_role='Bench' order by id`,
+      [club])).map((r) => String(r.id))
+    const sameSet = (a: string[], b: string[]) =>
+      a.length === b.length && a.every((x, i) => x === b[i])
+
+    rule('GAP 1 -- the delayed retry overwrites the manager\'s saved side')
+    await stage(String(M.id), iso(((await q(
+      `select (now() - interval '10 seconds') as t`))[0]).t), SHEET)
+    await resetSquads()
+    /* the manager re-picks while the fixture waits: this is what set_lineup
+       writes, and set_lineup has no live-match guard */
+    await db.query(`update players set squad_role='Bench' where id=$1`, [STARTER])
+    await db.query(`update players set squad_role='Starting XI' where id=$1`, [SUB])
+    const pickedXi = await xiAt(H)
+    const pickedBench = await benchAt(H)
+    const g1 = await tick()
+    ok('the fixture went through', g1.blocked.length === 0)
+    const xiAfter = await xiAt(H)
+    const benchAfter = await benchAt(H)
+    const xiKept = sameSet(pickedXi, xiAfter)
+    const benchKept = sameSet(pickedBench, benchAfter)
+    say(`   the manager's saved XI survived the retry: ${xiKept}`)
+    say(`   the manager's saved bench survived the retry: ${benchKept}`)
+    ok('GAP: the saved XI does NOT survive -- restore_lineups writes the'
+      + ' kickoff sheet back over it', !xiKept)
+    ok('GAP: nor does the saved bench', !benchKept)
+    ok('attribution is still correct, which is the trade being made',
+      (await appsOf(STARTER)) === 1 && (await appsOf(SUB)) === 0)
+    if (!xiKept || !benchKept) {
+      gaps.push('a re-pick made while a fixture waits is overwritten at full time')
+    }
+    say()
+    say('   This is restore_lineups doing its job -- undoing substitutions --')
+    say('   and it is true TODAY in the one tick between full time and')
+    say('   completion. 101 does not introduce it, but it WIDENS the window:')
+    say('   a fixture held back waits ticks, not one tick. It is the cost of')
+    say('   holding, and it belongs in the decision rather than in a footnote.')
+
+    rule('GAP 2 -- set_lineup can land BETWEEN the two calls')
+    await stage(String(M.id), iso(((await q(
+      `select (now() - interval '10 seconds') as t`))[0]).t), SHEET)
+    await resetSquads()
+    /* step 1 of the pass, on its own transaction */
+    const restoredG2 = Number(((await q(
+      'select restore_lineups($1) as n', [M.id]))[0]).n)
+    ok('restore_lineups succeeds and reports BOTH sides', restoredG2 === 2,
+      `returned ${restoredG2}`)
+    /* ...and here, before step 2, the manager saves a side */
+    await db.query(`update players set squad_role='Bench' where id=$1`, [STARTER])
+    await db.query(`update players set squad_role='Starting XI' where id=$1`, [SUB])
+    /* step 2, its own transaction, reading squad_role as it now stands */
+    await db.query('select apply_match_fatigue($1)', [M.id])
+    const g2Starter = await appsOf(STARTER)
+    const g2Sub = await appsOf(SUB)
+    say(`   the man who played   apps = ${g2Starter}`)
+    say(`   the man who did not  apps = ${g2Sub}`)
+    ok('GAP: the man who played is NOT credited', g2Starter === 0)
+    ok('GAP: the man who did not play IS credited, tired and injury-rolled',
+      g2Sub === 1)
+    if (g2Starter === 0 && g2Sub === 1) {
+      gaps.push('set_lineup between restore_lineups and apply_match_fatigue'
+        + ' moves the credit, and the restoration count cannot see it')
+    }
+    say()
+    say('   The count returned by restore_lineups was 2 -- a complete, honest')
+    say('   success -- and the attribution is still wrong. Two RPCs are two')
+    say('   transactions, and nothing holds the squad between them. Reading')
+    say('   the count protects against a STALE SHEET, which is a different')
+    say('   thing, and it was never going to protect against this.')
+    say()
+    say('   Narrow today: the window is the round trip between two calls, and')
+    say('   it needs a manager saving a side in exactly that interval. But it')
+    say('   is a real race, it is silent, and 101 makes the fixture it affects')
+    say('   wait longer rather than less.')
+
+    rule('known gaps')
+    if (gaps.length === 0) say('   none recorded -- which would itself be a surprise')
+    for (const g of gaps) say(`   GAP  ${g}`)
+    openGaps = gaps
+
   } finally {
     if (saved) {
       rule('putting the bench back, and reading it back')
@@ -576,6 +671,13 @@ async function main() {
   say('101 holds: the gap, the NULL full_time_at and the page of twenty all')
   say('stop losing fixtures; a failed prerequisite holds its fixture instead')
   say('of crediting the wrong men; a DELAYED retry still credits the sheet.')
+  if (openGaps.length) {
+    say('')
+    say(`BUT ${openGaps.length} KNOWN GAP(S) REMAIN OPEN, demonstrated above and NOT`)
+    say('fixed by 101. They are recorded as characterisation checks, so this')
+    say('suite passing does NOT mean the full-time path is sound:')
+    for (const g of openGaps) say(`   - ${g}`)
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
