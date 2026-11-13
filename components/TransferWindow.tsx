@@ -18,15 +18,24 @@ import Link from 'next/link'
  * went live).
  *
  * It takes a turn in the rotation like the others and then stops existing.
- * THE EXPIRY IS CHECKED ON EVERY TICK, not once on mount: the component
- * already re-reads the clock every 30 seconds for the transfer window, so a
- * page left open across Monday morning loses the line within 30 seconds of
- * the cutoff without anybody reloading. That is the whole reason the cutoff
- * lives here rather than in a build-time constant.
  *
- * WHEN IT IS GONE, DELETE THESE LINES. An expired announcement that is still
- * in the file is a thing somebody has to read and dismiss every time they
- * open this component.
+ * IT GOES AT THE CUTOFF, not at the next convenient moment. There are two
+ * clocks on it and they do different jobs:
+ *
+ *   a one-shot timer armed for exactly ACADEMY_UNTIL - now. This is what
+ *   makes the line disappear ON the cutoff rather than up to thirty seconds
+ *   after it, on a page nobody has touched.
+ *
+ *   the 30-second tick the bar has always had for the transfer window, which
+ *   is the fallback: a laptop that was asleep across the cutoff comes back
+ *   with its timer long overdue, and the tick re-reads the clock anyway.
+ *
+ * Neither is a reload. That is the whole reason the cutoff lives here rather
+ * than in a build-time constant.
+ *
+ * WHEN IT HAS PASSED these three lines can go, at whatever pace ordinary
+ * maintenance takes them. An expired announcement costs nothing while it sits
+ * here: the component has already stopped rendering it.
  */
 const ACADEMY_UNTIL = Date.parse('2026-11-16T08:00:00Z') // Monday 09:00 WAT
 const ACADEMY_TEXT =
@@ -152,6 +161,28 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
     const tick = setInterval(() => setNow(clock()), 30_000)
     return () => clearInterval(tick)
   }, [clock])
+
+  /**
+   * THE CUTOFF ITSELF, to the millisecond.
+   *
+   * `armed` is a boolean rather than `now`, so this does not re-arm on every
+   * thirty-second tick -- it arms once while the line is live, and runs once
+   * more only when that flips. Clearing the timeout on the way out means a
+   * manager who leaves the page does not drag a two-day timer with him.
+   *
+   * setTimeout cannot be trusted past 2^31-1 milliseconds: anything longer
+   * wraps and fires at once, which here would be a render loop rather than a
+   * disappearing line. Past that, the thirty-second tick is the whole answer
+   * and the one-shot simply does not arm.
+   */
+  const armed = now < ACADEMY_UNTIL
+  useEffect(() => {
+    if (!armed) return
+    const left = ACADEMY_UNTIL - clock()
+    if (left <= 0 || left > 2_000_000_000) return
+    const at = setTimeout(() => setNow(clock()), left)
+    return () => clearTimeout(at)
+  }, [armed, clock])
 
   const minute = lagosWeekMinute(now)
   const open = WINDOWS.find(([from, to]) => minute >= from && minute < to)

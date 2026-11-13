@@ -13,10 +13,16 @@
  *
  *   before    two minutes before the cutoff -- the line is there   (default)
  *   after     one minute after it           -- the line is gone
- *   crossing  thirty seconds before it, running 120x, so the page crosses
- *             the cutoff WHILE IT IS OPEN. The bar re-reads its clock every
- *             30 seconds, so the line goes within 30 seconds of real time,
- *             with no reload and nothing else in the bar disturbed.
+ *   crossing  twelve seconds before it, running at REAL SPEED, so the page
+ *             crosses the cutoff while it is open and the one-shot timer
+ *             fires on the cutoff itself. Real speed matters: a scaled clock
+ *             would make the component arm a timer in real milliseconds for a
+ *             distance measured in scaled ones, and the test would be of the
+ *             scaling rather than of the cutoff.
+ *   fast      thirty seconds before it, running 120x. The one-shot is armed
+ *             for a distance measured in SCALED milliseconds, so it cannot
+ *             fire at the right real moment -- which makes this case the
+ *             thirty-second fallback on its own, the laptop-woke-up case.
  *   busy      before the cutoff, with a championship, a notice and league
  *             news all present, so the rotation can be watched keeping them
  *   plain     before the cutoff with NO other news at all
@@ -25,6 +31,7 @@
  * has always used.
  */
 
+import { useEffect } from 'react'
 import { useSearchParams } from 'next/navigation'
 import TransferWindowBar from '../../../components/TransferWindow'
 import type { NewsItem } from '../../../components/TransferWindow'
@@ -63,13 +70,21 @@ function clockFor(which: string): () => number {
   let made: () => number
   if (which === 'after') {
     made = () => CUTOFF + 60_000
-  } else if (which === 'crossing') {
+  } else if (which === 'fast') {
     const from = CUTOFF - 30_000
     let startedAt: number | null = null
-    // 120x, so one 30-second tick of the bar is an hour of its clock
     made = () => {
       if (startedAt === null) startedAt = Date.now()
       return from + (Date.now() - startedAt) * 120
+    }
+  } else if (which === 'crossing') {
+    // REAL SPEED, offset so the first read is three seconds short of the
+    // cutoff: the bar's one-shot timer is armed in real milliseconds, so the
+    // clock it is measuring has to advance in real milliseconds too.
+    let offset: number | null = null
+    made = () => {
+      if (offset === null) offset = CUTOFF - 12_000 - Date.now()
+      return Date.now() + offset
     }
   } else {
     made = () => CUTOFF - 120_000
@@ -81,6 +96,15 @@ function clockFor(which: string): () => number {
 export default function DevTicker() {
   const which = useSearchParams().get('case') ?? 'before'
   const clock = clockFor(which)
+
+  /**
+   * The fixture hands its own clock to the page that is testing it, so a
+   * measurement of WHEN the line went can be stated against the same clock
+   * the bar read rather than against the wall.
+   */
+  useEffect(() => {
+    ;(window as unknown as { __tickerClock?: () => number }).__tickerClock = clock
+  }, [clock])
 
   const news =
     which === 'plain'
