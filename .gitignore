@@ -185,3 +185,9 @@ lib/engine/match-engine.before.ts
 # the read-only capture query for 102, which replaces set_lineup and creates
 # apply_full_time. The 13 Nov 13:31 capture covered neither.
 !.release/capture-set-lineup.sql
+
+# the production capture for the functions 102 touches, taken 13 Nov 14:40.
+# set_lineup is 095's (a trailing newline apart) and apply_full_time is NOT
+# on production, so its rollback is a drop and not a restore.
+!.release/wsqkmdopnqsipteswngx-set-lineup-before.sql
+!.release/wsqkmdopnqsipteswngx-set-lineup-before.json
