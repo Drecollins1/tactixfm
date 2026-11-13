@@ -81,12 +81,47 @@
 --  arithmetic, the awarded-score coalesce and the forfeit semantics are all
 --  exactly as they stand.
 --
---  BEFORE THIS IS PROPOSED FOR PRODUCTION: capture production's own
---  finish_matches definition and permissions and rebuild this body on THAT
---  text, not on 086's. The repository is not the rollback. 086 itself records
---  that the coin rates in production were never in any migration, and the
---  11 November audit found three functions that had drifted. The capture
---  query for this release is .release/capture-finish-matches.sql.
+--  THE CAPTURE IS TAKEN, 13 November 2026 13:31:20 UTC, and it answers the
+--  three questions that were open. Ola ran .release/capture-finish-matches.sql
+--  on production; `benchMarker` is absent, so it is production and not the
+--  bench. The rollback is
+--  .release/wsqkmdopnqsipteswngx-finish-matches-before.sql -- production's own
+--  three definitions with their grants, and NOT 086's text. All three carry
+--  owner postgres, security INVOKER, search_path=public and an acl of
+--  {postgres=X/postgres,service_role=X/postgres}: service_role only, with anon
+--  and authenticated denied.
+--
+--    finish_matches        every executable line IDENTICAL to 086's. So the
+--                          body below -- 086's plus the one line -- is
+--                          production's own, and the coin rates (3,000 a win
+--                          and 1,000 a draw, by league tier), the league table
+--                          arithmetic, the awarded-score coalesce and the
+--                          forfeit semantics all survive this unchanged.
+--                          Production stores it without the comment lines;
+--                          nothing executable differs.
+--
+--    restore_lineups       every executable line IDENTICAL to 082's. It has
+--                          the "all eleven are still at this club" check, the
+--                          distinct-eleven check, and the per-side count.
+--                          THE REPAIR DEPENDS ON THIS: the route reads that
+--                          count and refuses to apply fatigue where a side was
+--                          skipped. The BENCH runs a pre-082 copy with neither
+--                          check, which is why sim/completion-waits.ts installs
+--                          082's and puts the bench's own back -- a fact about
+--                          the bench, and production is not that.
+--
+--    apply_match_fatigue   every executable line IDENTICAL to 100's, 160 lines
+--                          each. 100 went on this morning, and this is the
+--                          first independent comparison of what it installed:
+--                          it closes the item release A.2 recorded as "the
+--                          full installed body was not independently
+--                          compared". Production stores it without 100's
+--                          block comments, exactly as it stored the earlier
+--                          definition without its comment lines.
+--
+--  So nothing has drifted in anything this release touches, and no part of
+--  this migration has to be rebuilt on a different text. The capture query
+--  that produced this is .release/capture-finish-matches.sql.
 --
 --  HISTORY IS NOT TOUCHED. This changes which fixtures may complete from now
 --  on. It credits nothing retrospectively, and the four known fixtures are

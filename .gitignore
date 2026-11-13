@@ -170,3 +170,10 @@ lib/engine/match-engine.before.ts
 # production's own finish_matches -- 086 records that production's coin rates
 # were never in any migration, so the repository is not the rollback.
 !.release/capture-finish-matches.sql
+
+# the production capture for the completion-waits release (101), taken by Ola
+# on 13 Nov 2026 and decoded by sim/capture-definitions.ts. THIS is 101's
+# rollback: finish_matches, restore_lineups and apply_match_fatigue as
+# production actually holds them, with their grants.
+!.release/wsqkmdopnqsipteswngx-finish-matches-before.sql
+!.release/wsqkmdopnqsipteswngx-finish-matches-before.json
