@@ -6,13 +6,13 @@
  *   npx --yes tsx sim/goal-attribution.ts --keep-stats-columns
  *
  * THE DEFECT THIS EXISTS FOR. apply_match_fatigue credits goals, assists and
- * clean sheets by the player's CURRENT club_id -- and for the clean sheet, by
- * his CURRENT squad_role as well. The pass runs on a tick AFTER the final
- * whistle, so a transfer completing in that gap moves him out of both clubs,
- * the row matches nothing, and the goal is never credited. Silently and
- * permanently: no error, no alert, nothing on any leaderboard to say a goal
- * is missing from it. Sixteen transfers completed on production in a
- * four-hour window on 12 November 2026.
+ * clean sheets by the player's CURRENT club_id -- and the clean sheet by his
+ * CURRENT squad_role as well. The pass runs on a tick AFTER the final whistle,
+ * so a transfer completing in that gap moves him out of both clubs, the row
+ * matches nothing, and the goal is never credited. Silently and permanently:
+ * no error, no alert, nothing on any leaderboard to say a goal is missing from
+ * it. Sixteen transfers completed on production in a four-hour window on 12
+ * November 2026.
  *
  * It is the same mechanism Release A.1 (099) fixed for cards, in a different
  * function, and this is its own release.
@@ -26,24 +26,48 @@
  * definitions and demanding the stats agree exactly, down to the counts the
  * four untouched blocks return.
  *
+ * AND THE CASES THAT ARE NOT ABOUT LOSING A GOAL BUT GIVING IT TO THE WRONG
+ * MAN: a transferred scorer and assister with a same-named replacement at the
+ * old club, a legacy name-only event with a same-named player now at the club
+ * (where 086 credits the replacement and 100 credits the man on the sheet), a
+ * genuinely ambiguous name-only event that must go to nobody and be reported,
+ * and a keeper promoted into the XI after the whistle who must get nothing.
+ *
  * THE BENCH ONLY (zmbyehqbmvbooxrhxhkw). The address is checked before the
  * client is built and the cluster that answers is checked before the first
- * write. Every row touched -- the fixture, and every player of the three
- * clubs involved -- is recorded to .goal-attribution/ BEFORE anything is
- * written, restored in a `finally`, on Ctrl-C, or afterwards with `restore`,
- * and read back field by field.
+ * write.
  *
- * THE ONE WRITE THAT COMES BEFORE THE RECORDING, and why. The bench's
- * `players` table has no goals, assists or clean_sheets columns: migration 034
- * was never applied there, which means the installed apply_match_fatigue
- * cannot run on the bench at all -- plpgsql plans a statement on first
- * execution, so the function exists and raises `column "goals" does not
- * exist` the moment it is called. The rows cannot be recorded before the
- * columns exist, so 034's three `add column if not exists` statements run
- * first; which of them actually added anything is recorded, and in the
- * `finally` exactly those are dropped again, leaving the bench as it was
- * found. `--keep-stats-columns` leaves them in place instead, which is the
- * better long-term state for the bench but is not this harness's decision.
+ * WHAT THIS RUN LEAVES BEHIND, exactly:
+ *
+ *   DATA -- restored. Every row it can touch (the fixture, and every player of
+ *   the three clubs involved) is recorded to .goal-attribution/ BEFORE
+ *   anything is written, put back in a `finally`, on Ctrl-C, or afterwards
+ *   with `restore`, and then READ BACK field by field and reported.
+ *
+ *   FUNCTIONS -- changed. It leaves the NEWEST migration's apply_match_fatigue
+ *   installed, and started_the_match beside it, as 099's harness does for its
+ *   own function. The bench is a rehearsal database and that is the point of
+ *   it; production is untouched either way.
+ *
+ *   SCHEMA -- restored by default. See the next paragraph.
+ *
+ * THE THREE COLUMNS, AND THE ONE WRITE THAT COMES BEFORE THE RECORDING. The
+ * bench's `players` table has no goals, assists or clean_sheets columns, so
+ * apply_match_fatigue cannot run against the bench's own tables at all:
+ * plpgsql plans a statement on first execution, so the function exists and
+ * raises `column p.goals does not exist` the moment it is called. That is a
+ * fact about the bench state inspected on 13 November 2026 and nothing more --
+ * in particular it says nothing about harnesses that build their own scratch
+ * schema and apply migrations into it (sim/abandoned.ts and
+ * sim/ordinary-matches-unchanged.ts do exactly that, and both pass).
+ *
+ * The rows cannot be recorded before the columns exist, so the three
+ * `add column if not exists` statements run first -- those three statements
+ * only, NOT the rest of migration 034, which also replaces the function.
+ * Which of them actually added anything is recorded, and in the `finally`
+ * exactly those are dropped again. `--keep-stats-columns` leaves them in
+ * place for a later run instead; that is not an application of 034 either,
+ * and it is not the default.
  */
 import { Client } from 'pg'
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs'
@@ -76,7 +100,7 @@ const ok = (what: string, cond: boolean, detail = '') => {
 
 type Row = Record<string, unknown>
 const j = (v: unknown) => JSON.stringify(v)
-const n = (v: unknown) => Number(v)
+const num = (v: unknown) => Number(v)
 
 /* ------------------------------------------------------------------ *
  *  THE TWO DEFINITIONS, READ FROM THE MIGRATIONS THEMSELVES
@@ -132,15 +156,33 @@ function fileDefining(prefix: string): { file: string; sql: string } {
   return { file, sql }
 }
 
-/** 100 also adds a helper, which has to be installed before 100 will run. */
-function helperIn(file: string): string {
+/**
+ * 100 also adds a helper, which has to be installed before 100 will run.
+ *
+ * THE REVOKE AND THE GRANT COME WITH IT, and that is not tidiness either. A
+ * NEW function is created with EXECUTE to PUBLIC, which is how Postgres makes
+ * them; the migration takes that away on the next two lines. An earlier
+ * version of this function stopped at the body, so the bench ended up with
+ * started_the_match executable by `anon` and `authenticated` -- a definition
+ * the migration would never have produced. It was found by taking the capture
+ * described in 100's header against the bench and reading the grants column,
+ * which is the whole argument for taking captures.
+ *
+ * apply_match_fatigue needs no such care: `create or replace` on a function
+ * that already exists keeps the grants that are on it.
+ */
+function helperIn(file: string): string | null {
   const t = readFileSync(`supabase/migrations/${file}`, 'utf8').replace(/\r\n/g, '\n')
   const head = 'create or replace function public.started_the_match'
   const a = t.indexOf(head)
-  if (a < 0) throw new Error(`${file} does not define started_the_match`)
+  if (a < 0) return null
   const b = t.indexOf('\n$fn$;\n', a)
   if (b < 0) throw new Error(`${file}: cannot find the end of started_the_match`)
-  return t.slice(a, b + '\n$fn$;\n'.length)
+  /* through the last grant line that mentions it, so the privileges come too */
+  const tail = t.indexOf('\n', t.lastIndexOf(
+    'grant execute on function public.started_the_match'))
+  if (tail < 0) throw new Error(`${file}: started_the_match has no grant line`)
+  return t.slice(a, tail + 1)
 }
 
 /* ------------------------------------------------------------------ *
@@ -163,7 +205,7 @@ const MATCH_FIELDS = ['status', 'fatigue_applied', 'commentary', 'match_stats',
   'home_score', 'away_score', 'lineup_before', 'match_date', 'is_friendly',
   'league_id', 'forfeit']
 
-/** 034's three statements, verbatim, and the columns they add. */
+/** 034's three column statements, verbatim, and nothing else from 034. */
 const STATS_COLUMNS = ['goals', 'assists', 'clean_sheets']
 const ADD_COLUMN = (c: string) =>
   `alter table players add column if not exists ${c} integer not null default 0`
@@ -208,7 +250,8 @@ async function putBack(db: Client, s: Saved) {
 
   /* the definition the bench should be left with: the newest migration's */
   const newest = newestDefining()
-  try { await db.query(helperIn(newest.file)) } catch { /* not every file has one */ }
+  const helper = helperIn(newest.file)
+  if (helper) await db.query(helper)
   await db.query(newest.sql)
 }
 
@@ -262,8 +305,8 @@ async function main() {
   })
 
   try {
-    /* ------------- 034's columns, before anything can be read ------------- */
-    rule('the three columns 034 adds, which this bench has never had')
+    /* ------------- the three columns, before anything can be read ------------- */
+    rule('the three columns 034 adds, which this bench does not have')
     const present = (await db.query(
       `select column_name from information_schema.columns
         where table_schema = 'public' and table_name = 'players'
@@ -277,11 +320,13 @@ async function main() {
       added = [...added, c]
     }
     if (addedColumns.length) {
-      say(`   -> ${FN} as installed cannot run on a bench without these: plpgsql`)
-      say('      plans a statement on first execution, so the function exists and')
-      say('      raises `column "goals" does not exist` the moment it is called.')
-      say(`   -> they will be dropped again in the finally${KEEP_COLUMNS
-        ? ' -- EXCEPT that --keep-stats-columns was passed, so they stay' : ''}`)
+      say(`   -> without them ${FN} cannot run against the bench's own tables:`)
+      say('      plpgsql plans a statement on first execution, so the function')
+      say('      exists and raises `column p.goals does not exist` when called.')
+      say('      Only these three statements are run, not the rest of 034.')
+      say(`   -> ${KEEP_COLUMNS
+        ? 'left in place: --keep-stats-columns was passed'
+        : 'dropped again in the finally, so the schema is left as it was found'}`)
     }
 
     /* ---------------- choose the football ---------------- */
@@ -301,13 +346,18 @@ async function main() {
     /**
      * THE TEAM SHEET IS STAGED, because the bench's completed fixtures were
      * written as data and never played, so none of them carries one. On
-     * production lineup_before is written by playMatch at kickoff and never
-     * cleared; here it is built from the two squads, recorded as null, and put
-     * back. The shape is the one playMatch writes:
+     * production lineup_before is written by playMatch at kickoff -- for every
+     * match since migration 009 -- and never cleared; here it is built from
+     * the two squads, recorded as null, and put back. The shape is the one
+     * playMatch writes:
      *   { home: { xi: [...], bench: [...] }, away: { ... } }
      *
-     * The keepers are placed deliberately rather than by id order: one in the
-     * xi, one on the bench. That is the whole of the clean-sheet case.
+     * THREE THINGS ARE PLACED DELIBERATELY RATHER THAN BY ID ORDER:
+     *   one keeper in the xi and one on the bench -- the clean-sheet case;
+     *   one outfielder on the bench -- the substitute who scores;
+     *   and the home bench is left SHORT, so two home players are at the club
+     *   and on no sheet at all. Those two are the same-named replacements, and
+     *   without them the "wrong man credited" cases cannot be staged.
      */
     const squadOf = async (club: string, gk: boolean) => (await db.query(
       `select id from players where club_id = $1 and position ${gk ? '=' : '<>'} 'GK'
@@ -318,14 +368,10 @@ async function main() {
     const awayGKs = await squadOf(A, true)
     const awayOut = await squadOf(A, false)
     if (!homeGKs.length || !awayGKs.length) throw new Error('a club with no keeper')
-    /**
-     * Eleven on each sheet, and the home bench must reach its eleventh
-     * outfielder because that man is the substitute who scores. The bench
-     * beyond him is padding and may be short.
-     */
-    if (homeOut.length < 11 || awayOut.length < 10) {
+    if (homeOut.length < 15 || awayOut.length < 10) {
       throw new Error(`squads too small: home ${homeOut.length} outfielders +`
-        + ` ${homeGKs.length} keeper(s), away ${awayOut.length} + ${awayGKs.length}`)
+        + ` ${homeGKs.length} keeper(s), away ${awayOut.length} + ${awayGKs.length}`
+        + ' -- this needs 15 home outfielders and 10 away')
     }
 
     const P_GK = homeGKs[0]
@@ -334,14 +380,16 @@ async function main() {
     const STAGED_LINEUP = {
       home: {
         xi: [P_GK, ...homeOut.slice(0, 10)],
-        bench: [...(P_GK2 ? [P_GK2] : []), ...homeOut.slice(10, 16)],
+        bench: [...(P_GK2 ? [P_GK2] : []), ...homeOut.slice(10, 14)],
       },
-      away: { xi: [A_GK, ...awayOut.slice(0, 10)], bench: awayOut.slice(10, 17) },
+      away: { xi: [A_GK, ...awayOut.slice(0, 10)], bench: awayOut.slice(10, 15) },
     }
-    const P_SCORER = homeOut[0]
-    const P_ASSIST = homeOut[1]
-    const P_NAMED = homeOut[2]
+    const P_SCORER = homeOut[0]          /* xi */
+    const P_ASSIST = homeOut[1]          /* xi */
+    const P_NAMED = homeOut[2]           /* xi, credited by name alone */
     const P_BENCH = homeOut[10]          /* on the sheet's bench: a substitute */
+    const P_TWIN_ON = homeOut[11]        /* on the sheet's bench */
+    const P_TWIN_OFF = homeOut[14]       /* at the club, on NO sheet */
 
     const third = await db.query(
       `select c.id from clubs c join players p on p.club_id = c.id
@@ -356,7 +404,7 @@ async function main() {
 
     /**
      * A NAME NOBODY ELSE HAS. The name fallback is the branch 083 kept for
-     * every event recorded before it, and it has the same defect. The bench
+     * every event recorded before it, and it had the same defect. The bench
      * holds seven players called "Player 1", so testing that branch against a
      * real name would prove nothing at all: the sentinel is unique by
      * construction, recorded, and put back.
@@ -365,18 +413,20 @@ async function main() {
 
     say(`   fixture   ${String(M.id)}  ${String(M.match_date)}`)
     say(`   home ${H}   away ${A}   third club ${C}`)
-    say(`   scorer (xi)        ${P_SCORER}`)
-    say(`   assister (xi)      ${P_ASSIST}`)
-    say(`   named only (xi)    ${P_NAMED}  as "${SENTINEL}"`)
-    say(`   substitute (bench) ${P_BENCH}`)
-    say(`   keeper, in the xi  ${P_GK}`)
-    say(`   keeper, on the bench ${P_GK2 ?? '(this club has only one keeper)'}`)
-    say(`   away keeper        ${A_GK}`)
+    say(`   scorer (xi)            ${P_SCORER}`)
+    say(`   assister (xi)          ${P_ASSIST}`)
+    say(`   named only (xi)        ${P_NAMED}  as "${SENTINEL}"`)
+    say(`   substitute (bench)     ${P_BENCH}`)
+    say(`   twin on the sheet      ${P_TWIN_ON}`)
+    say(`   twin at the club only  ${P_TWIN_OFF}`)
+    say(`   keeper, in the xi      ${P_GK}`)
+    say(`   keeper, on the bench   ${P_GK2 ?? '(this club has only one keeper)'}`)
+    say(`   away keeper            ${A_GK}`)
     say(`   outsider (third club, on no sheet) ${P_OUT}`)
 
     /* ---------------- record, before any row is written ---------------- */
-    const cast = [P_SCORER, P_ASSIST, P_NAMED, P_BENCH, P_GK, A_GK, P_OUT]
-      .concat(P_GK2 ? [P_GK2] : [])
+    const cast = [P_SCORER, P_ASSIST, P_NAMED, P_BENCH, P_TWIN_ON, P_TWIN_OFF,
+      P_GK, A_GK, P_OUT].concat(P_GK2 ? [P_GK2] : [])
     const playersBefore = (await db.query(
       `select id, ${PFIELDS.join(',')} from players
         where club_id = any($1::uuid[]) or id = any($2::uuid[]) order by id`,
@@ -394,16 +444,37 @@ async function main() {
     writeFileSync(SAVE, JSON.stringify(saved, null, 1))
     say(`\n   recorded ${playersBefore.length} player row(s) and the fixture to ${SAVE}`)
 
+    const nameOf = (id: string) =>
+      String((saved!.players.find((p) => p.id === id) as Row).name)
+
     const OLD = fileDefining('086')
     const NEW = fileDefining('100')
     say(`   old definition from ${OLD.file}`)
     say(`   new definition from ${NEW.file}`)
-    ok('the bench is running 086 to begin with, body for body',
-      installed.replace(/\r/g, '') === bodyOf(OLD.sql),
-      installed.replace(/\r/g, '') === bodyOf(OLD.sql)
-        ? `${bodyOf(OLD.sql).length} characters`
-        : `installed ${installed.replace(/\r/g, '').length}, `
-          + `${OLD.file} ${bodyOf(OLD.sql).length}`)
+    /**
+     * WHAT THE BENCH WAS RUNNING WHEN THIS STARTED, and what is worth
+     * asserting about it.
+     *
+     * "it is 086" is NOT the invariant, and an earlier version of this check
+     * asserted it and then failed on its own second run: this harness leaves
+     * the newest migration's definition installed, so after one run the bench
+     * is running 100. What is worth checking is that the body on the bench is
+     * one this repository actually defines -- which catches a hand-edited
+     * bench, or one left behind by a harness working from another branch --
+     * and that the comparison is being made against the right text.
+     *
+     * On the first run, 13 November 2026, it was 086 character for character:
+     * 3980 characters, md5 afa7644b49c3c0ebc1773d7acef9c76d.
+     */
+    const arriving = installed.replace(/\r/g, '')
+    const was = [OLD, NEW].find((d) => arriving === bodyOf(d.sql))
+    say(`   the bench arrived running ${was ? was.file : 'a body this repository'
+      + ' does not define'} (${arriving.length} characters)`)
+    ok('the definition found on the bench is one this repository defines',
+      was !== undefined,
+      was ? was.file : `${arriving.length} characters, matching neither`
+        + ` ${OLD.file} (${bodyOf(OLD.sql).length}) nor`
+        + ` ${NEW.file} (${bodyOf(NEW.sql).length})`)
 
     /* ---------------- the staging ---------------- */
     /**
@@ -413,8 +484,8 @@ async function main() {
      *   2 to the scorer    one open play, one penalty -- both count
      *   1 to the named man no playerId at all: the pre-083 branch
      *   1 to the substitute on the sheet's bench, not in the xi
-     *   1 to the outsider  at a third club and on no sheet: never credited,
-     *                      which is the same shape as an awarded goal
+     *   1 to the outsider  at a third club and on no sheet: never credited by
+     *                      either definition, and 100 reports it
      *
      * and one own goal, which has never counted and still must not.
      */
@@ -450,6 +521,12 @@ async function main() {
         [M.id, JSON.stringify(COMMENTARY), sheet === null ? null : JSON.stringify(sheet)])
     }
 
+    const rename = async (id: string, name: string) => {
+      await db.query('update players set name = $2 where id = $1', [id, name])
+    }
+    const promote = async (id: string) => {
+      await db.query(`update players set squad_role = 'Starting XI' where id = $1`, [id])
+    }
     const moveOut = async () => {
       await db.query('update players set club_id = $2 where id = any($1::uuid[])',
         [[P_SCORER, P_ASSIST, P_NAMED, P_BENCH, P_GK], C])
@@ -467,69 +544,71 @@ async function main() {
         where club_id = any($1::uuid[]) or id = any($2::uuid[]) order by id`,
       [[H, A, C], cast])).rows as Row[]
 
-    const installHelper = async (file: string) => { await db.query(helperIn(file)) }
+    interface Lost { stat: string; side: string; name: string; playerId: string | null
+      events: number; why: string }
+    const lostOf = (r: Record<string, unknown>) => (r.unattributed ?? []) as Lost[]
+
+    const install = async (which: { file: string; sql: string }) => {
+      const helper = helperIn(which.file)
+      if (helper) await db.query(helper)
+      await db.query(which.sql)
+    }
 
     /* ============================================================ *
      * 1. THE DEFECT, UNDER THE DEFINITION THAT IS LIVE TODAY
      * ============================================================ */
     rule('1. 086, with five men transferred out before the tick')
-    await db.query(OLD.sql)
+    await install(OLD)
     await reset(); await stage(); await moveOut()
     const r086 = await run()
     say(`   the pass returned ${j(r086)}`)
-    const g086 = await statOf(P_SCORER)
-    const a086 = await statOf(P_ASSIST)
-    const nm086 = await statOf(P_NAMED)
-    const b086 = await statOf(P_BENCH)
-    const k086 = await statOf(P_GK)
-    ok('086 LOSES both of the scorer\'s goals', n(g086.goals) === 0,
-      `goals ${g086.goals}`)
-    ok('086 LOSES the assist', n(a086.assists) === 0, `assists ${a086.assists}`)
-    ok('086 LOSES the goal credited by name', n(nm086.goals) === 0,
-      `goals ${nm086.goals}`)
-    ok('086 LOSES the substitute\'s goal', n(b086.goals) === 0, `goals ${b086.goals}`)
-    ok('086 LOSES the keeper\'s clean sheet', n(k086.clean_sheets) === 0,
-      `clean sheets ${k086.clean_sheets}`)
+    ok('086 LOSES both of the scorer\'s goals',
+      num((await statOf(P_SCORER)).goals) === 0)
+    ok('086 LOSES the assist', num((await statOf(P_ASSIST)).assists) === 0)
+    ok('086 LOSES the goal credited by name',
+      num((await statOf(P_NAMED)).goals) === 0)
+    ok('086 LOSES the substitute\'s goal', num((await statOf(P_BENCH)).goals) === 0)
+    ok('086 LOSES the keeper\'s clean sheet',
+      num((await statOf(P_GK)).clean_sheets) === 0)
+    ok('and says nothing about any of it', r086.unattributed === undefined,
+      'no `unattributed` in 086\'s answer: the losses are silent')
     say('   -> this is the defect, reproduced. Four goals, an assist and a')
-    say('      clean sheet, silently gone from six players\' records.')
+    say('      clean sheet, silently gone from five players\' records.')
 
     /* ============================================================ *
      * 2. THE SAME FOOTBALL UNDER 100
      * ============================================================ */
     rule('2. 100, the same fixture, the same transfer')
-    await installHelper(NEW.file)
-    await db.query(NEW.sql)
+    await install(NEW)
     await reset(); await stage(); await moveOut()
     const r100 = await run()
     say(`   the pass returned ${j(r100)}`)
-    const g100 = await statOf(P_SCORER)
-    const a100 = await statOf(P_ASSIST)
-    const nm100 = await statOf(P_NAMED)
-    const b100 = await statOf(P_BENCH)
-    const k100 = await statOf(P_GK)
-    const k2100 = P_GK2 ? await statOf(P_GK2) : null
-    const ak100 = await statOf(A_GK)
-    const o100 = await statOf(P_OUT)
-    ok('the scorer keeps both goals, open play and penalty', n(g100.goals) === 2,
-      `goals ${g100.goals}`)
-    ok('and the own goal is still not one of them', n(g100.goals) === 2)
-    ok('the assister keeps his assist', n(a100.assists) === 1,
-      `assists ${a100.assists}`)
-    ok('the goal credited by name alone is kept too', n(nm100.goals) === 1,
-      `goals ${nm100.goals}`)
-    ok('the substitute who came on and scored is credited', n(b100.goals) === 1,
-      `goals ${b100.goals}`)
-    ok('the keeper who started keeps his clean sheet', n(k100.clean_sheets) === 1,
-      `clean sheets ${k100.clean_sheets}`)
-    if (k2100) {
-      ok('the keeper who sat on the bench gets none', n(k2100.clean_sheets) === 0,
-        `clean sheets ${k2100.clean_sheets}`)
+    ok('the scorer keeps both goals, open play and penalty',
+      num((await statOf(P_SCORER)).goals) === 2)
+    ok('and the own goal is still not one of them',
+      num((await statOf(P_SCORER)).goals) === 2)
+    ok('the assister keeps his assist', num((await statOf(P_ASSIST)).assists) === 1)
+    ok('the goal credited by name alone is kept too',
+      num((await statOf(P_NAMED)).goals) === 1)
+    ok('the substitute who came on and scored is credited',
+      num((await statOf(P_BENCH)).goals) === 1)
+    ok('the keeper who started keeps his clean sheet',
+      num((await statOf(P_GK)).clean_sheets) === 1)
+    if (P_GK2) {
+      ok('the keeper who sat on the bench gets none',
+        num((await statOf(P_GK2)).clean_sheets) === 0)
     }
     ok('the away keeper, whose side conceded five, gets none',
-      n(ak100.clean_sheets) === 0, `clean sheets ${ak100.clean_sheets}`)
+      num((await statOf(A_GK)).clean_sheets) === 0)
+    const o100 = await statOf(P_OUT)
     ok('a goal named for a man at neither club and on no sheet is still ignored',
-      n(o100.goals) === 0 && n(o100.assists) === 0 && n(o100.clean_sheets) === 0,
+      num(o100.goals) === 0 && num(o100.assists) === 0,
       `goals ${o100.goals}, assists ${o100.assists}`)
+    const lost2 = lostOf(r100)
+    ok('and 100 says so rather than losing it silently',
+      lost2.length === 1 && lost2[0].playerId === P_OUT
+      && lost2[0].why === 'no-row-for-that-id-at-this-fixture',
+      j(lost2))
 
     /* ============================================================ *
      * 3. NO DUPLICATES ON A SECOND TICK
@@ -538,9 +617,9 @@ async function main() {
     const again = await run()
     say(`   the pass returned ${j(again)}`)
     ok('the second run claims nothing', again.alreadyDone === true)
-    ok('the scorer is unchanged', n((await statOf(P_SCORER)).goals) === 2)
-    ok('the assister is unchanged', n((await statOf(P_ASSIST)).assists) === 1)
-    ok('the keeper is unchanged', n((await statOf(P_GK)).clean_sheets) === 1)
+    ok('the scorer is unchanged', num((await statOf(P_SCORER)).goals) === 2)
+    ok('the assister is unchanged', num((await statOf(P_ASSIST)).assists) === 1)
+    ok('the keeper is unchanged', num((await statOf(P_GK)).clean_sheets) === 1)
 
     /* ============================================================ *
      * 4. A TRANSFER AFTER PROCESSING CHANGES NOTHING
@@ -555,8 +634,8 @@ async function main() {
       await statOf(P_GK)]
     ok('the record follows the player out of the club', j(beforeMove) === j(afterMove))
     ok('and it is the right record',
-      n(afterMove[0].goals) === 2 && n(afterMove[1].assists) === 1
-      && n(afterMove[2].clean_sheets) === 1,
+      num(afterMove[0].goals) === 2 && num(afterMove[1].assists) === 1
+      && num(afterMove[2].clean_sheets) === 1,
       `${afterMove[0].goals}, ${afterMove[1].assists}, ${afterMove[2].clean_sheets}`)
 
     /* ============================================================ *
@@ -572,94 +651,184 @@ async function main() {
      * just injured.
      */
     rule('5. nobody transfers: 086 and 100 must agree exactly')
-    await db.query(OLD.sql)
+    await install(OLD)
     await reset(); await stage()
     const plain086run = await run()
     const plain086 = await statsAll()
-    await db.query(NEW.sql)
+    await install(NEW)
     await reset(); await stage()
     const plain100run = await run()
     const plain100 = await statsAll()
     ok('the two definitions produce identical goals, assists and clean sheets',
       j(plain086) === j(plain100), `${plain086.length} player row(s) compared`)
     ok('and the untouched blocks still report the same counts',
-      n(plain086run.tired) === n(plain100run.tired)
-      && n(plain086run.rested) === n(plain100run.rested),
+      num(plain086run.tired) === num(plain100run.tired)
+      && num(plain086run.rested) === num(plain100run.rested),
       `tired ${plain086run.tired}/${plain100run.tired},`
       + ` rested ${plain086run.rested}/${plain100run.rested}`)
-    const nonZero = plain100.filter((p) => STAT.some((f) => n(p[f]) > 0))
+    const nonZero = plain100.filter((p) => STAT.some((f) => num(p[f]) > 0))
     ok('and it is not vacuous: somebody was credited', nonZero.length >= 5,
       `${nonZero.length} player row(s) carry a goal, an assist or a clean sheet`)
+    ok('with nobody transferred, the only thing 100 cannot place is the outsider',
+      lostOf(plain100run).length === 1
+      && lostOf(plain100run)[0].playerId === P_OUT,
+      j(lostOf(plain100run)))
 
     /* ============================================================ *
      * 6. A FIXTURE WITH NO TEAM SHEET FALLS BACK TO THE CLUB
      * ============================================================ */
     rule('6. a fixture with no team sheet at all')
     await reset(); await stage(null)
-    await run()
+    const noSheetRun = await run()
     ok('with no sheet and no transfer, the club test still credits the goals',
-      n((await statOf(P_SCORER)).goals) === 2
-      && n((await statOf(P_ASSIST)).assists) === 1
-      && n((await statOf(P_NAMED)).goals) === 1
-      && n((await statOf(P_BENCH)).goals) === 1)
+      num((await statOf(P_SCORER)).goals) === 2
+      && num((await statOf(P_ASSIST)).assists) === 1
+      && num((await statOf(P_NAMED)).goals) === 1
+      && num((await statOf(P_BENCH)).goals) === 1)
     ok('and the keeper in the Starting XI role still gets the clean sheet',
-      n((await statOf(P_GK)).clean_sheets) === 1)
+      num((await statOf(P_GK)).clean_sheets) === 1)
+    ok('the outsider is still reported, now against the club test',
+      lostOf(noSheetRun).some((l) => l.playerId === P_OUT),
+      j(lostOf(noSheetRun)))
     await reset(); await stage(null); await moveOut()
     await run()
     ok('with no sheet AND a transfer, 100 loses exactly what 086 loses',
-      n((await statOf(P_SCORER)).goals) === 0
-      && n((await statOf(P_GK)).clean_sheets) === 0,
+      num((await statOf(P_SCORER)).goals) === 0
+      && num((await statOf(P_GK)).clean_sheets) === 0,
       'no sheet means no evidence; the fallback is the old behaviour, unchanged')
 
     /* ============================================================ *
-     * 7. WHAT THE STRICT SUPERSET COSTS, MEASURED
+     * 7. A SAME-NAMED REPLACEMENT AT THE OLD CLUB -- EVENTS WITH IDS
      * ============================================================ *
-     * The clean sheet keeps `club + squad_role` as an alternative, so a
-     * keeper promoted into the XI after the whistle still collects a clean
-     * sheet he played no part in. That is TODAY's behaviour, kept on purpose
-     * so no keeper's total can go down -- and asserted here so that taking it
-     * away later is a visible change rather than a surprise.
+     * The id decides who, so neither definition can credit the replacement.
+     * 086 simply loses it; 100 finds the man on the sheet.
      */
+    rule('7. the scorer and assister transfer out, and men of their names'
+      + ' arrive')
+    const SCORER_NAME = nameOf(P_SCORER)
+    const ASSIST_NAME = nameOf(P_ASSIST)
+    const twinUp = async () => {
+      await rename(P_TWIN_OFF, SCORER_NAME)
+      await rename(P_TWIN_ON, ASSIST_NAME)
+    }
+    await install(OLD)
+    await reset(); await stage(); await twinUp(); await moveOut()
+    await run()
+    ok('086 loses the goal and the assist',
+      num((await statOf(P_SCORER)).goals) === 0
+      && num((await statOf(P_ASSIST)).assists) === 0)
+    ok('and does NOT hand them to the men of the same name either --'
+      + ' an id event is matched by id',
+      num((await statOf(P_TWIN_OFF)).goals) === 0
+      && num((await statOf(P_TWIN_ON)).assists) === 0)
+    await install(NEW)
+    await reset(); await stage(); await twinUp(); await moveOut()
+    await run()
+    ok('100 credits the men who played',
+      num((await statOf(P_SCORER)).goals) === 2
+      && num((await statOf(P_ASSIST)).assists) === 1,
+      `goals ${(await statOf(P_SCORER)).goals},`
+      + ` assists ${(await statOf(P_ASSIST)).assists}`)
+    ok('and the replacements get nothing',
+      num((await statOf(P_TWIN_OFF)).goals) === 0
+      && num((await statOf(P_TWIN_ON)).assists) === 0)
+
+    /* ============================================================ *
+     * 8. THE SAME, FOR A LEGACY EVENT WITH NO ID AT ALL
+     * ============================================================ *
+     * This is the one where 086 does not merely lose the goal: it gives it to
+     * the wrong man. The replacement is at the club and shares the name, and
+     * he is on no team sheet.
+     */
+    rule('8. a name-only event, a man transferred out, and his namesake at'
+      + ' the club')
+    await install(OLD)
+    await reset(); await stage(); await rename(P_TWIN_OFF, SENTINEL)
+    await moveOut()
+    await run()
+    const w086 = [await statOf(P_NAMED), await statOf(P_TWIN_OFF)]
+    ok('086 credits the WRONG MAN: the namesake who was on no sheet',
+      num(w086[0].goals) === 0 && num(w086[1].goals) === 1,
+      `the man who played ${w086[0].goals}, the namesake ${w086[1].goals}`)
+    await install(NEW)
+    await reset(); await stage(); await rename(P_TWIN_OFF, SENTINEL)
+    await moveOut()
+    const r8 = await run()
+    const w100 = [await statOf(P_NAMED), await statOf(P_TWIN_OFF)]
+    ok('100 credits the man on the sheet and nobody else',
+      num(w100[0].goals) === 1 && num(w100[1].goals) === 0,
+      `the man who played ${w100[0].goals}, the namesake ${w100[1].goals}`)
+    ok('and it is not reported as unplaced, because it was placed',
+      !lostOf(r8).some((l) => l.name === SENTINEL),
+      j(lostOf(r8).filter((l) => l.name === SENTINEL)))
+
+    /* ============================================================ *
+     * 9. A NAME THAT BELONGS TO TWO MEN ON THE SHEET
+     * ============================================================ *
+     * lib/formerClub.ts already holds this rule on the same evidence: "A goal
+     * needs a name that belongs to ONE man... Where two men of a name were on
+     * the pitch, the goal is not attributed to either." No transfer is needed
+     * to reach it -- the ambiguity is the whole of the case.
+     */
+    rule('9. a name-only event, and two men of that name on the sheet')
+    await install(OLD)
+    await reset(); await stage(); await rename(P_TWIN_ON, SENTINEL)
+    await run()
+    const amb086 = [await statOf(P_NAMED), await statOf(P_TWIN_ON)]
+    ok('086 credits BOTH -- one goal, two scorers',
+      num(amb086[0].goals) === 1 && num(amb086[1].goals) === 1,
+      `${amb086[0].goals} and ${amb086[1].goals}`)
+    await install(NEW)
+    await reset(); await stage(); await rename(P_TWIN_ON, SENTINEL)
+    const r9 = await run()
+    const amb100 = [await statOf(P_NAMED), await statOf(P_TWIN_ON)]
+    ok('100 credits NEITHER', num(amb100[0].goals) === 0
+      && num(amb100[1].goals) === 0, `${amb100[0].goals} and ${amb100[1].goals}`)
+    const ambLost = lostOf(r9).filter((l) => l.name === SENTINEL)
+    ok('and the event is identifiable rather than silently dropped',
+      ambLost.length === 1 && ambLost[0].why === 'name-shared-by-2-men-on-the-sheet'
+      && ambLost[0].stat === 'goals' && ambLost[0].events === 1,
+      j(ambLost))
+
+    /* ============================================================ *
+     * 10. THE KEEPER PROMOTED AFTER THE WHISTLE
+     * ============================================================ */
     if (P_GK2) {
-      rule('7. the keeper who did not play, before and after')
-      await db.query(OLD.sql)
-      await reset(); await stage()
-      await db.query(`update players set squad_role = 'Starting XI' where id = $1`, [P_GK2])
-      await moveOut()
+      rule('10. the keeper promoted into the XI after the whistle')
+      await install(OLD)
+      await reset(); await stage(); await promote(P_GK2); await moveOut()
       await run()
       const was = [await statOf(P_GK), await statOf(P_GK2)]
       ok('086 gives the clean sheet to the keeper who did NOT play',
-        n(was[0].clean_sheets) === 0 && n(was[1].clean_sheets) === 1,
+        num(was[0].clean_sheets) === 0 && num(was[1].clean_sheets) === 1,
         `played ${was[0].clean_sheets}, did not play ${was[1].clean_sheets}`)
-
-      await db.query(NEW.sql)
-      await reset(); await stage()
-      await db.query(`update players set squad_role = 'Starting XI' where id = $1`, [P_GK2])
-      await moveOut()
+      await install(NEW)
+      await reset(); await stage(); await promote(P_GK2); await moveOut()
       await run()
       const now = [await statOf(P_GK), await statOf(P_GK2)]
-      ok('100 gives it to the man who played', n(now[0].clean_sheets) === 1,
+      ok('100 gives it to the man who played', num(now[0].clean_sheets) === 1,
         `clean sheets ${now[0].clean_sheets}`)
-      ok('AND leaves the stale credit where it was -- the superset\'s cost,'
-        + ' deliberate', n(now[1].clean_sheets) === 1,
-        `the man who did not play still has ${now[1].clean_sheets};`
-        + ' the header of 100 has the one line that would take it off')
+      ok('and the promoted keeper gets NOTHING -- the sheet is the authority',
+        num(now[1].clean_sheets) === 0,
+        `clean sheets ${now[1].clean_sheets}`)
+      ok('so one clean sheet is credited exactly once',
+        num(now[0].clean_sheets) + num(now[1].clean_sheets) === 1)
     } else {
-      say('\n7. skipped: this home club has only one keeper, so the stale credit')
-      say('   cannot be staged on this fixture.')
+      say('\n10. skipped: this home club has only one keeper, so a promotion')
+      say('    after the whistle cannot be staged on this fixture.')
     }
 
     /* the fixture as the pass found it, to prove the pass changed none of it */
-    await db.query(NEW.sql)
+    await install(NEW)
     await reset(); await stage()
     const preRun = (await db.query(
       `select ${MATCH_FIELDS.join(',')} from matches where id = $1`, [M.id])).rows[0] as Row
     await run()
 
     /* ============================================================ *
-     * 8. NOTHING ELSE MOVED
+     * 11. NOTHING ELSE MOVED
      * ============================================================ */
-    rule('8. the match, and everybody not involved')
+    rule('11. the match, and everybody not involved')
     const nowM = (await db.query(
       `select ${MATCH_FIELDS.join(',')} from matches where id = $1`, [M.id])).rows[0] as Row
     const changed = MATCH_FIELDS.filter((f) => f !== 'fatigue_applied'
@@ -676,12 +845,11 @@ async function main() {
       + ' or fitness', j(unrelatedNow) === j(unrelated), `${unrelated.length} checked`)
 
     /* ============================================================ *
-     * 9. WHAT IS INSTALLED WHEN THIS FINISHES
+     * 12. WHAT IS INSTALLED WHEN THIS FINISHES
      * ============================================================ */
-    rule('9. the definition this leaves on the bench')
+    rule('12. the definition this leaves on the bench')
     const newest = newestDefining()
-    await installHelper(newest.file)
-    await db.query(newest.sql)
+    await install(newest)
     const live = (await db.query(
       `select p.prosrc from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname = $1`, [FN])).rows[0].prosrc as string
@@ -693,7 +861,7 @@ async function main() {
       `select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname = 'started_the_match'`))
       .rows[0] as Row
-    ok('and the helper 100 needs is installed beside it', n(helperLive.n) === 1)
+    ok('and the helper 100 needs is installed beside it', num(helperLive.n) === 1)
   } finally {
     await restore()
     /* read it back rather than trusting the writes -- and BEFORE the columns go */
@@ -712,10 +880,16 @@ async function main() {
     }
     if (!KEEP_COLUMNS && added.length) {
       await dropAdded(db, added)
-      say(`\nthe columns this run added are dropped again: ${added.join(', ')}.`)
-      say('The bench is as it was found -- which means apply_match_fatigue still')
-      say('cannot run there. Applying 034 to the bench for good is Ola\'s call;')
-      say('--keep-stats-columns does it.')
+      const back = (await db.query(
+        `select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'players'
+            and column_name = any($1::text[])`, [added])).rows
+      ok('and the columns this run added are gone again', back.length === 0,
+        `${added.join(', ')} -- the schema is as it was found`)
+      say('\nSo apply_match_fatigue still cannot run against the bench\'s own')
+      say('tables. Provisioning the bench properly is a separate decision, and')
+      say('this harness does not make it: --keep-stats-columns leaves the three')
+      say('columns for a later run, and nothing here applies the rest of 034.')
     }
     await db.end()
   }

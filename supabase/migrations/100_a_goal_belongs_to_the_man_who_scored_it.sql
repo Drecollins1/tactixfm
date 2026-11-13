@@ -1,158 +1,249 @@
--- 100: a goal belongs to the man who scored it, not to whoever is on the
---      payroll a minute later
+-- 100: a goal belongs to the man who scored it, and a clean sheet to the
+--      keeper who played the match
 --
--- The same defect Release A.1 (099) fixed for cards, in a different function:
--- apply_match_fatigue, which credits goals, assists and clean sheets. Kept
--- OUT of A.1 deliberately, so that one stays a one-condition change anybody
--- can read in a minute. This is its own release.
+-- The same transfer-attribution defect Release A.1 (099) fixed for cards, in a
+-- different function: apply_match_fatigue, which credits goals, assists and
+-- clean sheets. Kept OUT of A.1 deliberately, so that one stays a
+-- one-condition change anybody can read in a minute. This is its own release,
+-- and its scope is those three statistics and nothing else.
 --
--- NOT APPLIED TO PRODUCTION. Bench only (zmbyehqbmvbooxrhxhkw) until Ola
--- says otherwise. The rollback is at the foot of this file, and the
--- pre-flight query below is the thing to run BEFORE any of it.
+-- NOT APPLIED TO PRODUCTION. Bench only (zmbyehqbmvbooxrhxhkw) until Ola says
+-- otherwise, and it must not be applied before the capture described under
+-- BEFORE THIS IS APPLIED has been taken.
 --
--- ---------------------------------------------------------------------------
+-- ===========================================================================
 -- WHAT IS WRONG
 --
 -- apply_match_fatigue runs on a tick AFTER the final whistle. Until now it
--- asked who to credit like this:
+-- decided who to credit like this:
 --
---     where p.club_id = x.club_id
---       and case when x.pid is not null then p.id::text = x.pid
---                else p.name = x.name end;
+--     goals        where p.club_id = x.club_id and <id or name matches>
+--     assists      where p.club_id = x.club_id and <id or name matches>
+--     clean sheet  where p.club_id = <side> and p.squad_role = 'Starting XI'
 --
--- `p.club_id` is the player's CURRENT club. A transfer completing between the
--- whistle and the tick moves him out of both clubs, so the row matches
--- nothing and the goal is never credited. Silently: no error, no alert, no
--- record. Nobody looking at a leaderboard can tell a goal is missing from it.
+-- Every one of those reads the player's state as it is AT THE TICK, not as it
+-- was at kickoff. A transfer completing in that gap moves him out of both
+-- clubs, the row matches nothing, and the goal is never credited. Silently and
+-- permanently: no error, no alert, and nothing on a leaderboard to say a goal
+-- is missing from it.
 --
--- It is not hypothetical. On 12 November 2026, sixteen transfers completed on
--- production inside a four-hour window; the same mechanism in
+-- It is not hypothetical. Sixteen transfers completed on production inside a
+-- four-hour window on 12 November 2026, and the same mechanism in
 -- apply_match_discipline was caught by a swap that landed 142 minutes after a
--- booking (099). 142 minutes is luck. The window that matters is the seconds
+-- booking (099). 142 minutes is luck; the window that matters is the seconds
 -- between the whistle and the tick, and managers trade between rounds.
 --
--- THREE STATEMENTS HAVE IT, each slightly differently:
---
---   goals        p.club_id = x.club_id          -- current club
---   assists      p.club_id = x.club_id          -- current club
---   clean sheet  p.club_id = <side> and p.squad_role = 'Starting XI'
---
--- The clean sheet is the worst of the three, because `squad_role` is current
--- too. A keeper can lose a clean sheet he earned with no transfer at all --
--- just by being dropped to the bench before the tick -- and the man who
--- replaced him in the XI collects it instead, having played nothing.
+-- THE CLEAN SHEET IS WORSE THAN THE OTHER TWO, because `squad_role` is current
+-- state as well. A keeper can lose a clean sheet he earned with no transfer at
+-- all -- just by being dropped to the bench before the tick -- and whoever was
+-- promoted into the XI after the whistle collects it instead, having played no
+-- part in the match.
 --
 -- AND THE NAME FALLBACK HAS IT TOO. 083 added `playerId` to the engine's
 -- events and kept `p.name = x.name` for everything recorded before that. Both
--- branches sat behind the same `p.club_id = x.club_id`, so both lost the
--- goal. The fallback is fixed here as well, by widening the membership test
--- and leaving the name test exactly as it was.
+-- branches sat behind the same `p.club_id`, so both lost the goal.
 --
--- ---------------------------------------------------------------------------
+-- ===========================================================================
 -- WHAT THIS CHANGES
 --
--- The team sheet is asked first. matches.lineup_before holds the eleven and
--- the substitutes each manager had at kickoff -- written by playMatch, read by
--- restore_lineups, and never cleared. A man who played this match is in one of
--- those two lists, and no transfer afterwards can take him out of them.
+-- The team sheet is the evidence of who played. matches.lineup_before holds
+-- the eleven and the substitutes each manager had at kickoff -- written by
+-- playMatch for EVERY match since migration 009 (lib/playMatch.ts, in the
+-- same update that saves the match as live), read by restore_lineups, and
+-- never cleared. No transfer afterwards can take a man out of it.
 --
--- Two helpers, and the difference between them is the whole of the care in
--- this file:
+-- 1. GOALS AND ASSISTS, WHERE THE EVENT CARRIES AN ID. The id still decides
+--    WHO, exactly as 083 left it. What is widened is only the test that he
+--    belongs to this fixture: the sheet, or failing that the club. Strictly
+--    more generous than before, so no id-attributed goal can stop being
+--    credited.
 --
---   took_part(sheet, side, id)          xi OR bench      (093, unchanged)
---   started_the_match(sheet, side, id)  xi only          (new, below)
+-- 2. GOALS AND ASSISTS, WHERE THE EVENT CARRIES ONLY A NAME. With a sheet for
+--    that side, the name is resolved AGAINST THE SHEET and only where it
+--    belongs to exactly one man on it. Where it belongs to none, or to two,
+--    nobody is credited and the event is reported (see IDENTIFIABLE below).
 --
--- GOALS AND ASSISTS USE took_part, because a substitute who comes on and
--- scores has scored. A CLEAN SHEET USES started_the_match, because a
--- substitute keeper who never left the bench did not keep one -- and
--- `took_part` would have handed him one. That is the one place where copying
--- 099 verbatim would have introduced a new wrong credit instead of removing
--- an old one.
+--    THIS IS A TIGHTENING, and the only one in this file. It is deliberate:
+--    the alternative, widening the name test to the sheet AND keeping the
+--    club, credits a transferred participant and a same-named player now at
+--    his old club BOTH, for one goal. The rule here is already the game's own
+--    rule elsewhere -- lib/formerClub.ts, on the same evidence: "A goal needs
+--    a name that belongs to ONE man... Where two men of a name were on the
+--    pitch, the goal is not attributed to either." The generator repeats
+--    surnames heavily, so this is the common case, not the exotic one.
 --
--- THE OLD TEST IS KEPT AS AN ALTERNATIVE, not replaced. Every new condition
--- is a strict superset of the one it replaces:
+-- 3. GOALS AND ASSISTS WITH NO SHEET FOR THAT SIDE. 086's fallback, byte for
+--    byte in effect: the club and the name, namesakes and all. Anything older
+--    than migration 009 and any fixture whose sheet is missing resolves
+--    exactly as it does today.
 --
---     (p.club_id = x.club_id or took_part(...))
+-- 4. THE CLEAN SHEET. Where that side's sheet names an XI, the XI is the
+--    authority and the only authority: the keeper who started gets it, and a
+--    keeper promoted after the whistle gets nothing. Where there is no sheet
+--    for that side, the old club-and-role test is the fallback, unchanged.
 --
--- so nothing credited today stops being credited, and a fixture with no sheet
--- at all -- anything older than lineup_before, a forfeit never played --
--- resolves exactly as it does now. It only adds back the men the old test
--- lost.
+--    started_the_match (new, below) and not took_part (093): took_part counts
+--    the bench, which is right for a card or a goal -- a substitute who comes
+--    on can be booked and can score -- and wrong for a clean sheet, which a
+--    reserve keeper who never left the bench did not keep.
 --
--- WHAT THE SUPERSET COSTS, said out loud. For the clean sheet the kept
--- alternative can now credit TWO keepers for one clean sheet: the man who was
--- in the XI on the sheet (correct, and new), and whoever is at the club with
--- squad_role 'Starting XI' at tick time (wrong, and exactly what happens
--- today). The second credit is not introduced here -- it is today's
--- behaviour, preserved on purpose so that no keeper's total can go DOWN when
--- this is applied. Taking it away is a one-line change and a separate
--- decision:
+-- IT CHANGES FUTURE ATTRIBUTION ONLY. Nothing here subtracts a total, rewrites
+-- a record or backfills anything. apply_match_fatigue claims each match once
+-- (`fatigue_applied`), so a match already credited is never re-credited by
+-- this or any other definition, and the rows it wrote while 086 was installed
+-- stay as they are. Correcting history is a separate decision with a separate
+-- approval, exactly as 083 said of the two statistics it found wrong at FMT.
 --
---     or (v_m.lineup_before -> 'home' is null
---         and p.club_id = v_m.home_club_id and p.squad_role = 'Starting XI')
+-- IDENTIFIABLE, AND WHY THE RETURN VALUE IS NOT ENOUGH ON ITS OWN. The
+-- function now returns `unattributed`: one entry per event group it could not
+-- place, with the statistic, the side, the name, the id if there was one, how
+-- many events, and which of the reasons it was. That is the honest record of
+-- what this pass decided.
 --
--- i.e. fall back to the club and the role only where there is no sheet to
--- ask. That is the stricter and, I think, the more correct rule. It is NOT in
--- this migration, because it would take a credit off a row somebody can see.
+-- But app/api/simulate-due/route.ts discards the return value, so in the
+-- running game nobody reads it. No second copy of the facts is written here --
+-- lib/formerClub.ts makes that argument and it holds: a copy drifts. Instead,
+-- every such event is derivable at any time from the match row itself, which
+-- holds both the commentary and the sheet. READ-ONLY, and it answers "which
+-- goals went to nobody":
 --
--- ---------------------------------------------------------------------------
--- WHAT THIS DOES NOT CHANGE
+--     select m.id, m.match_date, e ->> 'team' as side,
+--            e ->> 'player' as name, count(*) as events
+--       from matches m
+--       cross join lateral
+--            jsonb_array_elements(coalesce(m.commentary, '[]'::jsonb)) e
+--      where e ->> 'type' in ('goal', 'penalty_goal')
+--        and nullif(e ->> 'playerId', '') is null
+--        and jsonb_typeof(m.lineup_before -> (e ->> 'team') -> 'xi') = 'array'
+--        and (select count(*) from players p
+--              where p.name = e ->> 'player'
+--                and took_part(m.lineup_before, e ->> 'team', p.id)) <> 1
+--      group by 1, 2, 3, 4
+--      order by m.match_date desc;
 --
--- The freshness, rest, injury and healing blocks still resolve both squads by
--- CURRENT club membership, and that is intended: those apply to a squad, not
--- to the men who played a particular fixture, and a player who has just
--- joined a club trains with it. Byte for byte as 086 left them.
+-- For assists, swap `'player'` for `'assist'` and drop the type filter to
+-- `e ->> 'type' = 'goal' and coalesce(e ->> 'assist', '') <> ''`. Teaching
+-- simulate-due to record what it is handed is a reasonable next step and is
+-- NOT in this release.
 --
--- Nor the claim (`fatigue_applied`), the once-only guarantee, the own-goal
--- exclusion, the rule that an awarded goal is never a player's goal, the
--- 086 forfeit guard on the clean sheet, or the function's volatility, owner,
--- search_path and grants. apply_match_fatigue is not SECURITY DEFINER and is
--- not made so here.
+-- ===========================================================================
+-- WHAT IS OUT OF SCOPE HERE
+--
+-- The freshness, rest, injury and healing blocks are 086's, unchanged, and
+-- this release makes no claim about whether resolving them by current squad
+-- membership is the right policy. That question is not examined here and
+-- nothing below depends on the answer; they are copied across untouched
+-- because changing them is not what this release is for.
+--
+-- Also untouched: the claim and its once-only guarantee, the own-goal
+-- exclusion, the rule that an awarded goal is never a player's goal (the
+-- source is the engine's events, and an awarded goal has none), 086's forfeit
+-- guard on the clean sheet, and the function's volatility, owner, search_path
+-- and grants. apply_match_fatigue is not SECURITY DEFINER and is not made so.
 --
 -- There is no activation guard in this file and none is wanted. 098's guard
--- exists because discipline was brand new and a tick of it under the old
--- engine would have suspended real players. apply_match_fatigue has been
--- running on every fixture for months; this only widens who it credits.
+-- exists because discipline was brand new and one tick of it under the old
+-- engine would have suspended real players. apply_match_fatigue has credited
+-- every fixture for months; this only changes who it credits.
 --
--- ---------------------------------------------------------------------------
--- PRE-FLIGHT, AND WHY IT IS NOT OPTIONAL
+-- ONE LATENT UNDER-COUNT GOES WITH IT, unavoidably. 086 credited each
+-- statistic with a single `update players ... from (grouped events)`, and
+-- `UPDATE ... FROM` applies one source row per target row: a man with both an
+-- id-carrying event AND a name-only event in the same match was therefore
+-- credited for one of them, not both. Resolving each event group to a player
+-- and crediting it on its own, as this does, credits both. It can only arise
+-- in a match whose commentary mixes the two kinds for the same man -- a match
+-- played across the 083 deploy -- and the new answer is the right one.
+--
+-- ===========================================================================
+-- BEFORE THIS IS APPLIED: THE CAPTURE IS THE ROLLBACK
 --
 -- `create or replace function` replaces the WHOLE definition -- body,
--- volatility, security attribute and all. The 11 November 2026 audit found
--- three functions on production whose bodies did not match the repository's
--- last word on them. This file's text is 086's plus the three conditions
--- below, so if production has drifted from 086, applying this reverts that
+-- volatility, security attribute and all -- and the 11 November 2026 audit
+-- found three functions on production whose bodies did not match the
+-- repository's last word on them. This file's text is 086's plus the changes
+-- above, so if production has drifted from 086, applying this reverts that
 -- drift silently.
 --
--- SO RUN THIS FIRST, in the Supabase SQL editor on production
--- (wsqkmdopnqsipteswngx). It reads and writes nothing:
+-- THE REPOSITORY IS NOT THE ROLLBACK, and neither is a hash. What production
+-- actually holds has to be read out of pg_proc and kept. That is what
+-- sim/capture-definitions.ts is for, and it is the same tool and the same
+-- base64-in-numbered-pieces path the cards release used:
 --
---     select p.proname, p.prosecdef, p.provolatile, p.proconfig,
---            pg_get_userbyid(p.proowner) as owner, p.proacl::text,
---            md5(replace(p.prosrc, chr(13), '')) as body_md5,
---            length(p.prosrc) as len
---       from pg_proc p
---       join pg_namespace n on n.oid = p.pronamespace
---      where n.nspname = 'public'
---        and p.proname in ('apply_match_fatigue', 'took_part');
+--   1. generate the read-only query (no connection needed):
 --
--- 086's body, with carriage returns stripped, is
+--        npx --yes tsx sim/capture-definitions.ts --print-sql \
+--          --release-from 100 --release-to 100 \
+--          --also-functions took_part \
+--          --columns players.goals,players.assists,players.clean_sheets \
+--          --label apply-match-fatigue
 --
---     md5  afa7644b49c3c0ebc1773d7acef9c76d      3980 characters
+--      It is committed at .release/capture-apply-match-fatigue.sql so it can
+--      be pasted straight in without generating it again.
 --
--- sim/goal-attribution.ts asserts the same thing against the bench, by
--- comparing the whole body rather than a digest of it, and the bench matched
--- 086 character for character on 13 November 2026. A different md5 on
--- production is not necessarily wrong -- it is something to look at before it
--- is overwritten. `prosecdef` must be false and `provolatile` must be 'v'.
+--   2. Ola runs it in the Supabase SQL editor on production
+--      (wsqkmdopnqsipteswngx) and downloads the result as CSV. It reads the
+--      catalogue only: no game row is touched and nothing is written.
 --
--- ---------------------------------------------------------------------------
--- TESTED. sim/goal-attribution.ts processes one bench fixture twice, once
--- with 086's definition installed and once with this one, and REQUIRES 086 to
--- lose the goal, the assist and the clean sheet and this one to keep them --
--- plus a no-transfer case where the two must agree exactly, down to the
--- counts the untouched blocks return. A fix that changed nothing would fail
--- there, and so would one that changed the ordinary case.
+--   3. turn that file into the rollback:
+--
+--        npx --yes tsx sim/capture-definitions.ts \
+--          --from <that file> --expect wsqkmdopnqsipteswngx \
+--          --release-from 100 --release-to 100 \
+--          --also-functions took_part \
+--          --columns players.goals,players.assists,players.clean_sheets \
+--          --label apply-match-fatigue
+--
+--      which writes .release/wsqkmdopnqsipteswngx-apply-match-fatigue-before
+--      .sql and .json. Running that SQL file puts apply_match_fatigue back
+--      exactly as it was found, with the grants that were on it, and says
+--      whether started_the_match and took_part were there at all. The
+--      `--label` is what keeps it from overwriting the cards release's
+--      capture, which is the only exact record of what was there before 089.
+--
+-- The tool reports whether the body on production matches the repository's
+-- last definition before 100 (which is 086's) and refuses a capture that is
+-- the editor's abbreviated preview rather than the cell. A difference is not
+-- necessarily wrong -- it is something to look at before it is overwritten.
+-- `prosecdef` must be false and `provolatile` must be 'v'.
+--
+-- FOR REFERENCE ONLY, not as a substitute for the capture: 086's body with
+-- carriage returns stripped is md5 afa7644b49c3c0ebc1773d7acef9c76d, 3980
+-- characters, and the bench matched it character for character on 13 November
+-- 2026.
+--
+-- ===========================================================================
+-- ROLLBACK
+--
+--   1. the function and its grants: run the captured file from step 3 above.
+--      Do NOT reconstruct it from 086's text in this repository -- that is
+--      what the capture exists to avoid, and it would overwrite any
+--      production behaviour this release did not know about.
+--
+--   2. the helper, which nothing else uses:
+--
+--        drop function if exists public.started_the_match(jsonb, text, uuid);
+--
+--      If the capture shows started_the_match already on production, do not
+--      drop it: restore it from the capture instead.
+--
+-- Nothing else needs undoing: no columns, no tables, no data. The statements
+-- this release changed only ever ADD to goals, assists and clean_sheets, and
+-- the rows they wrote while it was installed were earned.
+--
+-- took_part(jsonb, text, uuid) is 093's and stays: apply_match_discipline
+-- needs it, and this file only reads it.
+--
+-- ===========================================================================
+-- TESTED. sim/goal-attribution.ts processes one bench fixture twice, once with
+-- 086's definition installed and once with this one, and requires 086 to lose
+-- the goal, the assist and the clean sheet and this one to keep them. It
+-- includes the transferred scorer and assister with a same-named replacement
+-- at the old club, the legacy name-only event with a same-named player now at
+-- the club, the genuinely ambiguous name-only event that must go to nobody and
+-- be reported, the keeper promoted after the whistle who must get nothing, a
+-- no-transfer case where the two definitions must agree exactly down to the
+-- counts the untouched blocks return, and a retry.
 
 -- ------------------------------------------------------ was he in the eleven?
 
@@ -161,13 +252,13 @@
  *
  * took_part (093) answers "was he on the team sheet", counting the bench,
  * which is the right question for a card or a goal: a substitute who came on
- * can be booked and can score. It is the WRONG question for a clean sheet. A
+ * can be booked and can score. It is the wrong question for a clean sheet. A
  * reserve keeper who sat on the bench for ninety minutes kept nothing out, and
- * the statement below would have credited him.
+ * the statement below would otherwise have credited him.
  *
- * So: the xi list only. Same shape, same leniency about a missing sheet (no
- * sheet cannot say he started, so it says false and the club test decides),
- * same immutability, same grants.
+ * So: the xi list only. Same shape as took_part, same immutability, same
+ * grants. A missing sheet cannot say he started, so it says false -- and the
+ * caller, not this function, decides what a missing sheet means.
  */
 create or replace function public.started_the_match(p_lineup jsonb, p_side text, p_player uuid)
 returns boolean
@@ -200,6 +291,17 @@ declare
   v_rested  integer := 0;
   v_hurt    integer := 0;
   v_healed  integer := 0;
+  /* the team sheets, read once: does each side's sheet name an XI at all? */
+  v_sh_home boolean;
+  v_sh_away boolean;
+  /* one event group at a time */
+  r         record;
+  v_club    uuid;
+  v_sheet   boolean;
+  v_who     uuid;
+  v_cnt     integer;
+  v_why     text;
+  v_lost    jsonb := '[]'::jsonb;
 begin
   update matches set fatigue_applied = true
    where id = p_match and fatigue_applied = false
@@ -210,11 +312,12 @@ begin
   end if;
 
   /**
-   * THE FOUR SQUAD-WIDE BLOCKS ARE 086 UNCHANGED, and they resolve the two
-   * squads by CURRENT club membership on purpose. Freshness, rest, the injury
-   * roll and recovery belong to a squad rather than to the eleven who played
-   * a particular fixture, so a man who joined this morning trains with his new
-   * club tonight. Nothing below this comment until the goals is different.
+   * THE FOUR SQUAD-WIDE BLOCKS ARE 086's, COPIED ACROSS UNCHANGED. They
+   * resolve both squads by current club membership. Whether that is the right
+   * rule for freshness, appearances, injuries and recovery is not a question
+   * this release examines or answers -- it is simply out of its scope, and
+   * nothing below depends on it. Nothing in this comment block until the
+   * goals is different from 086.
    */
   with played as (
     update players p
@@ -261,117 +364,170 @@ begin
   )
   select count(*) into v_healed from healed;
 
-  -- goals, assists and clean sheets, from the match itself (chat 41),
-  -- credited by row where the event carries one (chat 59).
-  --
-  -- THIS IS WHY AN AWARDED GOAL CANNOT BECOME A PLAYER'S GOAL. The source
-  -- is v_m.commentary -- the engine's events. An awarded goal has no event.
+  /**
+   * DOES EACH SIDE'S SHEET NAME AN XI? Asked once, here, because it is the
+   * question that decides whether the sheet or the club is the authority for
+   * everything below.
+   *
+   * A CASE rather than `jsonb_typeof(...) = 'array' and jsonb_array_length(..)
+   * > 0`: SQL does not promise to evaluate an AND left to right, and
+   * jsonb_array_length raises on a value that is not an array. A malformed
+   * sheet must fall back to the club, not abort the whole pass.
+   */
+  v_sh_home := case
+    when jsonb_typeof(v_m.lineup_before -> 'home' -> 'xi') = 'array'
+    then jsonb_array_length(v_m.lineup_before -> 'home' -> 'xi') > 0
+    else false end;
+  v_sh_away := case
+    when jsonb_typeof(v_m.lineup_before -> 'away' -> 'xi') = 'array'
+    then jsonb_array_length(v_m.lineup_before -> 'away' -> 'xi') > 0
+    else false end;
 
   /**
-   * THE MAN WHO SCORED IT, NOT THE MAN ON THE PAYROLL NOW (100).
+   * GOALS AND ASSISTS, from the match itself (chat 41), credited by row where
+   * the event carries one (chat 59), and attributed to the man who PLAYED
+   * rather than the man on the payroll at tick time (100).
    *
-   * `x.side` is new, and it is only there so the team sheet can be asked for
-   * the right half of it. It is the event's own `team`, which is also what
-   * `club_id` is derived from, so grouping by it changes no count: one is a
-   * function of the other.
+   * One loop over both statistics, because the resolution rule is the same for
+   * both and there should be one copy of it. `stat` says which column the
+   * group belongs to; the update adds zero to the other.
    *
    * An event whose `team` is neither 'home' nor 'away' is credited to the away
-   * club, as it always has been, and `took_part` returns false for it -- so a
-   * malformed side falls back to exactly the old behaviour rather than to
-   * nothing.
+   * club, as it always has been -- and the sheet it is asked against is the
+   * away one, since took_part on a side that is not in the sheet returns
+   * false.
    *
-   * took_part, not started_the_match: a substitute who comes on and scores has
-   * scored.
+   * An own goal has never been counted and still is not.
    */
-  update players p set goals = p.goals + x.n
-    from (
-      select e->>'team' as side,
-             case when e->>'team' = 'home' then v_m.home_club_id else v_m.away_club_id end as club_id,
-             nullif(e->>'playerId', '') as pid,
-             e->>'player' as name, count(*)::int as n
+  for r in
+    with ev as (
+      select 'goals'::text as stat,
+             e ->> 'team' as side,
+             nullif(e ->> 'playerId', '') as pid,
+             e ->> 'player' as name
         from jsonb_array_elements(coalesce(v_m.commentary, '[]'::jsonb)) e
-       where e->>'type' in ('goal', 'penalty_goal')
-       group by 1, 2, 3, 4
-    ) x
-   where (p.club_id = x.club_id
-       or took_part(v_m.lineup_before, x.side, p.id))
-     and case when x.pid is not null then p.id::text = x.pid else p.name = x.name end;
+       where e ->> 'type' in ('goal', 'penalty_goal')
+      union all
+      select 'assists'::text,
+             e ->> 'team',
+             nullif(e ->> 'assistId', ''),
+             e ->> 'assist'
+        from jsonb_array_elements(coalesce(v_m.commentary, '[]'::jsonb)) e
+       where e ->> 'type' = 'goal' and coalesce(e ->> 'assist', '') <> ''
+    )
+    select stat, side, pid, name, count(*)::int as n
+      from ev
+     group by 1, 2, 3, 4
+  loop
+    v_club  := case when r.side = 'home' then v_m.home_club_id
+                    else v_m.away_club_id end;
+    v_sheet := case when r.side = 'home' then v_sh_home else v_sh_away end;
+    v_who   := null;
+    v_why   := null;
 
-  /**
-   * The assist, the same way. The name branch is reached only by events
-   * recorded before 083 wrote `assistId`, and it still requires the name to
-   * match exactly -- all that is widened is which clubs a matching name may
-   * be at. Two men of the same name remain as ambiguous as 083 found them;
-   * this neither fixes that nor makes it worse in any case the old test did
-   * not already have.
-   */
-  update players p set assists = p.assists + x.n
-    from (
-      select e->>'team' as side,
-             case when e->>'team' = 'home' then v_m.home_club_id else v_m.away_club_id end as club_id,
-             nullif(e->>'assistId', '') as pid,
-             e->>'assist' as name, count(*)::int as n
-        from jsonb_array_elements(coalesce(v_m.commentary, '[]'::jsonb)) e
-       where e->>'type' = 'goal' and coalesce(e->>'assist', '') <> ''
-       group by 1, 2, 3, 4
-    ) x
-   where (p.club_id = x.club_id
-       or took_part(v_m.lineup_before, x.side, p.id))
-     and case when x.pid is not null then p.id::text = x.pid else p.name = x.name end;
+    if r.pid is not null then
+      /**
+       * THE ROW THE ENGINE RECORDED. The id decides who, exactly as 083 left
+       * it. All that is widened is the test that he belongs to this fixture:
+       * the sheet first, the club as the alternative -- strictly more
+       * generous, so no id-attributed goal can stop being credited.
+       */
+      select p.id into v_who
+        from players p
+       where p.id::text = r.pid
+         and (took_part(v_m.lineup_before, r.side, p.id) or p.club_id = v_club);
+      if v_who is null then
+        v_why := 'no-row-for-that-id-at-this-fixture';
+      end if;
+
+    elsif v_sheet then
+      /**
+       * A LEGACY EVENT, AND A SHEET TO ASK. One man of that name on this
+       * side's sheet and it is his; none or several and it is nobody's. The
+       * bench counts, because a substitute who came on could have scored it.
+       *
+       * Counted first and then read, rather than `select ... limit 1`: the
+       * whole point is to know whether the name belongs to one man or to
+       * more, and a query that quietly takes the first row cannot tell.
+       */
+      select count(*) into v_cnt
+        from players p
+       where p.name = r.name
+         and took_part(v_m.lineup_before, r.side, p.id);
+      if v_cnt = 1 then
+        select p.id into v_who
+          from players p
+         where p.name = r.name
+           and took_part(v_m.lineup_before, r.side, p.id);
+      else
+        v_why := case when v_cnt = 0 then 'name-not-on-the-sheet'
+                      else 'name-shared-by-' || v_cnt::text || '-men-on-the-sheet'
+                 end;
+      end if;
+
+    else
+      /**
+       * NO SHEET FOR THIS SIDE: 086's fallback, unchanged in effect. The club
+       * and the name, and if two men at the club share it they are both
+       * credited, which is what 086 does today. Anything older than migration
+       * 009 lands here.
+       */
+      update players p
+         set goals   = p.goals   + case when r.stat = 'goals'   then r.n else 0 end,
+             assists = p.assists + case when r.stat = 'assists' then r.n else 0 end
+       where p.club_id = v_club and p.name = r.name;
+      if not found then
+        v_why := 'no-sheet-and-no-such-name-at-the-club';
+      end if;
+    end if;
+
+    if v_who is not null then
+      update players p
+         set goals   = p.goals   + case when r.stat = 'goals'   then r.n else 0 end,
+             assists = p.assists + case when r.stat = 'assists' then r.n else 0 end
+       where p.id = v_who;
+    end if;
+
+    if v_why is not null then
+      v_lost := v_lost || jsonb_build_object(
+        'stat', r.stat, 'side', r.side, 'name', r.name,
+        'playerId', r.pid, 'events', r.n, 'why', v_why);
+    end if;
+  end loop;
 
   /**
    * THE CLEAN SHEET, from the PLAYED score -- which is what the goalkeeper
    * actually faced -- but never to a club that caused the abandonment (086).
    *
-   * started_the_match, NOT took_part: the xi only. A keeper on the bench for
-   * ninety minutes kept nothing out.
+   * Where the side's sheet names an XI it is the authority and the only
+   * authority, so a keeper promoted into the XI after the whistle gets
+   * nothing. Where there is no sheet, the club-and-role test is the fallback,
+   * exactly as 086 had it.
    *
-   * `squad_role = 'Starting XI'` has moved from the top of the condition into
-   * the club alternative, where it belongs: it is half of the OLD test for
-   * "did he play", and the sheet is the new one. The condition is still a
-   * strict superset of 086's -- every row 086 credits is credited here -- so
-   * no keeper's total goes down. See the header for what that costs and for
-   * the one line that would take it back.
+   * started_the_match and not took_part: the eleven, not the eighteen.
    */
   update players p set clean_sheets = p.clean_sheets + 1
    where p.position = 'GK'
      and ((coalesce(v_m.away_score, 0) = 0
            and coalesce(v_m.forfeit, '') not in ('home', 'both')
-           and (started_the_match(v_m.lineup_before, 'home', p.id)
-             or (p.club_id = v_m.home_club_id and p.squad_role = 'Starting XI')))
+           and case when v_sh_home
+                    then started_the_match(v_m.lineup_before, 'home', p.id)
+                    else p.club_id = v_m.home_club_id
+                         and p.squad_role = 'Starting XI'
+               end)
        or (coalesce(v_m.home_score, 0) = 0
            and coalesce(v_m.forfeit, '') not in ('away', 'both')
-           and (started_the_match(v_m.lineup_before, 'away', p.id)
-             or (p.club_id = v_m.away_club_id and p.squad_role = 'Starting XI'))));
+           and case when v_sh_away
+                    then started_the_match(v_m.lineup_before, 'away', p.id)
+                    else p.club_id = v_m.away_club_id
+                         and p.squad_role = 'Starting XI'
+               end));
 
   return jsonb_build_object('ok', true, 'tired', v_tired, 'rested', v_rested,
-                            'hurt', v_hurt, 'recovering', v_healed);
+                            'hurt', v_hurt, 'recovering', v_healed,
+                            'unattributed', v_lost);
 end;
 $function$;
 
 revoke all on function public.apply_match_fatigue(uuid) from public, anon, authenticated;
 grant execute on function public.apply_match_fatigue(uuid) to service_role;
-
--- ---------------------------------------------------------------------------
--- ROLLBACK
---
--- Put 086's definition back and drop the helper. Run the pre-flight query
--- above BEFORE applying this migration: if production's body did not match
--- 086, this rollback restores 086 and not what was actually there, and the
--- capture from that query is the real rollback.
---
--- Nothing else needs undoing: no columns, no tables, no data. The three
--- statements this migration changed only ever ADD to goals, assists and
--- clean_sheets, and the rows they wrote while it was installed were earned.
---
---   -- 1. the function, as 086 left it
---   --    (take it verbatim from
---   --     supabase/migrations/086_a_match_that_stopped.sql, the block
---   --     beginning `create or replace function public.apply_match_fatigue`
---   --     and ending at its `$function$;`, then the two grant lines below it)
---
---   -- 2. the helper, which nothing else uses
---   drop function if exists public.started_the_match(jsonb, text, uuid);
---
--- took_part(jsonb, text, uuid) is 093's and stays: apply_match_discipline
--- needs it.

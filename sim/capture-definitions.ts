@@ -38,23 +38,73 @@
  * will not agree to it.
  */
 import { Client } from 'pg'
-import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs'
 import path from 'node:path'
 import { refOfConnection, PRODUCTION_REF, BENCH_REF, MARKER } from './benchOnly'
 
 const ROOT = path.join(import.meta.dirname ?? __dirname, '..')
 const MIGRATIONS = path.join(ROOT, 'supabase', 'migrations')
 const OUT = path.join(ROOT, '.release')
-/** the migrations this release is made of */
-const RELEASE_FROM = 89
-const RELEASE_TO = 98
-
 const say = (s = '') => console.log(s)
 
 function arg(name: string): string | undefined {
   const at = process.argv.indexOf(name)
   return at > -1 ? process.argv[at + 1] : undefined
 }
+
+/**
+ * WHICH RELEASE THIS CAPTURE IS FOR.
+ *
+ * The defaults are the cards-and-suspensions release (089 to 098), so every
+ * invocation written before these flags existed behaves exactly as it did.
+ * A later release names its own range, the functions it depends on but does
+ * not create, the columns it cares about, and a LABEL -- which is what keeps
+ * it from writing over another release's capture. A capture is the only exact
+ * record of what a project held before it was replaced, so overwriting one is
+ * not a thing to leave to a default.
+ *
+ *   --release-from 100 --release-to 100
+ *   --also-functions took_part
+ *   --columns players.goals,players.assists,players.clean_sheets
+ *   --label apply-match-fatigue
+ */
+const RELEASE_FROM = Number(arg('--release-from') ?? 89)
+const RELEASE_TO = Number(arg('--release-to') ?? 98)
+if (!Number.isInteger(RELEASE_FROM) || !Number.isInteger(RELEASE_TO)
+  || RELEASE_FROM > RELEASE_TO) {
+  console.error('--release-from and --release-to want whole migration numbers'
+    + ` with from <= to; got ${arg('--release-from')} and ${arg('--release-to')}`)
+  process.exit(2)
+}
+/** functions the release reads but does not create: captured, or their absence is */
+const ALSO_FUNCTIONS = (arg('--also-functions') ?? '')
+  .split(',').map((s) => s.trim()).filter(Boolean)
+/** `table.column` pairs to report on; the cards release's list by default */
+const COLUMNS: [string, string][] = (arg('--columns')
+  ?? 'players.ban_matches,players.ban_since,players.ban_reason,players.bans,'
+   + 'players.yellows_season,matches.discipline_applied,'
+   + 'seasons.discipline_cleared_at')
+  .split(',').map((s) => s.trim()).filter(Boolean)
+  .map((pair) => {
+    const [t, c] = pair.split('.')
+    if (!t || !c || !/^[a-z_]+$/.test(t) || !/^[a-z_]+$/.test(c)) {
+      console.error(`--columns wants table.column pairs; "${pair}" is not one`)
+      process.exit(2)
+    }
+    return [t, c] as [string, string]
+  })
+/** goes into the output filenames, so two releases cannot overwrite each other */
+const LABEL = (() => {
+  const l = arg('--label')
+  if (l === undefined) return ''
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(l)) {
+    console.error(`--label wants lower-case letters, digits and dashes; got "${l}"`)
+    process.exit(2)
+  }
+  return l
+})()
+const outName = (ref: string, ext: string) =>
+  path.join(OUT, `${ref}${LABEL ? `-${LABEL}` : ''}-before.${ext}`)
 
 function readEnvFile(name: string): Record<string, string> {
   const out: Record<string, string> = {}
@@ -89,9 +139,14 @@ function bodyOf(text: string, from: number): string | null {
   return text.slice(open, close)
 }
 
-/** names of every function the release creates or replaces */
+/**
+ * Names of every function the release creates or replaces, plus any named
+ * with --also-functions: ones it depends on but does not write, where the
+ * answer "it is not on this project" is as much a part of the capture as a
+ * definition would be.
+ */
 function releaseFunctions(): string[] {
-  const found = new Set<string>()
+  const found = new Set<string>(ALSO_FUNCTIONS)
   for (const m of migrations()) {
     if (m.n < RELEASE_FROM || m.n > RELEASE_TO) continue
     const re = /create (?:or replace )?function public\.([a-z_]+)\s*\(/g
@@ -149,7 +204,9 @@ interface Capture {
  * =================================================================== */
 function captureSql(): string {
   const names = releaseFunctions().map((n) => `'${n}'`).join(', ')
-  return `-- Tactix FM: what is on this project now, for the cards-and-suspensions release.
+  const pairs = COLUMNS.map(([t, c]) => `('${t}','${c}')`).join(', ')
+  return `-- Tactix FM: what is on this project now, for the release made of
+-- migrations ${String(RELEASE_FROM).padStart(3, '0')} to ${String(RELEASE_TO).padStart(3, '0')}${LABEL ? ` (${LABEL})` : ''}.
 --
 -- READ-ONLY. It reads the catalogue and nothing else: no game row is
 -- touched, and nothing is written.
@@ -202,10 +259,7 @@ with doc as (
            order by table_name, column_name)
       from information_schema.columns
      where table_schema = 'public'
-       and (table_name, column_name) in (
-         ('players','ban_matches'), ('players','ban_since'), ('players','ban_reason'),
-         ('players','bans'), ('players','yellows_season'),
-         ('matches','discipline_applied'), ('seasons','discipline_cleared_at'))), '[]'::jsonb),
+       and (table_name, column_name) in (${pairs})), '[]'::jsonb),
   'disciplineActivationTable', to_regclass('public.discipline_activation')::text
 ))::text as t),
 b64 as (
@@ -371,8 +425,10 @@ function emit(cap: Capture, ref: string): number {
   const present = new Set(cap.functions.map((f) => f.name))
   const missing = wanted.filter((n) => !present.has(n))
 
+  const since = String(RELEASE_FROM).padStart(3, '0')
   say()
-  say('FUNCTION                              may execute             vs the repository before 089')
+  say('FUNCTION                              may execute             '
+    + `vs the repository before ${since}`)
   say('-'.repeat(88))
   const drift: string[] = []
   for (const f of cap.functions) {
@@ -390,10 +446,11 @@ function emit(cap: Capture, ref: string): number {
   }
 
   say()
-  say('COLUMNS THE RELEASE ADDS, already present:')
-  say(cap.columns.length === 0 ? '   none'
+  say('COLUMNS THIS RELEASE ASKED ABOUT, already present:')
+  say(cap.columns.length === 0 ? '   none of them'
     : cap.columns.map((r) => `   ${r.table_name}.${r.column_name}`).join('\n'))
-  say(`TABLE discipline_activation: ${cap.disciplineActivationTable ?? 'not there yet'}`)
+  say('TABLE discipline_activation (the cards release\'s, always reported):'
+    + ` ${cap.disciplineActivationTable ?? 'not there'}`)
 
   mkdirSync(OUT, { recursive: true })
   const head = `-- ${ref} as it was at ${cap.capturedAt}\n`
@@ -415,11 +472,27 @@ function emit(cap: Capture, ref: string): number {
       + roles.map((r) => `grant execute on function ${f.identity} to ${r};\n`).join('')
   }).join('\n')
 
-  const sqlPath = path.join(OUT, `${ref}-before.sql`)
-  const jsonPath = path.join(OUT, `${ref}-before.json`)
+  const sqlPath = outName(ref, 'sql')
+  const jsonPath = outName(ref, 'json')
+  /**
+   * A CAPTURE IS NEVER OVERWRITTEN. It is the only exact record of what the
+   * project held before the release, and the pre-089 one was lost once
+   * already by a second run writing over it. A later release passes --label.
+   */
+  for (const p of [sqlPath, jsonPath]) {
+    if (existsSync(p)) {
+      console.error(`REFUSING: ${p} already exists, and a capture is the only`)
+      console.error('exact record of what was there before. Pass --label <name>')
+      console.error('to write this release\'s capture beside it, or move the old')
+      console.error('one out of the way deliberately.')
+      process.exit(2)
+    }
+  }
   writeFileSync(sqlPath, head + body)
-  writeFileSync(jsonPath,
-    JSON.stringify({ ref, ...cap, driftFromRepositoryBefore089: drift }, null, 1))
+  writeFileSync(jsonPath, JSON.stringify(
+    { ref, label: LABEL || null, releaseFrom: RELEASE_FROM, releaseTo: RELEASE_TO,
+      ...cap, [`driftFromRepositoryBefore${String(RELEASE_FROM).padStart(3, '0')}`]: drift },
+    null, 1))
   say()
   say(`   [${sqlPath}]`)
   say(`   [${jsonPath}]`)
@@ -458,7 +531,7 @@ async function fromDatabase(conn: string): Promise<Capture> {
 async function main() {
   if (process.argv.includes('--print-sql')) {
     mkdirSync(OUT, { recursive: true })
-    const where = path.join(OUT, 'capture.sql')
+    const where = path.join(OUT, LABEL ? `capture-${LABEL}.sql` : 'capture.sql')
     writeFileSync(where, captureSql())
     say(captureSql())
     say(`   [${where}]`)
