@@ -75,7 +75,16 @@ const SECTIONS: { title: string; lines: string[] }[] = [
     lines: [
       'Finish in the top three to go up. 18th to 20th go down. There is no relegation from Bronze.',
       "Your squad must be picked before the season's first kickoff to move up.",
-      'Join mid-season and manage at least 19 matches, and a top-three finish still pays half the prize.',
+      /* WHAT THIS LINE USED TO SAY: "Join mid-season and manage at least 19
+         matches, and a top-three finish still pays half the prize." Nothing
+         in the game pays that. The end-of-season prize is gated on the same
+         eligibility as promotion -- lib/ageing.ts pays only `if (r.eligible)`,
+         with no match-count threshold and no halved amount anywhere -- so a
+         club that joined late and finished top three was paid nothing while
+         being told it would be paid half. In a league created mid-season the
+         nineteen matches may not even exist to be managed: Bronze League 2,
+         created on 13 November 2026, has twelve fixtures in total. */
+      'Join after the season has started and you play the remaining fixtures as normal, but promotion and the end-of-season league prize both wait for your first full season. Match earnings are not affected: wins and draws pay as usual.',
     ],
   },
   {
