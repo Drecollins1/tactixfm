@@ -44,6 +44,9 @@ import { bandOf } from '../../../lib/academy'
 
 const CLUB = 'Da Newbreed FC'
 
+/** a fixed Sunday 22:00 WAT, so the line reads the same on every run */
+const NEXT_ROLLOVER = '2026-11-22T21:00:00Z'
+
 const SIX: Prospect[] = [
   // Useful: the ordinary case, and the one most of them are
   { id: 'a1', name: 'E. Okonkwo', age: 20, position: 'CAM', overall_rating: 58, potential_rating: 74, profile: 'Playmaker', training_focus: true },
@@ -166,6 +169,7 @@ export default function DevAcademy() {
       focusUsed={focusUsed}
       squad={squad}
       squadCap={28}
+      nextIntakeAt={NEXT_ROLLOVER}
       prospects={prospects}
       banner={
         which === 'generated'

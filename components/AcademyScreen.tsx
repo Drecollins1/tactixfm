@@ -26,7 +26,25 @@
  */
 
 import { useState } from 'react'
-import { ACADEMY_CAP, FINAL_SEASON_AGE, LEAVE_AT_AGE, inFinalSeason } from '../lib/academy'
+import { ACADEMY_CAP, FINAL_SEASON_AGE, INTAKE, LEAVE_AT_AGE, inFinalSeason } from '../lib/academy'
+
+/**
+ * The season's end, in Nigerian time, as the rest of the game says dates.
+ * It answers one question for a manager who has just joined and found an
+ * empty page: is this broken, or is it not my turn yet?
+ */
+function whenIntake(iso: string): string {
+  const t = new Date(iso)
+  if (Number.isNaN(t.getTime())) return 'at the next rollover'
+  return `at the rollover on ${t.toLocaleString('en-GB', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Africa/Lagos',
+  })} WAT`
+}
 
 export interface Prospect {
   id: string
@@ -47,6 +65,8 @@ export interface AcademyScreenProps {
   /** how many men are in the SENIOR squad, and the cap promotion is refused at */
   squad: number
   squadCap: number
+  /** seasons.end_date for the running season: when the next intake arrives */
+  nextIntakeAt?: string | null
   prospects: Prospect[]
   /**
    * A line above the list saying what these rows ARE. The fixtures page uses
@@ -71,6 +91,7 @@ export default function AcademyScreen({
   focusUsed,
   squad,
   squadCap,
+  nextIntakeAt,
   prospects,
   banner,
   loading,
@@ -129,8 +150,8 @@ export default function AcademyScreen({
         <p className="ac-empty">Reading your academy…</p>
       ) : prospects.length === 0 ? (
         <p className="ac-empty">
-          Nobody is in your academy yet. Three prospects arrive at the start of each season,
-          while there is room for them.
+          Nobody is in your academy yet. {INTAKE} prospects arrive at every rollover, while
+          there is room for them{nextIntakeAt ? `, so yours are due ${whenIntake(nextIntakeAt)}` : ''}.
         </p>
       ) : (
         <ul className="ac-list">
@@ -215,6 +236,17 @@ export default function AcademyScreen({
         </ul>
       )}
 
+      {nextIntakeAt && prospects.length > 0 && (
+        <p className="ac-next">
+          Your next {INTAKE} arrive {whenIntake(nextIntakeAt)}
+          {prospects.length >= ACADEMY_CAP
+            ? ' \u2014 but your academy is full, so none of them will join unless you make room.'
+            : prospects.length + INTAKE > ACADEMY_CAP
+              ? ` \u2014 and only ${ACADEMY_CAP - prospects.length} of them will fit.`
+              : '.'}
+        </p>
+      )}
+
       <p className="ac-foot">
         A promoted player joins your senior squad as a reserve and is worth nothing to sell until
         he has played and seen out a full season with you. A boy who is not promoted leaves at{' '}
@@ -291,6 +323,8 @@ const css = `
 .ac-btn.out{color:var(--dim)}
 .ac-btn.out.armed{border-color:rgba(224,113,79,.65);color:var(--red);background:rgba(224,113,79,.12)}
 .ac-btn:disabled{opacity:.45;cursor:default}
+
+.ac-next{margin:14px 0 0;font-size:13px;line-height:1.5;color:var(--lime)}
 
 .ac-foot{margin:20px 0 0;font-size:13px;line-height:1.5;color:var(--dim)}
 `

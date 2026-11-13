@@ -42,6 +42,8 @@ const WANTED = [
   'ai_offers_round',
   'promote_prospect',
   'release_prospect',
+  'replace_squad',
+  'transfer_window_open',
 ]
 
 async function main() {

@@ -42,9 +42,23 @@ export const LEAVE_AT_AGE = 21
 export const FINAL_SEASON_AGE = LEAVE_AT_AGE - 1
 
 /**
- * STARTING ABILITY IS UNCHANGED, and is still PROVISIONAL. A prospect starts
- * a little BELOW his tier's floor -- he is younger than the youths the game
- * already makes. Bronze (floor 50) therefore produces 48-53 on arrival.
+ * STARTING ABILITY, approved 13 November 2026. A prospect arrives a little
+ * below his tier's floor, `tier.min - 2 + 0..5`:
+ *
+ *     Bronze 48-53   Silver 54-59   Gold 60-65   Platinum 66-71   Elite 72-77
+ *
+ * Measured against the real squads on production the same day, that band tops
+ * out around the weakest tenth of its tier and sits five to seven points
+ * below the median senior. generateYouth, the retirement replacement, makes
+ * them two points better.
+ *
+ * THAT DOES NOT MAKE HIM USELESS, and the page must not imply it does. A
+ * sixteen-year-old rated 50 in Bronze is a reserve, not a write-off: a
+ * manager short of a centre-half, or one man off the eighteen he must keep,
+ * may reasonably promote him for depth and be right to. What the band means
+ * is that he does not walk into the eleven, so the academy is a source of
+ * squad players and of the occasional one worth waiting for -- not a free
+ * first team.
  */
 export const PROSPECT_RATING_OFFSET = -2
 export const PROSPECT_RATING_SPREAD = 6

@@ -40,6 +40,7 @@ interface Data {
   focusUsed: number
   squad: number
   squadCap: number
+  nextIntakeAt: string | null
   prospects: Prospect[]
 }
 
@@ -49,6 +50,7 @@ const EMPTY: Data = {
   focusUsed: 0,
   squad: 0,
   squadCap: 28,
+  nextIntakeAt: null,
   prospects: [],
 }
 
@@ -93,6 +95,7 @@ export default function AcademyPage() {
           focusUsed: Number(body.focusUsed ?? 0),
           squad: Number(body.squad ?? 0),
           squadCap: Number(body.squadCap ?? 28),
+          nextIntakeAt: (body.nextIntakeAt as string | null) ?? null,
           prospects: (body.prospects ?? []) as Prospect[],
         },
       }
@@ -165,6 +168,7 @@ export default function AcademyPage() {
       focusUsed={data.focusUsed}
       squad={data.squad}
       squadCap={data.squadCap}
+      nextIntakeAt={data.nextIntakeAt}
       prospects={data.prospects}
       loading={loading || authLoading}
       error={error}

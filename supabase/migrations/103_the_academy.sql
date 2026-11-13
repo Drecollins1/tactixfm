@@ -59,6 +59,18 @@
 --    sell_player,      both key on `club_id`, so a prospect is not sellable
 --    squad_values      and is not valued. He is not in the squad.
 --
+--    replace_squad     THE ONBOARDING PATH, and the one that had to be read
+--                      rather than assumed. A new manager does not inherit a
+--                      squad: 084's replace_squad runs `delete from players
+--                      where club_id = p_club_id` and inserts the eighteen he
+--                      picked. A prospect's club_id is null, so that delete
+--                      cannot see him and the academy survives the whole of
+--                      onboarding. Approved behaviour, asserted on the bench
+--                      (sim/academy.ts case 15), and stated here because it
+--                      rests on the same null everything else rests on: if
+--                      anybody ever gives prospects a club_id, this is one of
+--                      the things that breaks.
+--
 --  WHAT WAS CHECKED AND IS NOT TRUE. `players` IS READABLE BY ANYONE: with
 --  the publishable key -- the one in every browser -- a select returned all
 --  3,880 rows of production on 13 November 2026 (`managers` returned none).
@@ -259,12 +271,15 @@ grant execute on function public.release_prospect(uuid, uuid) to service_role;
  *     THE RESALE RULE, as approved. A graduate stops being worth zero when
  *     BOTH hold:
  *       - a FULL season has passed since promotion. He was promoted during
- *         some season S, so the rollover that CLOSES S is not it:
- *         `academy_promoted_season_id is distinct from v_season` is false
- *         there. The rollover closing S+1 is the first that qualifies, so
- *         promoting a boy ten minutes before a rollover buys nothing. That
+ *         the PROMOTION SEASON, so the rollover that closes that season is
+ *         not it: `academy_promoted_season_id is distinct from v_season` is
+ *         false there. The rollover that closes the FOLLOWING season is the
+ *         first that qualifies -- the second rollover after promotion. So
+ *         promoting a boy ten minutes before a rollover buys nothing, which
  *         is the point of it.
- *       - he has played at least one senior match, ever. Read as
+ *       - he has played at least one senior match SINCE PROMOTION, and it
+ *         may have been in the promotion season itself -- the two conditions
+ *         are independent, which is the approved reading. Read as
  *         senior_apps_total + this season's apps, because the right-hand side
  *         of an UPDATE sees the OLD values and apps is being zeroed on the
  *         same line.

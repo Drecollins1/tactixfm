@@ -351,9 +351,10 @@ export function generateYouth(tier: Tier, position: Position): GeneratedPlayer {
  * A prospect for a club's youth academy (103).
  *
  * YOUNGER AND ROUGHER THAN generateYouth, and with much further to go. He
- * arrives at 16 to 18 rated a little BELOW his tier's floor, which is the
- * only reason to keep a boy who cannot help the first team for a season or
- * two instead of buying someone who can.
+ * arrives at 16 to 18 rated a little BELOW his tier's floor -- around the
+ * weakest tenth of it. That is squad depth rather than a first-team place,
+ * and a manager may well promote him for exactly that; what it is not is a
+ * ready-made signing.
  *
  * HIS CEILING IS DRAWN, NOT ADDED. drawPotential picks an absolute ceiling
  * from weighted bands in lib/academy.ts -- the same bands at every tier, so a

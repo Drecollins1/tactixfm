@@ -45,6 +45,11 @@
  *  13  unchanged      a senior's focus, a sale and an offer behave as before
  *  14  cleanup        deleting a club takes its prospects and leaves its
  *                     graduates alone
+ *  15  onboarding    a new manager PICKS a squad rather than inheriting one,
+ *                    and replace_squad's delete cannot see a prospect, so the
+ *                    academy and its focus survive the whole of it
+ *  16  resale edge   an appearance made in the PROMOTION season still counts
+ *                    a full season later
  */
 
 import { Client } from 'pg'
@@ -180,6 +185,24 @@ async function main() {
   say(`recorded: apply_ageing ${before.ageing.length} chars; set_training_focus present: ${before.had_focus}; make_offer present: ${before.had_offer}; academy columns present: ${before.had_cols}`)
   if (before.had_focus || before.had_offer) {
     throw new Error('the bench now holds set_training_focus or make_offer; record and restore them properly before running this')
+  }
+
+  /**
+   * NOTHING OF A PREVIOUS RUN MAY BE LYING ABOUT. A run that died between its
+   * commits once left two prospects and a club behind, and the next run read
+   * them as its own: a case failed for a reason that had nothing to do with
+   * the code under test. A leftover is now a refusal, not a puzzle.
+   */
+  if (before.had_cols) {
+    const stray = await one<{ n: string }>(
+      db,
+      'select count(*)::text as n from players where academy_club_id is not null or from_academy',
+    )
+    if (stray.n !== '0') {
+      throw new Error(
+        `the bench already holds ${stray.n} academy row(s) from an earlier run -- clear them before running this`,
+      )
+    }
   }
 
   if (process.argv.includes('restore')) {
@@ -601,10 +624,14 @@ async function main() {
     const neverPlayed = await mk('Grad Idle', s1.id, 0, true)
     // an ordinary free veteran: not from an academy, must never be touched
     const veteran = await mk('Free Veteran', null, 9, false)
+    // promoted a season earlier and played ONLY in the promotion season: the
+    // approved rule says that appearance counts, so this one must unlock
+    const playedThen = await mk('Grad Played Then', s1.id, 0, true)
+    await db.query('update players set senior_apps_total = 2 where id = $1', [playedThen])
 
     const resalePlan = {
       season_id: sP.id,
-      updates: [tooSoon, earns, neverPlayed, veteran].map((id) => ({
+      updates: [tooSoon, earns, neverPlayed, veteran, playedThen].map((id) => ({
         id,
         age: 20,
         overall_rating: 56,
@@ -636,6 +663,12 @@ async function main() {
     ok('a full season later, never played: still worth nothing', c.no_fee === true)
     const d = await read(veteran)
     ok('a free veteran is untouched', d.no_fee === true)
+    const e = await read(playedThen)
+    ok(
+      'an appearance in the PROMOTION season counts a season later',
+      e.no_fee === false,
+      `apps this season ${e.apps}, carried ${e.total}`,
+    )
 
     rule('12  appearances survive the reset')
     ok('apps is zeroed', Number(a.apps) === 0 && Number(b.apps) === 0)
@@ -704,6 +737,91 @@ async function main() {
       [graduateElsewhere],
     )
     ok('a graduate at a living club survived', gradAlive.n === '1')
+    /**
+     * 15  A NEW MANAGER DOES NOT INHERIT A SQUAD -- HE PICKS ONE.
+     *
+     * This had to be read rather than assumed. 084's replace_squad runs
+     * `delete from players where club_id = p_club_id` and inserts the
+     * eighteen he chose, so the club he takes over keeps none of its old men.
+     * A prospect's club_id is null, so that delete cannot see him.
+     *
+     * The academy therefore survives onboarding -- but it survives on the
+     * same null everything else rests on, which is exactly why it is asserted
+     * here instead of reasoned about.
+     */
+    rule('15  the academy survives a new manager picking his squad')
+    const fresh = await one<{ id: string; mgr: string }>(
+      db,
+      `insert into clubs (id, name, league_tier, claimed_by)
+       values (gen_random_uuid(), 'Test Takeover FC', 'Bronze', gen_random_uuid())
+       returning id, claimed_by as mgr`,
+    )
+    // the club as the previous manager left it: a senior squad and an academy
+    await db.query(
+      `insert into players (id, club_id, name, age, position, overall_rating, potential_rating,
+                            squad_role, freshness, injured_for, apps, push, retiring, ${attrCols})
+       select gen_random_uuid(), $1, 'Old Hand ' || g, 27, 'CM', 57, 57, 'Reserve', 100, 0, 0, 0, false, ${attrVals}
+         from generate_series(1, 20) g`,
+      [fresh.id],
+    )
+    const kept: string[] = []
+    for (const name of ['Inherited A', 'Inherited B']) {
+      const row = await one<{ id: string }>(
+        db,
+        `insert into players (id, academy_club_id, name, age, position, overall_rating,
+                              potential_rating, squad_role, freshness, injured_for, apps,
+                              push, retiring, training_focus, ${attrCols})
+         values (gen_random_uuid(), $1, $2, 17, 'CB', 50, 72, 'Academy', 100, 0, 0, 0, false, true, ${attrVals})
+         returning id`,
+        [fresh.id, name],
+      )
+      kept.push(row.id)
+    }
+
+    // replace_squad insists on a full 25 (BAD_SQUAD otherwise); 18 is the
+    // floor a squad may be SOLD down to, which is a different rule
+    const eighteen = Array.from({ length: 25 }, (_, i) => ({
+      name: `Picked ${i + 1}`,
+      age: 24,
+      position: i === 0 || i === 1 ? 'GK' : 'CM',
+      overall_rating: 55,
+      potential_rating: 60,
+      squad_role: 'Reserve',
+    }))
+    const picked = await raises(db, 'select replace_squad($1, $2::jsonb)', [
+      fresh.id,
+      JSON.stringify(eighteen),
+    ])
+    ok('replace_squad succeeds for the new manager', picked === null, picked ?? '')
+
+    const newSquad = await one<{ n: string }>(
+      db,
+      'select count(*)::text as n from players where club_id = $1',
+      [fresh.id],
+    )
+    ok('the old senior squad is gone and the picked twenty-five are there', newSquad.n === '25', newSquad.n)
+
+    const survived = await one<{ n: string; focused: string }>(
+      db,
+      `select count(*)::text as n,
+              count(*) filter (where coalesce(training_focus, false))::text as focused
+         from players where academy_club_id = $1`,
+      [fresh.id],
+    )
+    ok('both prospects survived onboarding', survived.n === '2', survived.n)
+    ok('and their training focus survived with them', survived.focused === '2', survived.focused)
+
+    const stillAcademy = await one<{ n: string }>(
+      db,
+      'select count(*)::text as n from players where id = any($1) and club_id is null',
+      [kept],
+    )
+    ok('they are still in the academy, not in the squad', stillAcademy.n === '2')
+
+    // and the new manager can act on them at once
+    const promotedNew = await raises(db, 'select promote_prospect($1, $2)', [fresh.mgr, kept[0]])
+    ok('the new manager can promote one immediately', promotedNew === null, promotedNew ?? '')
+
     // ---------------------------------------------- end of the rolled-back work
     await db.query('rollback')
     inTx = false
@@ -804,6 +922,7 @@ async function main() {
         ok('the race club and its men are gone', leftRows.n === '0' && leftClub.n === '0')
       }
     }
+
   } finally {
     inTx = false
     await raises(db, 'rollback')

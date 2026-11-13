@@ -90,6 +90,19 @@ export async function GET(request: Request) {
       .eq('training_focus', true)
     if (fErr) throw new Error(fErr.message)
 
+    /**
+     * WHEN HIS FIRST THREE ARRIVE (approved 13 November 2026). Intake happens
+     * at the rollover and only at the rollover -- claiming a club hands out
+     * nothing -- so a manager who joined on a Wednesday has an empty academy
+     * and no way to know whether that is a fault. The season's end is the
+     * answer, and it is the same date the dashboard already shows him.
+     */
+    const { data: season } = await supabaseAdmin
+      .from('seasons')
+      .select('end_date')
+      .eq('is_active', true)
+      .maybeSingle()
+
     const { count: squad, error: sErr } = await supabaseAdmin
       .from('players')
       .select('id', { count: 'exact', head: true })
@@ -105,6 +118,7 @@ export async function GET(request: Request) {
       squadCap: SENIOR_CAP,
       cap: ACADEMY_CAP,
       intake: INTAKE,
+      nextIntakeAt: (season as { end_date?: string } | null)?.end_date ?? null,
       prospects: prospects ?? [],
     })
   } catch (err) {
