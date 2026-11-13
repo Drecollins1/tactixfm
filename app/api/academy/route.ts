@@ -23,6 +23,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { ACADEMY_CAP, INTAKE } from '../../../lib/academy'
+import { rolloverGateIso } from '../../../lib/rolloverGate'
 
 export const dynamic = 'force-dynamic'
 
@@ -94,8 +95,14 @@ export async function GET(request: Request) {
      * WHEN HIS FIRST THREE ARRIVE (approved 13 November 2026). Intake happens
      * at the rollover and only at the rollover -- claiming a club hands out
      * nothing -- so a manager who joined on a Wednesday has an empty academy
-     * and no way to know whether that is a fault. The season's end is the
-     * answer, and it is the same date the dashboard already shows him.
+     * and no way to know whether that is a fault.
+     *
+     * THE ANSWER IS THE GATE, NOT end_date, and the difference is not small.
+     * Production's season 13 ends 2026-11-15T23:59Z: rendered as it stands
+     * that reads "Monday 16 November at 00:59", while the rollover may first
+     * run at "Sunday 15 November at 22:00" -- a day out and three hours
+     * early. rolloverGateIso is the same arithmetic /api/rollover gates
+     * itself with, now shared rather than copied.
      */
     const { data: season } = await supabaseAdmin
       .from('seasons')
@@ -118,7 +125,7 @@ export async function GET(request: Request) {
       squadCap: SENIOR_CAP,
       cap: ACADEMY_CAP,
       intake: INTAKE,
-      nextIntakeAt: (season as { end_date?: string } | null)?.end_date ?? null,
+      nextIntakeAt: rolloverGateIso((season as { end_date?: string } | null)?.end_date ?? null),
       prospects: prospects ?? [],
     })
   } catch (err) {

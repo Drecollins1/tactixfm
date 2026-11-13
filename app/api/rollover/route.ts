@@ -21,6 +21,7 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { beforeGate } from '../../../lib/rolloverGate'
 import { alertOwner } from '../../../lib/alert'
 import { buildRolloverPlan } from '../../../lib/rollover'
 import { runRollover } from '../../../lib/rolloverRun'
@@ -116,22 +117,11 @@ function checkSecret(request: Request): NextResponse | null {
   return null
 }
 
-/** WAT is UTC+1 the whole year round, no daylight saving. */
-const WAT_OFFSET_MS = 60 * 60 * 1000
-
 /**
- * NOT BEFORE 22:00 WAT ON THE SEASON'S LAST SUNDAY (chat 41, Ola's decision).
- * Sunday's matches moved to 08:00 and 14:00, so the season is over by mid
- * afternoon; rolling over at once would wipe the final table within minutes.
- *
- * The gate is worked out in WAT and then stepped back to that week's Sunday,
- * because end_date is only ALMOST the Sunday (chat 42). Seasons are stored
- * ending 23:59 UTC on the Sunday -- which is already 00:59 WAT on the Monday,
- * 60 seconds short of being a different day. Reading the UTC date directly
- * gave the right answer by that one minute; the chat-39 handover records the
- * convention as 00:00 UTC, and had that ever been true the gate would have
- * landed a full day late and held the rollover back until Monday night.
- * Stepping back to Sunday is correct under either convention.
+ * NOT BEFORE 22:00 WAT ON THE SEASON'S LAST SUNDAY. The arithmetic moved to
+ * lib/rolloverGate.ts in 103, unchanged, because the academy page now shows a
+ * manager the same instant and two copies of it would be two chances to be
+ * wrong. Its header carries the whole explanation of why end_date is not it.
  */
 async function tooEarly(): Promise<boolean> {
   const { data } = await supabaseAdmin
@@ -139,14 +129,7 @@ async function tooEarly(): Promise<boolean> {
     .select('end_date')
     .eq('is_active', true)
     .maybeSingle()
-  if (!data?.end_date) return false
-  const wat = new Date(new Date(data.end_date as string).getTime() + WAT_OFFSET_MS)
-  // getUTCDay() on the shifted clock is the WAT weekday; stepping back that
-  // many days always lands on the Sunday of the season's last weekend.
-  const lastSunday22 =
-    Date.UTC(wat.getUTCFullYear(), wat.getUTCMonth(), wat.getUTCDate(), 22, 0, 0) -
-    wat.getUTCDay() * 24 * 60 * 60 * 1000
-  return Date.now() < lastSunday22 - WAT_OFFSET_MS
+  return beforeGate((data?.end_date as string | undefined) ?? null)
 }
 
 async function apply() {

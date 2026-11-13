@@ -41,11 +41,17 @@ import AcademyScreen from '../../../components/AcademyScreen'
 import type { Prospect } from '../../../components/AcademyScreen'
 import { generateProspect, type Position } from '../../../lib/playerGenerator'
 import { bandOf } from '../../../lib/academy'
+import { rolloverGateIso } from '../../../lib/rolloverGate'
 
 const CLUB = 'Da Newbreed FC'
 
-/** a fixed Sunday 22:00 WAT, so the line reads the same on every run */
-const NEXT_ROLLOVER = '2026-11-22T21:00:00Z'
+/**
+ * A real season end, put through the real gate -- so this page shows what the
+ * live one would, rather than a hand-picked instant that happens to look
+ * right. 2026-11-22T23:59Z is the shape production stores; the gate it
+ * describes is the Sunday at 22:00 WAT, which is 21:00 UTC.
+ */
+const NEXT_ROLLOVER = rolloverGateIso('2026-11-22T23:59:00Z')
 
 const SIX: Prospect[] = [
   // Useful: the ordinary case, and the one most of them are
