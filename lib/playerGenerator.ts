@@ -28,6 +28,14 @@ import {
   type Attributes,
   type Profile,
 } from './engine/attributes'
+import {
+  INTAKE_AGE_MIN,
+  INTAKE_AGE_MAX,
+  PROSPECT_RATING_OFFSET,
+  PROSPECT_RATING_SPREAD,
+  PROSPECT_POTENTIAL_MIN,
+  PROSPECT_POTENTIAL_MAX,
+} from './academy'
 
 // ---------------------------------------------------------------- types
 
@@ -340,6 +348,39 @@ export function generateYouth(tier: Tier, position: Position): GeneratedPlayer {
  * for nothing either, wherever he goes. Ageing does the rest: at his age he
  * declines every season and is likely to retire within one or two.
  */
+/**
+ * A prospect for a club's youth academy (103).
+ *
+ * YOUNGER AND ROUGHER THAN generateYouth, and with further to go. He arrives
+ * at 16 to 18 rated a little BELOW his tier's floor, with a potential 8 to 20
+ * points above where he stands -- which is the only reason to keep a boy who
+ * cannot help the first team for a season or two instead of buying someone
+ * who can. Whether he reaches it is the manager's business: he grows on the
+ * ordinary rule in lib/ageing.ts, which pays for appearances he will not get
+ * while he is in there, so a training-focus slot is most of what he has.
+ *
+ * The rating and potential spreads are PROVISIONAL and live in lib/academy.ts
+ * with the rest of the academy's numbers.
+ */
+export function generateProspect(tier: Tier, position: Position): GeneratedPlayer {
+  const band = TIER_RATINGS[tier]
+  const rating = Math.max(
+    40,
+    band.min + PROSPECT_RATING_OFFSET + Math.floor(Math.random() * PROSPECT_RATING_SPREAD),
+  )
+  const player = buildPlayer(tier, position, new Set<string>(), rating)
+  const age = INTAKE_AGE_MIN + Math.floor(Math.random() * (INTAKE_AGE_MAX - INTAKE_AGE_MIN + 1))
+  const reach =
+    PROSPECT_POTENTIAL_MIN +
+    Math.floor(Math.random() * (PROSPECT_POTENTIAL_MAX - PROSPECT_POTENTIAL_MIN + 1))
+  return {
+    ...player,
+    age,
+    potential_rating: Math.min(99, rating + reach),
+    is_youth_player: true,
+  }
+}
+
 export function generateVeteran(tier: Tier, position: Position): GeneratedPlayer {
   const band = TIER_RATINGS[tier]
   const rating = clamp(band.avg + Math.floor(Math.random() * (band.max + 5 - band.avg + 1)), band.min, 97)

@@ -1,0 +1,172 @@
+/**
+ * Tactix FM — the youth academy  (/api/academy)
+ *
+ * GET   the club's prospects, its focus slots and how full its senior squad is
+ * POST  { action: 'promote' | 'release' | 'focus', playerId, on? }
+ *
+ * OWNERSHIP IS DECIDED IN THE DATABASE, NOT HERE. Every write goes through a
+ * function that takes the MANAGER, finds his club by `claimed_by` itself, and
+ * refuses anything whose academy_club_id is not that club -- promote_prospect
+ * and release_prospect raise NOT_YOURS, set_training_focus already did. This
+ * route never passes a club id in, so there is nothing here to forge.
+ *
+ * That matters more than usual, because a prospect is NOT private: `players`
+ * is readable with the publishable key that every browser holds (checked on
+ * production, 13 November 2026 -- all 3,880 rows came back). Anyone can SEE
+ * another club's academy. Nobody can touch it.
+ *
+ * The read below uses the service key like every other route in this app, so
+ * it is not the thing standing between one manager and another's squad; the
+ * writes are.
+ */
+
+import { NextResponse } from 'next/server'
+import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { ACADEMY_CAP, INTAKE } from '../../../lib/academy'
+
+export const dynamic = 'force-dynamic'
+
+const SENIOR_CAP = 28
+
+async function managerFrom(request: Request) {
+  const header = request.headers.get('authorization') ?? ''
+  const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
+  if (!token) return { error: 'You are not signed in.', status: 401 as const }
+
+  const { data, error } = await supabaseAdmin.auth.getUser(token)
+  if (error || !data?.user) {
+    return { error: 'Your session has expired. Sign in again.', status: 401 as const }
+  }
+  return { managerId: data.user.id }
+}
+
+function friendly(message: string): string {
+  if (message.includes('NO_CLUB')) return 'You have not claimed a club yet.'
+  if (message.includes('NOT_YOURS')) return 'That player is not in your academy.'
+  if (message.includes('SQUAD_FULL')) {
+    return `Your senior squad is full at ${SENIOR_CAP}. Sell or release someone first.`
+  }
+  if (message.includes('FOCUS_FULL')) {
+    return 'Every training-focus place is taken. Take one off another player first.'
+  }
+  return 'Could not do that just now.'
+}
+
+async function clubOf(managerId: string) {
+  const { data, error } = await supabaseAdmin
+    .from('clubs')
+    .select('id, name, training_facilities_level')
+    .eq('claimed_by', managerId)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  return data as { id: string; name: string; training_facilities_level: number | null } | null
+}
+
+export async function GET(request: Request) {
+  try {
+    const who = await managerFrom(request)
+    if ('error' in who) {
+      return NextResponse.json({ ok: false, error: who.error }, { status: who.status })
+    }
+
+    const club = await clubOf(who.managerId)
+    if (!club) {
+      return NextResponse.json({ ok: false, error: 'You have not claimed a club yet.' }, { status: 400 })
+    }
+
+    const { data: prospects, error: pErr } = await supabaseAdmin
+      .from('players')
+      .select('id, name, age, position, overall_rating, potential_rating, profile, training_focus')
+      .eq('academy_club_id', club.id)
+      .order('age', { ascending: false })
+      .order('overall_rating', { ascending: false })
+    if (pErr) throw new Error(pErr.message)
+
+    // the slots are the club's, shared with the senior squad (103)
+    const { count: focusUsed, error: fErr } = await supabaseAdmin
+      .from('players')
+      .select('id', { count: 'exact', head: true })
+      .or(`club_id.eq.${club.id},academy_club_id.eq.${club.id}`)
+      .eq('training_focus', true)
+    if (fErr) throw new Error(fErr.message)
+
+    const { count: squad, error: sErr } = await supabaseAdmin
+      .from('players')
+      .select('id', { count: 'exact', head: true })
+      .eq('club_id', club.id)
+    if (sErr) throw new Error(sErr.message)
+
+    return NextResponse.json({
+      ok: true,
+      clubName: club.name,
+      slots: club.training_facilities_level ?? 1,
+      focusUsed: focusUsed ?? 0,
+      squad: squad ?? 0,
+      squadCap: SENIOR_CAP,
+      cap: ACADEMY_CAP,
+      intake: INTAKE,
+      prospects: prospects ?? [],
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not read your academy.'
+    return NextResponse.json({ ok: false, error: message }, { status: 400 })
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const who = await managerFrom(request)
+    if ('error' in who) {
+      return NextResponse.json({ ok: false, error: who.error }, { status: who.status })
+    }
+
+    const body = (await request.json().catch(() => ({}))) as {
+      action?: string
+      playerId?: string
+      on?: boolean
+    }
+    const playerId = typeof body.playerId === 'string' ? body.playerId : ''
+    if (!playerId) {
+      return NextResponse.json({ ok: false, error: 'No player was named.' }, { status: 400 })
+    }
+
+    if (body.action === 'promote') {
+      const { data, error } = await supabaseAdmin.rpc('promote_prospect', {
+        p_manager: who.managerId,
+        p_player: playerId,
+      })
+      if (error) {
+        return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, result: data })
+    }
+
+    if (body.action === 'release') {
+      const { data, error } = await supabaseAdmin.rpc('release_prospect', {
+        p_manager: who.managerId,
+        p_player: playerId,
+      })
+      if (error) {
+        return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, result: data })
+    }
+
+    if (body.action === 'focus') {
+      const { data, error } = await supabaseAdmin.rpc('set_training_focus', {
+        p_manager: who.managerId,
+        p_player: playerId,
+        p_on: Boolean(body.on),
+      })
+      if (error) {
+        return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, result: data })
+    }
+
+    return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not change your academy.'
+    return NextResponse.json({ ok: false, error: message }, { status: 400 })
+  }
+}

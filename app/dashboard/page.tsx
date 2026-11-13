@@ -685,6 +685,7 @@ export default function DashboardPage() {
               <i />
               <span>{data?.squadSize ?? 0} players</span>
               <Link href="/training">Training</Link>
+              <Link href="/academy">Academy</Link>
               <Link href="/squad">Change</Link>
             </div>
           </section>

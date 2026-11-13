@@ -50,11 +50,18 @@ import { ATTRIBUTE_NAMES } from './engine/attributes'
 import { rolesForShape } from './aiStyle'
 import {
   generateYouth,
+  generateProspect,
   rescaleAttributes,
   type GeneratedPlayer,
   type Position,
   type Tier,
 } from './playerGenerator'
+import {
+  ACADEMY_ROLE,
+  INTAKE,
+  intakeSize,
+  leavesNow,
+} from './academy'
 
 const R = Math.random
 const int = (lo: number, hi: number) => lo + Math.floor(R() * (hi - lo + 1))
@@ -77,6 +84,18 @@ const retireChance = (age: number) => (age >= 38 ? 1 : RETIRE_CHANCE[age] ?? 0)
 const PRIZE_BRONZE = [40000, 25000, 15000]
 const TIER_SCALE: Record<string, number> = { Bronze: 1, Silver: 2.5, Gold: 5.5, Platinum: 11.25, Elite: 22.5 }
 
+/**
+ * 103: the positions an academy intake is drawn from. One goalkeeper in
+ * thirteen, which is roughly the share of a squad that keeps goal, so a
+ * manager is not handed three of them.
+ */
+const INTAKE_SHAPE = [
+  'GK',
+  'CB', 'CB', 'LB', 'RB',
+  'CDM', 'CM', 'CM', 'CAM', 'LM', 'RM',
+  'ST', 'ST', 'CF', 'LW', 'RW',
+]
+
 const LINE: Record<string, 'GK' | 'D' | 'M' | 'F'> = {
   GK: 'GK',
   CB: 'D', LB: 'D', RB: 'D', LWB: 'D', RWB: 'D',
@@ -95,6 +114,7 @@ interface Row {
   squad_role: string | null
   retiring: boolean | null
   apps: number | null
+  academy_club_id: string | null
   is_star: boolean | null
   training_focus: boolean | null
   [attr: string]: unknown
@@ -107,6 +127,19 @@ export interface AgeingPlan {
   retire: { id: string; club_id: string | null }[]
   youth: Record<string, unknown>[]
   roles: { id: string; squad_role: string }[]
+  /** 103: this season's academy intake, as whole player rows */
+  academy: Record<string, unknown>[]
+  /** 103: the ids of prospects who have aged out and are released */
+  academy_out: string[]
+  /** 103: one row per thing a manager must be told, written once */
+  notices: {
+    club_id: string
+    kind: string
+    title: string
+    body: string
+    href: string | null
+    subject_id: string | null
+  }[]
   prizes: { manager_id: string; amount: number }[]
 }
 
@@ -117,6 +150,9 @@ export interface AgeingSummary {
   retired: number
   flaggedToRetire: number
   youth: number
+  academyIntake: number
+  academyOut: number
+  academyFull: number
   prizes: { club: string; position: number; amount: number }[]
 }
 
@@ -161,10 +197,14 @@ export async function buildAgeingPlan(
     const { data, error } = await db
       .from('players')
       .select(
-        'id, club_id, market_tier, position, age, overall_rating, potential_rating, squad_role, retiring, apps, is_star, training_focus, ' +
+        'id, club_id, market_tier, academy_club_id, position, age, overall_rating, potential_rating, squad_role, retiring, apps, is_star, training_focus, ' +
           'pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
       )
-      .or('club_id.not.is.null,market_tier.not.is.null')
+      // A PROSPECT IS AT NO CLUB AND ON NO MARKET (103), so the two-way or
+      // that has selected everyone since 031 would leave him out -- and a boy
+      // who is never read is never aged and never grows, which is the one
+      // thing an academy has to do.
+      .or('club_id.not.is.null,market_tier.not.is.null,academy_club_id.not.is.null')
       .order('id')
       .range(from, from + 999)
     if (error) throw new Error(`Could not read players: ${error.message}`)
@@ -179,12 +219,17 @@ export async function buildAgeingPlan(
     retire: [],
     youth: [],
     roles: [],
+    academy: [],
+    academy_out: [],
+    notices: [],
     prizes: [],
   }
-  const summary: AgeingSummary = { players: 0, grew: 0, declined: 0, retired: 0, flaggedToRetire: 0, youth: 0, prizes: [] }
+  const summary: AgeingSummary = { players: 0, grew: 0, declined: 0, retired: 0, flaggedToRetire: 0, youth: 0, academyIntake: 0, academyOut: 0, academyFull: 0, prizes: [] }
 
   // what each club looks like once the season has done its work
   const squads = new Map<string, { id: string; position: string; rating: number; role: string; youth?: boolean }[]>()
+  /** 103: each club's academy, keyed by club, with each boy's age AFTER ageing */
+  const academies = new Map<string, { id: string; age: number }[]>()
   const retiredFrom = new Map<string, { position: string; role: string }[]>()
 
   for (const p of rows) {
@@ -235,6 +280,20 @@ export async function buildAgeingPlan(
       for (const a of ATTRIBUTE_NAMES) update[a] = attrs[a]
     }
     plan.updates.push(update)
+
+    /**
+     * 103: a prospect is aged and grown by the rule above like anybody else
+     * -- no second system, no separate curve. All that is different is what
+     * happens next: he is asked whether he is still young enough to be in
+     * there, and he is NOT added to the senior squad below, because
+     * `if (p.club_id)` is false for him and always will be while he is a
+     * prospect.
+     */
+    if (p.academy_club_id) {
+      const list = academies.get(p.academy_club_id) ?? []
+      list.push({ id: p.id, age })
+      academies.set(p.academy_club_id, list)
+    }
 
     if (p.club_id) {
       const list = squads.get(p.club_id) ?? []
@@ -293,6 +352,82 @@ export async function buildAgeingPlan(
     const refill = [...gone.map((g) => g.position).filter((pos) => pos !== 'GK'), 'CM', 'CB', 'ST']
     let i = 0
     while (squad.length < 18) addYouth(refill[i++ % refill.length], 'Reserve')
+  }
+
+  /**
+   * ---- the academy (103)
+   *
+   * AFTER the senior squads are settled, because promotion is the manager's
+   * act and nothing here may put a boy into a first team -- not to replace a
+   * retirement, not to make up eighteen, not ever. The holes above are filled
+   * by generateYouth exactly as they were before this file knew about
+   * academies.
+   *
+   * THREE THINGS HAPPEN, IN THIS ORDER, AND THE ORDER MATTERS:
+   *
+   *   1. the boys who have aged out leave, which frees their places;
+   *   2. the intake is sized against what is left, so a departure this
+   *      rollover makes room for an arrival in the same rollover;
+   *   3. the manager is told which of the two happened to him.
+   *
+   * HUMAN CLUBS ONLY. An AI club has nobody to choose whom to promote, and an
+   * academy nobody tends is a pile of rows. A club that LOSES its manager
+   * therefore stops receiving an intake and keeps whatever it has -- see the
+   * note on that decision in the release report; it is not settled.
+   */
+  for (const [clubId, club] of clubs) {
+    if (!club.claimed_by) continue
+    const tier = (club.league_tier as Tier) ?? 'Bronze'
+    const here = academies.get(clubId) ?? []
+
+    const leaving = here.filter((b) => leavesNow(b.age))
+    for (const b of leaving) {
+      plan.academy_out.push(b.id)
+      summary.academyOut++
+    }
+
+    const staying = here.length - leaving.length
+    const take = intakeSize(staying)
+
+    for (let i = 0; i < take; i += 1) {
+      const position = INTAKE_SHAPE[Math.floor(R() * INTAKE_SHAPE.length)]
+      const y: GeneratedPlayer = generateProspect(tier, position as Position)
+      plan.academy.push({
+        ...y,
+        id: crypto.randomUUID(),
+        academy_club_id: clubId,
+        squad_role: ACADEMY_ROLE,
+        freshness: 100,
+        injured_for: 0,
+        apps: 0,
+        push: 0,
+        retiring: false,
+      })
+      summary.academyIntake++
+    }
+
+    if (take === 0) summary.academyFull++
+
+    const told =
+      take === INTAKE
+        ? `${take} prospects joined your academy.`
+        : take > 0
+          ? `${take} ${take === 1 ? 'prospect' : 'prospects'} joined your academy. There was room for ${take} of ${INTAKE}.`
+          : 'Your academy was full, so no prospects joined this season. Release someone to make room.'
+
+    const left =
+      leaving.length > 0
+        ? ` ${leaving.length} ${leaving.length === 1 ? 'boy has' : 'boys have'} aged out and left.`
+        : ''
+
+    plan.notices.push({
+      club_id: clubId,
+      kind: 'academy',
+      title: take > 0 ? 'Your academy intake' : 'Your academy is full',
+      body: told + left,
+      href: '/academy',
+      subject_id: season.id,
+    })
   }
 
   // ---- prizes: the top three of each league, if they took part properly
