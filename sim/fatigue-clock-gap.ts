@@ -118,22 +118,38 @@ function assertRouteStillReadsThisWay() {
   const t = readFileSync(ROUTE, 'utf8').replace(/\r\n/g, '\n')
   const body = t.slice(t.indexOf('async function restoreFinished()'))
     .slice(0, t.slice(t.indexOf('async function restoreFinished()')).indexOf('\n}\n') + 3)
-  const needs: [string, string][] = [
-    ["selects only status 'live'", ".eq('status', 'live')"],
-    ['and only stats_applied false', ".eq('stats_applied', false)"],
-    ['and reads the clock in JavaScript', ".lte('full_time_at', new Date().toISOString())"],
-    ['and caps the page at twenty', '.limit(20)'],
-    ['restores lineups before fatigue', "db.rpc('restore_lineups'"],
-    ['then applies fatigue', "db.rpc('apply_match_fatigue'"],
-  ]
-  rule(`the selector under test, as ${ROUTE} actually writes it`)
-  for (const [what, needle] of needs) ok(what, body.includes(needle))
-  /* and the order of the two steps in run(), which is what creates the gap */
+  /**
+   * THIS FILE MODELS THE ROUTE AS IT WAS, AND THAT IS NOW THE POINT.
+   *
+   * It reproduced the defect against the path that shipped it. 101 and 102
+   * have since repaired that path: the route reaches a NULL full_time_at,
+   * reads what it is told, and makes the full-time call as ONE database
+   * function. So the old needles no longer match, and asserting them would
+   * only pin this file to a route nobody runs.
+   *
+   * What is asserted instead is the thing worth asserting: that the route
+   * has MOVED ON in each of the three ways, and the defect below is
+   * therefore history rather than a description of today. The reproduction
+   * itself is unchanged -- it installs the definitions as they were and
+   * shows what they did -- and that is still worth keeping, because it is
+   * the evidence the repair was built on.
+   */
+  rule(`${ROUTE} has moved on, and this file is the defect it moved on from`)
+  ok('the route no longer reads the clock only, so a NULL full_time_at is reached',
+    body.includes(".is('full_time_at', null)"))
+  ok('the route no longer makes the two calls separately',
+    !body.includes("db.rpc('restore_lineups'") && !body.includes("db.rpc('apply_match_fatigue'"))
+  ok('full time is now one database call', body.includes("db.rpc('apply_full_time'"))
+  /* and the order in run() is still what it was, which is what made the gap */
   const run = t.slice(t.indexOf('async function run('))
   const iRestore = run.indexOf('await restoreFinished()')
   const iFinish = run.indexOf('await finishDueMatches()')
-  ok('run() calls restoreFinished before finishDueMatches',
+  ok('run() still does the minutes before the completion',
     iRestore > 0 && iFinish > iRestore)
+  say()
+  say('   The two definitions this file installs are 086-era: the gap it')
+  say('   reproduces is between restoreFinished\'s clock and finish_matches\'')
+  say('   own, with nothing gating completion on the minutes being counted.')
   return body
 }
 

@@ -87,20 +87,6 @@ export async function POST(request: Request) {
 }
 
 /**
- * How many sides of a fixture have an eleven recorded, and so are sides
- * restore_lineups is expected to put back. Normally two.
- */
-function sidesWithASheet(lineup: unknown): number {
-  if (lineup === null || typeof lineup !== 'object') return 0
-  let n = 0
-  for (const side of ['home', 'away'] as const) {
-    const xi = (lineup as Record<string, { xi?: unknown }>)[side]?.xi
-    if (Array.isArray(xi) && xi.length > 0) n++
-  }
-  return n
-}
-
-/**
  * Undo this match's substitutions on every live match that has just ended, and
  * put the day's work into the players' legs (chat 40).
  *
@@ -194,28 +180,25 @@ async function restoreFinished(): Promise<{ blocked: string[]; done: number }> {
   for (const row of rows) {
     const id = String(row.id)
 
-    const sides = sidesWithASheet(row.lineup_before)
-    if (sides > 0) {
-      const { data: restored, error } = await db.rpc('restore_lineups', { p_match: id })
-      if (error) {
-        console.error('restore_lineups failed', id, error.message)
-        blocked.push(id)
-        continue
-      }
-      if (Number(restored) < sides) {
-        /* a stale snapshot: the eleven are not all at the club any more, or
-           the snapshot is malformed. Tiring whoever is in the XI now would
-           credit the wrong men, so this fixture waits. */
-        console.error('restore_lineups put back', Number(restored), 'of', sides,
-          'side(s)', id)
-        blocked.push(id)
-        continue
-      }
-    }
-
-    const { error } = await db.rpc('apply_match_fatigue', { p_match: id })
+    /**
+     * ONE CALL, ONE TRANSACTION (102).
+     *
+     * This was restore_lineups and then apply_match_fatigue, two RPCs and so
+     * two transactions, with nothing holding the squad between them. A side
+     * saved from the Squad page in that gap moved the appearance, the tired
+     * legs and the injury roll onto men who never played -- reproduced in
+     * sim/completion-waits.ts, where restore_lineups returned a complete and
+     * honest 2 and the attribution was still wrong.
+     *
+     * apply_full_time does both inside one transaction and requires every
+     * side with an eleven recorded to have gone back. Either both happen or
+     * neither does, and a fixture that fails stays live with fatigue_applied
+     * false, to be retried on the next tick -- which 101 makes safe, because
+     * it cannot be completed until this has succeeded.
+     */
+    const { error } = await db.rpc('apply_full_time', { p_match: id })
     if (error) {
-      console.error('apply_match_fatigue failed', id, error.message)
+      console.error('apply_full_time failed', id, error.message)
       blocked.push(id)
       continue
     }

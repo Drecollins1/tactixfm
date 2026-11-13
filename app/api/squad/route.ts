@@ -37,6 +37,17 @@ export const TACTICS = ['attacking', 'balanced', 'defensive', 'counter']
 const XI_SIZE = 11
 const BENCH_SIZE = 7
 
+/**
+ * What a manager is told when he tries to save a new permanent eleven while
+ * his match is being played (102). One sentence for what happened, one for
+ * where to go instead, and one so he knows nothing of his was lost.
+ */
+const MATCH_IN_PLAY_MESSAGE =
+  'Your match is being played, so your Starting XI and bench cannot be '
+  + 'changed until it ends. To change this match, use Team Management: '
+  + 'substitutions, your shape, your tactic and where each man stands all '
+  + 'work while the match is running. Nothing you have saved has been lost.'
+
 const GROUPS = {
   gk: { label: 'goalkeeper', positions: ['GK'] },
   def: { label: 'defenders', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'] },
@@ -736,6 +747,39 @@ export async function POST(request: Request) {
 
     // ---- Starting XI ------------------------------------------------------
     if (startingXI) {
+      /**
+       * NOT WHILE THEY ARE PLAYING (102).
+       *
+       * This saves the PERMANENT eleven and bench, and the live engine
+       * re-reads the Starting XI from `players` on every tick -- so saving a
+       * new one mid-match is an uncontrolled substitution, which is why 084
+       * already refuses replace_squad outright while a match is live.
+       *
+       * THE REAL GUARD IS IN set_lineup, inside the same transaction as the
+       * write. This one is here for two reasons and neither of them is
+       * safety: the manager gets a sentence telling him where to go instead
+       * of an error code, and the two `plays`/`push` resets that run either
+       * side of set_lineup never fire for a save that was going to be
+       * refused anyway. A check here cannot BE the protection -- it is a
+       * different transaction, and a match can go live between this question
+       * and that answer -- which is exactly why the database asks again.
+       */
+      const { data: inPlay, error: inPlayErr } = await supabaseAdmin
+        .from('matches')
+        .select('id')
+        .in('status', ['live', 'in_progress'])
+        .or(`home_club_id.eq.${club.id},away_club_id.eq.${club.id}`)
+        .limit(1)
+      if (inPlayErr) {
+        return NextResponse.json(
+          { ok: false, error: 'Could not check whether your match is running. Try again.' },
+          { status: 400 },
+        )
+      }
+      if ((inPlay ?? []).length > 0) {
+        return NextResponse.json({ ok: false, error: MATCH_IN_PLAY_MESSAGE }, { status: 409 })
+      }
+
       const unique = Array.from(new Set(startingXI))
       if (unique.length !== XI_SIZE) {
         return NextResponse.json(
@@ -896,6 +940,15 @@ export async function POST(request: Request) {
       })
 
       if (lineupErr) {
+        /**
+         * The database asked again, in the transaction that does the writing,
+         * and the match went live between our question and its answer (102).
+         * Same sentence the manager would have got a moment earlier.
+         */
+        if (lineupErr.message.includes('MATCH_IN_PLAY')) {
+          return NextResponse.json(
+            { ok: false, error: MATCH_IN_PLAY_MESSAGE }, { status: 409 })
+        }
         throw new Error(
           lineupErr.message.startsWith('SUSPENDED: ')
             /* the reason and the matches remaining come straight from the

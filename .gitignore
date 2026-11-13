@@ -177,3 +177,7 @@ lib/engine/match-engine.before.ts
 # production actually holds them, with their grants.
 !.release/wsqkmdopnqsipteswngx-finish-matches-before.sql
 !.release/wsqkmdopnqsipteswngx-finish-matches-before.json
+
+# sim/squad-waits-for-the-whistle.ts: the bench rows, the fixture and the
+# function definitions it puts back.
+.squad-waits/
