@@ -87,6 +87,20 @@ export async function POST(request: Request) {
 }
 
 /**
+ * How many sides of a fixture have an eleven recorded, and so are sides
+ * restore_lineups is expected to put back. Normally two.
+ */
+function sidesWithASheet(lineup: unknown): number {
+  if (lineup === null || typeof lineup !== 'object') return 0
+  let n = 0
+  for (const side of ['home', 'away'] as const) {
+    const xi = (lineup as Record<string, { xi?: unknown }>)[side]?.xi
+    if (Array.isArray(xi) && xi.length > 0) n++
+  }
+  return n
+}
+
+/**
  * Undo this match's substitutions on every live match that has just ended, and
  * put the day's work into the players' legs (chat 40).
  *
@@ -97,25 +111,118 @@ export async function POST(request: Request) {
  *
  * apply_match_fatigue refuses to run twice on the same match, so a second pass
  * of the scheduler cannot tire a squad twice.
+ *
+ * ---------------------------------------------------------------------------
+ * 101: THIS STEP IS NOW A PREREQUISITE OF COMPLETION, NOT A COURTESY.
+ *
+ * Four completed fixtures on production have `fatigue_applied = false` and
+ * never will be fatigued. The cause is reproduced in sim/fatigue-clock-gap.ts:
+ * this function reads the clock, `finish_matches` reads it again a moment
+ * later, and a match whose full time falls between the two is completed --
+ * `status = 'completed', stats_applied = true`, one statement -- having never
+ * been fatigued. After that it matches neither selector, so no later tick can
+ * find it. The two reads are not even on the same clock: this one is the
+ * runtime's, the other the database's.
+ *
+ * 101 adds `and fatigue_applied = true` to finish_matches, so a fixture
+ * cannot be completed until its played minutes have been applied. That makes
+ * THIS function the thing that lets a match finish, and three things follow:
+ *
+ *   1. It must reach every fixture finish_matches would otherwise complete,
+ *      including one whose full_time_at is NULL. `.lte()` excludes NULL, so
+ *      that case was invisible here and completed there -- the same loss by a
+ *      second route. Asked as two queries rather than one `.or()` string
+ *      because these filters are exactly what sim/fatigue-clock-gap.ts models.
+ *
+ *   2. A fixture whose work did not succeed must NOT be left for
+ *      finish_matches to complete anyway. Both results are now read. They
+ *      were discarded, and supabase-js returns an error as { error } rather
+ *      than throwing, so a call that failed looked exactly like one that was
+ *      never made.
+ *
+ *   3. restore_lineups REPORTS A COUNT, and that count matters. It restores
+ *      a side only when the recorded eleven are all still at the club and the
+ *      snapshot is well formed; otherwise it skips that side, returns
+ *      normally, and the squad stands as it is. A skipped side means the men
+ *      about to be tired and credited with an appearance are whoever is in
+ *      the XI now -- which is why `error === null` is not the test. The test
+ *      is that it put back every side that has an eleven recorded.
+ *
+ * A fixture that fails any of this stays live and is retried on the next
+ * tick. That is safe to do, and not by assumption: while a match is live,
+ * `complete_offer` refuses a transfer involving either club (050),
+ * `replace_squad` refuses outright (084), and `whyKickoffWaits` holds that
+ * club's next fixture at EARLIER_MATCH_LIVE -- so no other fixture can move
+ * these players either. `set_lineup` has NO such guard and a manager may
+ * re-pick while the fixture waits, which is exactly what restore_lineups
+ * undoes immediately before the fatigue call, and why point 3 is enforced.
+ *
+ * The cost is real and is deliberately visible: a fixture that can never be
+ * fatigued now stays live instead of quietly completing without its
+ * statistics, and that holds up its clubs' next fixture. Blocked ids are
+ * returned so run() can say so out loud.
  */
-async function restoreFinished() {
-  // EVERY match that has just ended, not only the ones somebody paused.
-  // The old query asked for lineup_before, which is set only when a manager
-  // makes a substitution -- so most matches would have tired nobody.
-  const { data } = await db
+async function restoreFinished(): Promise<{ blocked: string[]; done: number }> {
+  const cutoff = new Date().toISOString()
+  const blocked: string[] = []
+  let done = 0
+
+  /* every fixture finish_matches could complete: full time passed, or none
+     recorded at all. Two queries, because `.lte()` does not match NULL. */
+  const due = await db
     .from('matches')
     .select('id, lineup_before')
     .eq('status', 'live')
     .eq('stats_applied', false)
-    .lte('full_time_at', new Date().toISOString())
+    .lte('full_time_at', cutoff)
+    .limit(20)
+  const never = await db
+    .from('matches')
+    .select('id, lineup_before')
+    .eq('status', 'live')
+    .eq('stats_applied', false)
+    .is('full_time_at', null)
     .limit(20)
 
-  for (const row of data ?? []) {
-    if (row.lineup_before !== null) {
-      await db.rpc('restore_lineups', { p_match: row.id })
+  if (due.error) console.error('restoreFinished: due', due.error.message)
+  if (never.error) console.error('restoreFinished: null full_time_at', never.error.message)
+
+  const seen = new Set<string>()
+  const rows = [...(due.data ?? []), ...(never.data ?? [])]
+    .filter((r) => (seen.has(String(r.id)) ? false : (seen.add(String(r.id)), true)))
+
+  for (const row of rows) {
+    const id = String(row.id)
+
+    const sides = sidesWithASheet(row.lineup_before)
+    if (sides > 0) {
+      const { data: restored, error } = await db.rpc('restore_lineups', { p_match: id })
+      if (error) {
+        console.error('restore_lineups failed', id, error.message)
+        blocked.push(id)
+        continue
+      }
+      if (Number(restored) < sides) {
+        /* a stale snapshot: the eleven are not all at the club any more, or
+           the snapshot is malformed. Tiring whoever is in the XI now would
+           credit the wrong men, so this fixture waits. */
+        console.error('restore_lineups put back', Number(restored), 'of', sides,
+          'side(s)', id)
+        blocked.push(id)
+        continue
+      }
     }
-    await db.rpc('apply_match_fatigue', { p_match: row.id })
+
+    const { error } = await db.rpc('apply_match_fatigue', { p_match: id })
+    if (error) {
+      console.error('apply_match_fatigue failed', id, error.message)
+      blocked.push(id)
+      continue
+    }
+    done++
   }
+
+  return { blocked, done }
 }
 
 /**
@@ -633,8 +740,28 @@ async function run(limit: number, leagueId: string | null) {
     // ---- 1. finish live matches that have reached full time --------------
     // Put every squad back to the XI its manager picked before kickoff first:
     // substitutions made during a match last for that match only.
-    await restoreFinished()
+    const fatigue = await restoreFinished()
     let finished = await finishDueMatches()
+
+    /**
+     * A FIXTURE THAT CANNOT BE FATIGUED NO LONGER COMPLETES (101), so it is
+     * held live until it can be -- and a hold that nobody is told about is
+     * the silent loss this change exists to end, wearing different clothes.
+     * It also keeps that club's next fixture waiting (EARLIER_MATCH_LIVE),
+     * so it is worth a message the first time rather than the tenth.
+     *
+     * alertOwner rations its own sending, so this costs an upsert a minute
+     * while something is wrong and nothing at all when nothing is.
+     */
+    if (fatigue.blocked.length) {
+      await alertOwner(
+        'fatigue-blocked',
+        `${fatigue.blocked.length} fixture(s) cannot be fatigued`,
+        `Held live until their played minutes can be applied, so they are not`
+        + ` completed without their statistics and their clubs' next fixtures`
+        + ` wait: ${fatigue.blocked.slice(0, 5).join(', ')}`,
+      )
+    }
 
     /**
      * A FRIENDLY THAT HAS ENDED SHOULD SAY SO WITHOUT BEING ASKED (057).

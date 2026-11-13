@@ -155,3 +155,18 @@ lib/engine/match-engine.before.ts
 # release's capture above.
 !.release/wsqkmdopnqsipteswngx-apply-match-fatigue-before.sql
 !.release/wsqkmdopnqsipteswngx-apply-match-fatigue-before.json
+
+# sim/fatigue-clock-gap.ts and sim/completion-waits.ts: the bench rows, the
+# fixtures and the function definitions they put back. Recordings of a
+# rehearsal database, written before the first write and read back after the
+# restore -- useful while a run is in flight and meaningless afterwards.
+.fatigue-clock-gap/
+.completion-waits/
+
+# the read-only capture query for the completion-waits release (101). It asks
+# production for finish_matches, restore_lineups and apply_match_fatigue with
+# their definitions, owner, security attribute, volatility and grants, and
+# writes nothing. Committed because the rollback for 101 must be built from
+# production's own finish_matches -- 086 records that production's coin rates
+# were never in any migration, so the repository is not the rollback.
+!.release/capture-finish-matches.sql
