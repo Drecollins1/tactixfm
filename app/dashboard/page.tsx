@@ -679,14 +679,26 @@ export default function DashboardPage() {
                 squad, not with the transfers: it is about the men you have
                 (Ola, 28 October). */}
             <div className="tx-setup">
-              <span>{shape}</span>
-              <i />
-              <span>{club.selected_tactic ?? 'balanced'}</span>
-              <i />
-              <span>{data?.squadSize ?? 0} players</span>
-              <Link href="/training">Training</Link>
-              <Link href="/academy">Academy</Link>
-              <Link href="/squad">Change</Link>
+              <span className="tx-sum">
+                <span>{shape}</span>
+                <i />
+                <span>{club.selected_tactic ?? 'balanced'}</span>
+                <i />
+                <span>{data?.squadSize ?? 0} players</span>
+              </span>
+              {/* THE THREE ACTIONS ARE ONE GROUP (Ola, 13 November, with a
+                  screenshot: "Change" had been left stranded on a line of its
+                  own under the card). They were three loose anchors in the
+                  same flex row as the summary, held right by a margin on the
+                  first of them -- which worked while there were two of them
+                  and broke the moment the academy made it three. Grouping
+                  them means the row can only wrap in one place: between the
+                  summary and all three, never through the middle of them. */}
+              <span className="tx-acts">
+                <Link href="/squad">Change tactics</Link>
+                <Link href="/training">Training</Link>
+                <Link href="/academy">Academy</Link>
+              </span>
             </div>
           </section>
 
@@ -1493,15 +1505,38 @@ const css = `
    .tx-setup lost its card for the same reason and is now the last row inside
    it, divided off by a rule rather than by a gap and a second border. The
    links keep a 44px target: the row is 13.5px text on 11px of padding either
-   side of a 1px rule, and the anchors stretch to the full row height. */
-.tx-setup{display:flex;align-items:center;gap:9px;padding-top:10px;
-  border-top:1px solid var(--line);font-size:13.5px;font-weight:600;flex-wrap:wrap}
+   side of a 1px rule, and the anchors stretch to the full row height.
+
+   TWO ROWS ON A PHONE, ONE ON A DESKTOP. Three loose anchors sharing a flex
+   row with the summary wrapped wherever they ran out of width, which on a
+   375px phone left "Change" alone on a line of its own beneath everything --
+   the thing Ola photographed. The summary and the actions are now two groups,
+   so the only place the row can break is BETWEEN them. On a phone they are
+   deliberately stacked and the three actions are spread across the full
+   width, which makes the break look chosen rather than survived; from 1024px,
+   where it has always fitted, the old single line is kept exactly. */
+.tx-setup{display:flex;flex-direction:column;align-items:stretch;gap:2px;
+  padding-top:10px;border-top:1px solid var(--line);font-size:13.5px;font-weight:600}
+.tx-sum{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;
+  padding:3px 0}
 .tx-setup i{width:3px;height:3px;border-radius:50%;background:var(--dim);opacity:.6;display:block}
+/* spread across the card, so three short words do not huddle in a corner */
+.tx-acts{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .tx-setup a{color:var(--bright);text-decoration:none;font-weight:600;
   display:inline-flex;align-items:center;min-height:44px;padding:0 4px}
-/* only the first link takes the free space, so the pair stays together on
-   the right rather than being pushed apart by two auto margins */
-.tx-setup a:first-of-type{margin-left:auto}
+/* the ends sit flush with the card's own edges rather than 4px inside them */
+.tx-acts a:first-child{padding-left:0}
+.tx-acts a:last-child{padding-right:0}
+
+@media (min-width:1024px){
+  /* where it already fits: the summary on the left, the three on the right,
+     exactly as the row read before the academy was added to it */
+  .tx-setup{flex-direction:row;align-items:center;gap:9px}
+  .tx-sum{flex:0 1 auto}
+  .tx-acts{margin-left:auto;justify-content:flex-end;gap:2px}
+  .tx-acts a:first-child{padding-left:4px}
+  .tx-acts a:last-child{padding-right:4px}
+}
 .tx-warn{margin:0;padding:12px 15px;border-radius:14px;font-size:13.5px;line-height:1.4;
   background:rgba(214,88,70,.12);border:1px solid rgba(214,88,70,.3);color:#E79585}
 .tx-warn b{color:#fff}
