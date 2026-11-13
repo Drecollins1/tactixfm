@@ -332,6 +332,23 @@ export default function TablePage() {
    */
   const anyForfeits = rows.some((r) => r.forfeited > 0)
 
+  /**
+   * IS IT THE VIEWER'S OWN CLUB THAT CANNOT GO UP?
+   *
+   * The tag beside a club is for anyone reading the table. The sentence
+   * under it is addressed to the manager it affects -- "you joined after
+   * this season began" -- so it is shown only when the ineligible club is
+   * HIS OWN. Nobody is told anything about somebody else's season, and a
+   * manager who can go up is told nothing at all.
+   *
+   * No new calculation: `eligible` is the same field the tag and the faded
+   * promotion mark already use, set where the rows are built from
+   * squad_selected_at against the season's first kickoff.
+   */
+  const mineIneligible = rows.some(
+    (r) => r.clubId === club?.id && r.human && !r.eligible,
+  )
+
   /** What a division is worth: the same scale the game pays by (chat 42). */
   const SCALE: Record<string, number> = {
     Bronze: 1, Silver: 2.5, Gold: 5.5, Platinum: 11.25, Elite: 22.5,
@@ -696,7 +713,14 @@ export default function TablePage() {
                         <a className="ce-clublink" href={`/club/${r.clubId}`}>
                           {r.name}
                         </a>
-                        {r.human && !r.eligible && <span className="ce-tag">New manager</span>}
+                        {/* "New manager" stated a fact about the person where
+                            the reader needs the consequence for the season:
+                            somebody top of the table with that beside his name
+                            had not been told he cannot go up. Same condition,
+                            same field -- only the words change. */}
+                        {r.human && !r.eligible && (
+                          <span className="ce-tag">No promotion this season</span>
+                        )}
                       </td>
                       <td className="num">{r.played}</td>
                       <td className="num">{r.won}</td>
@@ -820,6 +844,24 @@ export default function TablePage() {
                     <i className="faded" /> place held by a club that cannot go up
                   </span>
                 )}
+              </p>
+            )}
+
+            {/*
+              AND WHAT THAT TAG COSTS HIM, in his own words, to him alone.
+              The restriction is about the end-of-season LEAGUE PRIZE, not
+              about what he earns from matches -- a manager reading "prizes"
+              would otherwise reasonably fear his match coins were stopped
+              too, and they are not: those are paid per win and draw as
+              usual. The guide said something else again, promising half a
+              prize for nineteen matches that nothing in the game pays.
+            */}
+            {mineIneligible && (
+              <p className="ce-note">
+                You joined after this season began. Play the remaining
+                fixtures as normal; promotion and end-of-season league prizes
+                become available next season. Your match earnings are not
+                affected.
               </p>
             )}
 
