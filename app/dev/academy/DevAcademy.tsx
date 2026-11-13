@@ -19,29 +19,50 @@
  *   empty      nobody in there -- what a brand-new manager sees
  *   reject     every action is refused, so the error line can be read
  *   slow       every action takes two seconds, so the busy state can be read
+ *   generated  REAL generateProspect output, drawn fresh on every reload
+ *
+ * ILLUSTRATION OR OUTPUT -- THE PAGE SAYS WHICH. Every case but the last is
+ * written by hand, and hand-written rows are chosen to sit on the states the
+ * screen has to handle, not to be a fair sample of anything. So the page
+ * carries a banner saying so, and ?case=generated runs the real generator for
+ * a Bronze club so the two can be compared side by side. Reload it: the
+ * mixture changes, and most reloads contain nobody special, which is the
+ * honest shape of a 1-in-100 chance.
+ *
+ * THE HAND-WRITTEN SIX are a realistic MIXTURE under the weighted bands in
+ * lib/academy.ts: two who top out in the fifties, two in the sixties and
+ * seventies, one Outstanding and one Exceptional. A real intake of three
+ * would rarely look this good. It is a showcase of the range, on purpose.
  */
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import AcademyScreen from '../../../components/AcademyScreen'
 import type { Prospect } from '../../../components/AcademyScreen'
+import { generateProspect, type Position } from '../../../lib/playerGenerator'
+import { bandOf } from '../../../lib/academy'
 
 const CLUB = 'Da Newbreed FC'
 
 const SIX: Prospect[] = [
+  // Useful: the ordinary case, and the one most of them are
   { id: 'a1', name: 'E. Okonkwo', age: 20, position: 'CAM', overall_rating: 58, potential_rating: 74, profile: 'Playmaker', training_focus: true },
-  { id: 'a2', name: 'A. Touré', age: 18, position: 'ST', overall_rating: 51, potential_rating: 69, profile: 'Poacher', training_focus: true },
-  { id: 'a3', name: 'I. Mensah', age: 17, position: 'GK', overall_rating: 49, potential_rating: 66, profile: 'Sweeper Keeper', training_focus: false },
+  // Exceptional, 90+: about one boy in a hundred. Worth a focus place for years
+  { id: 'a2', name: 'A. Touré', age: 18, position: 'ST', overall_rating: 51, potential_rating: 92, profile: 'Poacher', training_focus: true },
+  // Limited: he will not make it, and the number says so plainly
+  { id: 'a3', name: 'I. Mensah', age: 17, position: 'GK', overall_rating: 49, potential_rating: 61, profile: 'Sweeper Keeper', training_focus: false },
   { id: 'a4', name: 'K. Adeyemi', age: 17, position: 'LB', overall_rating: 50, potential_rating: 58, profile: 'Overlapper', training_focus: false },
-  { id: 'a5', name: 'D. Nwachukwu', age: 16, position: 'CB', overall_rating: 48, potential_rating: 68, profile: 'Stopper', training_focus: false },
+  // Outstanding, in the 80s: roughly one boy in fourteen
+  { id: 'a5', name: 'D. Nwachukwu', age: 16, position: 'CB', overall_rating: 48, potential_rating: 86, profile: 'Stopper', training_focus: false },
   // no potential recorded at all: the row must still read sensibly
   { id: 'a6', name: 'B. Owusu', age: 16, position: 'CM', overall_rating: 48, potential_rating: null, profile: null, training_focus: false },
 ]
 
 const EIGHT: Prospect[] = [
   ...SIX,
-  { id: 'a7', name: 'M. Sarr', age: 19, position: 'RW', overall_rating: 54, potential_rating: 71, profile: 'Winger', training_focus: false },
-  { id: 'a8', name: 'C. Eze', age: 18, position: 'CDM', overall_rating: 52, potential_rating: 63, profile: 'Ball-Winner', training_focus: false },
+  // Good, mid-seventies: one in five
+  { id: 'a7', name: 'M. Sarr', age: 19, position: 'RW', overall_rating: 54, potential_rating: 79, profile: 'Winger', training_focus: false },
+  { id: 'a8', name: 'C. Eze', age: 18, position: 'CDM', overall_rating: 52, potential_rating: 66, profile: 'Ball-Winner', training_focus: false },
 ]
 
 /** two in their last season -- the warning, and the warning on a focused boy */
@@ -51,12 +72,37 @@ const AGEING: Prospect[] = [
   { id: 'b3', name: 'T. Oyelaran', age: 17, position: 'RB', overall_rating: 49, potential_rating: 70, profile: 'Overlapper', training_focus: false },
 ]
 
+/** six real draws for a Bronze club, exactly as the generator makes them */
+function drawSix(): Prospect[] {
+  const spots: Position[] = ['GK', 'CB', 'LB', 'CM', 'RW', 'ST']
+  return spots.map((position, i) => {
+    const g = generateProspect('Bronze', position)
+    return {
+      id: `g${i}`,
+      name: g.name,
+      age: g.age,
+      position: g.position,
+      overall_rating: g.overall_rating,
+      potential_rating: g.potential_rating,
+      profile: g.profile ?? null,
+      training_focus: false,
+    }
+  })
+}
+
 export default function DevAcademy() {
   const params = useSearchParams()
   const which = params.get('case') ?? 'normal'
 
   const start =
-    which === 'full' ? EIGHT : which === 'ageing' ? AGEING : which === 'empty' ? [] : SIX
+    which === 'generated'
+      ? []
+      : which === 'full'
+        ? EIGHT
+        : which === 'ageing'
+          ? AGEING
+          : which === 'empty'
+            ? [] : SIX
 
   const [prospects, setProspects] = useState<Prospect[]>(start)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -64,6 +110,32 @@ export default function DevAcademy() {
   const [flash, setFlash] = useState<string | null>(null)
   const [squad, setSquad] = useState(which === 'squadfull' ? 28 : 22)
   const inFlight = useRef(false)
+
+  /**
+   * REAL OUTPUT, AND IT HAS TO BE DRAWN AFTER MOUNT.
+   *
+   * This page is statically prerendered, so drawing during render made the
+   * server's six and the browser's six different and React refused to
+   * hydrate -- caught by the console, not by eye. Drawing in an effect means
+   * the server renders an empty list and the browser fills it, which is both
+   * correct and honest: these numbers exist only in the browser.
+   *
+   * Six rather than three, because three is too few to show a spread at all.
+   */
+  useEffect(() => {
+    if (which !== 'generated') return
+    let alive = true
+    // the draw is handed to a microtask for the same reason the training page
+    // splits reading from applying: react-hooks/set-state-in-effect fires on a
+    // setState called straight from an effect body. `alive` also stops a draw
+    // landing on a screen the reader has already left.
+    Promise.resolve().then(() => {
+      if (alive) setProspects(drawSix())
+    })
+    return () => {
+      alive = false
+    }
+  }, [which])
 
   const slots = 3
   const focusUsed = prospects.filter((p) => p.training_focus).length
@@ -95,6 +167,15 @@ export default function DevAcademy() {
       squad={squad}
       squadCap={28}
       prospects={prospects}
+      banner={
+        which === 'generated'
+          ? prospects.length === 0
+            ? 'GENERATED. Drawing six real generateProspect() prospects for a Bronze club\u2026'
+            : `GENERATED. Real generateProspect() draws for a Bronze club, made fresh in your browser on load -- ${prospects
+                .map((d) => `${d.potential_rating} ${bandOf(d.potential_rating ?? 0)}`)
+                .join(', ')}. Reload for another six.`
+          : 'ILLUSTRATIVE. These rows are written by hand to show the screen\u2019s states and the full range of ceilings. They are not generator output, and a real intake of three would rarely look this good. Use ?case=generated for the real thing.'
+      }
       loading={false}
       error={error}
       flash={flash}

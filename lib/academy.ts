@@ -42,18 +42,88 @@ export const LEAVE_AT_AGE = 21
 export const FINAL_SEASON_AGE = LEAVE_AT_AGE - 1
 
 /**
- * PROVISIONAL, awaiting Ola's decision. A prospect starts BELOW his tier's
- * floor -- he is fifteen months younger than the youths the game already
- * makes -- and is given a wider potential than they are, which is the whole
- * reason to keep one rather than buy a ready-made player.
- *
- * Bronze (floor 50) therefore produces 48-53 now, 56-73 at his ceiling.
- * generateYouth by comparison makes 50-55 now, 54-65 at the ceiling.
+ * STARTING ABILITY IS UNCHANGED, and is still PROVISIONAL. A prospect starts
+ * a little BELOW his tier's floor -- he is younger than the youths the game
+ * already makes. Bronze (floor 50) therefore produces 48-53 on arrival.
  */
 export const PROSPECT_RATING_OFFSET = -2
 export const PROSPECT_RATING_SPREAD = 6
-export const PROSPECT_POTENTIAL_MIN = 8
-export const PROSPECT_POTENTIAL_MAX = 20
+
+/**
+ * POTENTIAL IS DRAWN AS A CEILING, NOT AS HEADROOM (Ola, 13 November 2026:
+ * the old rating + 8-20 gave Bronze a ceiling of 56-73, "too restrictive",
+ * and no Bronze club could ever find somebody special).
+ *
+ * The old rule added a spread to the boy's rating, so his tier decided his
+ * ceiling: a Bronze intake could not reach the 80s however lucky the club
+ * was. This draws an ABSOLUTE ceiling from weighted bands instead, and the
+ * bands are the same for every tier -- which is the point. A Bronze club has
+ * exactly the same one-in-a-hundred chance of a 90+ boy as an Elite one.
+ * Nothing about the facility, the league or the manager changes the odds.
+ *
+ * MOST OF THEM ARE STILL ORDINARY. Roughly seven in ten top out below 75, so
+ * the academy stays what it was meant to be -- a source of squad players with
+ * the occasional one worth waiting for, not a free route to a great side.
+ *
+ * A CEILING IS NOT A PROMISE. Nothing here changes how fast anybody grows:
+ * lib/ageing.ts still pays for appearances and training focus and still caps
+ * at potential. A boy with a ceiling of 93 who never plays is a boy who
+ * retires at 58 with a 93 printed under his name. That is the whole tension
+ * the academy is for.
+ */
+export interface PotentialBand {
+  name: string
+  min: number
+  max: number
+  weight: number
+}
+
+export const POTENTIAL_BANDS: PotentialBand[] = [
+  { name: 'Limited', min: 55, max: 64, weight: 35 },
+  { name: 'Useful', min: 65, max: 74, weight: 37 },
+  { name: 'Good', min: 75, max: 84, weight: 20 },
+  { name: 'Outstanding', min: 85, max: 89, weight: 7 },
+  { name: 'Exceptional', min: 90, max: 99, weight: 1 },
+]
+
+/** The game's ceiling, as lib/ageing.ts enforces it. */
+export const RATING_MAX = 99
+
+/**
+ * Even a prospect whose ability already stands above the band he drew keeps
+ * this much room, so a high-tier boy is never born finished. Without it an
+ * Elite prospect of 77 who drew the Limited band would have a ceiling of 77.
+ */
+export const POTENTIAL_MIN_HEADROOM = 4
+
+/** The band a drawn ceiling belongs to, for reporting. */
+export function bandOf(potential: number): string {
+  for (const b of POTENTIAL_BANDS) if (potential >= b.min && potential <= b.max) return b.name
+  return potential > RATING_MAX ? 'Exceptional' : 'Below the bands'
+}
+
+/**
+ * A prospect's ceiling. Weighted band, uniform inside it, then two floors:
+ * it can never be below his ability, and never below his ability plus the
+ * guaranteed headroom. Capped at the game's own 99.
+ *
+ * `rnd` is injectable so sim/academy-potential.ts can sample it and so a
+ * test can make it deterministic.
+ */
+export function drawPotential(rating: number, rnd: () => number = Math.random): number {
+  const total = POTENTIAL_BANDS.reduce((n, b) => n + b.weight, 0)
+  let roll = rnd() * total
+  let band = POTENTIAL_BANDS[POTENTIAL_BANDS.length - 1]
+  for (const b of POTENTIAL_BANDS) {
+    if (roll < b.weight) {
+      band = b
+      break
+    }
+    roll -= b.weight
+  }
+  const drawn = band.min + Math.floor(rnd() * (band.max - band.min + 1))
+  return Math.min(RATING_MAX, Math.max(drawn, rating + POTENTIAL_MIN_HEADROOM, rating))
+}
 
 /** The squad_role a prospect carries. He is in no senior squad at all. */
 export const ACADEMY_ROLE = 'Academy'

@@ -646,7 +646,12 @@ async function main() {
     rule('13  nothing else moved')
     const senior = await one<{ id: string }>(
       db,
-      `select id from players where club_id = $1 and coalesce(training_focus, false) = false
+      // NOT a free veteran: he is worth 0 by design, so without this the case
+      // passes or fails on which row happens to sort first
+      `select id from players
+        where club_id = $1
+          and coalesce(training_focus, false) = false
+          and coalesce(no_fee, false) = false
         order by id limit 1`,
       [club.id],
     )

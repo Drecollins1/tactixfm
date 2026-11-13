@@ -33,8 +33,7 @@ import {
   INTAKE_AGE_MAX,
   PROSPECT_RATING_OFFSET,
   PROSPECT_RATING_SPREAD,
-  PROSPECT_POTENTIAL_MIN,
-  PROSPECT_POTENTIAL_MAX,
+  drawPotential,
 } from './academy'
 
 // ---------------------------------------------------------------- types
@@ -351,16 +350,19 @@ export function generateYouth(tier: Tier, position: Position): GeneratedPlayer {
 /**
  * A prospect for a club's youth academy (103).
  *
- * YOUNGER AND ROUGHER THAN generateYouth, and with further to go. He arrives
- * at 16 to 18 rated a little BELOW his tier's floor, with a potential 8 to 20
- * points above where he stands -- which is the only reason to keep a boy who
- * cannot help the first team for a season or two instead of buying someone
- * who can. Whether he reaches it is the manager's business: he grows on the
- * ordinary rule in lib/ageing.ts, which pays for appearances he will not get
- * while he is in there, so a training-focus slot is most of what he has.
+ * YOUNGER AND ROUGHER THAN generateYouth, and with much further to go. He
+ * arrives at 16 to 18 rated a little BELOW his tier's floor, which is the
+ * only reason to keep a boy who cannot help the first team for a season or
+ * two instead of buying someone who can.
  *
- * The rating and potential spreads are PROVISIONAL and live in lib/academy.ts
- * with the rest of the academy's numbers.
+ * HIS CEILING IS DRAWN, NOT ADDED. drawPotential picks an absolute ceiling
+ * from weighted bands in lib/academy.ts -- the same bands at every tier, so a
+ * Bronze club's one-in-a-hundred chance of an exceptional boy is the same as
+ * an Elite club's. Most of them top out below 75 all the same.
+ *
+ * Whether he ever reaches it is the manager's business: he grows on the
+ * ordinary rule in lib/ageing.ts, which pays for appearances he will not get
+ * while he is in there, so a training-focus place is most of what he has.
  */
 export function generateProspect(tier: Tier, position: Position): GeneratedPlayer {
   const band = TIER_RATINGS[tier]
@@ -370,13 +372,11 @@ export function generateProspect(tier: Tier, position: Position): GeneratedPlaye
   )
   const player = buildPlayer(tier, position, new Set<string>(), rating)
   const age = INTAKE_AGE_MIN + Math.floor(Math.random() * (INTAKE_AGE_MAX - INTAKE_AGE_MIN + 1))
-  const reach =
-    PROSPECT_POTENTIAL_MIN +
-    Math.floor(Math.random() * (PROSPECT_POTENTIAL_MAX - PROSPECT_POTENTIAL_MIN + 1))
   return {
     ...player,
     age,
-    potential_rating: Math.min(99, rating + reach),
+    // an absolute ceiling from weighted bands, the same bands for every tier
+    potential_rating: drawPotential(rating),
     is_youth_player: true,
   }
 }

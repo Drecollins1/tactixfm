@@ -48,6 +48,13 @@ export interface AcademyScreenProps {
   squad: number
   squadCap: number
   prospects: Prospect[]
+  /**
+   * A line above the list saying what these rows ARE. The fixtures page uses
+   * it to say, in the page itself rather than in a comment nobody opens,
+   * whether a reader is looking at hand-written illustrations or at real
+   * generateProspect output. The live page passes nothing and shows nothing.
+   */
+  banner?: string
   loading: boolean
   error: string | null
   flash: string | null
@@ -65,6 +72,7 @@ export default function AcademyScreen({
   squad,
   squadCap,
   prospects,
+  banner,
   loading,
   error,
   flash,
@@ -113,6 +121,7 @@ export default function AcademyScreen({
         </span>
       </div>
 
+      {banner && <p className="ac-banner">{banner}</p>}
       {error && <p className="ac-err">{error}</p>}
       {flash && <p className="ac-flash">{flash}</p>}
 
@@ -236,6 +245,10 @@ const css = `
 .ac-stats b i{font-style:normal;font-size:12px;color:var(--dim);font-weight:600}
 .ac-stats small{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
 .ac-stats .warn b{color:var(--amber)}
+
+.ac-banner{background:rgba(233,180,76,.1);border:1px dashed rgba(233,180,76,.45);
+  color:var(--amber);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.45;
+  margin:0 0 12px}
 
 .ac-err{background:rgba(224,113,79,.12);border:1px solid rgba(224,113,79,.4);color:#F3B9A5;
   border-radius:8px;padding:8px 10px;font-size:14px;margin:0 0 12px}
