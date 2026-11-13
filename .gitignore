@@ -134,3 +134,8 @@ lib/engine/match-engine.before.ts
 !.release/wsqkmdopnqsipteswngx-before.sql
 !.release/wsqkmdopnqsipteswngx-before.json
 !.release/production-pieces.csv
+
+# sim/goal-attribution.ts: the bench rows and the fixture it puts back, written
+# before the first write and read back after the last. A copy of bench rows --
+# never committed.
+.goal-attribution/
