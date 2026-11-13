@@ -181,3 +181,7 @@ lib/engine/match-engine.before.ts
 # sim/squad-waits-for-the-whistle.ts: the bench rows, the fixture and the
 # function definitions it puts back.
 .squad-waits/
+
+# the read-only capture query for 102, which replaces set_lineup and creates
+# apply_full_time. The 13 Nov 13:31 capture covered neither.
+!.release/capture-set-lineup.sql
