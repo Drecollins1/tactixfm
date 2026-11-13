@@ -43,7 +43,7 @@
 
 import { Client } from 'pg'
 import { createClient } from '@supabase/supabase-js'
-import { readFileSync } from 'node:fs'
+import fs, { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { requireBenchConnection, requireBenchServer, BENCH_REF } from './benchOnly'
 
@@ -83,7 +83,7 @@ const ATTRS = [
 const attrCols = ATTRS.join(', ')
 const attrVals = ATTRS.map(() => '50').join(', ')
 
-const MINE = ['academy_is_private', 'academy_is_private_restrictive']
+const MINE = ['academy_is_private', 'academy_is_private_permissive']
 
 /**
  * One named function out of 103, so the route under test calls the real
@@ -103,12 +103,28 @@ function extractFn(file: string, name: string): string {
 
 const MIGRATION = 'supabase/migrations/103_the_academy.sql'
 
+const PRIVACY_MIGRATION = 'supabase/migrations/104_a_boy_in_an_academy_is_not_on_show.sql'
+
+/**
+ * THE RESTRICTIVE POLICY IS READ OUT OF 104, not retyped here. A harness that
+ * tests a lookalike proves something about the lookalike; this one has to
+ * prove something about the file that will be applied.
+ */
+function policyFrom(file: string): string {
+  const text = fs.readFileSync(file, 'utf8')
+  const at = text.indexOf('create policy academy_is_private on public.players')
+  if (at < 0) throw new Error('the create policy statement is not in ' + file)
+  const end = text.indexOf(';', at)
+  if (end < 0) throw new Error('unterminated create policy in ' + file)
+  return text.slice(at, end + 1)
+}
+
+const RESTRICTIVE = policyFrom(PRIVACY_MIGRATION)
+
+/** the permissive form, kept ONLY to show that it would not have worked */
 const PERMISSIVE =
-  'create policy academy_is_private on players for select to anon, authenticated ' +
+  'create policy academy_is_private_permissive on players for select to anon, authenticated ' +
   'using (academy_club_id is null)'
-const RESTRICTIVE =
-  'create policy academy_is_private_restrictive on players as restrictive for select ' +
-  'to anon, authenticated using (academy_club_id is null)'
 
 interface Existing {
   name: string
@@ -312,7 +328,7 @@ async function main() {
       bothPermissive.names.join(', '),
     )
 
-    await db.query('drop policy academy_is_private on players')
+    await db.query('drop policy academy_is_private_permissive on players')
     await db.query(RESTRICTIVE)
     const withRestrictive = await seenByAnon()
     ok(
@@ -329,7 +345,7 @@ async function main() {
 
     // -------------------------------------------------------- 3. the other shape
     rule('3  the shape for a table with no permissive SELECT policy of its own')
-    await db.query('drop policy academy_is_private_restrictive on players')
+    await db.query('drop policy academy_is_private on players')
     await db.query(`drop policy "${openOne.name}" on players`)
     await db.query(PERMISSIVE)
     const underPermissiveAlone = await seenByAnon()
@@ -345,7 +361,7 @@ async function main() {
     )
 
     // the bench's own policy goes straight back, and the proposal with it
-    await db.query('drop policy academy_is_private on players')
+    await db.query('drop policy academy_is_private_permissive on players')
     await db.query(recreate(openOne))
     await db.query(RESTRICTIVE)
     const settled = await seenByAnon()

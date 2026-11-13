@@ -191,3 +191,18 @@ lib/engine/match-engine.before.ts
 # on production, so its rollback is a drop and not a restore.
 !.release/wsqkmdopnqsipteswngx-set-lineup-before.sql
 !.release/wsqkmdopnqsipteswngx-set-lineup-before.json
+
+# the read-only capture query for the academy release (103 and 104). It asks
+# production for apply_ageing and set_training_focus -- the two functions 103
+# changes -- for whether promote_prospect and release_prospect are there at
+# all, for the four academy columns, and for players' RLS state, policies and
+# grants, which is what 104's rollback has to be built from. It writes
+# nothing. Committed because 034 rewrote apply_ageing in place: this
+# repository's 031 is NOT what is running, so the repository is not the
+# rollback.
+!.release/capture-academy.sql
+
+# the production capture for the academy release, once Ola has taken it, and
+# the rollback decoded from it.
+!.release/wsqkmdopnqsipteswngx-academy-before.sql
+!.release/wsqkmdopnqsipteswngx-academy-before.json
