@@ -68,8 +68,19 @@
 --  application rollback does NOT need it: the policy is harmless to an older
 --  application, which never reads players as anon or authenticated anyway.
 --
---  If the academy SCHEMA is ever rolled back, this policy must be dropped
---  BEFORE the academy_club_id column it names.
+--  PRIVACY SURVIVES A FUNCTION ROLLBACK TOO, and that is worth saying because
+--  the first draft of this file got it wrong. 103's rollback restores
+--  apply_ageing and set_training_focus from the capture, drops
+--  promote_prospect and release_prospect, and LEAVES THE FOUR COLUMNS --
+--  they are additive and defaulted, and dropping them would take any row
+--  written since with them. academy_club_id therefore survives, this policy's
+--  predicate still resolves, and any prospects that exist stay hidden
+--  throughout. Nothing about rolling the functions back requires touching
+--  this policy.
+--
+--  Dropping academy_club_id WOULD require dropping this policy first, since a
+--  policy cannot name a column that is going. Column removal is not part of
+--  the proposed rollback, so that order does not arise.
 -- ============================================================================
 
 create policy academy_is_private on public.players
