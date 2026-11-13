@@ -37,7 +37,6 @@ export const TACTICS = ['attacking', 'balanced', 'defensive', 'counter']
 const XI_SIZE = 11
 const BENCH_SIZE = 7
 
-
 const GROUPS = {
   gk: { label: 'goalkeeper', positions: ['GK'] },
   def: { label: 'defenders', positions: ['CB', 'LB', 'RB', 'LWB', 'RWB'] },
