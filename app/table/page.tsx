@@ -205,19 +205,52 @@ export default function TablePage() {
         return
       }
 
-      const [{ data: clubs, error: clubErr }, { data: first }] = await Promise.all([
+      /**
+       * THE SEASON’S FIRST KICKOFF, NOT THIS DIVISION’S.
+       *
+       * This read the first fixture of the league being displayed, and
+       * for five of the six divisions that is the same moment. It is not
+       * the same moment for a division CREATED MID-SEASON. Bronze League
+       * 2 was opened on 13 November, four days into season 13; its first
+       * fixture is 13 November 13:00, while the season began on 9
+       * November at 09:00.
+       *
+       * Agba Fc picked its squad on 13 November at 11:24 -- after the
+       * season started, before its own division kicked off. So this page
+       * called it eligible and showed no badge, while the rollover, which
+       * compares against the first fixture of the SEASON
+       * (lib/rollover.ts, `firstKickoff`), has it ineligible and will
+       * neither promote it nor pay it a prize.
+       *
+       * The page was wrong, not the rule. This asks the same question the
+       * rollover asks, so the badge now tells a manager what is actually
+       * going to happen to him. Nothing about promotion, prizes or match
+       * earnings changes -- only whether the page admits to it.
+       *
+       * If the league has no season (it always does; this is belt and
+       * braces) the old reading is used rather than nothing.
+       */
+      const [{ data: clubs, error: clubErr }, { data: leagueRow }] = await Promise.all([
         supabase
           .from('clubs')
           .select('id, name, badge_color, claimed_by, squad_selected_at')
           .in('id', standings.map((s) => s.club_id)),
         supabase
-          .from('matches')
-          .select('match_date')
-          .eq('league_id', leagueId)
-          .order('match_date', { ascending: true })
-          .limit(1)
+          .from('leagues')
+          .select('season_id')
+          .eq('id', leagueId)
           .maybeSingle(),
       ])
+
+      const firstQuery = supabase
+        .from('matches')
+        .select('match_date')
+        .order('match_date', { ascending: true })
+        .limit(1)
+      const { data: first } = await (leagueRow?.season_id
+        ? firstQuery.eq('season_id', leagueRow.season_id)
+        : firstQuery.eq('league_id', leagueId)
+      ).maybeSingle()
 
       if (clubErr) {
         setError(`Could not load the clubs: ${clubErr.message}`)
@@ -735,20 +768,19 @@ export default function TablePage() {
                           className="dot"
                           style={{ background: r.badge ?? '#26372D' }}
                         />
-                        {/* BEFORE THE NAME, and reading "New Manager" again.
-                            It is a label on the club, not a sentence about
-                            the season: the sentence is above the table now,
-                            where everyone reading it can see it. Same
-                            condition and same field as before -- this is
-                            wording and placement only. */}
-                        {r.human && !r.eligible && (
-                          <span className="ce-tag">New Manager</span>
-                        )}
                         {/* every club opens (chat 42): its squad, and an offer
                             for any man in it */}
                         <a className="ce-clublink" href={`/club/${r.clubId}`}>
                           {r.name}
                         </a>
+                        {/* AFTER THE NAME (Ola, 14 November: it must read
+                            "OBI New Manager", not "New Manager OBI"). It had
+                            been moved in front of the name; this puts it back
+                            where it was, with the wrapping rule below that
+                            goes with it. */}
+                        {r.human && !r.eligible && (
+                          <span className="ce-tag">New Manager</span>
+                        )}
                       </td>
                       <td className="num">{r.played}</td>
                       <td className="num">{r.won}</td>
@@ -1425,24 +1457,20 @@ tr.mine .pts { color: var(--lamp); }
 @media (max-width: 59.99rem) {
   .ce-table:not(.board) .club { flex-wrap: wrap; row-gap: 0.15rem; }
 
-  /*
-    THE BADGE NO LONGER TAKES A LINE OF ITS OWN.
-
-    It used to: a 24-character pill sitting AFTER the club name could not
-    share a 152px cell with it, so it was given flex-basis 100% and an
-    indent, which dropped it neatly beneath the name. "New Manager" is less
-    than half that, and it now comes BEFORE the name, so it rides on the
-    same line and the name wraps after it if it must. The clamp and the
-    nowrap stay: the pill is never stretched and never broken across lines.
-  */
   .ce-table:not(.board) .club .ce-tag {
-    flex: 0 0 auto;
+    /*
+      flex-basis 100% is what puts it on its own line; max-content is what
+      stops it being STRETCHED to fill that line. Without the clamp the pill
+      ran the whole width of the cell and, with the indent below, 16px past
+      its right edge -- the same clipping in a new place.
+    */
+    flex: 0 0 100%;
     max-width: max-content;
+    /* the dot (0.85rem) and the gap beside it, so the badge starts where the
+       club name starts */
+    margin-left: calc(0.85rem + 0.35rem);
     white-space: nowrap;
   }
-
-  /* the name may wrap; it may not push the pill or the cell out of shape */
-  .ce-table:not(.board) .club .ce-clublink { min-width: 0; overflow-wrap: anywhere; }
 }
 .dot { width: 0.85rem; height: 0.85rem; box-shadow: none; }
 .ce-tag { font-size: 0.62rem; padding: 0.05rem 0.4rem; }
