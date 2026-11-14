@@ -9,7 +9,7 @@
  * Promotion and relegation shading follows the real rollover rules (chat 39):
  *   - only clubs with a manager can move; AI clubs never do
  *   - a manager only moves if their own squad was in place before the
- *     season's first kickoff -- otherwise they are marked "New manager"
+ *     season's first kickoff -- otherwise they are marked "New Manager"
  *   - Bronze has no relegation, Elite has no promotion
  * Before any match is played, positions show as a dash: the order is then
  * only alphabetical and means nothing.
@@ -333,21 +333,25 @@ export default function TablePage() {
   const anyForfeits = rows.some((r) => r.forfeited > 0)
 
   /**
-   * IS IT THE VIEWER'S OWN CLUB THAT CANNOT GO UP?
+   * DOES THE TABLE IN FRONT OF THIS READER CONTAIN A NEW MANAGER?
    *
-   * The tag beside a club is for anyone reading the table. The sentence
-   * under it is addressed to the manager it affects -- "you joined after
-   * this season began" -- so it is shown only when the ineligible club is
-   * HIS OWN. Nobody is told anything about somebody else's season, and a
-   * manager who can go up is told nothing at all.
+   * It did address the one manager it affected, under the table, in the
+   * second person. That left everybody else looking at a badge with no
+   * explanation anywhere on the page -- including the managers who can
+   * see a new manager sitting in a promotion place and cannot tell why
+   * the place is faded. The explanation is now ONE sentence shown to
+   * everyone, above the table, whenever the table being displayed has
+   * such a club in it; the owner-only paragraph is gone, so nothing is
+   * said twice.
    *
-   * No new calculation: `eligible` is the same field the tag and the faded
-   * promotion mark already use, set where the rows are built from
+   * `rows` is the displayed table, so switching to another division asks
+   * the question again of that division.
+   *
+   * No new calculation: `eligible` is the same field the badge and the
+   * faded promotion mark already use, set where the rows are built from
    * squad_selected_at against the season's first kickoff.
    */
-  const mineIneligible = rows.some(
-    (r) => r.clubId === club?.id && r.human && !r.eligible,
-  )
+  const anyIneligible = rows.some((r) => r.human && !r.eligible)
 
   /** What a division is worth: the same scale the game pays by (chat 42). */
   const SCALE: Record<string, number> = {
@@ -624,6 +628,29 @@ export default function TablePage() {
               Only below 60rem, where the box actually overflows: above
               that the whole table fits and the line would be a lie.
             */}
+            {/*
+              WHAT THE BADGE MEANS, TO WHOEVER IS READING (Ola, 14 November).
+              Directly above the standings, not under them and not behind a
+              tap: a reader who sees "New Manager" in the table has the
+              reason in view without scrolling past the table first.
+
+              It appears only when the displayed table actually contains
+              such a club, so a division of established managers carries no
+              paragraph explaining something it does not show.
+
+              It says what is kept as well as what is lost. "Prizes" on its
+              own reads as though the coins had stopped, and they have not:
+              match earnings are paid per win and per draw exactly as usual.
+            */}
+            {anyIneligible && (
+              <p className="tb-newmgr">
+                Clubs marked &lsquo;New Manager&rsquo; joined after this season
+                began. They can play and earn match coins as usual, but cannot
+                be promoted or receive end-of-season league prizes this season.
+                They become eligible next season.
+              </p>
+            )}
+
             <p className="tb-swipe" aria-hidden="true">Swipe the table for goal difference and form &rarr;</p>
             <div className="ce-tablewrap">
             <table className={anyForfeits ? 'ce-table has-forfeits' : 'ce-table'}>
@@ -708,19 +735,20 @@ export default function TablePage() {
                           className="dot"
                           style={{ background: r.badge ?? '#26372D' }}
                         />
+                        {/* BEFORE THE NAME, and reading "New Manager" again.
+                            It is a label on the club, not a sentence about
+                            the season: the sentence is above the table now,
+                            where everyone reading it can see it. Same
+                            condition and same field as before -- this is
+                            wording and placement only. */}
+                        {r.human && !r.eligible && (
+                          <span className="ce-tag">New Manager</span>
+                        )}
                         {/* every club opens (chat 42): its squad, and an offer
                             for any man in it */}
                         <a className="ce-clublink" href={`/club/${r.clubId}`}>
                           {r.name}
                         </a>
-                        {/* "New manager" stated a fact about the person where
-                            the reader needs the consequence for the season:
-                            somebody top of the table with that beside his name
-                            had not been told he cannot go up. Same condition,
-                            same field -- only the words change. */}
-                        {r.human && !r.eligible && (
-                          <span className="ce-tag">No promotion this season</span>
-                        )}
                       </td>
                       <td className="num">{r.played}</td>
                       <td className="num">{r.won}</td>
@@ -847,23 +875,10 @@ export default function TablePage() {
               </p>
             )}
 
-            {/*
-              AND WHAT THAT TAG COSTS HIM, in his own words, to him alone.
-              The restriction is about the end-of-season LEAGUE PRIZE, not
-              about what he earns from matches -- a manager reading "prizes"
-              would otherwise reasonably fear his match coins were stopped
-              too, and they are not: those are paid per win and draw as
-              usual. The guide said something else again, promising half a
-              prize for nineteen matches that nothing in the game pays.
-            */}
-            {mineIneligible && (
-              <p className="ce-note">
-                You joined after this season began. Play the remaining
-                fixtures as normal; promotion and end-of-season league prizes
-                become available next season. Your match earnings are not
-                affected.
-              </p>
-            )}
+            {/* The paragraph that used to sit here spoke to one manager in
+                the second person. It now speaks to everyone, once, above the
+                table -- see `anyIneligible`. Saying it in both places would
+                put the same sentence twice on one screen. */}
 
             <p className="ce-note">
               Level on points is split by goal difference, then goals scored.
@@ -1183,6 +1198,25 @@ tr.mine .club { color: var(--lamp); font-weight: 700; }
   .ce-worth { display: none; }
 }
 
+/*
+  THE NEW-MANAGER EXPLANATION. Loud enough to be read rather than skimmed
+  past -- a left edge in the same amber the prize line uses, on the raised
+  panel colour -- and quiet enough that it is plainly a note about the
+  table and not a warning about the reader's own club. It sits full width
+  above the standings in both layouts, and carries the same bottom margin
+  the swipe hint has, so nothing below it shifts when it appears.
+*/
+.tb-newmgr {
+  margin: 0 0 0.6rem;
+  padding: 0.55rem 0.7rem;
+  border-left: 3px solid #E9A13B;
+  border-radius: 4px;
+  background: var(--raised);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--cream);
+}
+
 /* the swipe hint: only where the table really is wider than the screen */
 .tb-swipe {
   margin: 0 0 0.4rem;
@@ -1391,20 +1425,24 @@ tr.mine .pts { color: var(--lamp); }
 @media (max-width: 59.99rem) {
   .ce-table:not(.board) .club { flex-wrap: wrap; row-gap: 0.15rem; }
 
+  /*
+    THE BADGE NO LONGER TAKES A LINE OF ITS OWN.
+
+    It used to: a 24-character pill sitting AFTER the club name could not
+    share a 152px cell with it, so it was given flex-basis 100% and an
+    indent, which dropped it neatly beneath the name. "New Manager" is less
+    than half that, and it now comes BEFORE the name, so it rides on the
+    same line and the name wraps after it if it must. The clamp and the
+    nowrap stay: the pill is never stretched and never broken across lines.
+  */
   .ce-table:not(.board) .club .ce-tag {
-    /*
-      flex-basis 100% is what puts it on its own line; max-content is what
-      stops it being STRETCHED to fill that line. Without the clamp the pill
-      ran the whole width of the cell and, with the indent below, 16px past
-      its right edge -- the same clipping in a new place.
-    */
-    flex: 0 0 100%;
+    flex: 0 0 auto;
     max-width: max-content;
-    /* the dot (0.85rem) and the gap beside it, so the badge starts where the
-       club name starts */
-    margin-left: calc(0.85rem + 0.35rem);
     white-space: nowrap;
   }
+
+  /* the name may wrap; it may not push the pill or the cell out of shape */
+  .ce-table:not(.board) .club .ce-clublink { min-width: 0; overflow-wrap: anywhere; }
 }
 .dot { width: 0.85rem; height: 0.85rem; box-shadow: none; }
 .ce-tag { font-size: 0.62rem; padding: 0.05rem 0.4rem; }
