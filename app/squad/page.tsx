@@ -1213,7 +1213,7 @@ export default function SquadPage() {
                       starting point and turning an instruction off is the
                       same gesture as turning it on.
                     */}
-                    {chosenIn && allowedFor(playsValue(chosen.position, wantOf(chosen as Man, want))).length > 0 ? (
+                    {chosenIn && allowedFor(wantOf(chosen as Man, want)).length > 0 ? (
                       <>
                         <div className="sq-seg sq-told" role="group" aria-label="What he does">
                           <button
@@ -1224,7 +1224,7 @@ export default function SquadPage() {
                           >
                             None
                           </button>
-                          {allowedFor(playsValue(chosen.position, wantOf(chosen as Man, want))).map((i) => (
+                          {allowedFor(wantOf(chosen as Man, want)).map((i) => (
                             <button
                               key={i}
                               type="button"
