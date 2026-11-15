@@ -110,6 +110,8 @@ function clamp(v: number, min: number, max: number): number { return Math.max(mi
 
 /** The quality a shooter is judged on: finishing, positioning, composure. */
 const CONVERSION = QUALITIES.ATK.find((q) => q.name === "conversion")!;
+const CREATION   = QUALITIES.ATK.find((q) => q.name === "creation")!;
+const AERIAL     = QUALITIES.ATK.find((q) => q.name === "aerial")!;
 
 const GK_POSITIONS:  Position[] = ["GK"];
 const DEF_POSITIONS: Position[] = ["CB","LB","RB","LWB","RWB"];
@@ -152,6 +154,16 @@ export const TUNE = {
   // leaning forward is a trade, not a win -- see the installer for the numbers.
   // share of open-play goals that have an assist (chat 41)
   assistShare: 0.78,
+
+  // INDIVIDUAL INSTRUCTIONS (prototype). alpha is how much of his own
+  // quality an instructed man puts into the side; ceiling is where the sum
+  // of them saturates; the other two are the flat costs, per instructed man.
+  behindAlpha: 1.0,
+  behindCeiling: 3.5,
+  behindOffside: 0.024,
+  holdAlpha: 1.0,
+  holdCeiling: 13.0,
+  holdVolumeCost: 1.20,
 
   pushAttack: 0.012,
   pushDefence: 0.012,
@@ -379,6 +391,10 @@ interface TeamStrength {
   deepness: number;
   /** how far forward the side leans from its players' instructions, -10..10 (chat 41) */
   lean: number;
+  /** points taken off this side's chance volume while it holds the ball up */
+  holdCost: number;
+  /** added to this side's offside chance while men are running in behind */
+  offsideAdd: number;
 }
 
 /**
@@ -421,6 +437,94 @@ function deepnessOf(team: Team): number {
 export function moraleFactor(morale: number | undefined): number {
   if (typeof morale !== "number" || !Number.isFinite(morale)) return 1;
   return 1 + TUNE.moraleSwing * ((clamp(morale, 0, 100) - 50) / 50);
+}
+
+/**
+ * INDIVIDUAL INSTRUCTIONS (prototype, 15 November).
+ *
+ * WHY NOT A WEIGHTED MEAN. The first specification raised an instructed
+ * man's weight inside the ATK group's mean. Ola: a mean of one is that one,
+ * whatever his weight, so a lone striker got nothing; and a group whose
+ * members have identical quality is unmoved by any weighting at all. Both
+ * men would have paid the cost and received no benefit. The mean is
+ * therefore left exactly as it is and the instruction ADDS a term beside
+ * it, built from the instructed man alone.
+ *
+ * WHAT THE TERM IS. His own quality, measured the same way the group edge
+ * is measured: what he gives in that quality, less his own rating, less
+ * what an ordinary side already carries (QUALITY_BASELINE). A forward who
+ * is exactly ordinary at running in behind contributes nothing by being
+ * told to do it. A quick one contributes; a slow one contributes a
+ * NEGATIVE amount and makes his side worse, which is the honest answer to
+ * "what if the instruction does not suit him".
+ *
+ * WHY IT CANNOT RUN AWAY. The benefit SATURATES and the cost does not.
+ * Three men told to run in behind share a benefit worth little more than
+ * two, and pay three times the offside. The optimum is small and a manager
+ * who instructs everybody is worse off than one who instructs nobody --
+ * without any cap on how many he may instruct.
+ */
+/**
+ * HIS OWN BALANCE, not a population average.
+ *
+ * The first attempt measured a man against what an ordinary forward
+ * carries. Generated forwards are not ordinary in that sense -- they have
+ * profiles, so the average striker sits about 9 points of creation BELOW
+ * the archetype and about 6 above it in the air -- and an instruction
+ * built on that reference quietly punished every ordinary striker for
+ * running in behind and paid every ordinary striker for holding it up.
+ *
+ * So the reference is the man himself: his quality in the dimension he is
+ * being asked to use, against his own attacking quality across all three
+ * (creation .4, conversion .4, aerial .2 -- the shares the engine already
+ * uses). A balanced forward contributes nothing either way. A quick one
+ * contributes when told to run and LOSES when told to hold it up; a big
+ * one the reverse. It needs no calibration against a population, it is the
+ * same for a lone striker as for one of three, and it does not care
+ * whether his team-mates are identical to him.
+ */
+/**
+ * WHAT AN ORDINARY FORWARD OF THAT POSITION ALREADY CARRIES, measured over
+ * 2,000 generated players a position across all five tiers (sim run, 15
+ * November). A striker is about ten points more of an aerial player than a
+ * creative one relative to himself, and a winger about ten the other way --
+ * which is football, not a fault, but it means the zero has to be set here
+ * or every ordinary striker would be paid for holding it up and charged for
+ * running in behind.
+ */
+const INSTRUCTION_BASELINE: Record<string, { creation: number; aerial: number }> = {
+  ST: { creation:  -9.678, aerial:   6.442 },
+  CF: { creation:  -9.560, aerial:   5.767 },
+  LW: { creation:  10.771, aerial: -10.022 },
+  RW: { creation:  10.883, aerial: -10.103 },
+};
+
+function attackingSelf(p: Player): number {
+  let total = 0;
+  for (const q of QUALITIES.ATK) total += q.share * playerQuality(p, q);
+  return total;
+}
+
+function instructedLift(
+  team: Team,
+  which: "behind" | "hold",
+  quality: typeof CREATION,
+  alpha: number,
+  ceiling: number,
+): { lift: number; count: number } {
+  let sum = 0;
+  let count = 0;
+  for (const p of team.players) {
+    if (p.instruction !== which) continue;
+    count++;
+    const ordinary = INSTRUCTION_BASELINE[at(p)];
+    const zero = ordinary ? (which === "behind" ? ordinary.creation : ordinary.aerial) : 0;
+    sum += alpha * (playerQuality(p, quality) - attackingSelf(p) - zero);
+  }
+  if (count === 0) return { lift: 0, count: 0 };
+  // tanh: the first instructed man is paid in full, the fourth almost
+  // nothing, and a side of poor choices is not punished without limit either
+  return { lift: ceiling * Math.tanh(sum / ceiling), count };
 }
 
 function calcStrength(team: Team): TeamStrength {
@@ -468,11 +572,14 @@ function calcStrength(team: Team): TeamStrength {
     teamQuality(team.players, positions, group, name) - base
       - (attributed ? qualityBaseline(group, name) : 0);
 
+  const behind = instructedLift(team, "behind", CREATION, TUNE.behindAlpha, TUNE.behindCeiling);
+  const hold   = instructedLift(team, "hold",   AERIAL,   TUNE.holdAlpha,   TUNE.holdCeiling);
+
   return {
     attack, midfield, defense, goalkeeping, overall,
-    creationEdge:     q(ATK_POSITIONS, "ATK", "creation",     atkBase),
+    creationEdge:     q(ATK_POSITIONS, "ATK", "creation",     atkBase) + behind.lift,
     conversionEdge:   q(ATK_POSITIONS, "ATK", "conversion",   atkBase),
-    aerialEdge:       q(ATK_POSITIONS, "ATK", "aerial",       atkBase),
+    aerialEdge:       q(ATK_POSITIONS, "ATK", "aerial",       atkBase) + hold.lift,
     controlEdge:      q(MID_POSITIONS, "MID", "control",      midBase),
     biteEdge:         q(MID_POSITIONS, "MID", "bite",         midBase),
     duelEdge:         q(DEF_POSITIONS, "DEF", "duel",         defBase),
@@ -481,6 +588,10 @@ function calcStrength(team: Team): TeamStrength {
     distributionEdge: q(GK_POSITIONS,  "GK",  "distribution", gkBase),
     deepness: deepnessOf(team),
     lean,
+    // the costs: linear in how many men are instructed, so they stack
+    // while the benefits above saturate
+    holdCost:   TUNE.holdVolumeCost * hold.count,
+    offsideAdd: TUNE.behindOffside   * behind.count,
   };
 }
 
@@ -698,7 +809,8 @@ function simulateMinute(
   const spaceFor  = 1 - 0.65 * deep;
   const aerialFor = 0.35 + 0.65 * deep;
   const volumeEdge =
-    TUNE.qCreation * attackingStr.creationEdge * spaceFor
+    - attackingStr.holdCost
+    + TUNE.qCreation * attackingStr.creationEdge * spaceFor
     + TUNE.qAerial * attackingStr.aerialEdge * aerialFor * TUNE.aerialToVolume
     + TUNE.qDistribution * attackingStr.distributionEdge *
       (atkTactic === "counter" ? TUNE.counterDistribution : 1);
@@ -738,7 +850,7 @@ function simulateMinute(
     const player = scorer(attackingTeam);
     // Offside stops the move before a shot: no shot, and no corner for anyone.
     // (The old code counted a shot and gave the defending side a corner.)
-    if (rand() < 0.05) {
+    if (rand() < 0.05 + attackingStr.offsideAdd * (0.6 + 0.8 * deep)) {
       events.push({ minute, type: "offside", team: side, player: player.name, commentary: getCommentary("offside", player.name, attackingTeam.name, minute) });
       return { events, homeGoals, awayGoals };
     }
