@@ -29,6 +29,7 @@ import { matchInPlay, IN_PLAY_MESSAGE } from '../../../lib/inPlay'
 import { FORMATIONS as SHAPES, DEFAULT_FORMATION } from '../../../lib/engine/match-engine'
 import { lineupProblem } from '../../../lib/lineup'
 import { playsValue, positionWrites, reshape, slotsFor } from '../../../lib/squadShape'
+import { LABEL, allows, isInstruction, keptAfterMove } from '../../../lib/instructions'
 
 export const FORMATIONS = Object.keys(SHAPES)
 
@@ -393,7 +394,7 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, plays, push, retiring, apps, training_focus, pace, shooting, passing, defending',
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, plays, push, instruction, retiring, apps, training_focus, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
@@ -642,7 +643,7 @@ export async function POST(request: Request) {
       const playerId = String(body?.playerId ?? '')
       const { data: man, error: manErr } = await supabaseAdmin
         .from('players')
-        .select('id, position, squad_role')
+        .select('id, position, squad_role, plays, instruction')
         .eq('id', playerId)
         .eq('club_id', club.id)
         .maybeSingle()
@@ -657,7 +658,11 @@ export async function POST(request: Request) {
         )
       }
 
-      const change: { plays?: string | null; push?: number } = {}
+      const change: {
+        plays?: string | null
+        push?: number
+        instruction?: string | null
+      } = {}
 
       if ('plays' in (body ?? {})) {
         const want = body.plays === null || body.plays === '' ? null : String(body.plays)
@@ -687,6 +692,18 @@ export async function POST(request: Request) {
         }
         // back in his own position is the same as having no slot at all
         change.plays = want === null || want === man.position ? null : want
+        /**
+         * AND HE MAY LOSE WHAT HE WAS TOLD (chat 95).
+         *
+         * A striker told to run in behind, dragged into midfield, does not
+         * go on running in behind from there. It is cleared in the SAME
+         * write as the move, so there is never a moment where the two
+         * disagree, and it does not come back on its own if he is moved
+         * forward again -- his manager tells him again, or he does not.
+         */
+        const slotNow = (change.plays ?? man.position) as string
+        const keptHere = keptAfterMove(man.instruction, slotNow)
+        if (keptHere !== (man.instruction ?? null)) change.instruction = keptHere
       }
 
       if ('push' in (body ?? {})) {
@@ -701,6 +718,34 @@ export async function POST(request: Request) {
           )
         }
         change.push = n
+      }
+
+      /**
+       * WHAT HE IS TOLD TO DO (chat 95).
+       *
+       * body: { action: 'player', playerId, instruction: 'behind' | 'hold' | null }
+       *
+       * Judged against the slot he will be playing after this call, not the
+       * position on his card: a winger holding a centre-forward's slot may
+       * be told to hold it up, and a centre-forward sent wide may not.
+       * null is 'none', which is the default and always allowed.
+       */
+      if ('instruction' in (body ?? {})) {
+        const raw = body.instruction
+        const want = raw === null || raw === '' || raw === 'none' ? null : raw
+        const slotNow = (('plays' in change ? change.plays : man.plays) ?? man.position) as string
+        if (want !== null && !allows(slotNow, want)) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: isInstruction(want)
+                ? `A ${slotNow} cannot be told to ${LABEL[want].toLowerCase()}.`
+                : 'That is not an instruction.',
+            },
+            { status: 400 },
+          )
+        }
+        change.instruction = want as string | null
       }
 
       if (Object.keys(change).length === 0) {
@@ -885,7 +930,7 @@ export async function POST(request: Request) {
       // instruction, even if he had one the last time he played (chat 41).
       await supabaseAdmin
         .from('players')
-        .update({ plays: null, push: 0 })
+        .update({ plays: null, push: 0, instruction: null })
         .eq('club_id', club.id)
         .neq('squad_role', 'Starting XI')
 
@@ -918,7 +963,7 @@ export async function POST(request: Request) {
       // one brought back later starts fresh in his own position (chat 41).
       await supabaseAdmin
         .from('players')
-        .update({ plays: null, push: 0 })
+        .update({ plays: null, push: 0, instruction: null })
         .eq('club_id', club.id)
         .neq('squad_role', 'Starting XI')
 

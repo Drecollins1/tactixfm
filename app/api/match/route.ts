@@ -40,6 +40,7 @@ import {
   arrange as arrangeXi, checkArrangement, ordersFor, effectiveRating,
   type Man as ArrangeMan,
 } from '../../../lib/arrangeXi'
+import { LABEL, allows, isInstruction, keptAfterMove } from '../../../lib/instructions'
 import { awayKitAgainst } from '../../../lib/kits'
 import { stage2Pilot } from '../../../lib/stage2Pilot'
 
@@ -306,7 +307,7 @@ export async function GET(request: Request) {
         .from('players')
         // freshness comes too: at a stoppage the question is who has legs left
         // (chat 41, from Dare's test -- he could not tell who to take off)
-        .select('id, name, position, overall_rating, squad_role, freshness, injured_for, plays, push')
+        .select('id, name, position, overall_rating, squad_role, freshness, injured_for, plays, push, instruction')
         .eq('club_id', clubId)
         .in('squad_role', ['Starting XI', 'Bench', 'Used'])
         .order('overall_rating', { ascending: false })
@@ -319,6 +320,12 @@ export async function GET(request: Request) {
           ...p,
           plays: o && 'plays' in o ? o.plays ?? null : p.plays ?? null,
           push: o && typeof o.push === 'number' ? o.push : p.push ?? 0,
+          // the order wins over his standing setting, and he keeps it only
+          // where he is actually playing (chat 95)
+          instruction: keptAfterMove(
+            o && 'instruction' in o ? o.instruction : p.instruction,
+            ((o && 'plays' in o ? o.plays : p.plays) ?? p.position) as string,
+          ),
         }
       })
     }
@@ -880,7 +887,7 @@ export async function POST(request: Request) {
         const ids = swapWith ? [playerId, swapWith] : [playerId]
         const { data: men } = await supabaseAdmin
           .from('players')
-          .select('id, name, position, squad_role, plays, push')
+          .select('id, name, position, squad_role, plays, push, instruction')
           .in('id', ids)
           .eq('club_id', club.id)
         const man = (men ?? []).find((x) => x.id === playerId)
@@ -902,6 +909,16 @@ export async function POST(request: Request) {
           const a = spot(man), b = spot(other)
           orders[man.id] = { ...(orders[man.id] ?? {}), plays: b === man.position ? null : b }
           orders[other.id] = { ...(orders[other.id] ?? {}), plays: a === other.position ? null : a }
+          // each of them keeps what he was told only if his new slot allows it
+          for (const [who2, slot] of [[man, b], [other, a]] as const) {
+            const held = orders[who2.id] && 'instruction' in orders[who2.id]
+              ? orders[who2.id].instruction
+              : who2.instruction
+            orders[who2.id] = {
+              ...orders[who2.id],
+              instruction: keptAfterMove(held, slot as string),
+            }
+          }
           line = `${man.name} and ${other.name} swap places`
         } else {
           const mine = { ...(orders[man.id] ?? {}) }
@@ -911,6 +928,9 @@ export async function POST(request: Request) {
               return NextResponse.json({ ok: false, error: 'He can only be moved within his own line.' }, { status: 400 })
             }
             mine.plays = want === null || want === man.position ? null : want
+            // moving him can take his instruction with it (chat 95)
+            const held = 'instruction' in mine ? mine.instruction : man.instruction
+            mine.instruction = keptAfterMove(held, (mine.plays ?? man.position) as string)
             line = `${man.name} moves to ${want ?? man.position}`
           } else if (body && 'push' in body) {
             const n = Number(body.push)
@@ -919,6 +939,33 @@ export async function POST(request: Request) {
             }
             mine.push = n
             line = `${man.name} ${n > 0 ? 'pushes up' : n < 0 ? 'holds back' : 'plays as normal'}`
+          } else if (body && 'instruction' in body) {
+            /**
+             * TOLD SOMETHING DURING THE MATCH (chat 95).
+             *
+             * Written to the MATCH, like a shape or a tactic changed in
+             * play: it is gone at full time and his standing instruction
+             * comes back. Judged against the slot he holds IN THIS MATCH,
+             * which may be an order of its own.
+             */
+            const raw = body.instruction
+            const want = raw === null || raw === '' || raw === 'none' ? null : raw
+            const slotNow = ((('plays' in mine ? mine.plays : man.plays) ?? man.position)) as string
+            if (want !== null && !allows(slotNow, want)) {
+              return NextResponse.json(
+                {
+                  ok: false,
+                  error: isInstruction(want)
+                    ? `A ${slotNow} cannot be told to ${LABEL[want].toLowerCase()}.`
+                    : 'That is not an instruction.',
+                },
+                { status: 400 },
+              )
+            }
+            mine.instruction = want as string | null
+            line = want === null
+              ? `${man.name} has no special instruction`
+              : `${man.name}: ${LABEL[want as 'behind' | 'hold'].toLowerCase()}`
           } else {
             return NextResponse.json({ ok: false, error: 'Nothing to change.' }, { status: 400 })
           }
@@ -941,6 +988,27 @@ export async function POST(request: Request) {
           return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
         }
         const r = data as { on: string; off: string }
+        /**
+         * AND HIS ORDERS COME OFF WITH HIM (chat 95).
+         *
+         * make_sub does not know about the orders bag. A substituted man's
+         * entry would simply sit there: harmless, because he is no longer
+         * in the eleven and nothing reads it -- but it would come back to
+         * life if he were somehow named again, and a bag that describes men
+         * who are not playing is a bag nobody can read. The player who came
+         * ON is left with none, which is the same rule the squad page uses.
+         */
+        const bag = { ...(((side === 'home' ? m.home_orders : m.away_orders) ?? {}) as Orders) }
+        if (String(body?.playerOff ?? '') in bag) {
+          delete bag[String(body?.playerOff ?? '')]
+          const { error: bagErr } = await supabaseAdmin
+            .from('matches')
+            .update(side === 'home' ? { home_orders: bag } : { away_orders: bag })
+            .eq('id', id)
+          // a sub that happened must not be reported as a failure because
+          // its tidying up did not
+          if (bagErr) console.error('could not clear orders for a substituted man:', bagErr.message)
+        }
         line = `${r.on} on for ${r.off}`
       } else {
         const tactic = String(body?.tactic ?? '')

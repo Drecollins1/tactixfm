@@ -57,6 +57,7 @@ import { bestFit, effectiveRating, type Candidate } from '../../../lib/arrangeXi
 import { bringOnFromBench, sendBackToBench } from '../../../lib/manualSub'
 import { readBookings, bookingOf } from '../../../lib/bookings'
 import { CardMark } from './CardMark'
+import { LABEL, allowedFor } from '../../../lib/instructions'
 import { supabase } from '../../../lib/supabase'
 import { kickoffText } from '../../../lib/matchClock'
 import { useDeviceZone } from '../../../lib/useDeviceZone'
@@ -202,6 +203,8 @@ interface Squad {
   plays?: string | null
   /** what he is told this match: -1 hold back, 0 normal, 1 push up (chat 41) */
   push?: number
+  /** and what he does with the ball in front of him, if his slot allows one (chat 95) */
+  instruction?: string | null
 }
 
 /** The slots of each line, left to right, for moving a man during a match (chat 41). */
@@ -2311,6 +2314,36 @@ export default function MatchPage() {
                                           )
                                         })}
                                       </span>
+                                      {/*
+                                        WHAT HE DOES WITH IT (chat 95). A
+                                        dropdown rather than pills because
+                                        this row is already tight at 375px,
+                                        and only for the men whose slot in
+                                        THIS match allows one -- the same
+                                        judgement the server makes.
+                                      */}
+                                      {allowedFor(at).length > 0 ? (
+                                        <select
+                                          className="ce-told"
+                                          value={p.instruction ?? ''}
+                                          disabled={working || bookingFor(p.id).sentOff}
+                                          aria-label={`What ${p.name} does`}
+                                          onChange={(e) =>
+                                            void act({
+                                              action: 'orders',
+                                              playerId: p.id,
+                                              instruction: e.target.value || null,
+                                            })
+                                          }
+                                        >
+                                          <option value="">No instruction</option>
+                                          {allowedFor(at).map((i) => (
+                                            <option key={i} value={i}>
+                                              {LABEL[i]}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      ) : null}
                                     </li>
                                   )
                                 })}
@@ -2320,8 +2353,9 @@ export default function MatchPage() {
                         })}
                       {showOrders && (
                         <p className="ce-note">
-                          &uarr; push up, &darr; hold back. Changes take effect from the
-                          next minute and last for this match only.
+                          &uarr; push up, &darr; hold back; a forward can be told to get in
+                          behind or hold it up. Changes take effect from the next minute and
+                          last for this match only.
                         </p>
                       )}
                       {/*
