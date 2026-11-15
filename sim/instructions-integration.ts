@@ -73,9 +73,19 @@ async function main() {
   check('players.instruction is text, nullable, no default',
     col.data_type === 'text' && col.is_nullable === 'YES' && col.column_default === null,
     JSON.stringify(col))
-  const bad = await db.query(
-    `select (select count(*) from players where instruction is not null) as set_already`)
-  check('nothing was backfilled', (bad.rows[0] as { set_already: string }).set_already === '0')
+  const anySet = (await db.query(
+    'select count(*)::text n from players where instruction is not null')).rows[0] as { n: string }
+  /**
+   * A BACKFILL CAN ONLY BE SEEN ON A COLUMN THIS RUN CREATED. Once the
+   * bench has been used the column rightly holds whatever the last run and
+   * the last manager left in it, and asserting an empty column from then on
+   * is asserting that nobody has ever used the feature.
+   */
+  if (!had) {
+    check('the migration backfilled nothing', anySet.n === '0', anySet.n)
+  } else {
+    console.log(`  --    the column was already there, carrying ${anySet.n} instruction(s); a backfill cannot be judged now`)
+  }
 
   /**
    * ANYTHING A CRASHED RUN LEFT BEHIND, FIRST.
@@ -202,7 +212,18 @@ async function main() {
   await call('/api/squad', { action: 'player', playerId: striker.id, instruction: 'behind' })
   const bench = xi.filter((p) => p.id !== striker.id).slice(0, 10).map((p) => p.id)
   const benchMan = (squad0.players ?? []).find((p) => p.squad_role === 'Bench')
-  if (benchMan) {
+  /**
+   * ...UNLESS THE CLUB IS PLAYING. 102 locks the eleven while a match of
+   * that club is live, which is correct and is not this release. The bench
+   * has football on it often enough that this check has to say why it is
+   * standing aside rather than fail and look like a fault.
+   */
+  const playing = (await db.query(
+    "select count(*)::text n from matches where status = 'live' and (home_club_id = $1 or away_club_id = $1)",
+    [club.id])).rows[0] as { n: string }
+  if (playing.n !== '0') {
+    console.log('  --    the club has a match on, so the eleven is locked (102); this case is skipped')
+  } else if (benchMan) {
     r = await call('/api/squad', {
       startingXI: [...bench, benchMan.id],
     })
@@ -246,8 +267,9 @@ async function main() {
   const matchId = randomUUID()
   await db.query(
     `insert into matches (id, season_id, league_id, home_club_id, away_club_id, match_date, status,
-                          started_at, full_time_at, round, commentary)
-     values ($1,$2,$3,$4,$5, now(), 'live', now(), now() + interval '7 days', 999, '[]'::jsonb)`,
+                          started_at, full_time_at, round, commentary, engine_state)
+     values ($1,$2,$3,$4,$5, now(), 'live', now(), now() + interval '7 days', 999, '[]'::jsonb,
+             '{"fromMinute": 1}'::jsonb)`,
     [matchId, season.id, league.league_id, club.id, other.id])
 
   const bagOf = async () =>
@@ -257,28 +279,23 @@ async function main() {
   check('a new match starts with no orders at all', JSON.stringify(await bagOf()) === '{}')
 
   /**
-   * THE BENCH HAS NO announce_change().
+   * WHICH ANNOUNCEMENT, AND WHY IT USED TO FAIL HERE.
    *
-   * Migration 011 creates it and production has it -- the live match page
-   * announces every order a manager gives, and has since chat 39 -- but it
-   * was never made on the bench, which is a divergence this release does not
-   * introduce and cannot fix from here. The route writes the order and THEN
-   * announces it, so on the bench the write lands and the call comes back
-   * 400. What is tested here is therefore the ORDER BAG, which is the
-   * contract; a 400 whose message is that missing function is reported as the
-   * bench gap it is, and anything else still fails.
+   * The route announces a change with announce_live() on a match the
+   * current engine is playing minute by minute, and announce_change() on a
+   * legacy one -- isLiveEngine(m), which is engine_state.fromMinute being a
+   * number below 999. The first version of this fixture inserted a row with
+   * status live and NO engine_state, so it read as legacy, the route reached
+   * for announce_change(), and the bench does not have that one. The bench
+   * was not missing a dependency this feature needs; the fixture was wrong.
+   * It now carries an engine_state, so this exercises the same call a real
+   * live match makes.
    */
-  let benchGapSeen = false
-  const wrote = (res: { status: number; json: { error?: string } }) => {
-    if (res.status === 200) return true
-    if ((res.json.error ?? '').includes('announce_change')) { benchGapSeen = true; return true }
-    return false
-  }
 
   r = await call('/api/match', { id: matchId, action: 'orders', playerId: striker.id, instruction: 'behind' })
   let bag = await bagOf()
   check('a forward can be told something during the match',
-    wrote(r) && bag[striker.id]?.instruction === 'behind', `${r.status} ${r.json.error} ${JSON.stringify(bag)}`)
+    r.status === 200 && bag[striker.id]?.instruction === 'behind', `${r.status} ${r.json.error} ${JSON.stringify(bag)}`)
   check('...and his saved setting is untouched', (await readOne(striker.id)).instruction === null)
 
   r = await call('/api/match', { id: matchId, action: 'orders', playerId: striker.id, push: 1 })
@@ -291,12 +308,32 @@ async function main() {
 
   r = await call('/api/match', { id: matchId, action: 'orders', playerId: striker.id, instruction: null })
   bag = await bagOf()
-  check('it can be taken off in play', wrote(r) && (bag[striker.id]?.instruction ?? null) === null,
+  check('it can be taken off in play', r.status === 200 && (bag[striker.id]?.instruction ?? null) === null,
     `${r.status} ${r.json.error} ${JSON.stringify(bag)}`)
   check('...without losing the push beside it', bag[striker.id]?.push === 1, JSON.stringify(bag))
-  if (benchGapSeen) {
-    console.log('  note  the bench has no announce_change(); the orders landed, the announcement did not')
-  }
+  /**
+   * NO PARTIAL WRITE, AND A RETRY THAT COSTS NOTHING.
+   *
+   * The route writes the order and then announces it, so an announcement
+   * that failed would leave the order saved while the manager was told it
+   * had not been. That order IS in play -- the bag is what the engine reads
+   * at the next minute -- so the failure mode is "done but reported as
+   * failed", never "saved but not applied". The repair is to send it again,
+   * which is why sending the same instruction twice has to be worth exactly
+   * one instruction.
+   */
+  await call('/api/match', { id: matchId, action: 'orders', playerId: striker.id, instruction: 'behind' })
+  const once = await bagOf()
+  r = await call('/api/match', { id: matchId, action: 'orders', playerId: striker.id, instruction: 'behind' })
+  const twice = await bagOf()
+  check('sending the same instruction twice changes nothing',
+    r.status === 200 && JSON.stringify(once) === JSON.stringify(twice),
+    `${r.status} ${JSON.stringify(once)} vs ${JSON.stringify(twice)}`)
+  check('...and it is still the only key he carries',
+    Object.keys(twice[striker.id] ?? {}).join(',') === 'push,instruction'
+      || Object.keys(twice[striker.id] ?? {}).join(',') === 'instruction,push'
+      || Object.keys(twice[striker.id] ?? {}).join(',') === 'instruction',
+    JSON.stringify(twice[striker.id]))
 
   // the shared rule, directly
   console.log('\nTHE RULE ITSELF')
@@ -318,9 +355,22 @@ async function main() {
   console.log('\nPUT BACK')
   const back = (await db.query('select claimed_by from clubs where id = $1', [club.id])).rows[0] as { claimed_by: string }
   check('the club is its own manager’s again', back.claimed_by === club.claimed_by)
-  const left = (await db.query(
-    "select count(*)::text n from players where club_id = $1 and instruction is not null", [club.id])).rows[0] as { n: string }
-  check('no instruction left on the bench', left.n === '0')
+  /**
+   * PUT BACK means back to what this run found, not back to empty. An
+   * earlier version asserted an empty column and failed the moment a
+   * manager had set one before the run started -- which is the run
+   * reporting its own tidiness as a fault.
+   */
+  const nowRows = (await db.query(
+    'select id, plays, instruction, squad_role from players where club_id = $1', [club.id])).rows as
+    { id: string; plays: string | null; instruction: string | null; squad_role: string }[]
+  const byId = new Map(nowRows.map((r) => [r.id, r]))
+  const changed = was.filter((p) => {
+    const n = byId.get(p.id)
+    return !n || n.plays !== p.plays || n.instruction !== p.instruction || n.squad_role !== p.squad_role
+  })
+  check('every player is back to what this run found', changed.length === 0,
+    JSON.stringify(changed.slice(0, 3)))
   const matchGone = (await db.query('select count(*)::text n from matches where id = $1', [matchId])).rows[0] as { n: string }
   check('the staged match is gone', matchGone.n === '0')
 
