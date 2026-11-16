@@ -149,11 +149,13 @@ async function main() {
   const striker = xi.find((p) => ['ST', 'CF'].includes(slotOf(p)))
   const winger = xi.find((p) => ['LW', 'RW'].includes(slotOf(p)))
   const defender = xi.find((p) => ['CB', 'LB', 'RB'].includes(slotOf(p)))
+  const midfielder = xi.find((p) => ['CDM', 'CM', 'CAM', 'LM', 'RM'].includes(slotOf(p)))
   console.log('\nTHE SIDE')
   check('the squad route returns an instruction field', 'instruction' in (xi[0] ?? {}),
     JSON.stringify(Object.keys(xi[0] ?? {})))
   check('there is a centre-forward to instruct', Boolean(striker), String(striker?.position))
   check('there is a defender to refuse', Boolean(defender))
+  check('there is a midfielder to instruct', Boolean(midfielder), String(midfielder?.position))
   if (!striker || !defender) throw new Error('the bench XI does not have the shapes this needs')
 
   const was = (await db.query('select id, plays, instruction, squad_role from players where club_id = $1', [club.id])).rows as
@@ -193,6 +195,43 @@ async function main() {
   } else {
     console.log('  --    no winger in this XI, so the winger cases are skipped')
   }
+
+
+  /**
+   * INCREMENT 2. The same four questions for the two new instructions: the
+   * right man is allowed, the row says so, the wrong man is refused, and a
+   * man is refused an instruction that belongs to another part of the pitch.
+   */
+  if (midfielder) {
+    r = await call('/api/squad', { action: 'player', playerId: midfielder.id, instruction: 'press' })
+    check('a midfielder can be told to press', r.status === 200 && r.json.ok === true, r.json.error)
+    check('...and the row says so', (await readOne(midfielder.id)).instruction === 'press')
+
+    r = await call('/api/squad', { action: 'player', playerId: midfielder.id, instruction: 'bringout' })
+    check('...but not to bring it out, which is a defender\u2019s', r.status === 400,
+      `${r.status} ${r.json.error}`)
+    r = await call('/api/squad', { action: 'player', playerId: midfielder.id, instruction: 'behind' })
+    check('...nor to get in behind, which is a forward\u2019s', r.status === 400,
+      `${r.status} ${r.json.error}`)
+    check('...and the refusals left the press in place',
+      (await readOne(midfielder.id)).instruction === 'press')
+
+    r = await call('/api/squad', { action: 'player', playerId: midfielder.id, instruction: null })
+    check('...and he can be told nothing at all',
+      r.status === 200 && (await readOne(midfielder.id)).instruction === null, r.json.error)
+  } else {
+    console.log('  --    no midfielder in this XI, so the pressing cases are skipped')
+  }
+
+  r = await call('/api/squad', { action: 'player', playerId: defender.id, instruction: 'bringout' })
+  check('a defender can be told to bring it out',
+    r.status === 200 && (await readOne(defender.id)).instruction === 'bringout', r.json.error)
+  r = await call('/api/squad', { action: 'player', playerId: defender.id, instruction: 'press' })
+  check('...but not to press, which is a midfielder\u2019s', r.status === 400,
+    `${r.status} ${r.json.error}`)
+  r = await call('/api/squad', { action: 'player', playerId: defender.id, instruction: null })
+  check('...and he can be told nothing at all',
+    r.status === 200 && (await readOne(defender.id)).instruction === null, r.json.error)
 
   r = await call('/api/squad', { action: 'player', playerId: striker.id, instruction: 'rubbish' })
   check('a word that is not an instruction is refused', r.status === 400, `${r.status} ${r.json.error}`)
@@ -303,6 +342,29 @@ async function main() {
   check('an order beside it keeps the instruction',
     bag[striker.id]?.push === 1 && bag[striker.id]?.instruction === 'behind', JSON.stringify(bag))
 
+  if (midfielder) {
+    r = await call('/api/match', { id: matchId, action: 'orders', playerId: midfielder.id, instruction: 'press' })
+    bag = await bagOf()
+    check('a midfielder can be told to press during the match',
+      r.status === 200 && bag[midfielder.id]?.instruction === 'press',
+      `${r.status} ${r.json.error} ${JSON.stringify(bag)}`)
+    check('...and HIS saved setting is untouched too',
+      (await readOne(midfielder.id)).instruction === null)
+    r = await call('/api/match', { id: matchId, action: 'orders', playerId: midfielder.id, instruction: 'hold' })
+    check('...and he is refused a forward\u2019s instruction in play', r.status === 400,
+      `${r.status} ${r.json.error}`)
+    r = await call('/api/match', { id: matchId, action: 'orders', playerId: midfielder.id, instruction: null })
+    bag = await bagOf()
+    check('...and it comes off again',
+      r.status === 200 && (bag[midfielder.id]?.instruction ?? null) === null, JSON.stringify(bag))
+  }
+
+  r = await call('/api/match', { id: matchId, action: 'orders', playerId: defender.id, instruction: 'bringout' })
+  check('a defender can be told to bring it out during the match',
+    r.status === 200 && (await bagOf())[defender.id]?.instruction === 'bringout',
+    `${r.status} ${r.json.error}`)
+  await call('/api/match', { id: matchId, action: 'orders', playerId: defender.id, instruction: null })
+
   r = await call('/api/match', { id: matchId, action: 'orders', playerId: defender.id, instruction: 'behind' })
   check('a defender is refused in play', r.status === 400, `${r.status} ${r.json.error}`)
 
@@ -339,10 +401,20 @@ async function main() {
   console.log('\nTHE RULE ITSELF')
   check("a centre-forward's choices are both", allowedFor('ST').join(',') === 'behind,hold')
   check("a winger's choice is one", allowedFor('RW').join(',') === 'behind')
-  check('a centre-back has none', allowedFor('CB').length === 0)
+  check("a centre-back's choice is to bring it out", allowedFor('CB').join(',') === 'bringout')
+  check("a central midfielder's choice is to press", allowedFor('CM').join(',') === 'press')
+  check('a wing-back still has none', allowedFor('LWB').length === 0)
+  check('a goalkeeper still has none', allowedFor('GK').length === 0)
+  check('the released two are unchanged',
+    allowedFor('CF').join(',') === 'behind,hold' && allowedFor('LW').join(',') === 'behind')
   check('moving to a slot that allows it keeps it', keptAfterMove('behind', 'LW') === 'behind')
   check('moving to a slot that does not drops it', keptAfterMove('behind', 'CM') === null)
   check('nonsense is dropped', keptAfterMove('rubbish', 'ST') === null)
+  check('a presser moved along the midfield keeps it', keptAfterMove('press', 'LM') === 'press')
+  check('a presser dropped to centre-back loses it', keptAfterMove('press', 'CB') === null)
+  check('a defender who brings it out keeps it at full-back', keptAfterMove('bringout', 'LB') === 'bringout')
+  check('...and loses it in midfield', keptAfterMove('bringout', 'CM') === null)
+  check('...and loses it at wing-back', keptAfterMove('bringout', 'LWB') === null)
 
   // ------------------------------------------------------------------ put back
   await db.query('delete from matches where id = $1', [matchId])

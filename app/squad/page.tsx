@@ -1207,8 +1207,10 @@ export default function SquadPage() {
                     {/*
                       AND WHAT HE DOES WITH IT (chat 95). A second row under
                       the first, offered only to the men whose SLOT allows it
-                      -- so a centre-back is shown nothing and a winger is
-                      shown one of the two, not both. `None` is first and is
+                      -- a winger is shown one of the forward two and not
+                      both, a midfielder is shown pressing, a defender
+                      bringing it out, and a wing-back nothing, because the
+                      game gives him nothing to choose between. `None` is first and is
                       the default, so the row always reads from a known
                       starting point and turning an instruction off is the
                       same gesture as turning it on.

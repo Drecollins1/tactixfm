@@ -50,7 +50,7 @@ export interface Player {
    * -- "behind" for ST/CF/LW/RW, "hold" for ST/CF -- and the caller is
    * responsible for not setting one on a man whose role does not allow it.
    */
-  instruction?: 'behind' | 'hold' | null;
+  instruction?: 'behind' | 'hold' | 'press' | 'overlap' | 'bringout' | null;
   /**
    * WHERE HE PLAYS, when that is not his own position (chat 41). His line on
    * the pitch comes from here; his skills still come from `position`. A CM put

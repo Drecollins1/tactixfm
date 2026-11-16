@@ -2362,9 +2362,11 @@ export default function MatchPage() {
                         })}
                       {showOrders && (
                         <p className="ce-note">
-                          &uarr; push up, &darr; hold back; a forward can be told to get in
-                          behind or hold it up. Changes take effect from the next minute and
-                          last for this match only.
+                          &uarr; push up, &darr; hold back. What a man can be told depends
+                          on where he is playing: a forward to get in behind or hold it up,
+                          a midfielder to press, a centre-back or full-back to bring it out.
+                          Changes take effect from the next minute and last for this match
+                          only.
                         </p>
                       )}
                       {/*
