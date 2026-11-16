@@ -40,7 +40,7 @@ import {
   arrange as arrangeXi, checkArrangement, ordersFor, effectiveRating,
   type Man as ArrangeMan,
 } from '../../../lib/arrangeXi'
-import { LABEL, allows, isInstruction, keptAfterMove } from '../../../lib/instructions'
+import { LABEL, allows, isInstruction, keptAfterMove, type Instruction } from '../../../lib/instructions'
 import { awayKitAgainst } from '../../../lib/kits'
 import { stage2Pilot } from '../../../lib/stage2Pilot'
 
@@ -1037,7 +1037,7 @@ export async function POST(request: Request) {
                 {
                   ok: false,
                   error: isInstruction(want)
-                    ? `A ${slotNow} cannot be told to ${LABEL[want].toLowerCase()}.`
+                    ? `A ${slotNow} cannot be told to ${LABEL[want as Instruction].toLowerCase()}.`
                     : 'That is not an instruction.',
                 },
                 { status: 400 },
@@ -1046,7 +1046,7 @@ export async function POST(request: Request) {
             mine.instruction = want as string | null
             line = want === null
               ? `${man.name} has no special instruction`
-              : `${man.name}: ${LABEL[want as 'behind' | 'hold'].toLowerCase()}`
+              : `${man.name}: ${LABEL[want as Instruction].toLowerCase()}`
           } else {
             return NextResponse.json({ ok: false, error: 'Nothing to change.' }, { status: 400 })
           }

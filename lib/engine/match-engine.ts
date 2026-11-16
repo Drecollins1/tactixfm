@@ -10,7 +10,7 @@ import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position
 import { narrate, narrateIdle, layOutBoth, KICK_OFF, PITCH_X, PITCH_Y, type Carry } from './narrative';
 import { describe } from './describe';
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
-import { teamQuality, QUALITIES, playerQuality, onTheDay, qualityBaseline } from "./attributes";
+import { teamQuality, QUALITIES, playerQuality, onTheDay, qualityBaseline, groupOf } from "./attributes";
 
 /** What a side down to ten men keeps of its strength (chat 41: was 0.80). */
 export const TEN_MEN = 0.70;
@@ -112,6 +112,11 @@ function clamp(v: number, min: number, max: number): number { return Math.max(mi
 const CONVERSION = QUALITIES.ATK.find((q) => q.name === "conversion")!;
 const CREATION   = QUALITIES.ATK.find((q) => q.name === "creation")!;
 const AERIAL     = QUALITIES.ATK.find((q) => q.name === "aerial")!;
+const CONTROL    = QUALITIES.MID.find((q) => q.name === "control")!;
+const BITE       = QUALITIES.MID.find((q) => q.name === "bite")!;
+
+/** Everything a man may be told to do. The list itself is lib/instructions.ts. */
+type Instruction = NonNullable<Player["instruction"]>;
 
 const GK_POSITIONS:  Position[] = ["GK"];
 const DEF_POSITIONS: Position[] = ["CB","LB","RB","LWB","RWB"];
@@ -164,6 +169,21 @@ export const TUNE = {
   holdAlpha: 1.0,
   holdCeiling: 13.0,
   holdVolumeCost: 1.20,
+
+  // THE REST OF THE SIDE (increment 2, prototype). Same three numbers per
+  // instruction as above: alpha is how much of his own quality an instructed
+  // man puts in, ceiling is where the sum of them saturates, and the last is
+  // the flat cost per instructed man -- linear, so costs stack while the
+  // benefit does not.
+  pressAlpha: 0.60,
+  pressCeiling: 5.0,
+  pressFoul: 0.010,
+  overlapAlpha: 1.0,
+  overlapCeiling: 3.0,
+  overlapCoverCost: 1.8,
+  bringAlpha: 0.35,
+  bringCeiling: 5.0,
+  bringDuelCost: 0.40,
 
   pushAttack: 0.012,
   pushDefence: 0.012,
@@ -395,6 +415,8 @@ interface TeamStrength {
   holdCost: number;
   /** added to this side's offside chance while men are running in behind */
   offsideAdd: number;
+  /** added to this side's chance of giving away a foul while men are pressing */
+  foulAdd: number;
 }
 
 /**
@@ -500,22 +522,33 @@ export function moraleFactor(morale: number | undefined): number {
  * or every ordinary striker would be paid for holding it up and charged for
  * running in behind.
  */
-const INSTRUCTION_BASELINE: Record<string, { creation: number; aerial: number }> = {
-  ST: { creation:  -9.678, aerial:   6.442 },
-  CF: { creation:  -9.560, aerial:   5.767 },
-  LW: { creation:  10.771, aerial: -10.022 },
-  RW: { creation:  10.883, aerial: -10.103 },
+const INSTRUCTION_BASELINE: Record<Instruction, Record<string, number>> = {
+  behind:   { ST:  -9.678, CF:  -9.560, LW:  10.771, RW:  10.883 },
+  hold:     { ST:   6.442, CF:   5.767 },
+  // the same measurement, 4,000 generated players a position over all five
+  // tiers, for the slots the rest of the side is picked in (increment 2)
+  press:    { CDM:  2.4, CM:  2.6, CAM:  3.0, LM:  0.1, RM:  0.3 },
+  overlap:  { LB:  11.3, RB: 11.3 },
+  bringout: { CB:   3.0, LB: 10.3, RB: 10.1 },
 };
 
-function attackingSelf(p: Player): number {
+/**
+ * HIS OWN ALL-ROUND QUALITY, in whichever group he is picked in: the
+ * reference every instruction is measured from. For a forward this is
+ * exactly what attackingSelf was (creation .4, conversion .4, aerial .2),
+ * so the two released instructions are untouched. For a midfielder it is
+ * control .55 and bite .45, and for a defender duel .6 and cover .4 --
+ * the shares the engine already uses for each group.
+ */
+function ownQuality(p: Player): number {
   let total = 0;
-  for (const q of QUALITIES.ATK) total += q.share * playerQuality(p, q);
+  for (const q of QUALITIES[groupOf(at(p))]) total += q.share * playerQuality(p, q);
   return total;
 }
 
 function instructedLift(
   team: Team,
-  which: "behind" | "hold",
+  which: Instruction,
   quality: typeof CREATION,
   alpha: number,
   ceiling: number,
@@ -525,9 +558,8 @@ function instructedLift(
   for (const p of team.players) {
     if (p.instruction !== which) continue;
     count++;
-    const ordinary = INSTRUCTION_BASELINE[at(p)];
-    const zero = ordinary ? (which === "behind" ? ordinary.creation : ordinary.aerial) : 0;
-    sum += alpha * (playerQuality(p, quality) - attackingSelf(p) - zero);
+    const zero = INSTRUCTION_BASELINE[which][at(p)] ?? 0;
+    sum += alpha * (playerQuality(p, quality) - ownQuality(p) - zero);
   }
   if (count === 0) return { lift: 0, count: 0 };
   // tanh: the first instructed man is paid in full, the fourth almost
@@ -582,16 +614,25 @@ function calcStrength(team: Team): TeamStrength {
 
   const behind = instructedLift(team, "behind", CREATION, TUNE.behindAlpha, TUNE.behindCeiling);
   const hold   = instructedLift(team, "hold",   AERIAL,   TUNE.holdAlpha,   TUNE.holdCeiling);
+  // INCREMENT 2 (prototype). A midfielder told to press puts his bite into
+  // the side; a full-back told to overlap puts his crossing and his pace
+  // into its creation; a defender told to bring it out puts his passing
+  // into its control. Each is measured against his own all-round quality,
+  // so an ordinary man gains nothing by being told and an unsuited one
+  // makes his side worse -- the same rule as the forward instructions.
+  const press   = instructedLift(team, "press",    BITE,     TUNE.pressAlpha,   TUNE.pressCeiling);
+  const overlap = instructedLift(team, "overlap",  CREATION, TUNE.overlapAlpha, TUNE.overlapCeiling);
+  const bring   = instructedLift(team, "bringout", CONTROL,  TUNE.bringAlpha,   TUNE.bringCeiling);
 
   return {
     attack, midfield, defense, goalkeeping, overall,
-    creationEdge:     q(ATK_POSITIONS, "ATK", "creation",     atkBase) + behind.lift,
+    creationEdge:     q(ATK_POSITIONS, "ATK", "creation",     atkBase) + behind.lift + overlap.lift,
     conversionEdge:   q(ATK_POSITIONS, "ATK", "conversion",   atkBase),
     aerialEdge:       q(ATK_POSITIONS, "ATK", "aerial",       atkBase) + hold.lift,
-    controlEdge:      q(MID_POSITIONS, "MID", "control",      midBase),
-    biteEdge:         q(MID_POSITIONS, "MID", "bite",         midBase),
-    duelEdge:         q(DEF_POSITIONS, "DEF", "duel",         defBase),
-    coverEdge:        q(DEF_POSITIONS, "DEF", "cover",        defBase),
+    controlEdge:      q(MID_POSITIONS, "MID", "control",      midBase) + bring.lift,
+    biteEdge:         q(MID_POSITIONS, "MID", "bite",         midBase) + press.lift,
+    duelEdge:         q(DEF_POSITIONS, "DEF", "duel",         defBase) - TUNE.bringDuelCost * bring.count,
+    coverEdge:        q(DEF_POSITIONS, "DEF", "cover",        defBase) - TUNE.overlapCoverCost * overlap.count,
     stoppingEdge:     q(GK_POSITIONS,  "GK",  "stopping",     gkBase),
     distributionEdge: q(GK_POSITIONS,  "GK",  "distribution", gkBase),
     deepness: deepnessOf(team),
@@ -600,6 +641,7 @@ function calcStrength(team: Team): TeamStrength {
     // while the benefits above saturate
     holdCost:   TUNE.holdVolumeCost * hold.count,
     offsideAdd: TUNE.behindOffside   * behind.count,
+    foulAdd:    TUNE.pressFoul       * press.count,
   };
 }
 
@@ -692,6 +734,21 @@ function cardRecipient(team: Team): Player {
   const defenders = team.players.filter((p) => DEF_POSITIONS.includes(at(p)));
   const mids      = team.players.filter((p) => MID_POSITIONS.includes(at(p)));
   return pick(defenders.length > 0 ? [...defenders, ...mids] : team.players);
+}
+
+/**
+ * WHO GIVES THE FREE KICK AWAY. The same pool as a booking, with every man
+ * told to press counted twice: pressing is what the foul comes from, so the
+ * card belongs to the man who was told to do it rather than to whoever
+ * happened to be standing nearby. Identical to cardRecipient when nobody is
+ * pressing, and it draws exactly one random number either way.
+ */
+function foulCommitter(team: Team): Player {
+  const defenders = team.players.filter((p) => DEF_POSITIONS.includes(at(p)));
+  const mids      = team.players.filter((p) => MID_POSITIONS.includes(at(p)));
+  const base      = defenders.length > 0 ? [...defenders, ...mids] : team.players;
+  const pressing  = base.filter((p) => p.instruction === "press");
+  return pick(pressing.length > 0 ? [...base, ...pressing] : base);
 }
 
 function cornerTaker(team: Team): Player {
@@ -941,8 +998,8 @@ function simulateMinute(
     }
   }
 
-  if (rand() < 0.08) {
-    const fouler   = cardRecipient(defendingTeam);
+  if (rand() < 0.08 + defendingStr.foulAdd) {
+    const fouler   = foulCommitter(defendingTeam);
     const foulSide = (homeAttacks ? "away" : "home") as "home" | "away";
     defStats.fouls++;
     events.push({ minute, type: "foul", team: foulSide, player: fouler.name, commentary: getCommentary("foul", fouler.name, defendingTeam.name, minute) });

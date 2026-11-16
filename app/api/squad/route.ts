@@ -723,7 +723,7 @@ export async function POST(request: Request) {
       /**
        * WHAT HE IS TOLD TO DO (chat 95).
        *
-       * body: { action: 'player', playerId, instruction: 'behind' | 'hold' | null }
+       * body: { action: 'player', playerId, instruction: Instruction | null }
        *
        * Judged against the slot he will be playing after this call, not the
        * position on his card: a winger holding a centre-forward's slot may
