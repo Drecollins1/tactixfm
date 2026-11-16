@@ -129,6 +129,11 @@ lib/engine/match-engine.before.ts
 .env.capture.local
 .098-bench/
 
+# sim/substitution-retry.ts: the roles, the owner and the staged fixtures it
+# puts back. A copy of bench rows, written before anything is touched and
+# deleted when they are back -- never committed.
+.substitution-retry.json
+
 # the production capture IS the rollback: it is kept, and it holds
 # function definitions and grants -- no keys, no player data
 !.release/wsqkmdopnqsipteswngx-before.sql
