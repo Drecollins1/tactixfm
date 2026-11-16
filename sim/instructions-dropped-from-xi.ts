@@ -114,7 +114,17 @@ async function main() {
   }
 
   const xi = was.filter((p) => p.squad_role === 'Starting XI')
-  const sub = was.find((p) => p.squad_role === 'Bench')
+  /**
+   * NOT JUST THE FIRST MAN ON THE BENCH. A goalkeeper cannot come in for a
+   * centre-forward -- the squad route refuses an eleven with two of them,
+   * and rightly -- so a run against a squad whose first substitute happened
+   * to be a keeper failed on the SHAPE rule and reported it as an
+   * instruction fault. The substitute has to be an outfielder.
+   */
+  const keepers = (await db.query(
+    `select id from players where club_id = $1 and position = 'GK'`, [club.id])).rows as { id: string }[]
+  const isKeeper = new Set(keepers.map((k) => k.id))
+  const sub = was.find((p) => p.squad_role === 'Bench' && !isKeeper.has(p.id))
   const rows = (await db.query(
     `select id, name, position, plays from players where club_id = $1 and squad_role = 'Starting XI'`,
     [club.id])).rows as { id: string; name: string; position: string; plays: string | null }[]
