@@ -47,6 +47,7 @@
  */
 
 import { withoutAccounts } from './engine/narrative'
+import { keptAfterMove } from './instructions'
 
 /**
  * BACKGROUND FOOTBALL, ONE FIXTURE AT A TIME (chat 45).
@@ -141,8 +142,18 @@ export interface MatchRow {
   away_queue?: SubQueue | null
 }
 
-/** A manager's in-match orders for his players (chat 41). */
-export type Orders = Record<string, { plays?: string | null; push?: number }>
+/**
+ * A manager's in-match orders for his players (chat 41, 95).
+ *
+ * `instruction` joined it in chat 95 and is OPTIONAL in the same way the
+ * other two are: a bag written before it existed has no such key, reads as
+ * undefined, and falls through to the player's own setting -- which is what
+ * keeps a match already under way playing exactly as it was.
+ */
+export type Orders = Record<
+  string,
+  { plays?: string | null; push?: number; instruction?: string | null }
+>
 
 /**
  * CHANGES CONFIRMED AND NOT YET MADE (chat 92).
@@ -232,7 +243,7 @@ async function teamFor(
     // written out in full on purpose: Supabase types this string at compile
     // time and a variable in it breaks every column (chat 40)
     .select(
-      'id, name, position, overall_rating, profile, freshness, plays, push, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
+      'id, name, position, overall_rating, profile, freshness, plays, push, instruction, pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
     )
     .eq('club_id', clubId)
     .eq('squad_role', 'Starting XI')
@@ -266,6 +277,10 @@ async function teamFor(
       const o = orders?.[String(p.id)]
       const plays = o && 'plays' in o ? o.plays : p.plays
       const push = o && typeof o.push === 'number' ? o.push : p.push
+      // what he has been told this match, or what he is told every week
+      const told = o && 'instruction' in o ? o.instruction : p.instruction
+      // and he only keeps it where he is actually playing (chat 95)
+      const instruction = keptAfterMove(told, (plays ?? p.position) as string)
       return {
       // his row, so a goal is credited to him and not to a namesake (chat 59)
       id: String(p.id),
@@ -280,6 +295,7 @@ async function teamFor(
       // with anything changed during this match laid on top
       plays: (plays ?? undefined) as Position | undefined,
       push: typeof push === 'number' ? push : 0,
+      instruction,
       // the same reading of a player as at kickoff, so a match that resumes
       // after a pause plays out exactly as it would have done (chat 40)
       attributes: attributesFrom(p as unknown as Record<string, unknown>),

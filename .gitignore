@@ -214,3 +214,14 @@ lib/engine/match-engine.before.ts
 !.release/academy-pieces.csv
 !.release/rollback-103-apply-ageing.sql
 !.release/rollback-103-set-training-focus.sql
+
+# what a bench harness records before it changes anything, so it can put it
+# back; never source, and never anything a release needs
+.instructions-stage.json
+.live-instruction.json
+
+# the two screenshots the instructions PR shows: evidence, kept with the
+# release notes rather than described in words
+!.release/instructions/
+!.release/instructions/*.jpg
+!.release/instructions/*.md

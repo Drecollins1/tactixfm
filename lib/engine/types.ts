@@ -43,6 +43,15 @@ export interface Player {
    */
   freshness?: number;
   /**
+   * WHAT HE HAS BEEN TOLD TO DO (prototype, 15 November).
+   *
+   * Absent or null is the game as it is played today: the engine computes
+   * nothing extra and draws no randomness for it. Only forwards carry one
+   * -- "behind" for ST/CF/LW/RW, "hold" for ST/CF -- and the caller is
+   * responsible for not setting one on a man whose role does not allow it.
+   */
+  instruction?: 'behind' | 'hold' | null;
+  /**
    * WHERE HE PLAYS, when that is not his own position (chat 41). His line on
    * the pitch comes from here; his skills still come from `position`. A CM put
    * in the LM slot plays on the left with a central midfielder's feet, and

@@ -127,6 +127,17 @@ export const css = `
   font-size: 0.9rem;
 }
 .ce-pushpick { display: inline-flex; gap: 0.25rem; }
+/* the instruction, beside the slot and the arrows: narrow on purpose, so
+   the row still fits a phone with a name, a slot, three buttons and this */
+.ce-told {
+  max-width: 8.5rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--cream);
+  font-size: 0.75rem;
+  padding: 0.15rem 0.2rem;
+}
 .ce-pushpick button {
   width: 2.1rem;
   height: 2.1rem;

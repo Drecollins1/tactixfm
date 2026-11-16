@@ -43,6 +43,7 @@ import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { profileByName } from '../../lib/engine/attributes'
 import { shapeFor } from '../../lib/lineup'
+import { BLURB, LABEL, allowedFor, isInstruction, type Instruction } from '../../lib/instructions'
 import {
   bandsFor, bestBench, bestEleven, diffLineup, fitOf, lineOf, lineupOf, placeOnPitch,
   playsValue, reshape, reshuffled, slotsFor, spotsOf, swapSpots, wantOf,
@@ -68,6 +69,8 @@ interface Player {
   /** where he stands on the pitch, as it was last saved */
   pitch_slot?: number | null
   push?: number
+  /** what he has been told to do, when he is a forward (chat 95) */
+  instruction?: string | null
   retiring?: boolean
   apps?: number
   training_focus?: boolean
@@ -746,6 +749,21 @@ export default function SquadPage() {
       `${p.name} ${push > 0 ? 'pushes up' : push < 0 ? 'holds back' : 'plays as normal'}.`,
     )
 
+  /**
+   * Tell a forward what to do with the ball in front of him (chat 95).
+   *
+   * It goes with the two above: saved the moment it is tapped, and held
+   * back while the pitch has unsaved changes, because it is a change to
+   * the man and not to the arrangement.
+   */
+  const order = (pl: Player, want: Instruction | null) =>
+    post(
+      { action: 'player', playerId: pl.id, instruction: want },
+      want === null
+        ? `${pl.name} has no special instruction.`
+        : `${pl.name}: ${LABEL[want].toLowerCase()}.`,
+    )
+
   /** Put a man on training focus, or take him off it (chat 41). */
   const focus = (p: Player, on: boolean) =>
     post(
@@ -1186,6 +1204,43 @@ export default function SquadPage() {
                         ))}
                       </div>
                     ) : null}
+                    {/*
+                      AND WHAT HE DOES WITH IT (chat 95). A second row under
+                      the first, offered only to the men whose SLOT allows it
+                      -- so a centre-back is shown nothing and a winger is
+                      shown one of the two, not both. `None` is first and is
+                      the default, so the row always reads from a known
+                      starting point and turning an instruction off is the
+                      same gesture as turning it on.
+                    */}
+                    {chosenIn && allowedFor(wantOf(chosen as Man, want)).length > 0 ? (
+                      <>
+                        <div className="sq-seg sq-told" role="group" aria-label="What he does">
+                          <button
+                            type="button"
+                            className={!chosen.instruction ? 'on' : ''}
+                            disabled={busy}
+                            onClick={() => void order(chosen, null)}
+                          >
+                            None
+                          </button>
+                          {allowedFor(wantOf(chosen as Man, want)).map((i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              className={chosen.instruction === i ? 'on' : ''}
+                              disabled={busy}
+                              onClick={() => void order(chosen, i)}
+                            >
+                              {LABEL[i]}
+                            </button>
+                          ))}
+                        </div>
+                        {chosen.instruction && isInstruction(chosen.instruction) ? (
+                          <p className="hint">{BLURB[chosen.instruction]}</p>
+                        ) : null}
+                      </>
+                    ) : null}
                     <div className="sq-acts">
                       {!chosenIn ? (
                         benchIds.includes(chosen.id) ? (
@@ -1536,6 +1591,10 @@ const css = `
 .sq-pos:disabled{cursor:default}
 
 .sq-seg{display:flex;gap:6px;margin-top:10px}
+/* the second row sits closer to the first: they are one control in two
+   halves, where he stands and what he does */
+.sq-told{margin-top:6px}
+.sq-told button{font-size:12.5px;padding:0 6px}
 .sq-seg button{flex:1;min-height:44px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;
   border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--text);font-family:inherit}
 .sq-seg button.on{border-color:#55D98E;color:#04140B;background:linear-gradient(180deg,#45C77F,#1C8552)}
