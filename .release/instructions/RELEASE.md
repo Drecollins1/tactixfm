@@ -1,7 +1,15 @@
 # Individual instructions — release order, verification and rollback
 
-Branch `instructions-integration`. **Migration 106 has been applied to the
-BENCH only (`zmbyehqbmvbooxrhxhkw`). Production has not been touched.**
+Branch `instructions-integration`. **Migration 106 is APPLIED ON PRODUCTION
+(`wsqkmdopnqsipteswngx`), by Ola, on 16 November 2026, and on the bench
+(`zmbyehqbmvbooxrhxhkw`). Step 1 below is DONE. Step 2 -- the app -- has not
+been merged or deployed.**
+
+Verified in the editor straight afterwards: `instruction | text | YES | null`,
+and `0` rows carrying one. Confirmed again through the REST path the app
+itself uses, and the game is unaffected, which is what the column being
+unread by the running build means: nothing live at the time, round 2 complete,
+nothing overdue, round 3 kicking off twelve minutes later as scheduled.
 
 Nothing here runs itself. Every step is a thing Ola does or approves, in this
 order, and each one says how to see that it worked.
@@ -38,7 +46,7 @@ does today: nothing reads it, nothing writes it.
 
 So:
 
-### Step 1 — apply 106 to production
+### Step 1 — apply 106 to production — **DONE, 16 November 2026**
 
 **Ola runs this**, in the SQL editor of the production project
 `wsqkmdopnqsipteswngx`. It writes: it adds a column.
