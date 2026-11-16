@@ -31,8 +31,10 @@
  *      same one again with nothing in the record (not claimed), the same one
  *      again with the line in the record (reported as made, costing nothing,
  *      announcing nothing), the refusals that remain, a second deliberate
- *      substitution, and then A for D and A for E -- the two pairs that never
- *      happened and must not be reported as made.
+ *      substitution, then A for D and A for E -- the two pairs that never
+ *      happened and must not be reported as made -- and finally TWO MEN OF
+ *      ONE NAME, off and on, where the line cannot say which of them it
+ *      means and the route must decline to read it.
  *
  *   B. On a LEGACY live match, where announcing FAILS: the substitution is
  *      reported as made, because it was, with a warning naming what was lost.
@@ -63,7 +65,7 @@ const CRON = process.env.CRON_SECRET ?? 'bench-only-not-a-secret'
 const SAVE = '.substitution-retry.json'
 const ROUND = 997
 
-type Role = { id: string; squad_role: string }
+type Role = { id: string; name: string; squad_role: string }
 type Saved = { clubId: string; claimedBy: string; userId: string; roles: Role[] }
 
 let passed = 0
@@ -96,7 +98,8 @@ async function main() {
     const old = JSON.parse(readFileSync(SAVE, 'utf8')) as Saved
     await db.query('delete from matches where round = $1', [ROUND])
     for (const r of old.roles) {
-      await db.query('update players set squad_role = $2 where id = $1', [r.id, r.squad_role])
+      await db.query('update players set squad_role = $2, name = $3 where id = $1',
+        [r.id, r.squad_role, r.name])
     }
     await db.query('update clubs set claimed_by = $2 where id = $1', [old.clubId, old.claimedBy])
     await db.query('delete from managers where id = $1', [old.userId])
@@ -120,12 +123,16 @@ async function main() {
 
   /* ------------------------------------------------------- what gets put back */
   const roles = (await db.query(
-    'select id, squad_role from players where club_id = $1', [club.id])).rows as Role[]
+    'select id, name, squad_role from players where club_id = $1', [club.id])).rows as Role[]
   const restoreSquad = async () => {
     for (const r of roles) {
-      await db.query('update players set squad_role = $2 where id = $1', [r.id, r.squad_role])
+      await db.query('update players set squad_role = $2, name = $3 where id = $1',
+        [r.id, r.squad_role, r.name])
     }
   }
+  // the duplicate-name cases below rename a man who is in none of them
+  const rename = (id: string, name: string) =>
+    db.query('update players set name = $2 where id = $1', [id, name])
 
   /* --------------------------------------------------------- a manager to be */
   const email = `retry-${randomUUID().slice(0, 8)}@tactix.test`
@@ -186,6 +193,9 @@ async function main() {
     if (onThePitch.length < 3 || onTheBench.length < 2) {
       throw new Error('need three fit outfield men on the pitch and two on the bench')
     }
+    const five = [onThePitch[0], onThePitch[1], onThePitch[2], onTheBench[0], onTheBench[1]]
+    const spare = squad.find((p) => !five.some((q) => q.id === p.id))
+    if (!spare) throw new Error('need a sixth man to lend a name to')
     return {
       offA: onThePitch[0],
       offB: onThePitch[1],
@@ -193,6 +203,8 @@ async function main() {
       starter: onThePitch[2],
       onA: onTheBench[0],
       onB: onTheBench[1],
+      // nobody in any of the pairs: he exists to be given somebody else's name
+      spare,
     }
   }
 
@@ -276,7 +288,7 @@ async function main() {
       JSON.stringify(row.engine_state))
     const sideA = await sideOf(liveId)
     await openTheBreak(liveId)
-    const { offA, offB, starter, onA, onB } = await pickMen()
+    const { offA, offB, starter, onA, onB, spare } = await pickMen()
     console.log(`   A=${offA.name}  B=${onA.name}  C=${offB.name}  D=${onB.name}  E=${starter.name}`)
 
     /* ------------------------------------------------- A off for B, and again */
@@ -369,6 +381,51 @@ async function main() {
     check('...spending nothing and announcing nothing',
       await usedOn(liveId, sideA) === 2 && await linesOn(liveId) === lines)
 
+    /**
+     * TWO MEN, ONE NAME.
+     *
+     * The announcement is given no player identifier -- a manager, a match, a
+     * kind and a line of text -- so the record of a substitution is two
+     * NAMES. If the club has two men carrying one of them, that line cannot
+     * be read as meaning this pair, and the route must not read it that way.
+     *
+     * Not hypothetical in this game: lib/engine/types.ts carries an id on an
+     * event because a goal once landed on "a replacement player who happened
+     * to be another S. Adjei".
+     *
+     * A sixth man, in none of the pairs, lends his name to the experiment.
+     */
+    r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onA.id })
+    check('before touching any name, A for B is still recognised',
+      r.status === 200 && r.body.already === true, `${r.status} ${JSON.stringify(r.body)}`)
+
+    await rename(spare.id, offA.name)
+    r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onA.id })
+    check('A SECOND MAN NAMED A: THE RETRY IS NO LONGER CLAIMED AS MADE',
+      r.status === 400 && r.body.ok === false && r.body.already === undefined,
+      `${r.status} ${JSON.stringify(r.body)}`)
+    check('...and it falls back to the state, not to a success',
+      String(r.body.error ?? '').includes('already been substituted'), String(r.body.error))
+    check('...spending nothing and announcing nothing',
+      await usedOn(liveId, sideA) === 2 && await linesOn(liveId) === lines)
+
+    await rename(spare.id, onA.name)
+    r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onA.id })
+    check('A SECOND MAN NAMED B: THE SAME, FOR THE MAN COMING ON',
+      r.status === 400 && r.body.ok === false && r.body.already === undefined,
+      `${r.status} ${JSON.stringify(r.body)}`)
+    check('...and it falls back to the state there too',
+      String(r.body.error ?? '').includes('already on the pitch'), String(r.body.error))
+    check('...spending nothing and announcing nothing',
+      await usedOn(liveId, sideA) === 2 && await linesOn(liveId) === lines)
+
+    await rename(spare.id, spare.name)
+    r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onA.id })
+    check('with his own name back, A for B is recognised again',
+      r.status === 200 && r.body.already === true, `${r.status} ${JSON.stringify(r.body)}`)
+    check('...so it was the shared name that stopped it, and nothing else',
+      await usedOn(liveId, sideA) === 2 && await linesOn(liveId) === lines)
+
     await db.query('delete from matches where round = $1', [ROUND])
     await restoreSquad()
 
@@ -442,10 +499,10 @@ async function main() {
 
     console.log('')
     const now = (await db.query(
-      'select id, squad_role from players where club_id = $1', [club.id])).rows as Role[]
-    const was = new Map(roles.map((p) => [p.id, p.squad_role]))
-    const moved = now.filter((p) => was.get(p.id) !== p.squad_role)
-    check('every man is back in the role this run found him in', moved.length === 0,
+      'select id, name, squad_role from players where club_id = $1', [club.id])).rows as Role[]
+    const was = new Map(roles.map((p) => [p.id, `${p.squad_role}|${p.name}`]))
+    const moved = now.filter((p) => was.get(p.id) !== `${p.squad_role}|${p.name}`)
+    check('every man is back in the role and the name this run found him in', moved.length === 0,
       JSON.stringify(moved.slice(0, 3)))
     const owner = (await db.query(
       'select claimed_by from clubs where id = $1', [club.id])).rows[0] as { claimed_by: string }

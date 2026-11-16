@@ -95,6 +95,17 @@ const friendly = (message: string) => {
  * off out of the eleven and used, the man coming on in it. That is a
  * necessary condition for this substitution having been made, and -- the
  * whole point of the function below -- nowhere near a sufficient one.
+ *
+ * AND WHETHER THEIR NAMES MEAN THEM. An announcement is given no player
+ * identifier: the route calls it with a manager, a match, a kind and a line
+ * of text, and 011 records 'player' as null. So the only evidence of a pair
+ * is two NAMES, and two names are evidence of nothing if the club has two
+ * men carrying one of them. That is not hypothetical here -- lib/engine/
+ * types.ts carries an id on an event precisely because a goal once landed on
+ * "a replacement player who happened to be another S. Adjei".
+ *
+ * So the club is asked whether each name belongs to one man. Either name
+ * shared, and the line cannot identify this pair, whoever else it fits.
  */
 async function theTwoMen(clubId: string, off: string, on: string) {
   if (!off || !on || off === on) return null
@@ -106,10 +117,20 @@ async function theTwoMen(clubId: string, off: string, on: string) {
   const went = (data ?? []).find((p) => String(p.id) === off)
   const came = (data ?? []).find((p) => String(p.id) === on)
   if (!went || !came) return null
+
+  const { data: sharing } = await supabaseAdmin
+    .from('players')
+    .select('id, name')
+    .eq('club_id', clubId)
+    .in('name', [String(went.name), String(came.name)])
+  const carrying = (name: string) =>
+    (sharing ?? []).filter((p) => String(p.name) === name).length
+
   return {
     went: String(went.name),
     came: String(came.name),
     outcomeInPlace: went.squad_role === 'Used' && came.squad_role === 'Starting XI',
+    namesMeanThem: carrying(String(went.name)) === 1 && carrying(String(came.name)) === 1,
   }
 }
 
@@ -133,9 +154,11 @@ async function theTwoMen(clubId: string, off: string, on: string) {
  * cannot match. It FAILS CLOSED: no line, no claim. The caller then
  * describes the state instead of asserting a substitution.
  *
- * What it cannot tell apart: two men of the same name in one squad, where
- * the rendered line is identical. The record does not distinguish them
- * either, and both readings describe the same eleven.
+ * THE LINE IS NAMES, NOT MEN. It carries no identifier -- see theTwoMen
+ * above -- so a club with two men of one name cannot be read from it at all,
+ * and the caller does not ask: it declines first. That costs a manager
+ * nothing. Not recognising a repeat means an accurate refusal of a change
+ * make_sub has already refused.
  */
 function announcedInThisMatch(m: MatchRow & Record<string, unknown>, said: string) {
   const says = (e: unknown) =>
@@ -1019,13 +1042,14 @@ export async function POST(request: Request) {
            *     change that never happened.
            *
            *  2. The two men are in that state and nothing ties them to each
-           *     other. A off for B and then C off for D leaves A used and D
-           *     on the pitch, so "A for D" is a substitution that never
-           *     happened, and so is "A for E" for any man who started. The
-           *     state is described, exactly, and no substitution is claimed.
-           *     It is still a refusal, because the change asked for cannot
-           *     be made -- and make_sub has already refused it, so it costs
-           *     nothing.
+           *     other -- no line, or a line that cannot be read as meaning
+           *     THEM because the club has two men of one of their names. A
+           *     off for B and then C off for D leaves A used and D on the
+           *     pitch, so "A for D" is a substitution that never happened,
+           *     and so is "A for E" for any man who started. The state is
+           *     described, exactly, and no substitution is claimed. It is
+           *     still a refusal, because the change asked for cannot be made
+           *     -- and make_sub has already refused it, so it costs nothing.
            *
            *  3. Anything else: the refusal make_sub gave, in its own words.
            */
@@ -1034,7 +1058,7 @@ export async function POST(request: Request) {
             return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
           }
           const made = `${men.came} on for ${men.went}`
-          if (announcedInThisMatch(m, `${club.name} — ${made}`)) {
+          if (men.namesMeanThem && announcedInThisMatch(m, `${club.name} — ${made}`)) {
             return NextResponse.json({ ok: true, already: true, line: made })
           }
           return NextResponse.json({
