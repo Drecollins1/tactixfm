@@ -88,6 +88,31 @@ const friendly = (message: string) => {
   return `Something went wrong: ${message}`
 }
 
+/**
+ * DOES THIS SUBSTITUTION ALREADY STAND? (16 November 2026)
+ *
+ * Asked only when make_sub has refused, and answered from the players
+ * themselves rather than from the commentary -- the line may be missing
+ * precisely because announcing it is what failed.
+ *
+ * Both halves are required. A man who is 'Used' while the substitute is
+ * still on the bench is somebody else's substitution and this one has not
+ * been made; two men on the pitch is a swap, not a substitution.
+ */
+async function alreadyStands(clubId: string, off: string, on: string) {
+  if (!off || !on || off === on) return null
+  const { data } = await supabaseAdmin
+    .from('players')
+    .select('id, name, squad_role')
+    .eq('club_id', clubId)
+    .in('id', [off, on])
+  const went = (data ?? []).find((p) => String(p.id) === off)
+  const came = (data ?? []).find((p) => String(p.id) === on)
+  if (!went || !came) return null
+  if (went.squad_role !== 'Used' || came.squad_role !== 'Starting XI') return null
+  return { off: String(went.name), on: String(came.name) }
+}
+
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
   const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
@@ -931,14 +956,46 @@ export async function POST(request: Request) {
           .eq('id', id)
         if (error) throw new Error(`Could not give that order: ${error.message}`)
       } else if (action === 'sub') {
+        const off = String(body?.playerOff ?? '')
+        const on = String(body?.playerOn ?? '')
         const { data, error } = await supabaseAdmin.rpc('make_sub', {
           p_manager: who.managerId,
           p_match: id,
-          p_off: String(body?.playerOff ?? ''),
-          p_on: String(body?.playerOn ?? ''),
+          p_off: off,
+          p_on: on,
         })
         if (error) {
-          return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+          /**
+           * ASKED FOR TWICE, MADE ONCE (16 November 2026).
+           *
+           * make_sub is not idempotent and cannot be made so: the second
+           * call for the same pair finds the man coming off already 'Used'
+           * and refuses NOT_ON_PITCH. The refusal is right and the sentence
+           * is wrong -- it reports the state as a fault when the state is
+           * exactly what the manager asked for. Told "that player is not on
+           * the pitch" about a change he has just made, a manager tries
+           * SOMETHING ELSE, and that is what costs him a second
+           * substitution out of five.
+           *
+           * So before refusing, look at the two men. If the one going off is
+           * off and the one coming on is on, this substitution stands, and
+           * saying so is the truth. Nothing is written and nothing is
+           * announced: the line went in with the first attempt, and a second
+           * line would describe a change that never happened.
+           *
+           * It cannot swallow a real refusal. 'Used' is terminal -- a man
+           * substituted takes no further part -- so a pair in this state can
+           * never be a substitution still waiting to be made.
+           */
+          const standing = await alreadyStands(club.id, off, on)
+          if (!standing) {
+            return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+          }
+          return NextResponse.json({
+            ok: true,
+            already: true,
+            line: `${standing.on} on for ${standing.off}`,
+          })
         }
         const r = data as { on: string; off: string }
         line = `${r.on} on for ${r.off}`
@@ -978,9 +1035,37 @@ export async function POST(request: Request) {
               : `${club.name} switch to ${line}`,
       })
 
+      /**
+       * THE ANNOUNCEMENT IS NOT THE CHANGE (16 November 2026).
+       *
+       * By the time this line is read the change has COMMITTED: a
+       * substitution has moved two men and spent one of five, an order is in
+       * the bag the engine reads at the next minute, a tactic is on the row.
+       * A 400 here told the manager that none of it had happened, and the
+       * only thing he could do about it was try again -- which for an order
+       * is free, and for a substitution is not.
+       *
+       * Doing the two steps the other way round is worse: announcing first
+       * would put substitutions in the commentary that never happened. Both
+       * in one transaction is what flush_sub_queue does (079) and is right
+       * for a queue, but announce_live is hand-made and differs between
+       * projects, so this path cannot be built on it and tested.
+       *
+       * So the change is reported as made -- because it was -- with a
+       * warning naming what was lost: the commentary line, and with it the
+       * other manager's notification. The match itself is not wrong either
+       * way, because the page reads the players, not the commentary.
+       */
       if (sayErr) {
-        return NextResponse.json({ ok: false, error: friendly(sayErr.message) }, { status: 400 })
+        console.error(
+          `[match ${id}] ${action} landed but `
+          + `${isLiveEngine(m) ? 'announce_live' : 'announce_change'} failed: ${sayErr.message}`,
+        )
       }
+      const notAnnounced = sayErr
+        ? 'Your change was made. The live commentary could not be updated, so the other'
+          + ' manager may not have been told.'
+        : null
 
       // A tactic change outside a pause: play the rest of the match with it,
       // from the next stoppage, exactly as a pause would.
@@ -1003,7 +1088,9 @@ export async function POST(request: Request) {
         }
       }
 
-      return NextResponse.json({ ok: true, line })
+      return NextResponse.json(
+        notAnnounced ? { ok: true, line, warning: notAnnounced } : { ok: true, line },
+      )
     }
 
     return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 })
