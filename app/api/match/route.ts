@@ -89,17 +89,14 @@ const friendly = (message: string) => {
 }
 
 /**
- * DOES THIS SUBSTITUTION ALREADY STAND? (16 November 2026)
+ * THE TWO MEN THIS REQUEST NAMES, when both of them are the club's.
  *
- * Asked only when make_sub has refused, and answered from the players
- * themselves rather than from the commentary -- the line may be missing
- * precisely because announcing it is what failed.
- *
- * Both halves are required. A man who is 'Used' while the substitute is
- * still on the bench is somebody else's substitution and this one has not
- * been made; two men on the pitch is a swap, not a substitution.
+ * Their roles say whether the asked-for OUTCOME is in place: the man going
+ * off out of the eleven and used, the man coming on in it. That is a
+ * necessary condition for this substitution having been made, and -- the
+ * whole point of the function below -- nowhere near a sufficient one.
  */
-async function alreadyStands(clubId: string, off: string, on: string) {
+async function theTwoMen(clubId: string, off: string, on: string) {
   if (!off || !on || off === on) return null
   const { data } = await supabaseAdmin
     .from('players')
@@ -109,8 +106,44 @@ async function alreadyStands(clubId: string, off: string, on: string) {
   const went = (data ?? []).find((p) => String(p.id) === off)
   const came = (data ?? []).find((p) => String(p.id) === on)
   if (!went || !came) return null
-  if (went.squad_role !== 'Used' || came.squad_role !== 'Starting XI') return null
-  return { off: String(went.name), on: String(came.name) }
+  return {
+    went: String(went.name),
+    came: String(came.name),
+    outcomeInPlace: went.squad_role === 'Used' && came.squad_role === 'Starting XI',
+  }
+}
+
+/**
+ * DID THIS MATCH RECORD THAT EXACT SUBSTITUTION? (16 November 2026)
+ *
+ * STATE DOES NOT IDENTIFY A PAIR, and the first version of this fix read as
+ * though it did. A off for B, then C off for D, leaves A used and D on the
+ * pitch -- so "A for D" finds the outcome of a substitution that never
+ * happened, and so does "A for E" for any man who started the match. Both
+ * would have been reported back as made.
+ *
+ * The pairing is stored in exactly one place: the line the announcement
+ * writes, `<club> — <on> on for <off>`, into the commentary and into the
+ * engine's own record (save_advance rewrites commentary from engine_state,
+ * which is why 079 writes its own notification to both). subs_used is a
+ * count, lineup_before is the eleven at kickoff, and the players carry no
+ * history -- none of them can say who came on for whom.
+ *
+ * So this asks the record, for the whole line in order, which "A for D"
+ * cannot match. It FAILS CLOSED: no line, no claim. The caller then
+ * describes the state instead of asserting a substitution.
+ *
+ * What it cannot tell apart: two men of the same name in one squad, where
+ * the rendered line is identical. The record does not distinguish them
+ * either, and both readings describe the same eleven.
+ */
+function announcedInThisMatch(m: MatchRow & Record<string, unknown>, said: string) {
+  const says = (e: unknown) =>
+    String((e as { commentary?: unknown } | null)?.commentary ?? '').includes(said)
+  const told = (Array.isArray(m.commentary) ? m.commentary : []) as unknown[]
+  if (told.some(says)) return true
+  const state = m.engine_state as { events?: unknown } | null
+  return Array.isArray(state?.events) ? (state.events as unknown[]).some(says) : false
 }
 
 async function managerFrom(request: Request) {
@@ -977,25 +1010,38 @@ export async function POST(request: Request) {
            * SOMETHING ELSE, and that is what costs him a second
            * substitution out of five.
            *
-           * So before refusing, look at the two men. If the one going off is
-           * off and the one coming on is on, this substitution stands, and
-           * saying so is the truth. Nothing is written and nothing is
-           * announced: the line went in with the first attempt, and a second
-           * line would describe a change that never happened.
+           * THREE ANSWERS, AND THE MIDDLE ONE IS THE CAREFUL ONE.
            *
-           * It cannot swallow a real refusal. 'Used' is terminal -- a man
-           * substituted takes no further part -- so a pair in this state can
-           * never be a substitution still waiting to be made.
+           *  1. The record of this match says this exact man came on for
+           *     this exact man: it was made, and saying so is the truth.
+           *     Nothing is written and nothing is announced -- the line went
+           *     in with the first attempt, and a second would describe a
+           *     change that never happened.
+           *
+           *  2. The two men are in that state and nothing ties them to each
+           *     other. A off for B and then C off for D leaves A used and D
+           *     on the pitch, so "A for D" is a substitution that never
+           *     happened, and so is "A for E" for any man who started. The
+           *     state is described, exactly, and no substitution is claimed.
+           *     It is still a refusal, because the change asked for cannot
+           *     be made -- and make_sub has already refused it, so it costs
+           *     nothing.
+           *
+           *  3. Anything else: the refusal make_sub gave, in its own words.
            */
-          const standing = await alreadyStands(club.id, off, on)
-          if (!standing) {
+          const men = await theTwoMen(club.id, off, on)
+          if (!men || !men.outcomeInPlace) {
             return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
           }
+          const made = `${men.came} on for ${men.went}`
+          if (announcedInThisMatch(m, `${club.name} — ${made}`)) {
+            return NextResponse.json({ ok: true, already: true, line: made })
+          }
           return NextResponse.json({
-            ok: true,
-            already: true,
-            line: `${standing.on} on for ${standing.off}`,
-          })
+            ok: false,
+            error: `${men.went} has already been substituted,`
+              + ` and ${men.came} is already on the pitch.`,
+          }, { status: 400 })
         }
         const r = data as { on: string; off: string }
         line = `${r.on} on for ${r.off}`

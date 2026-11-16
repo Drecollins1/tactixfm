@@ -18,12 +18,21 @@
  * announcement functions exist, which is why it went unseen until a bench
  * fixture reached for the one the bench does not have.
  *
+ * AND WHAT STATE CANNOT SAY. A off for B, then C off for D, leaves A used
+ * and D on the pitch -- which is also the state of a substitution "A for D"
+ * that never happened, and of "A for E" for any man who started. The pairing
+ * lives only in the line the announcement writes, so a retry is reported as
+ * made only when this match's own record carries that exact line; otherwise
+ * the state is described and nothing is claimed.
+ *
  * WHAT IS CHECKED, in two parts:
  *
- *   A. On a REAL live match kicked off by the scheduler, where announcing
- *      works: the same substitution sent twice costs one, and is reported as
- *      made rather than refused -- while a genuinely different refusal is
- *      still refused, and a deliberate second substitution still costs one.
+ *   A. On a REAL live match kicked off by the scheduler: a substitution, the
+ *      same one again with nothing in the record (not claimed), the same one
+ *      again with the line in the record (reported as made, costing nothing,
+ *      announcing nothing), the refusals that remain, a second deliberate
+ *      substitution, and then A for D and A for E -- the two pairs that never
+ *      happened and must not be reported as made.
  *
  *   B. On a LEGACY live match, where announcing FAILS: the substitution is
  *      reported as made, because it was, with a warning naming what was lost.
@@ -174,11 +183,51 @@ async function main() {
       p.squad_role === role && p.position !== 'GK' && p.injured_for === 0)
     const onThePitch = fitOutfield('Starting XI')
     const onTheBench = fitOutfield('Bench')
-    if (onThePitch.length < 2 || onTheBench.length < 2) {
-      throw new Error('need two fit outfield men on the pitch and two on the bench')
+    if (onThePitch.length < 3 || onTheBench.length < 2) {
+      throw new Error('need three fit outfield men on the pitch and two on the bench')
     }
-    return { offA: onThePitch[0], offB: onThePitch[1], onA: onTheBench[0], onB: onTheBench[1] }
+    return {
+      offA: onThePitch[0],
+      offB: onThePitch[1],
+      // a man who started and stays on the pitch all through: the E of A -> E
+      starter: onThePitch[2],
+      onA: onTheBench[0],
+      onB: onTheBench[1],
+    }
   }
+
+  /**
+   * THE LINE THE ANNOUNCEMENT WOULD HAVE WRITTEN.
+   *
+   * The bench's announce_live is a stub whose own comment says so -- "this
+   * stub does nothing" -- and the bench has no announce_change at all. So no
+   * announcement on this database ever records anything, and the route's
+   * recognition of a repeated substitution, which reads that record, has
+   * nothing to read.
+   *
+   * This writes what production's announce_live writes, in the shape 011 and
+   * 079 both use: the event into commentary AND into the engine's own record,
+   * because save_advance rewrites commentary from engine_state. The text is
+   * the route's own p_text, `<club> — <on> on for <off>`.
+   *
+   * It is a stand-in for a function this database does not have, and it is
+   * the one thing in this file that is not the real thing. Everything the
+   * route does with it afterwards is real.
+   */
+  const announceAsProductionWould = (matchId: string, side: string, text: string) => db.query(
+    `update matches
+        set commentary = coalesce(commentary, '[]'::jsonb) || $2::jsonb,
+            engine_state = case when jsonb_typeof(engine_state -> 'events') = 'array'
+              then jsonb_set(engine_state, '{events}', (engine_state -> 'events') || $2::jsonb)
+              else engine_state end
+      where id = $1`,
+    [matchId, JSON.stringify([{
+      minute: 10, type: 'substitution', team: side, player: null, commentary: text,
+    }])])
+
+  const linesOn = async (matchId: string) => Number(((await db.query(
+    `select jsonb_array_length(coalesce(commentary, '[]'::jsonb)) n
+       from matches where id = $1`, [matchId])).rows[0] as { n: number }).n)
 
   const league = (await db.query(
     'select league_id from league_clubs where club_id = $1', [club.id])).rows[0] as { league_id: string }
@@ -227,46 +276,98 @@ async function main() {
       JSON.stringify(row.engine_state))
     const sideA = await sideOf(liveId)
     await openTheBreak(liveId)
-    const { offA, offB, onA, onB } = await pickMen()
-    console.log(`   off: ${offA.name}, ${offB.name}   on: ${onA.name}, ${onB.name}`)
+    const { offA, offB, starter, onA, onB } = await pickMen()
+    console.log(`   A=${offA.name}  B=${onA.name}  C=${offB.name}  D=${onB.name}  E=${starter.name}`)
 
+    /* ------------------------------------------------- A off for B, and again */
     let r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onA.id })
-    check('the substitution is made', r.status === 200 && r.body.ok === true,
+    check('A off for B is made', r.status === 200 && r.body.ok === true,
       `${r.status} ${JSON.stringify(r.body)}`)
     check('...it moved both men',
       await roleOf(offA.id) === 'Used' && await roleOf(onA.id) === 'Starting XI')
     check('...and it cost one of five', await usedOn(liveId, sideA) === 1)
 
+    /**
+     * NOTHING WAS ANNOUNCED ON THIS DATABASE, so there is no record tying the
+     * pair together, and the route must NOT claim the substitution was made.
+     * This is the fail-closed half of the recognition.
+     */
+    let lines = await linesOn(liveId)
     r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onA.id })
-    check('THE SAME SUBSTITUTION AGAIN IS REPORTED AS MADE, not refused',
+    check('with NOTHING in the record, the retry is not claimed as made',
+      r.status === 400 && r.body.ok === false && r.body.already === undefined,
+      `${r.status} ${JSON.stringify(r.body)}`)
+    check('...and the answer describes the state instead, naming both men',
+      String(r.body.error ?? '').includes(offA.name)
+      && String(r.body.error ?? '').includes(onA.name)
+      && String(r.body.error ?? '').includes('already been substituted'),
+      String(r.body.error))
+    check('...costing nothing and announcing nothing',
+      await usedOn(liveId, sideA) === 1 && await linesOn(liveId) === lines)
+
+    await announceAsProductionWould(liveId, sideA, `${club.name} — ${onA.name} on for ${offA.name}`)
+    lines = await linesOn(liveId)
+    r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onA.id })
+    check('WITH THE LINE IN THE RECORD, THE SAME SUBSTITUTION IS REPORTED AS MADE',
       r.status === 200 && r.body.ok === true && r.body.already === true,
       `${r.status} ${JSON.stringify(r.body)}`)
     check('...and it is named, so the manager knows which one',
-      String(r.body.line ?? '').includes(onA.name) && String(r.body.line ?? '').includes(offA.name),
-      String(r.body.line))
+      String(r.body.line ?? '') === `${onA.name} on for ${offA.name}`, String(r.body.line))
     check('...AND IT COST NOTHING: still one of five', await usedOn(liveId, sideA) === 1)
+    check('...and announced nothing: no second line', await linesOn(liveId) === lines)
 
+    /* ----------------------------------------------- the refusals that remain */
     r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onB.id })
-    check('the same man off with a DIFFERENT substitute is still refused',
-      r.status === 400 && r.body.ok === false,
+    check('A off for D, while D is still on the bench, is refused in make_sub words',
+      r.status === 400 && String(r.body.error ?? '').includes('not on the pitch'),
       `${r.status} ${JSON.stringify(r.body)}`)
-    check('...in words a manager can read', String(r.body.error ?? '').includes('not on the pitch'),
-      String(r.body.error))
 
     r = await post({ id: liveId, action: 'sub', playerOff: offB.id, playerOn: onA.id })
-    check('a different man off for a substitute ALREADY ON is still refused',
+    check('C off for B, a substitute ALREADY ON, is refused',
       r.status === 400 && String(r.body.error ?? '').includes('already on the pitch'),
       `${r.status} ${JSON.stringify(r.body)}`)
     check('...and neither refusal spent anything', await usedOn(liveId, sideA) === 1)
 
+    /* ----------------------------------------------------- C off for D, as well */
     r = await post({ id: liveId, action: 'sub', playerOff: offB.id, playerOn: onB.id })
-    check('a second, deliberate substitution is made and costs one',
+    check('C off for D is made, and costs the second of five',
       r.status === 200 && r.body.ok === true && await usedOn(liveId, sideA) === 2,
       `${r.status} ${JSON.stringify(r.body)}`)
+    await announceAsProductionWould(liveId, sideA, `${club.name} — ${onB.name} on for ${offB.name}`)
+    lines = await linesOn(liveId)
+
     r = await post({ id: liveId, action: 'sub', playerOff: offB.id, playerOn: onB.id })
-    check('...and sending THAT one again costs nothing either',
+    check('...and sending THAT one again is recognised and costs nothing',
       r.status === 200 && r.body.already === true && await usedOn(liveId, sideA) === 2,
       `${r.status} ${JSON.stringify(r.body)}`)
+
+    /**
+     * THE PAIR THAT NEVER WAS. Both substitutions are made and announced, so
+     * A is used and D is on the pitch -- the state of a substitution A for D
+     * that never happened. Reading state alone, the first version of this fix
+     * reported it as made.
+     */
+    r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: onB.id })
+    check('A OFF FOR D, WHICH NEVER HAPPENED, IS NOT CLAIMED AS MADE',
+      r.status === 400 && r.body.ok === false && r.body.already === undefined,
+      `${r.status} ${JSON.stringify(r.body)}`)
+    check('...and the answer says only what is true of the two men',
+      String(r.body.error ?? '') === `${offA.name} has already been substituted,`
+        + ` and ${onB.name} is already on the pitch.`,
+      String(r.body.error))
+    check('...spending nothing and announcing nothing',
+      await usedOn(liveId, sideA) === 2 && await linesOn(liveId) === lines)
+
+    r = await post({ id: liveId, action: 'sub', playerOff: offA.id, playerOn: starter.id })
+    check('A OFF FOR E, WHO STARTED THE MATCH, IS NOT CLAIMED AS MADE',
+      r.status === 400 && r.body.ok === false && r.body.already === undefined,
+      `${r.status} ${JSON.stringify(r.body)}`)
+    check('...and that answer is accurate about him too',
+      String(r.body.error ?? '').includes(starter.name)
+      && String(r.body.error ?? '').includes('already on the pitch'),
+      String(r.body.error))
+    check('...spending nothing and announcing nothing',
+      await usedOn(liveId, sideA) === 2 && await linesOn(liveId) === lines)
 
     await db.query('delete from matches where round = $1', [ROUND])
     await restoreSquad()
@@ -306,10 +407,20 @@ async function main() {
     check('...the commentary line is the only thing missing', (noLine.c ?? []).length === 0,
       JSON.stringify(noLine.c))
 
+    /**
+     * AND IF HE SENDS IT AGAIN ANYWAY. There is nothing to recognise it by --
+     * the announcement that would have recorded the pair is the thing that
+     * failed -- so the route claims nothing and describes the state. That is
+     * the right answer and it costs him nothing: he was told the truth the
+     * first time, which is the whole point of the warning above.
+     */
     r = await post({ id: oldId, action: 'sub', playerOff: old.offA.id, playerOn: old.onA.id })
-    check('sending it again, as a manager would have done, costs nothing',
-      r.status === 200 && r.body.already === true && await usedOn(oldId, sideB) === 1,
+    check('sending it again claims nothing, because nothing recorded the pair',
+      r.status === 400 && r.body.already === undefined && await usedOn(oldId, sideB) === 1,
       `${r.status} ${JSON.stringify(r.body)}`)
+    check('...and says what is true of the two men',
+      String(r.body.error ?? '').includes('already been substituted')
+      && String(r.body.error ?? '').includes('already on the pitch'), String(r.body.error))
 
     r = await post({ id: oldId, action: 'orders', playerId: old.offB.id, push: 1 })
     const bag = (await db.query(
