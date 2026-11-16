@@ -113,18 +113,45 @@ ignores. Nothing has to be cleaned out of a match.
 - `sim/engine-signature.ts` — 400 matches, every shape, tactic, tier, stadium
   and morale, compared event for event against `main`: identical, and
   `Math.random` called 862,116 times on both.
-- `sim/instructions-integration.ts` — 34 checks through the real routes.
+- `sim/instructions-integration.ts` — 35 checks through the real routes.
 - `sim/instructions-dropped-from-xi.ts` — the one case the suite stands aside
   for while a club is playing, run between matches: 10 checks.
 - `sim/instructions-prototype.ts` — the paired measurements the dials were
   fitted on.
 
-## Known, and not part of this release
+## Known, and no longer pending: the substitution retry
 
-**Retrying a substitution.** The match route makes the change and then
-announces it; if the announcement fails it returns 400 with the change
-already made. For an order that is harmless — sending the same instruction
-twice is worth one instruction, which the suite proves. For a SUBSTITUTION it
-is not: `make_sub` is not idempotent, so a manager who retries one that
-actually succeeded could use a second substitution. This predates these
-instructions by a long way and is recorded as its own follow-up.
+The match route makes a change and then announces it, and an announcement
+that failed used to return 400 with the change already made. For an ORDER
+that is harmless -- sending the same instruction twice is worth one
+instruction, which the suite proves. For a SUBSTITUTION it was not, because
+a manager told his substitution had failed tries a different one and spends a
+second.
+
+**Fixed, merged and deployed on 16 November 2026** in PR #20, independently
+of this feature and from `main`: a change that landed is reported as made
+with a warning naming what was lost, and a substitution asked for twice is
+recognised -- but only on the announced line, and only when the two names
+identify two men. This branch carries that fix (merge `06e9db2`) and its 46
+checks still pass here.
+
+So it is no longer a caveat on this release. It is in production already, and
+nothing in this release depends on it.
+
+## Verified against main, after that merge
+
+`main` at `66c3eff`, merged into this branch as `06e9db2`. The two
+live-match changes touch the same two files and git merged them without a
+conflict; the merged route carries both.
+
+| suite | on the merged branch |
+| --- | --- |
+| `sim/instructions-integration.ts` | **35 passed, 0 failed** |
+| `sim/instructions-dropped-from-xi.ts` | **10 passed, 0 failed** |
+| `sim/substitution-retry.ts` (main's) | **46 passed, 0 failed** |
+
+`npm run build` clean against the bench env, `tsc --noEmit` clean, and
+ESLint on every touched file is **identical to main's** -- 7 errors and 9
+warnings, every one of them pre-existing and none on a line this branch
+added. The engine is still byte for byte the measured one
+(`git diff instructions-study HEAD -- lib/engine` is empty).
