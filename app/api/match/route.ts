@@ -88,6 +88,87 @@ const friendly = (message: string) => {
   return `Something went wrong: ${message}`
 }
 
+/**
+ * THE TWO MEN THIS REQUEST NAMES, when both of them are the club's.
+ *
+ * Their roles say whether the asked-for OUTCOME is in place: the man going
+ * off out of the eleven and used, the man coming on in it. That is a
+ * necessary condition for this substitution having been made, and -- the
+ * whole point of the function below -- nowhere near a sufficient one.
+ *
+ * AND WHETHER THEIR NAMES MEAN THEM. An announcement is given no player
+ * identifier: the route calls it with a manager, a match, a kind and a line
+ * of text, and 011 records 'player' as null. So the only evidence of a pair
+ * is two NAMES, and two names are evidence of nothing if the club has two
+ * men carrying one of them. That is not hypothetical here -- lib/engine/
+ * types.ts carries an id on an event precisely because a goal once landed on
+ * "a replacement player who happened to be another S. Adjei".
+ *
+ * So the club is asked whether each name belongs to one man. Either name
+ * shared, and the line cannot identify this pair, whoever else it fits.
+ */
+async function theTwoMen(clubId: string, off: string, on: string) {
+  if (!off || !on || off === on) return null
+  const { data } = await supabaseAdmin
+    .from('players')
+    .select('id, name, squad_role')
+    .eq('club_id', clubId)
+    .in('id', [off, on])
+  const went = (data ?? []).find((p) => String(p.id) === off)
+  const came = (data ?? []).find((p) => String(p.id) === on)
+  if (!went || !came) return null
+
+  const { data: sharing } = await supabaseAdmin
+    .from('players')
+    .select('id, name')
+    .eq('club_id', clubId)
+    .in('name', [String(went.name), String(came.name)])
+  const carrying = (name: string) =>
+    (sharing ?? []).filter((p) => String(p.name) === name).length
+
+  return {
+    went: String(went.name),
+    came: String(came.name),
+    outcomeInPlace: went.squad_role === 'Used' && came.squad_role === 'Starting XI',
+    namesMeanThem: carrying(String(went.name)) === 1 && carrying(String(came.name)) === 1,
+  }
+}
+
+/**
+ * DID THIS MATCH RECORD THAT EXACT SUBSTITUTION? (16 November 2026)
+ *
+ * STATE DOES NOT IDENTIFY A PAIR, and the first version of this fix read as
+ * though it did. A off for B, then C off for D, leaves A used and D on the
+ * pitch -- so "A for D" finds the outcome of a substitution that never
+ * happened, and so does "A for E" for any man who started the match. Both
+ * would have been reported back as made.
+ *
+ * The pairing is stored in exactly one place: the line the announcement
+ * writes, `<club> — <on> on for <off>`, into the commentary and into the
+ * engine's own record (save_advance rewrites commentary from engine_state,
+ * which is why 079 writes its own notification to both). subs_used is a
+ * count, lineup_before is the eleven at kickoff, and the players carry no
+ * history -- none of them can say who came on for whom.
+ *
+ * So this asks the record, for the whole line in order, which "A for D"
+ * cannot match. It FAILS CLOSED: no line, no claim. The caller then
+ * describes the state instead of asserting a substitution.
+ *
+ * THE LINE IS NAMES, NOT MEN. It carries no identifier -- see theTwoMen
+ * above -- so a club with two men of one name cannot be read from it at all,
+ * and the caller does not ask: it declines first. That costs a manager
+ * nothing. Not recognising a repeat means an accurate refusal of a change
+ * make_sub has already refused.
+ */
+function announcedInThisMatch(m: MatchRow & Record<string, unknown>, said: string) {
+  const says = (e: unknown) =>
+    String((e as { commentary?: unknown } | null)?.commentary ?? '').includes(said)
+  const told = (Array.isArray(m.commentary) ? m.commentary : []) as unknown[]
+  if (told.some(says)) return true
+  const state = m.engine_state as { events?: unknown } | null
+  return Array.isArray(state?.events) ? (state.events as unknown[]).some(says) : false
+}
+
 async function managerFrom(request: Request) {
   const header = request.headers.get('authorization') ?? ''
   const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
@@ -931,14 +1012,60 @@ export async function POST(request: Request) {
           .eq('id', id)
         if (error) throw new Error(`Could not give that order: ${error.message}`)
       } else if (action === 'sub') {
+        const off = String(body?.playerOff ?? '')
+        const on = String(body?.playerOn ?? '')
         const { data, error } = await supabaseAdmin.rpc('make_sub', {
           p_manager: who.managerId,
           p_match: id,
-          p_off: String(body?.playerOff ?? ''),
-          p_on: String(body?.playerOn ?? ''),
+          p_off: off,
+          p_on: on,
         })
         if (error) {
-          return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+          /**
+           * ASKED FOR TWICE, MADE ONCE (16 November 2026).
+           *
+           * make_sub is not idempotent and cannot be made so: the second
+           * call for the same pair finds the man coming off already 'Used'
+           * and refuses NOT_ON_PITCH. The refusal is right and the sentence
+           * is wrong -- it reports the state as a fault when the state is
+           * exactly what the manager asked for. Told "that player is not on
+           * the pitch" about a change he has just made, a manager tries
+           * SOMETHING ELSE, and that is what costs him a second
+           * substitution out of five.
+           *
+           * THREE ANSWERS, AND THE MIDDLE ONE IS THE CAREFUL ONE.
+           *
+           *  1. The record of this match says this exact man came on for
+           *     this exact man: it was made, and saying so is the truth.
+           *     Nothing is written and nothing is announced -- the line went
+           *     in with the first attempt, and a second would describe a
+           *     change that never happened.
+           *
+           *  2. The two men are in that state and nothing ties them to each
+           *     other -- no line, or a line that cannot be read as meaning
+           *     THEM because the club has two men of one of their names. A
+           *     off for B and then C off for D leaves A used and D on the
+           *     pitch, so "A for D" is a substitution that never happened,
+           *     and so is "A for E" for any man who started. The state is
+           *     described, exactly, and no substitution is claimed. It is
+           *     still a refusal, because the change asked for cannot be made
+           *     -- and make_sub has already refused it, so it costs nothing.
+           *
+           *  3. Anything else: the refusal make_sub gave, in its own words.
+           */
+          const men = await theTwoMen(club.id, off, on)
+          if (!men || !men.outcomeInPlace) {
+            return NextResponse.json({ ok: false, error: friendly(error.message) }, { status: 400 })
+          }
+          const made = `${men.came} on for ${men.went}`
+          if (men.namesMeanThem && announcedInThisMatch(m, `${club.name} — ${made}`)) {
+            return NextResponse.json({ ok: true, already: true, line: made })
+          }
+          return NextResponse.json({
+            ok: false,
+            error: `${men.went} has already been substituted,`
+              + ` and ${men.came} is already on the pitch.`,
+          }, { status: 400 })
         }
         const r = data as { on: string; off: string }
         line = `${r.on} on for ${r.off}`
@@ -978,9 +1105,37 @@ export async function POST(request: Request) {
               : `${club.name} switch to ${line}`,
       })
 
+      /**
+       * THE ANNOUNCEMENT IS NOT THE CHANGE (16 November 2026).
+       *
+       * By the time this line is read the change has COMMITTED: a
+       * substitution has moved two men and spent one of five, an order is in
+       * the bag the engine reads at the next minute, a tactic is on the row.
+       * A 400 here told the manager that none of it had happened, and the
+       * only thing he could do about it was try again -- which for an order
+       * is free, and for a substitution is not.
+       *
+       * Doing the two steps the other way round is worse: announcing first
+       * would put substitutions in the commentary that never happened. Both
+       * in one transaction is what flush_sub_queue does (079) and is right
+       * for a queue, but announce_live is hand-made and differs between
+       * projects, so this path cannot be built on it and tested.
+       *
+       * So the change is reported as made -- because it was -- with a
+       * warning naming what was lost: the commentary line, and with it the
+       * other manager's notification. The match itself is not wrong either
+       * way, because the page reads the players, not the commentary.
+       */
       if (sayErr) {
-        return NextResponse.json({ ok: false, error: friendly(sayErr.message) }, { status: 400 })
+        console.error(
+          `[match ${id}] ${action} landed but `
+          + `${isLiveEngine(m) ? 'announce_live' : 'announce_change'} failed: ${sayErr.message}`,
+        )
       }
+      const notAnnounced = sayErr
+        ? 'Your change was made. The live commentary could not be updated, so the other'
+          + ' manager may not have been told.'
+        : null
 
       // A tactic change outside a pause: play the rest of the match with it,
       // from the next stoppage, exactly as a pause would.
@@ -1003,7 +1158,9 @@ export async function POST(request: Request) {
         }
       }
 
-      return NextResponse.json({ ok: true, line })
+      return NextResponse.json(
+        notAnnounced ? { ok: true, line, warning: notAnnounced } : { ok: true, line },
+      )
     }
 
     return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 })

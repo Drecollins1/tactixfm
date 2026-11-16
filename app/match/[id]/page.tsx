@@ -642,7 +642,16 @@ export default function MatchPage() {
         body: JSON.stringify({ id: matchId, ...payload }),
       })
       const body = await res.json()
+      /**
+       * A CHANGE THAT LANDED AND WAS NOT ANNOUNCED (16 November 2026).
+       *
+       * The server used to report that as a failure, which is what sent a
+       * manager back to make a substitution he had already made. It now
+       * reports the change, with a sentence saying what was lost -- and that
+       * sentence belongs on his screen, because the other side was not told.
+       */
       if (!body.ok) setNotice(body.error ?? 'That did not work.')
+      else if (body.warning) setNotice(String(body.warning))
       await load()
       return Boolean(body.ok)
     } catch {
