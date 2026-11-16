@@ -1,6 +1,18 @@
--- 105_a_forward_can_be_told_something.sql
+-- 106_a_forward_can_be_told_something.sql
 --
 -- WHAT A FORWARD HAS BEEN TOLD TO DO (chat 95, Ola).
+--
+-- IT WAS 105, AND 105 WAS ALREADY TAKEN. The rollover review branch
+-- (rollover-definitions-in-line) wrote 105_the_rollover_keeps_the_plan.sql
+-- first -- the record of the apply_rollover production is actually running --
+-- and a shared audit note already cites it by that number. Two files called
+-- 105 would be a coin toss over which one a reader means, so this one moved
+-- up. Numbers in this repository are reserved by branch and gaps are normal:
+-- 099 belongs to the cards branch and main jumps from 098 to 100.
+--
+-- NOTHING DEPENDS ON THE ORDER. This adds a column to players; 105 replaces
+-- a function. Either may be applied first, or on its own, and neither reads
+-- the other.
 --
 -- players.instruction -- null (the default, and what every row starts as),
 --                        'behind' to run beyond the defence, or 'hold' to

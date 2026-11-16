@@ -460,9 +460,17 @@ export function moraleFactor(morale: number | undefined): number {
  *
  * WHY IT CANNOT RUN AWAY. The benefit SATURATES and the cost does not.
  * Three men told to run in behind share a benefit worth little more than
- * two, and pay three times the offside. The optimum is small and a manager
- * who instructs everybody is worse off than one who instructs nobody --
- * without any cap on how many he may instruct.
+ * two, and pay three times the offside.
+ *
+ * WHAT THAT MEASURED, on three forwards of identical quality (4,000
+ * paired matches a line): the gain stops growing -- +0.026 +/- 0.022
+ * points a match for one of them, then +0.016 +/- 0.027 and +0.009 +/-
+ * 0.031, the last two inside their own intervals -- while the costs go on
+ * rising, offsides 1.29 -> 1.76 -> 2.19 -> 2.62 and shots 24.1 -> 23.0.
+ * So instructing more men buys nothing measurable and is charged for
+ * every time. It is NOT established that instructing all three is worse
+ * than instructing nobody: +0.009 +/- 0.031 cannot tell those two apart.
+ * Either way, no cap was needed on how many he may instruct.
  */
 /**
  * HIS OWN BALANCE, not a population average.

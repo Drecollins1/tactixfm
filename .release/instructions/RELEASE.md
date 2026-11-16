@@ -1,6 +1,6 @@
 # Individual instructions — release order, verification and rollback
 
-Branch `instructions-integration`. **Migration 105 has been applied to the
+Branch `instructions-integration`. **Migration 106 has been applied to the
 BENCH only (`zmbyehqbmvbooxrhxhkw`). Production has not been touched.**
 
 Nothing here runs itself. Every step is a thing Ola does or approves, in this
@@ -12,7 +12,7 @@ order, and each one says how to see that it worked.
 
 | piece | what it is |
 | --- | --- |
-| `supabase/migrations/105_a_forward_can_be_told_something.sql` | `players.instruction text`, check in `('behind','hold')`, no default, nothing backfilled |
+| `supabase/migrations/106_a_forward_can_be_told_something.sql` | `players.instruction text`, check in `('behind','hold')`, no default, nothing backfilled |
 | the app | the engine mechanism, both routes, both pages, `lib/instructions.ts` |
 
 No other migration, no change to `matches`, no trigger, no function.
@@ -20,6 +20,13 @@ No other migration, no change to `matches`, no trigger, no function.
 ---
 
 ## The order, and why it is that way
+
+**IT IS 106, NOT 105.** The rollover review branch
+(`rollover-definitions-in-line`) wrote `105_the_rollover_keeps_the_plan.sql`
+first and a shared audit note already cites that number, so this migration
+moved up to **106** rather than leave two files called 105. Nothing depends on
+the order between them: 106 adds a column to `players`, 105 replaces a
+function, neither reads the other, and 105 is not part of this release.
 
 **The database goes first.** The app reads `players.instruction` in four
 places (the squad route's select, the match route's select, `teamFor` and
@@ -31,7 +38,7 @@ does today: nothing reads it, nothing writes it.
 
 So:
 
-### Step 1 — apply 105 to production
+### Step 1 — apply 106 to production
 
 **Ola runs this**, in the SQL editor of the production project
 `wsqkmdopnqsipteswngx`. It writes: it adds a column.
