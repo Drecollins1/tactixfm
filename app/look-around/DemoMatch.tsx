@@ -265,16 +265,31 @@ export default function DemoMatch({
         <span>league match &middot; you are the manager</span>
       </p>
 
-      <div className="lk-board">
-        <span className="lk-side">{CLUB}</span>
-        <strong className="lk-score">{goalsFor('home')} &ndash; {goalsFor('away')}</strong>
-        <span className="lk-side right">{OPPONENT}</span>
-      </div>
-      <p className="lk-clock">
-        <b>{ended ? 'Full time' : `${minute}'`}</b>
-        <span>{ended ? 'the match is over' : 'live'}</span>
-      </p>
+      {/*
+        THE HEAD IS PINNED, THE WAY THE LIVE MATCH PINS IT (Ola, 17 November).
+        One wrapper holding exactly what was already here -- the score, the
+        clock and the pitch -- so a visitor reading the commentary or the
+        instructions can still see the match he is managing. It is
+        app/match/[id]/matchCss.ts .ce-livehead, offsets and all, moved into
+        this page's own stylesheet; the stage is a plain wrapper because
+        PitchStage styles the canvas inline and an inline style beats a
+        selector.
 
+        It exists only in this area, so the pin goes away by itself when he
+        opens Squad, League or Transfers.
+      */}
+      <div className="lk-head">
+        <div className="lk-board">
+          <span className="lk-side">{CLUB}</span>
+          <strong className="lk-score">{goalsFor('home')} &ndash; {goalsFor('away')}</strong>
+          <span className="lk-side right">{OPPONENT}</span>
+        </div>
+        <p className="lk-clock">
+          <b>{ended ? 'Full time' : `${minute}'`}</b>
+          <span>{ended ? 'the match is over' : 'live'}</span>
+        </p>
+
+        <div className="lk-stage">
       <PitchStage
         prev={previous?.ev ?? null}
         next={beat?.ev ?? null}
@@ -307,6 +322,8 @@ export default function DemoMatch({
         homeLineup={lineup(match.mine)}
         awayLineup={lineup(match.theirs)}
       />
+        </div>
+      </div>
 
       {/*
         THE FIRST THING HE CAN DO, and it sits against the pitch so that it
