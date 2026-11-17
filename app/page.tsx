@@ -250,6 +250,16 @@ export default async function Home() {
           <a className="ce-go" href="/signup">
             Take over a club
           </a>
+          {/*
+            THE DOOR FOR SOMEBODY NOT READY TO HAND OVER AN EMAIL (Ola, 17
+            November). A demo club, a match already kicking off and the four
+            screens a manager lives in, with no login or signup in between.
+            Secondary on purpose: taking over a club is what this page is
+            for, and the preview is how somebody decides they want one.
+          */}
+          <a className="ce-alt" href="/look-around">
+            Have a look around
+          </a>
         </div>
 
         <p className="ce-already">
@@ -395,7 +405,18 @@ const css = `
   font-size: 1.02rem;
 }
 
-.ce-doors { display: flex; }
+.ce-doors { display: flex; gap: 0.6rem; }
+
+/*
+  TWO DOORS, AND THE FIRST ONE STAYS THE BIGGER. Side by side they fit a
+  desktop; on a phone "Take over a club" wraps to two lines beside a
+  secondary that does not, which reads as the smaller of the two. So under
+  30rem they stack, full width, in the order they matter.
+*/
+@media (max-width: 30rem) {
+  .ce-doors { flex-direction: column; }
+  .ce-alt { flex: 1; }
+}
 
 /* what happened when you clicked the link in your email (chat 40) */
 .ce-banner {

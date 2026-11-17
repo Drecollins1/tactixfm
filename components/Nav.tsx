@@ -19,7 +19,13 @@ import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { supabase } from '../lib/supabase'
 
-const HIDE_ON = ['/', '/login', '/signup', '/setup', '/squad/select']
+/*
+ * ALSO HIDDEN ON THE GUEST PREVIEW. /look-around is a door like the front
+ * page is -- it carries its own four tabs along the foot of the screen, and
+ * a signed-in manager who wanders in would otherwise get two fixed bars
+ * arguing over the same inch of phone.
+ */
+const HIDE_ON = ['/', '/login', '/signup', '/setup', '/squad/select', '/look-around']
 
 /**
  * A drawing above each word (chat 42, Ola, from a mock-up with icons). Line

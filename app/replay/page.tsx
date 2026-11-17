@@ -20,9 +20,10 @@
  *   anywhere for this match, so there is nothing for it to corrupt.
  *
  *   AND IT CANNOT BE SWITCHED ON IN PRODUCTION. PitchStage plays the
- *   account only when it is passed playAccount, and this is the only
- *   caller in the app that passes it. The live match page does not, so no
- *   setting on any deployment can turn it on there.
+ *   account only when it is passed playAccount, and only two callers pass
+ *   it: this page, and /look-around, the public preview -- both of them
+ *   playing invented football with no row behind it. The live match page
+ *   does not, so no setting on any deployment can turn it on there.
  *
  * WHAT IT IS NOT. The live match page is 2,400 lines of dugout, pauses,
  * substitutions and team talk. This is not that page. It is the same
