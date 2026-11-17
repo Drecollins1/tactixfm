@@ -80,6 +80,19 @@ export default function LookAround() {
   const [tactic, setTactic] = useState<Tactic>('balanced')
   const [told, setTold] = useState<Record<string, Instruction>>({})
 
+  /**
+   * A NEW AREA STARTS AT THE TOP OF ITSELF.
+   *
+   * The four areas share one scrolling page, so without this a visitor who
+   * had scrolled down the match -- which is easy now the pitch pins and the
+   * page under it is long -- opened the league table half way down it, with
+   * no heading in sight and nothing to say where he was.
+   */
+  function show(next: Area) {
+    setArea(next)
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0 })
+  }
+
   return (
     <main className="lk">
       <style>{css}</style>
@@ -117,7 +130,7 @@ export default function LookAround() {
             type="button"
             className={area === t.key ? 'on' : undefined}
             aria-current={area === t.key ? 'page' : undefined}
-            onClick={() => setArea(t.key)}
+            onClick={() => show(t.key)}
           >
             <svg viewBox="0 0 24 24" className={t.key === 'match' ? 'line' : undefined} aria-hidden="true" focusable="false">
               <path d={t.icon} />
@@ -138,7 +151,7 @@ export default function LookAround() {
           />
         )}
         {area === 'squad' && <DemoSquad formation={formation} onFormation={setFormation} />}
-        {area === 'league' && <DemoLeague onSeeMatch={() => setArea('match')} />}
+        {area === 'league' && <DemoLeague onSeeMatch={() => show('match')} />}
         {area === 'market' && <DemoTransfers />}
 
         <div className="lk-doors">

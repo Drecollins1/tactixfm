@@ -235,6 +235,42 @@ export const css = `
 */
 .lk-area canvas { max-width: min(100%, 560px, 68vh); height: auto; display: block; margin: 0 auto; }
 
+/*
+  PINNING THE MATCH, FROM THE PAGE THAT ALREADY DOES IT.
+
+  app/match/[id]/matchCss.ts pins .ce-livehead -- the score block, the live
+  bar and the pitch -- with position: sticky, top 0, a small padding and an
+  equal negative margin so that at rest the layout is unchanged and the
+  space only appears once the head is against the top of the screen. This is
+  the same rule with this page's own offsets, because this page has its own
+  furniture above the match:
+
+    a phone      the header alone is above it
+    a desktop    the header and the row of four tabs
+
+  TWO THINGS IT NEEDS TO WORK, both learned on the live page:
+
+    1. overflow-x: hidden on an ancestor makes that ancestor a scroll
+       container and sticky then has nothing to stick to. overflow-x: clip
+       does not, so .lk uses clip -- the preview needs it because the market
+       screen inside it is laid out edge to edge.
+    2. sticky only holds while its own container is on screen, which is why
+       the wrapper is the head itself and not the whole area.
+
+  z-index 20: under the header (30) and the tab bar (40), over the
+  commentary and the controls sliding beneath it.
+*/
+.lk { overflow-x: clip; }
+
+.lk-head {
+  position: sticky;
+  top: var(--lk-pin, 3.65rem);
+  z-index: 20;
+  background: var(--pitch);
+  padding: 0.4rem 0 0.4rem;
+  margin: -0.4rem 0 -0.4rem;
+}
+
 .lk-board {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -549,10 +585,13 @@ export const css = `
 }
 
 @media (min-width: 46rem) {
+  /* the tabs are sticky under the header on a desktop, so the match pins below both */
+  .lk { --lk-pin: 6.5rem; }
   .lk { padding-bottom: 1rem; }
   .lk-tabs {
     position: sticky;
-    top: 3.1rem;
+    /* the header is 3.6rem tall; 3.1 put the tabs eight pixels over it */
+    top: 3.65rem;
     bottom: auto;
     max-width: 46rem;
     margin: 0 auto;
