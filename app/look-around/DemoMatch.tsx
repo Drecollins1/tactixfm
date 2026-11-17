@@ -93,9 +93,24 @@ const SAY: Record<string, string> = {
 const lineup = (t: Team) =>
   t.players.map((p) => ({ name: p.name, position: (p.plays ?? p.position) as string }))
 
-export default function DemoMatch({ formation }: { formation: string }) {
-  const [tactic, setTactic] = useState<Tactic>('attacking')
-  const [told, setTold] = useState<Record<string, Instruction>>({})
+/**
+ * The orders live in the shell, not here: this area is unmounted every time
+ * a visitor looks at the league, and a side that forgets it was told to
+ * attack is a demo arguing with itself. BALANCED is where the shell starts
+ * them, deliberately -- the cue asks him to try Attacking, and a cue asking
+ * for what is already on teaches him the buttons do nothing.
+ */
+export default function DemoMatch({
+  formation, tactic, onTactic, told, onTold,
+}: {
+  formation: string
+  tactic: Tactic
+  onTactic: (t: Tactic) => void
+  told: Record<string, Instruction>
+  onTold: (next: Record<string, Instruction>) => void
+}) {
+  /** the last switch he made, so the screen can tell him it happened */
+  const [switched, setSwitched] = useState<Tactic | null>(null)
   const [running, setRunning] = useState(true)
   const [elapsed, setElapsed] = useState(0)
   const [speed, setSpeed] = useState(1)
@@ -237,11 +252,17 @@ export default function DemoMatch({ formation }: { formation: string }) {
 
   return (
     <section className="lk-area">
-      <h2>Live Match</h2>
-      <p className="lk-say">
-        <b>{CLUB}</b> are at home to <b>{OPPONENT}</b>, and it has kicked off.
-        A match runs about six minutes: one minute of football every four
-        seconds, and you manage it while it happens.
+      {/*
+        EVERYTHING ABOVE THE PITCH IS RENT (Ola, 17 November: a visitor should
+        be managing the match inside fifteen seconds, without scrolling). The
+        heading the tab bar already gives is read out rather than drawn, and
+        the paragraph that explained the six minutes has moved below the
+        controls, where somebody who wants it will look.
+      */}
+      <h2 className="lk-offscreen">Live Match</h2>
+      <p className="lk-fixture">
+        <b>{CLUB}</b> v {OPPONENT}
+        <span>league match &middot; you are the manager</span>
       </p>
 
       <div className="lk-board">
@@ -287,6 +308,62 @@ export default function DemoMatch({ formation }: { formation: string }) {
         awayLineup={lineup(match.theirs)}
       />
 
+      {/*
+        THE FIRST THING HE CAN DO, and it sits against the pitch so that it
+        is on screen with it -- on a phone as well as a desktop. The same
+        four a manager picks from in a real match, read by the engine the
+        same way.
+      */}
+      <div className="lk-try">
+        {/*
+          THE ANSWER TAKES THE CUE'S PLACE, ABOVE THE BUTTONS. Put under them
+          it was the first thing off the bottom of a short laptop -- the one
+          line a visitor has just earned by pressing something, and the one
+          telling him when it takes effect. Above them it is on screen
+          wherever the buttons are.
+        */}
+        {/*
+          THREE STATES, AND THE LINE IS TRUE IN EACH. He has just switched;
+          he switched earlier and has been off reading the league since (this
+          area is unmounted while he is away, so "just switched" would be a
+          claim about a moment that has passed); or he has not touched it.
+        */}
+        <p className="lk-cue" role="status" aria-live="polite">
+          {switched ? (
+            <>
+              <span className="brief">
+                <b>Switched to {SAY[switched]}</b> — in from kick-off.
+              </span>
+              <span className="full">
+                <b>{CLUB} switched to {SAY[switched]}.</b> In a real match it
+                would take effect from the next minute; here it is in from
+                kick-off, so the match is being played again with it.
+              </span>
+            </>
+          ) : tactic !== 'balanced' ? (
+            <>
+              <b>{CLUB} are playing {SAY[tactic]}.</b> Change it whenever you
+              like — the match is played again from kick-off with it.
+            </>
+          ) : (
+            <>Pick how they play. <b>Try switching to Attacking.</b></>
+          )}
+        </p>
+        <div className="lk-pills">
+          {TACTICS.map((x) => (
+            <button
+              key={x}
+              type="button"
+              className={tactic === x ? 'on' : undefined}
+              aria-pressed={tactic === x}
+              onClick={() => { onTactic(x); setSwitched(x) }}
+            >
+              {SAY[x]}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="lk-controls">
         <button type="button" onClick={() => setRunning((r) => !r)}>
           {ended ? 'Finished' : running ? 'Pause' : 'Play'}
@@ -306,6 +383,14 @@ export default function DemoMatch({ formation }: { formation: string }) {
         ))}
       </div>
 
+      <p className="lk-say">
+        A match runs about six minutes: one minute of football every four
+        seconds, and a manager changes it while it happens — the shape, the
+        tactic, a substitution, a word to one player. The club and the league
+        are invented and nothing you do here is saved; the football is real,
+        played by the game&rsquo;s own engine in your browser.
+      </p>
+
       <div className="lk-card">
         <h3>Commentary</h3>
         {feed.length === 0 ? (
@@ -323,21 +408,7 @@ export default function DemoMatch({ formation }: { formation: string }) {
       </div>
 
       <div className="lk-card">
-        <h3>How they play</h3>
-        <div className="lk-pills">
-          {TACTICS.map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={tactic === t ? 'on' : undefined}
-              onClick={() => setTactic(t)}
-            >
-              {SAY[t]}
-            </button>
-          ))}
-        </div>
-
-        <h3 style={{ marginTop: '0.9rem' }}>Tell a player something</h3>
+        <h3>Tell a player something</h3>
         <ul className="lk-tell">
           {tellable.map(({ man, can }) => (
             <li key={man.id}>
@@ -350,12 +421,10 @@ export default function DemoMatch({ formation }: { formation: string }) {
                 aria-label={`What ${man.name} is told to do`}
                 onChange={(e) => {
                   const want = e.target.value
-                  setTold((was) => {
-                    const next = { ...was }
-                    if (!want) delete next[man.id]
-                    else next[man.id] = want as Instruction
-                    return next
-                  })
+                  const next = { ...told }
+                  if (!want) delete next[man.id]
+                  else next[man.id] = want as Instruction
+                  onTold(next)
                 }}
               >
                 <option value="">No instruction</option>

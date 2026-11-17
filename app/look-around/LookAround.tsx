@@ -32,6 +32,8 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { css } from './lookCss'
 import { CLUB } from './demo'
+import type { Tactic } from '../../lib/engine/types'
+import type { Instruction } from '../../lib/instructions'
 import DemoMatch from './DemoMatch'
 import DemoSquad from './DemoSquad'
 import DemoLeague from './DemoLeague'
@@ -68,6 +70,15 @@ export default function LookAround() {
    * finds his side playing it.
    */
   const [formation, setFormation] = useState('4-3-3')
+  /**
+   * AND HIS ORDERS WITH IT. Each area is mounted only while it is open, so
+   * a visitor who told his side to attack, read the league table and came
+   * back used to find them balanced again -- the demo quietly undoing the
+   * one thing he had done. The match restarts from kick-off either way;
+   * what he chose should survive the walk.
+   */
+  const [tactic, setTactic] = useState<Tactic>('balanced')
+  const [told, setTold] = useState<Record<string, Instruction>>({})
 
   return (
     <main className="lk">
@@ -80,12 +91,23 @@ export default function LookAround() {
         <a className="lk-cta" href="/signup">Take over a club</a>
       </header>
 
+      {/*
+        TWO LENGTHS, BECAUSE THE SHORT PHONE CANNOT AFFORD THE LONG ONE. Six
+        lines of flag is sixty pixels, and sixty pixels is the difference
+        between a visitor seeing the tactics and having to go looking for
+        them. Both say the two things that must be said -- invented, and not
+        saved -- and the longer wording is under the controls either way.
+      */}
       <p className="lk-flag">
-        You are managing <b>{CLUB}</b>, a made-up club in a made-up league.
-        Every name, result and price in here is invented, nothing you do is
-        saved, and no real manager&rsquo;s game can see any of it. The football
-        is real: the match below is played by the game&rsquo;s own engine, in
-        your browser.
+        <span className="brief">
+          <b>{CLUB}</b> is a demo club: invented, and nothing you do is saved.
+        </span>
+        <span className="full">
+          <b>{CLUB}</b> is a made-up club in a made-up league: every name,
+          result and price in here is invented and nothing you do is saved.
+          The football is real — played by the game&rsquo;s own engine, in
+          your browser.
+        </span>
       </p>
 
       <nav className="lk-tabs" aria-label="Preview areas">
@@ -106,7 +128,15 @@ export default function LookAround() {
       </nav>
 
       <div className="lk-body">
-        {area === 'match' && <DemoMatch formation={formation} />}
+        {area === 'match' && (
+          <DemoMatch
+            formation={formation}
+            tactic={tactic}
+            onTactic={setTactic}
+            told={told}
+            onTold={setTold}
+          />
+        )}
         {area === 'squad' && <DemoSquad formation={formation} onFormation={setFormation} />}
         {area === 'league' && <DemoLeague onSeeMatch={() => setArea('match')} />}
         {area === 'market' && <DemoTransfers />}

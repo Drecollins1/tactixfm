@@ -94,7 +94,7 @@ export const css = `
 /* what this is, said once, in the only place a visitor cannot miss it */
 .lk-flag {
   margin: 0;
-  padding: 0.5rem 0.9rem;
+  padding: 0.45rem 0.9rem;
   background: rgba(233, 161, 59, 0.1);
   border-bottom: 1px solid rgba(233, 161, 59, 0.35);
   color: #F0C572;
@@ -102,12 +102,18 @@ export const css = `
   line-height: 1.45;
 }
 .lk-flag b { color: var(--lamp); font-weight: 700; }
+.lk-flag .full { display: none; }
+@media (max-width: 46rem) { .lk-flag { font-size: 0.76rem; line-height: 1.4; } }
+@media (min-width: 30rem) {
+  .lk-flag .brief { display: none; }
+  .lk-flag .full { display: inline; }
+}
 
 /* ------------------------------------------------------------ the areas */
 
 .lk-body { max-width: 46rem; margin: 0 auto; }
 
-.lk-area { padding: 0.9rem 0.9rem 1.4rem; }
+.lk-area { padding: 0.7rem 0.9rem 1.4rem; }
 .lk-area h2 {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
@@ -220,15 +226,21 @@ export const css = `
 
 /* ----------------------------------------------------- the match area */
 
-/* the pitch draws itself at its own size; it must never widen a phone */
-.lk-area canvas { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+/*
+  THE PITCH NEVER WIDENS A PHONE -- and on a desktop it is capped as well.
+  Left to fill 46rem it stands 432 pixels tall, which puts the tactics on
+  the fold of a laptop and the line that answers a switch below it. 560 is
+  the width at which the match, the cue, the four buttons and the answer all
+  sit on screen together, which is the whole point of the opening view.
+*/
+.lk-area canvas { max-width: min(100%, 560px, 68vh); height: auto; display: block; margin: 0 auto; }
 
 .lk-board {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 0.5rem;
-  margin: 0 0 0.15rem;
+  margin: 0;
 }
 .lk-side {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
@@ -248,7 +260,7 @@ export const css = `
   justify-content: center;
   align-items: baseline;
   gap: 0.5rem;
-  margin: 0 0 0.6rem;
+  margin: 0 0 0.35rem;
   font-size: 0.82rem;
   color: var(--muted);
 }
@@ -341,6 +353,88 @@ export const css = `
   the row would read four zeroes and imply a control that is not there.
 */
 .lk-area .ce-tpcount { display: none; }
+
+
+/*
+  ABOVE THE FOLD, ON A PHONE AS WELL (Ola, 17 November). A visitor must be
+  able to see the match and change how his side plays without scrolling, so
+  everything between the header and the pitch is kept to two short lines and
+  the tactics sit against the pitch rather than under the commentary.
+*/
+
+/* read by a screen reader, not drawn: the tab bar is the visible heading */
+.lk-offscreen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.lk-fixture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.lk-fixture b { font-weight: 700; color: var(--lamp); }
+.lk-fixture span {
+  font-family: 'Barlow', system-ui, sans-serif;
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.lk-try {
+  margin: 0.6rem 0 0;
+  padding: 0.6rem 0.7rem 0.7rem;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--lamp);
+  border-radius: 4px;
+}
+.lk-cue {
+  margin: 0 0 0.5rem;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.lk-cue b { color: var(--cream); font-weight: 600; }
+.lk-cue .full { display: none; }
+@media (min-width: 30rem) {
+  .lk-cue .brief { display: none; }
+  .lk-cue .full { display: inline; }
+}
+
+/*
+  A SHORT SCREEN GIVES NOTHING AWAY. On a 640-tall phone the four tactics sat
+  behind the tab bar by a few pixels, which is as good as not being there, so
+  every band above them is tightened rather than the pitch being shrunk again.
+*/
+@media (max-height: 720px) {
+  .lk-area { padding-top: 0.5rem; }
+  .lk-flag { padding: 0.35rem 0.9rem; }
+  .lk-fixture { margin-bottom: 0.3rem; font-size: 0.95rem; }
+  .lk-clock { margin-bottom: 0.2rem; }
+  .lk-try { margin-top: 0.45rem; padding: 0.5rem 0.6rem 0.55rem; }
+  .lk-cue { margin-bottom: 0.4rem; }
+  .lk-controls { margin: 0.5rem 0 0.7rem; }
+}
+
+.lk-switched {
+  margin: 0.55rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.lk-switched b { color: var(--lamp); font-weight: 600; }
 
 /* ----------------------------------------------------- the squad area */
 
