@@ -394,7 +394,7 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, plays, push, instruction, retiring, apps, training_focus, pace, shooting, passing, defending',
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, plays, push, instruction, retiring, apps, training_focus, not_for_sale, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
@@ -426,6 +426,40 @@ export async function GET(request: Request) {
       supabaseAdmin.rpc('training_cost', { p_level: level + 1 }),
     ])
 
+    /**
+     * THE LIVE BIDS AGAINST THIS SQUAD (108), counted once for the whole of
+     * it. Marking a man not for sale ends his bids, and the confirmation on
+     * the squad screen says how many that is before the manager taps it.
+     *
+     * A failure here is a confirmation without a number, never a squad that
+     * will not load: the count is a courtesy and set_not_for_sale reports
+     * the real figure afterwards.
+     */
+    const bidsFor: Record<string, number> = {}
+    try {
+      const mine = new Set((players ?? []).map((p) => p.id as string))
+      const { data: live } = await supabaseAdmin
+        .from('offers')
+        .select('player_id, swap_player_id')
+        .or(`to_club_id.eq.${club.id},from_club_id.eq.${club.id}`)
+        .in('status', ['pending', 'countered'])
+        .gt('expires_at', new Date().toISOString())
+      /**
+       * BOTH WAYS HE CAN BE IN A DEAL, which is what set_not_for_sale ends:
+       * a bid FOR him (player_id, in an offer to this club) and a bid that
+       * offers HIM in exchange (swap_player_id, in an offer this club made).
+       */
+      for (const o of live ?? []) {
+        for (const id of [o.player_id, o.swap_player_id]) {
+          if (id && mine.has(id as string)) {
+            bidsFor[id as string] = (bidsFor[id as string] ?? 0) + 1
+          }
+        }
+      }
+    } catch {
+      // a missing number is not a reason to fail the screen
+    }
+
     return NextResponse.json({
       ok: true,
       coins: Number((manager as { coins?: number } | null)?.coins ?? 0),
@@ -444,6 +478,12 @@ export async function GET(request: Request) {
         ...p,
         pitch_slot: where.spots.get(p.id as string) ?? null,
       })),
+      /**
+       * HOW MANY LIVE BIDS EACH MAN HAS (108), so that marking him not for
+       * sale can name the cost BEFORE the tap rather than after it. One
+       * query for the whole squad; a man nobody wants is simply absent.
+       */
+      bids: bidsFor,
       /**
        * WHETHER A SWAP CAN BE KEPT AT ALL, so the page can say so before a
        * manager rearranges his side and loses it. `why` is the reason,
@@ -538,6 +578,38 @@ export async function POST(request: Request) {
           : m.includes('NOT_YOURS')
             ? 'That player is not in your squad.'
             : 'Could not change training focus just now.'
+        return NextResponse.json({ ok: false, error: text }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, result: data })
+    }
+
+    /**
+     * NOT FOR SALE (108): body { action: 'forsale', playerId, forSale }.
+     *
+     * Its own action rather than part of `player`, because that one is about
+     * the Starting XI -- where a man stands and what he is told -- and this
+     * is about any man in the squad, substitute and reserve alike.
+     *
+     * Everything that matters happens inside set_not_for_sale: it locks the
+     * player, checks he is still YOURS after taking the lock, sets the mark
+     * and ends the live bids in one transaction. The disabled button on the
+     * other screens is manners; this is the rule.
+     */
+    if (body?.action === 'forsale') {
+      const { data, error } = await supabaseAdmin.rpc('set_not_for_sale', {
+        p_manager: who.managerId,
+        p_player: String(body?.playerId ?? ''),
+        p_on: Boolean(body?.forSale),
+      })
+      if (error) {
+        const m = error.message
+        const text = m.includes('NOT_YOURS')
+          ? 'He is not in your squad any more.'
+          : m.includes('NO_PLAYER')
+            ? 'That player does not exist.'
+            : m.includes('NO_CLUB')
+              ? 'You have not claimed a club yet.'
+              : 'Could not change that just now.'
         return NextResponse.json({ ok: false, error: text }, { status: 400 })
       }
       return NextResponse.json({ ok: true, result: data })
