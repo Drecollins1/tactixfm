@@ -8,24 +8,32 @@
 -- a harness can run it, exactly as sim/live-complete-offer.sql does for
 -- complete_offer.
 --
--- COMPARED AGAINST PRODUCTION ON 17 NOVEMBER 2026, and identical.
+-- COMPARED AGAINST PRODUCTION ON 17 NOVEMBER 2026, FROM THE EXPORT ITSELF,
+-- and identical.
 --
--- Ola read the live definition out of the Supabase SQL editor on
--- wsqkmdopnqsipteswngx and it is the same text as this one: 2,048 characters,
--- 56 lines, byte for byte with LF endings, no difference of any kind -- not
--- formatting, not whitespace. So this file is the live body, not merely a
--- record of an older one, and the measurements made against it hold for what
--- is running today.
+-- Ola ran the definition query in the Supabase SQL editor on
+-- wsqkmdopnqsipteswngx and downloaded the result as CSV. That file was read
+-- and parsed -- no retyping, no copy by hand -- and the row checks out
+-- against itself first:
 --
--- The md5 shown beside that reading (3fddf0cc...) is not the md5 of this
--- text under any rendering -- LF 83c629f5850f6ee3fb2c6d7581e60693, CRLF
--- e2ee071d803a6fa16258ad9b2e93edf9, prosrc alone a4b66b0a... -- so that
--- column was computed over something other than pg_get_functiondef's output.
--- It is the TEXT that was compared here, not a fingerprint: a hash that
--- disagrees while every byte agrees tells you about the hash.
+--   md5 of the definition exactly as exported   3fddf0cc669e597a02a0ffd00c94a6bd
+--   the fingerprint column in the same row      3fddf0cc669e597a02a0ffd00c94a6bd
+--
+-- which is what the earlier apparent mismatch was: the export carries mixed
+-- line endings. 2,100 bytes, 56 LF, 51 CR -- lines 1 to 4 and line 56 have
+-- no CR before the LF -- and a trailing newline. Hash that and you get the
+-- fingerprint; hash this file and you do not, and neither tells you anything
+-- about the code.
+--
+-- The TEXT is the test, and the text agrees. Normalise line endings and the
+-- trailing newline on both sides and each is 2,048 characters over 56 lines,
+-- md5 83c629f5850f6ee3fb2c6d7581e60693, IDENTICAL -- no difference of any
+-- kind beyond those line endings. So this file is the live body, not a record
+-- of an older one, and the measurements made against it hold for what is
+-- running today.
 --
 -- A later hand edit in the SQL editor would make this a historical capture
--- again, which is what the check in sim/ai-offers-round.ts is for.
+-- again, which is what the check at the top of sim/ai-offers-round.ts is for.
 --
 -- WHY IT IS HERE. Migration 108 puts a before-insert trigger on `offers`
 -- which, for an UNMANAGED buyer, returns null and drops that row. What that

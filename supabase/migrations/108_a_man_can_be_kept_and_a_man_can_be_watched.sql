@@ -68,8 +68,9 @@
 -- sim/live-ai-offers-round.sql.
 --
 -- THAT CAPTURE WAS COMPARED AGAINST THE LIVE DEFINITION ON 17 NOVEMBER AND
--- IS IDENTICAL -- the whole function, 2,048 characters over 56 lines, byte
--- for byte, not three substrings. So what follows describes what is running.
+-- IS IDENTICAL -- the whole function, 2,048 characters over 56 lines, not
+-- three substrings, and read from the SQL editor's own CSV export rather
+-- than retyped. So what follows describes what is running.
 --
 -- So the question is answered by running it rather than by reasoning.
 -- sim/ai-offers-round.ts puts this trigger under the captured loop:
@@ -123,10 +124,14 @@
 --
 -- The capture is 2,048 characters over 56 lines with LF endings, md5
 -- 83c629f5850f6ee3fb2c6d7581e60693, and sim/ai-offers-round.ts checks that
--- before it measures anything. A FINGERPRINT IS NOT THE TEST: the reading on
--- 17 November came back with md5 3fddf0cc669e597a02a0ffd00c94a6bd, which
--- matches no rendering of this text, and the definitions were nevertheless
--- identical character for character. Compare the text.
+-- before it measures anything.
+--
+-- A FINGERPRINT IS ABOUT THE FILE, NOT THE CODE. The 17 November export
+-- hashes to 3fddf0cc669e597a02a0ffd00c94a6bd, which matches its own
+-- fingerprint column exactly and matches no rendering of the file above --
+-- because the export carries mixed line endings and a trailing newline
+-- (2,100 bytes, 56 LF, 51 CR). Normalise those on both sides and the two
+-- texts are the same 2,048 characters. Compare the TEXT.
 
 -- -------------------------------------------------------------------
 -- 0. REFUSE AN UNEXPECTED STATE
