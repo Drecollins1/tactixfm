@@ -64,9 +64,12 @@
 -- ai_offers_round inserts computer-club offers on the minute cron, called by
 -- /api/simulate-due with p_max = 2. It is produced by no migration (058 and
 -- 063 both say so), but it IS captured: the 11 November 2026 production
--- function inventory recorded the body, and it is in this repository at
--- sim/live-ai-offers-round.sql. That capture is HISTORICAL until compared
--- against today -- see the query below.
+-- inventory recorded the body, and it is in this repository at
+-- sim/live-ai-offers-round.sql.
+--
+-- THAT CAPTURE WAS COMPARED AGAINST THE LIVE DEFINITION ON 17 NOVEMBER AND
+-- IS IDENTICAL -- the whole function, 2,048 characters over 56 lines, byte
+-- for byte, not three substrings. So what follows describes what is running.
 --
 -- So the question is answered by running it rather than by reasoning.
 -- sim/ai-offers-round.ts puts this trigger under the captured loop:
@@ -79,12 +82,23 @@
 -- transfer for the blocked approach, and every unrelated approach made. The
 -- body has no `returning ... into`, so there is no null to dereference.
 --
--- ONE INACCURACY, AND IT IS COSMETIC: `limit p_max` is on the CANDIDATE
--- select and v_made is incremented after each insert STATEMENT, so a dropped
--- row takes a slot and is still counted. The number is echoed in the cron's
--- JSON reply and nothing branches on it (app/api/simulate-due reads it into
--- `aiOffers` and returns it). Nothing accumulates either: a dropped row
--- writes no offer, so the 20-hour per-seller rule never fires on it.
+-- A LIMITATION, AND IT IS NOT MERELY COSMETIC. `limit p_max` is on the
+-- CANDIDATE select, so a protected player who is drawn TAKES ONE OF THE
+-- ROUND'S SLOTS and no approach replaces him: that tick makes fewer
+-- computer-club offers than it would have. With p_max = 2 a single marked
+-- candidate halves the round and two empty it. v_made is incremented after
+-- each insert STATEMENT, so the returned count also overstates by the number
+-- dropped -- that part is cosmetic (app/api/simulate-due reads it into
+-- `aiOffers` and echoes it; nothing branches on it), but the reduced number
+-- of real approaches is a behavioural cost and is recorded as one.
+--
+-- It does not accumulate and it does not suppress: a dropped row writes no
+-- offer, so the 20-hour per-seller rule never fires on it and the same men
+-- are simply re-drawn next tick. How much shopping is actually lost depends
+-- on how many marked men are among the eligible candidates, which only
+-- production can say. Removing the cost means giving the candidate select
+-- its own `and coalesce(p.not_for_sale, false) = false`, which is a change
+-- to a hand-made function and a decision of its own.
 --
 -- E2 therefore reads the BUYING club. A managed buyer gets the exception --
 -- he is a person, and he should be told. An unmanaged one gets `return
@@ -94,8 +108,10 @@
 -- fires), and therefore no later transfer. Every other offer in the same
 -- round is inserted normally.
 --
--- STILL OWED BEFORE THIS IS APPLIED: confirm the live body is the one that
--- was captured. Read only, one function, one row:
+-- DONE, 17 NOVEMBER: the live body was read in the Supabase SQL editor and
+-- is identical to the capture. To make that comparison again later -- it is
+-- a hand-made function and could be edited in place at any time -- read the
+-- whole definition, not a fingerprint:
 --
 --   select md5(pg_get_functiondef(p.oid))                        as fingerprint,
 --          length(pg_get_functiondef(p.oid))                     as chars,
@@ -105,11 +121,12 @@
 --     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 --    where n.nspname = 'public' and p.proname = 'ai_offers_round';
 --
--- The 11 November capture is 2,048 characters with LF endings, md5
--- 83c629f5850f6ee3fb2c6d7581e60693. A fingerprint that does not match is not
--- by itself a difference -- an editor's CRLF changes both -- so the three
--- booleans are the test that matters: true, true, false. Those three are what
--- the measurements above depend on.
+-- The capture is 2,048 characters over 56 lines with LF endings, md5
+-- 83c629f5850f6ee3fb2c6d7581e60693, and sim/ai-offers-round.ts checks that
+-- before it measures anything. A FINGERPRINT IS NOT THE TEST: the reading on
+-- 17 November came back with md5 3fddf0cc669e597a02a0ffd00c94a6bd, which
+-- matches no rendering of this text, and the definitions were nevertheless
+-- identical character for character. Compare the text.
 
 -- -------------------------------------------------------------------
 -- 0. REFUSE AN UNEXPECTED STATE

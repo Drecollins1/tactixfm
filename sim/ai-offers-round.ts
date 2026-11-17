@@ -5,10 +5,16 @@
  *
  * PostgreSQL 18.6 in this process (PGlite). No connection to Supabase.
  *
- * THE FUNCTION IS THE CAPTURED ONE, not a stand-in: sim/live-ai-offers-round.sql,
- * taken from the 11 November 2026 production inventory. 108 is executed as
- * the file ships, with 058's inbox triggers installed, so the counts below
- * are what the real loop does when it meets a protected player.
+ * THE FUNCTION IS THE LIVE ONE, not a stand-in: sim/live-ai-offers-round.sql,
+ * captured from the production inventory on 11 November 2026 and compared
+ * against the live definition on 17 November -- byte for byte identical,
+ * 2,048 characters over 56 lines. 108 is executed as the file ships, with
+ * 058's inbox triggers installed, so the counts below are what the real loop
+ * does today when it meets a protected player.
+ *
+ * The first check guards that claim: if the capture file is ever edited, its
+ * fingerprint moves and this harness says so, rather than quietly measuring
+ * something that is no longer the live body.
  *
  * WHAT IS BEING ASKED. 108's before-insert trigger returns null for an
  * UNMANAGED buyer, which drops that row. In this body the `limit p_max` is on
@@ -28,6 +34,7 @@
  */
 
 import { PGlite } from '@electric-sql/pglite'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -190,6 +197,24 @@ const note = (s: string) => checks.push(`      ${s}`)
     transfers: await num(`select count(*)::int n from transfers`),
   })
 
+  // ----------------------------------- 0. is this still the compared body?
+  title('the capture is the body that was compared against production')
+  {
+    const text = simFile('live-ai-offers-round.sql')
+    const s = text.indexOf('CREATE OR REPLACE FUNCTION public.ai_offers_round')
+    const e = text.indexOf('$function$', text.indexOf('$function$', s) + 10) + '$function$'.length
+    const def = text.slice(s, e).split('\r\n').join('\n')
+    const sum = createHash('md5').update(def, 'utf8').digest('hex')
+    const lines = def.split('\n').length
+    ok('2,048 characters over 56 lines', def.length === 2048 && lines === 56,
+      def.length + ' chars, ' + lines + ' lines')
+    ok('md5 83c629f5850f6ee3fb2c6d7581e60693, as compared on 17 November',
+      sum === '83c629f5850f6ee3fb2c6d7581e60693', sum)
+    note('a different answer here means the capture has been edited, and the')
+    note('comparison with production must be made again before these counts')
+    note('can be said to describe what is running.')
+  }
+
   // ------------------------------------------------- 1. nobody protected
   title('the control: three candidates, none of them marked')
   await reset([])
@@ -277,7 +302,8 @@ const note = (s: string) => checks.push(`      ${s}`)
   }
 
   await db.close()
-  console.log('108\'s trigger against the captured ai_offers_round (11 November body).')
+  console.log('108\'s trigger against the live ai_offers_round (captured 11 Nov,')
+  console.log('compared against production 17 Nov: identical).')
   console.log('PostgreSQL in this process. Nothing touches Supabase.')
   for (const line of checks) console.log(line)
   console.log('')

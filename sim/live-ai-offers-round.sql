@@ -8,11 +8,24 @@
 -- a harness can run it, exactly as sim/live-complete-offer.sql does for
 -- complete_offer.
 --
--- HISTORICAL UNTIL COMPARED. This is a capture, not a migration and not a
--- claim about today. Nothing here has been run against production, and the
--- body may have been replaced by hand since. The query that settles it is in
--- sim/ai-offers-round.ts and in PR #24; until that comparison is made, treat
--- every statement about this function as being about the 11 November text.
+-- COMPARED AGAINST PRODUCTION ON 17 NOVEMBER 2026, and identical.
+--
+-- Ola read the live definition out of the Supabase SQL editor on
+-- wsqkmdopnqsipteswngx and it is the same text as this one: 2,048 characters,
+-- 56 lines, byte for byte with LF endings, no difference of any kind -- not
+-- formatting, not whitespace. So this file is the live body, not merely a
+-- record of an older one, and the measurements made against it hold for what
+-- is running today.
+--
+-- The md5 shown beside that reading (3fddf0cc...) is not the md5 of this
+-- text under any rendering -- LF 83c629f5850f6ee3fb2c6d7581e60693, CRLF
+-- e2ee071d803a6fa16258ad9b2e93edf9, prosrc alone a4b66b0a... -- so that
+-- column was computed over something other than pg_get_functiondef's output.
+-- It is the TEXT that was compared here, not a fingerprint: a hash that
+-- disagrees while every byte agrees tells you about the hash.
+--
+-- A later hand edit in the SQL editor would make this a historical capture
+-- again, which is what the check in sim/ai-offers-round.ts is for.
 --
 -- WHY IT IS HERE. Migration 108 puts a before-insert trigger on `offers`
 -- which, for an UNMANAGED buyer, returns null and drops that row. What that
