@@ -61,15 +61,30 @@
 -- THE COMPUTER CLUBS, AND WHY THIS TRIGGER NEVER RAISES AT THEM
 -- ===================================================================
 --
--- ai_offers_round inserts computer-club offers on the minute cron. Its body
--- is NOT in this repository (058 and 063 both say so) and could not be read
--- from here: the service key reaches PostgREST only, there is no SQL runner
--- (sim/defs.ts established that), and the isolated test database carries no
--- offers machinery at all.
+-- ai_offers_round inserts computer-club offers on the minute cron, called by
+-- /api/simulate-due with p_max = 2. It is produced by no migration (058 and
+-- 063 both say so), but it IS captured: the 11 November 2026 production
+-- function inventory recorded the body, and it is in this repository at
+-- sim/live-ai-offers-round.sql. That capture is HISTORICAL until compared
+-- against today -- see the query below.
 --
--- So this file does not guess at it. If the trigger raised, and that body
--- inserts in a loop with no handler, one protected player would end the
--- whole round and take unrelated, perfectly good AI offers with it.
+-- So the question is answered by running it rather than by reasoning.
+-- sim/ai-offers-round.ts puts this trigger under the captured loop:
+--
+--   three candidates, one marked   2 inserted, 2 notices, returns made = 3
+--   three candidates, all marked   0 inserted, 0 notices, returns made = 3
+--   p_max = 2, one marked          1 inserted, 1 notice,  returns made = 2
+--
+-- No exception, no aborted round, nothing pending, no notification and no
+-- transfer for the blocked approach, and every unrelated approach made. The
+-- body has no `returning ... into`, so there is no null to dereference.
+--
+-- ONE INACCURACY, AND IT IS COSMETIC: `limit p_max` is on the CANDIDATE
+-- select and v_made is incremented after each insert STATEMENT, so a dropped
+-- row takes a slot and is still counted. The number is echoed in the cron's
+-- JSON reply and nothing branches on it (app/api/simulate-due reads it into
+-- `aiOffers` and returns it). Nothing accumulates either: a dropped row
+-- writes no offer, so the 20-hour per-seller rule never fires on it.
 --
 -- E2 therefore reads the BUYING club. A managed buyer gets the exception --
 -- he is a person, and he should be told. An unmanaged one gets `return
@@ -79,15 +94,22 @@
 -- fires), and therefore no later transfer. Every other offer in the same
 -- round is inserted normally.
 --
--- ONE READING IS STILL OWED BEFORE THIS IS APPLIED TO PRODUCTION, and it is
--- a verification step rather than a decision:
+-- STILL OWED BEFORE THIS IS APPLIED: confirm the live body is the one that
+-- was captured. Read only, one function, one row:
 --
---   select pg_get_functiondef(oid) from pg_proc where proname = 'ai_offers_round';
+--   select md5(pg_get_functiondef(p.oid))                        as fingerprint,
+--          length(pg_get_functiondef(p.oid))                     as chars,
+--          pg_get_functiondef(p.oid) like '%limit p_max%'        as limits_candidates,
+--          pg_get_functiondef(p.oid) like '%v_made := v_made + 1%' as counts_after_insert,
+--          pg_get_functiondef(p.oid) ilike '%returning%'         as uses_returning
+--     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+--    where n.nspname = 'public' and p.proname = 'ai_offers_round';
 --
--- The only shape `return null` would not survive is a body that does
--- `insert ... returning id into v_id` and then uses v_id unconditionally.
--- sim/not-for-sale.ts runs BOTH shapes against this trigger and reports what
--- each one does, so the reading decides a known question.
+-- The 11 November capture is 2,048 characters with LF endings, md5
+-- 83c629f5850f6ee3fb2c6d7581e60693. A fingerprint that does not match is not
+-- by itself a difference -- an editor's CRLF changes both -- so the three
+-- booleans are the test that matters: true, true, false. Those three are what
+-- the measurements above depend on.
 
 -- -------------------------------------------------------------------
 -- 0. REFUSE AN UNEXPECTED STATE
