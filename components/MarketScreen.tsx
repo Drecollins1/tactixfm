@@ -82,6 +82,45 @@ export interface OtherPlayer {
   worth: number | null
   /** a live bid of mine for THIS player, matched by id */
   bid: { fee: number; counterFee: number | null; status: string; expiresAt: string } | null
+  /** his owner says he cannot be bought at any price (108) */
+  notForSale?: boolean
+  shortlisted?: boolean
+}
+
+/**
+ * A MAN ON THE SHORTLIST, as he stands today (108).
+ *
+ * `state` is what the DATABASE says he is, so this screen and the trigger
+ * that writes the notices cannot disagree about the word "available":
+ *
+ *   free_here       a free agent on this manager's own tier -- signable,
+ *                   while the window is open
+ *   free_elsewhere  a free agent in another tier's pool: not his to sign
+ *   open            at a club, open to offers -- which is NOT a promise to
+ *                   sell, only that bidding is allowed
+ *   not_for_sale    his owner has said no
+ *   mine            he plays for this manager now
+ *   gone            retired, or no longer in the game
+ */
+export interface ShortlistMan {
+  id: string
+  name: string
+  age: number
+  position: string
+  overall_rating: number
+  potential_rating: number
+  profile: string | null
+  squad_role: string | null
+  injured_for: number
+  state: 'free_here' | 'free_elsewhere' | 'open' | 'not_for_sale' | 'mine' | 'gone'
+  clubId: string | null
+  clubName: string | null
+  tier: string | null
+  managed: boolean
+  noFee: boolean
+  worth: number | null
+  price: number | null
+  bid: { fee: number; counterFee: number | null; status: string; expiresAt: string } | null
 }
 
 export interface MarketScreenProps {
@@ -117,6 +156,13 @@ export interface MarketScreenProps {
   others?: OtherPlayer[] | null
   othersLoading?: boolean
   onLoadOthers?: () => void
+  /** the men he has saved (108): ids for the stars, the list for its half */
+  shortlisted?: string[]
+  shortlistCap?: number
+  shortlist?: ShortlistMan[] | null
+  shortlistLoading?: boolean
+  onLoadShortlist?: () => void
+  onShortlist?: (playerId: string, on: boolean) => Promise<void> | void
 }
 
 export default function MarketScreen({
@@ -125,6 +171,7 @@ export default function MarketScreen({
   offers, loading, error, flash, reply, busy,
   onDeal, onOffer, onClearReply,
   others, othersLoading, onLoadOthers,
+  shortlisted = [], shortlistCap = 40, shortlist, shortlistLoading, onLoadShortlist, onShortlist,
 }: MarketScreenProps) {
   /**
    * WHEN THE WINDOW OPENS OR SHUTS, in the manager's own clock.
@@ -180,21 +227,24 @@ export default function MarketScreen({
   const params = useSearchParams()
   const search = params.toString()
 
-  const half: 'pool' | 'clubs' = params.get('half') === 'clubs' ? 'clubs' : 'pool'
+  const half: 'pool' | 'clubs' | 'list' =
+    params.get('half') === 'clubs' ? 'clubs'
+    : params.get('half') === 'list' ? 'list'
+    : 'pool'
   const fromUrl = String(params.get('pos') ?? 'ALL').toUpperCase()
   const group = GROUPS.some((g) => g.key === fromUrl) ? fromUrl : 'ALL'
 
   /** rewrite the query without touching history or jumping the page */
-  const setQuery = (next: { half?: 'pool' | 'clubs'; pos?: string }) => {
+  const setQuery = (next: { half?: 'pool' | 'clubs' | 'list'; pos?: string }) => {
     const q = new URLSearchParams(search)
     const h = next.half ?? half
     const p = next.pos ?? group
-    if (h === 'clubs') q.set('half', 'clubs'); else q.delete('half')
+    if (h === 'clubs' || h === 'list') q.set('half', h); else q.delete('half')
     if (p !== 'ALL') q.set('pos', p); else q.delete('pos')
     const s = q.toString()
     router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false })
   }
-  const setHalf = (h: 'pool' | 'clubs') => setQuery({ half: h })
+  const setHalf = (h: 'pool' | 'clubs' | 'list') => setQuery({ half: h })
   const setGroup = (p: string) => setQuery({ pos: p })
 
   /**
@@ -215,7 +265,7 @@ export default function MarketScreen({
   }
 
   const restored = useRef(false)
-  const listReady = half !== 'clubs' || Boolean(others)
+  const listReady = (half !== 'clubs' || Boolean(others)) && (half !== 'list' || Boolean(shortlist))
   useEffect(() => {
     if (restored.current || loading || !listReady) return
     restored.current = true
@@ -303,6 +353,8 @@ export default function MarketScreen({
         (squad.find((p) => p.id === picked) as Man | undefined) ??
         null
   const mine = man !== null && squad.some((p) => p.id === man.id)
+  /** the ids he has saved, for the stars on every row (108) */
+  const saved = new Set(shortlisted)
 
   function Panel() {
     if (!man) {
@@ -324,6 +376,7 @@ export default function MarketScreen({
             &#8592;
           </button>
           <span className={`mk-big ${lineOf(man.position)}`}>{man.overall_rating}</span>
+          {!mine && <Star id={man.id} name={man.name} />}
           <span className="mk-cwho">
             <b>{man.name}</b>
             <small>{man.position} &middot; {man.profile ?? 'no set style'} &middot; {man.age}</small>
@@ -376,6 +429,30 @@ export default function MarketScreen({
     )
   }
 
+  /**
+   * THE STAR (108). One control, in three places, with one job: save him, or
+   * take him off. It tells NOBODY -- not the owning manager, not the league
+   * -- and it reserves nothing: the window, the price, the squad limits and
+   * the two-keeper rule all still apply exactly as they did.
+   */
+  function Star({ id, name }: { id: string; name: string }) {
+    const on = saved.has(id)
+    const full = !on && saved.size >= shortlistCap
+    return (
+      <button
+        type="button"
+        className={on ? 'mk-star-btn on' : 'mk-star-btn'}
+        aria-pressed={on}
+        disabled={busy || full}
+        title={full ? `Your shortlist is full (${shortlistCap})` : undefined}
+        aria-label={on ? `Take ${name} off your shortlist` : `Shortlist ${name}`}
+        onClick={(e) => { e.stopPropagation(); void onShortlist?.(id, !on) }}
+      >
+        {on ? '★' : '☆'}
+      </button>
+    )
+  }
+
   // -------------------------------------------------------------- the rows
 
   function PoolRow({ p }: { p: PoolPlayer }) {
@@ -393,6 +470,7 @@ export default function MarketScreen({
           </span>
           <span className="mk-rate">{p.overall_rating}<small>{p.potential_rating}</small></span>
         </button>
+        <Star id={p.id} name={p.name} />
         {p.is_star ? (
           <button
             type="button"
@@ -471,7 +549,13 @@ export default function MarketScreen({
           </span>
           <span className="mk-rate">{p.overall_rating}<small>{p.potential_rating}</small></span>
         </span>
-        {live ? (
+        <Star id={p.id} name={p.name} />
+        {p.notForSale ? (
+          <span className="mk-do waiting nfs">
+            Not for sale
+            <small>his club have said no</small>
+          </span>
+        ) : live ? (
           <span className="mk-do waiting" aria-live="off">
             Bid in
             <small>{live.status === 'countered' ? 'they answered' : hoursLeft(live.expiresAt)}</small>
@@ -490,7 +574,81 @@ export default function MarketScreen({
     )
   }
 
+  /**
+   * A MAN ON THE SHORTLIST. What he is, and the one thing to do about him.
+   *
+   * The words are chosen to keep two different things apart: a man his owner
+   * has not marked is OPEN TO OFFERS, which is permission to bid and not a
+   * willingness to sell; only a free agent on this tier can actually be
+   * signed, and even then only while the window is open -- which is what the
+   * Buy button already says for itself.
+   */
+  function ShortRow({ p }: { p: ShortlistMan }) {
+    const where =
+      p.state === 'mine' ? 'Yours now'
+      : p.state === 'gone' ? 'He has left the game'
+      : p.clubName ? `${p.clubName}${p.tier ? ` · ${p.tier}` : ''}`
+      : `Free agent${p.tier ? ` · ${p.tier}` : ''}`
+    const money =
+      p.state === 'free_here' ? (p.noFee ? 'No fee' : p.price === null ? '' : fmt(p.price))
+      : p.worth !== null ? `Worth ${fmt(p.worth)}`
+      : ''
+    return (
+      <li>
+        <span className="mk-who as-text">
+          <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
+          <span className="mk-name">
+            <b>{p.name}</b>
+            <small className="mk-at">{where}</small>
+            <small>{money ? `${money} · ` : ''}{p.age} yrs</small>
+          </span>
+          <span className="mk-rate">{p.overall_rating}<small>{p.potential_rating}</small></span>
+        </span>
+        <Star id={p.id} name={p.name} />
+        {p.state === 'free_here' ? (
+          <button
+            type="button"
+            className="mk-do"
+            disabled={busy || !windowOpen}
+            onClick={() => deal('buy', p.id, p.noFee ? 0 : (p.price ?? 0), p.name)}
+          >
+            {confirming === p.id ? 'Confirm' : p.noFee ? 'Sign' : 'Buy'}
+            <small>
+              {!windowOpen ? 'window shut'
+                : confirming === p.id ? (p.noFee ? 'no fee' : `pay ${fmt(p.price ?? 0)}`)
+                : 'free agent'}
+            </small>
+          </button>
+        ) : p.state === 'not_for_sale' ? (
+          <span className="mk-do waiting nfs">Not for sale<small>his club have said no</small></span>
+        ) : p.state === 'open' ? (
+          p.bid ? (
+            <span className="mk-do waiting">
+              Bid in
+              <small>{p.bid.status === 'countered' ? 'they answered' : hoursLeft(p.bid.expiresAt)}</small>
+            </span>
+          ) : (
+            <a className="mk-do bid" href={`/club/${p.clubId}?player=${p.id}&from=${encodeURIComponent(search)}`}
+              onClick={rememberWhereHeWas}>
+              Make an offer
+              <small>open to offers</small>
+            </a>
+          )
+        ) : (
+          <span className="mk-do waiting">
+            {p.state === 'free_elsewhere' ? 'Another tier' : p.state === 'mine' ? 'Signed' : 'Gone'}
+            <small>
+              {p.state === 'free_elsewhere' ? 'not on your market'
+                : p.state === 'mine' ? 'he is yours' : 'nothing to do'}
+            </small>
+          </span>
+        )}
+      </li>
+    )
+  }
+
   const otherShown = (others ?? []).filter((p) => inGroup(p.position))
+  const listShown = (shortlist ?? []).filter((p) => inGroup(p.position))
 
   const shown = tab === 'buy'
     ? (half === 'pool' ? pool.filter((p) => inGroup(p.position)) : [])
@@ -567,6 +725,10 @@ export default function MarketScreen({
                     onClick={() => { setHalf('clubs'); setPicked(null); if (!others) onLoadOthers?.() }}>
                     At other clubs {others ? <i>{others.length}</i> : null}
                   </button>
+                  <button type="button" className={half === 'list' ? 'on' : undefined}
+                    onClick={() => { setHalf('list'); setPicked(null); if (!shortlist) onLoadShortlist?.() }}>
+                    Shortlist {shortlisted.length > 0 ? <i>{shortlisted.length}</i> : null}
+                  </button>
                 </div>
               )}
 
@@ -587,6 +749,8 @@ export default function MarketScreen({
                   ? 'Three offers a day for any one player. A bid you never answer dies after 24 hours.'
                   : !windowOpen
                     ? 'The window opens again on Sunday at 09:15, after the morning round, and runs until Tuesday night.'
+                    : tab === 'buy' && half === 'list'
+                      ? `Your shortlist is private: saving a man tells nobody and holds nothing. Up to ${shortlistCap} of them.`
                     : tab === 'buy' && half === 'clubs'
                       /* browsing other squads: selling is not what he is doing */
                       ? `Every club in your league is here. A bid goes to them and they decide — they can accept, ask for more, or say no. Your squad must stay between ${squadMin} and ${squadMax} players.`
@@ -645,7 +809,24 @@ export default function MarketScreen({
                       </div>
                     )}
 
-                    {tab === 'buy' && half === 'clubs' ? (
+                    {tab === 'buy' && half === 'list' ? (
+                      shortlistLoading || !shortlist ? (
+                        <p className="mk-lede">Reading your shortlist.</p>
+                      ) : (
+                        <>
+                          <ul className="mk-rows">
+                            {listShown.map((p) => <ShortRow key={p.id} p={p} />)}
+                          </ul>
+                          {listShown.length === 0 && (
+                            <p className="mk-lede">
+                              {shortlist.length === 0
+                                ? 'Nobody saved yet. Tap the star beside a player to keep him here.'
+                                : 'Nobody of that kind on your shortlist.'}
+                            </p>
+                          )}
+                        </>
+                      )
+                    ) : tab === 'buy' && half === 'clubs' ? (
                       othersLoading ? (
                         <p className="mk-lede">Reading the other squads.</p>
                       ) : (
@@ -680,7 +861,7 @@ export default function MarketScreen({
                 )}
               </section>
 
-              {tab !== 'offers' && !(tab === 'buy' && half === 'clubs') && (
+              {tab !== 'offers' && !(tab === 'buy' && (half === 'clubs' || half === 'list')) && (
                 <aside className="mk-panel"><Panel /></aside>
               )}
             </div>
@@ -845,6 +1026,19 @@ const css = `
   font-family: inherit; font-size: 16px;
 }
 .mk-reply { margin: 10px 0 0; font-size: 14px; line-height: 1.45; color: #F0C572; }
+
+/* ---- the shortlist star (108) ---------------------------------------- */
+.mk-star-btn {
+  flex: 0 0 auto; width: 2.4rem; min-height: 2.4rem; margin-right: .35rem;
+  border: 1px solid var(--line2, #23302A); border-radius: 10px;
+  background: rgba(255,255,255,.03); color: #8A968F;
+  font-size: 1.05rem; line-height: 1; cursor: pointer; font-family: inherit;
+}
+.mk-star-btn.on { color: #F2C14E; border-color: rgba(242,193,78,.45); background: rgba(242,193,78,.08); }
+.mk-star-btn:disabled { opacity: .45; cursor: default; }
+.mk-chead .mk-star-btn { margin-right: .5rem; }
+/* his owner has said no: the words, not a button that cannot work */
+.mk-do.nfs { color: #9AA0A6; font-style: italic; }
 
 /* ---- the panel ------------------------------------------------------- */
 .mk-empty, .mk-card {

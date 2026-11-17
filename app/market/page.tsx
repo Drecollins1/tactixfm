@@ -39,7 +39,7 @@ import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { useOffers } from '../../lib/useOffers'
 import MarketScreen from '../../components/MarketScreen'
-import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer } from '../../components/MarketScreen'
+import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer, ShortlistMan } from '../../components/MarketScreen'
 import type { Move } from '../../lib/playerHistory'
 
 const fmt = (n: number) => n.toLocaleString('en-GB')
@@ -73,6 +73,9 @@ function Market() {
   /** the league's other squads: null until that half of Buy is opened */
   const [others, setOthers] = useState<OtherPlayer[] | null>(null)
   const [othersLoading, setOthersLoading] = useState(false)
+  /** his shortlist (108): the ids come with the market, the list on demand */
+  const [shortlist, setShortlist] = useState<ShortlistMan[] | null>(null)
+  const [shortlistLoading, setShortlistLoading] = useState(false)
 
   const [data, setData] = useState({
     clubName: '', tier: '', squadPicked: true, windowOpen: false,
@@ -81,6 +84,8 @@ function Market() {
     pool: [] as PoolPlayer[], squad: [] as SquadPlayer[],
     history: {} as Record<string, Move[]>, stats: {} as Record<string, Stat>,
     offersMade: {} as Record<string, number>,
+    shortlisted: [] as string[],
+    shortlistCap: 40,
   })
 
   const offers = useOffers(!authLoading && signedIn)
@@ -91,6 +96,8 @@ function Market() {
    * their way, not waiting for a button nobody is going to press again.
    */
   const wantsOthers = useSearchParams().get('half') === 'clubs'
+  /** and the same for a link straight to the shortlist */
+  const wantsList = useSearchParams().get('half') === 'list'
 
   const load = useCallback(async () => {
     const { data: session } = await supabase.auth.getSession()
@@ -121,6 +128,8 @@ function Market() {
         history: (body.history ?? {}) as Record<string, Move[]>,
         stats: (body.stats ?? {}) as Record<string, Stat>,
         offersMade: (body.offersMade ?? {}) as Record<string, number>,
+        shortlisted: (body.shortlisted ?? []) as string[],
+        shortlistCap: Number(body.shortlistCap ?? 40),
       })
       setError(null)
     } catch {
@@ -159,9 +168,81 @@ function Market() {
     }
   }, [])
 
+  /**
+   * THE SHORTLIST, loaded on its own (108). The ordinary market GET runs the
+   * pool top-ups, which generate players; opening a saved list must not.
+   */
+  const loadShortlist = useCallback(async () => {
+    setShortlistLoading(true)
+    try {
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) return
+      const res = await fetch('/api/market?list=1', { headers: { Authorization: `Bearer ${token}` } })
+      const body = await res.json()
+      if (!body.ok) {
+        setError(body.error ?? 'Could not read your shortlist.')
+        return
+      }
+      setShortlist((body.shortlist ?? []) as ShortlistMan[])
+    } catch {
+      setError('Could not reach the server.')
+    } finally {
+      setShortlistLoading(false)
+    }
+  }, [])
+
+  /**
+   * ARRIVING STRAIGHT AT A HALF: Back from a club page, a refresh, or a link
+   * somebody sent. One effect for both of them, so the shortlist does not add
+   * a second copy of the same shape to this file.
+   */
   useEffect(() => {
-    if (!authLoading && signedIn && wantsOthers && others === null) void loadOthers()
-  }, [authLoading, signedIn, wantsOthers, others, loadOthers])
+    if (authLoading || !signedIn) return
+    if (wantsOthers && others === null) void loadOthers()
+    if (wantsList && shortlist === null) void loadShortlist()
+  }, [authLoading, signedIn, wantsOthers, others, loadOthers,
+      wantsList, shortlist, loadShortlist])
+
+
+
+  /**
+   * Saving a man, or taking him off. The star is set from what comes BACK,
+   * never from what was sent: the cap lives in the database, and a refusal
+   * must leave the screen telling the truth.
+   */
+  async function onShortlist(playerId: string, on: boolean) {
+    setBusy(true)
+    setError(null)
+    setFlash(null)
+    try {
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) return
+      const res = await fetch('/api/market', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: 'shortlist', playerId, on }),
+      })
+      const body = await res.json()
+      if (!body.ok) {
+        setError(body.error ?? 'Could not change your shortlist.')
+        return
+      }
+      setData((d) => ({
+        ...d,
+        shortlisted: on
+          ? Array.from(new Set([...d.shortlisted, playerId]))
+          : d.shortlisted.filter((id) => id !== playerId),
+      }))
+      // the list itself is only re-read when he is looking at it
+      if (shortlist !== null) await loadShortlist()
+    } catch {
+      setError('Could not reach the server.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function onDeal(action: 'buy' | 'sell', id: string, expected: number, name: string) {
     setBusy(true)
@@ -259,6 +340,10 @@ function Market() {
       others={others}
       othersLoading={othersLoading}
       onLoadOthers={() => void loadOthers()}
+      shortlist={shortlist}
+      shortlistLoading={shortlistLoading}
+      onLoadShortlist={() => void loadShortlist()}
+      onShortlist={onShortlist}
     />
   )
 }

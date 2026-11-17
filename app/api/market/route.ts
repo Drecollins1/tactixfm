@@ -67,6 +67,11 @@ const VETERAN_POSITIONS = ['CB', 'CM', 'ST', 'CB', 'CM', 'ST', 'GK', 'LB', 'RB',
 const ASK_LOW = 0.95
 const ASK_HIGH = 1.1
 
+/** How many men one manager may keep on his shortlist (108). A proposed
+ *  limit, not a proven necessity: it bounds the screen and the fan-out of
+ *  the trigger that writes the notices. */
+const SHORTLIST_CAP = 40
+
 /** Offers a manager may make for one star in a day. */
 const OFFERS_A_DAY = 3
 
@@ -370,7 +375,27 @@ export async function GET(request: Request) {
      * composer on the club page, which is the only place that builds one.
      */
     if (new URL(request.url).searchParams.get('others') === '1') {
-      return NextResponse.json({ ok: true, others: await othersInLeague(club.id as string) })
+      return NextResponse.json({
+        ok: true,
+        others: await othersInLeague(club.id as string, who.managerId),
+      })
+    }
+
+    /**
+     * HIS SHORTLIST (108), asked for on its own, for the same two reasons
+     * the half above is: it is a different query, and an ordinary market GET
+     * runs the pool top-ups, which GENERATE players. Opening a saved list
+     * should not make free agents appear.
+     *
+     * It is private. The rows are read by MANAGER, never by club, so there
+     * is no request anyone can make that returns another man's list.
+     */
+    if (new URL(request.url).searchParams.get('list') === '1') {
+      return NextResponse.json({
+        ok: true,
+        shortlist: await shortlistFor(who.managerId, club.id as string, String(club.league_tier)),
+        shortlistCap: SHORTLIST_CAP,
+      })
     }
 
     const tier = TIERS.includes(club.league_tier as Tier) ? (club.league_tier as Tier) : 'Bronze'
@@ -434,6 +459,10 @@ export async function GET(request: Request) {
       squadMin: SQUAD_MIN,
       squadMax: SQUAD_MAX,
       pool: pool ?? [],
+      // the men he has saved, so every row on this screen can show its star
+      // (108). Ids only: the list itself is loaded on its own.
+      shortlisted: await shortlistIds(who.managerId),
+      shortlistCap: SHORTLIST_CAP,
       offersADay: OFFERS_A_DAY,
       // how many offers this manager has made today, per star
       offersMade: Object.fromEntries(
@@ -455,6 +484,33 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => null)
+
+    /**
+     * SAVING A MAN IS NOT A TRANSACTION (108). No coins, no window, no
+     * squad rule -- and nobody is told, least of all the owning manager.
+     * It is a private note, so it is handled before the trading actions
+     * and shares none of their checks.
+     */
+    if (body?.action === 'shortlist') {
+      const { data, error } = await supabaseAdmin.rpc('shortlist_set', {
+        p_manager: who.managerId,
+        p_player: String(body?.playerId ?? ''),
+        p_on: Boolean(body?.on),
+      })
+      if (error) {
+        const m = error.message
+        const text = m.includes('SHORTLIST_FULL')
+          ? `Your shortlist is full (${SHORTLIST_CAP}). Take somebody off it first.`
+          : m.includes('ALREADY_YOURS')
+            ? 'He already plays for you.'
+            : m.includes('NO_PLAYER')
+              ? 'That player does not exist.'
+              : 'Could not change your shortlist just now.'
+        return NextResponse.json({ ok: false, error: text }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, result: data })
+    }
+
     const action =
       body?.action === 'sell' ? 'sell'
       : body?.action === 'buy' ? 'buy'
@@ -660,6 +716,135 @@ async function recordTransfer(
 }
 
 /**
+ * The ids on his shortlist, for the stars on the rows (108). By manager, so
+ * it cannot be asked for anybody else; an empty answer if the table is not
+ * there yet, because a missing star must never fail the market.
+ */
+async function shortlistIds(managerId: string): Promise<string[]> {
+  try {
+    const { data } = await supabaseAdmin
+      .from('shortlists')
+      .select('player_id')
+      .eq('manager_id', managerId)
+    return (data ?? []).map((r) => r.player_id as string)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The shortlist itself, each man as he stands TODAY (108).
+ *
+ * The state is the database's own player_state(), so the screen and the
+ * trigger that writes the notices can never disagree about what "available"
+ * means. Prices come from where each screen already gets them: squad_worth
+ * for a man at a club, player_price for one in a pool.
+ *
+ * It says what he IS, never what his owner would accept. "Open to offers"
+ * means bidding is allowed, not that anybody has agreed to sell.
+ */
+async function shortlistFor(managerId: string, myClubId: string, myTier: string) {
+  const { data: rows, error } = await supabaseAdmin
+    .from('shortlists')
+    .select('player_id, created_at')
+    .eq('manager_id', managerId)
+    .order('created_at', { ascending: false })
+  if (error) throw new Error(`Could not read your shortlist: ${error.message}`)
+  const ids = (rows ?? []).map((r) => r.player_id as string)
+  if (ids.length === 0) return []
+
+  const { data: men } = await supabaseAdmin
+    .from('players')
+    .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, club_id, market_tier, not_for_sale, no_fee, retired_at')
+    .in('id', ids)
+
+  const clubIds = Array.from(new Set((men ?? []).map((m) => m.club_id).filter(Boolean) as string[]))
+  const [{ data: clubs }, worths, { data: bids }] = await Promise.all([
+    clubIds.length > 0
+      ? supabaseAdmin.from('clubs').select('id, name, league_tier, claimed_by').in('id', clubIds)
+      : Promise.resolve({ data: [] as { id: string; name: string; league_tier: string; claimed_by: string | null }[] }),
+    Promise.all(clubIds.map((id) => supabaseAdmin.rpc('squad_worth', { p_club: id }))),
+    supabaseAdmin
+      .from('offers')
+      .select('player_id, fee, counter_fee, status, expires_at')
+      .eq('from_club_id', myClubId)
+      .in('status', ['pending', 'countered'])
+      .gt('expires_at', new Date().toISOString()),
+  ])
+
+  const club = new Map((clubs ?? []).map((c) => [c.id as string, c]))
+  const worth = new Map<string, number>()
+  for (const w of worths) {
+    for (const row of ((w.data ?? []) as { id: string; price: number }[])) {
+      worth.set(row.id, Number(row.price))
+    }
+  }
+  const bid = new Map(
+    (bids ?? []).map((b) => [
+      b.player_id as string,
+      {
+        fee: Number(b.fee ?? 0),
+        counterFee: b.counter_fee === null ? null : Number(b.counter_fee),
+        status: b.status as string,
+        expiresAt: b.expires_at as string,
+      },
+    ]),
+  )
+
+  /** a free agent's price, asked of the database for each rating and age */
+  const prices = new Map<string, number>()
+  const free = (men ?? []).filter((m) => m.club_id === null && !m.no_fee)
+  await Promise.all(free.map(async (m) => {
+    const { data } = await supabaseAdmin.rpc('player_price', {
+      p_rating: m.overall_rating, p_age: m.age,
+    })
+    if (data !== null && data !== undefined) prices.set(m.id as string, Number(data))
+  }))
+
+  const order = new Map(ids.map((id, i) => [id, i]))
+  const seen = new Map((men ?? []).map((m) => [m.id as string, m]))
+
+  return ids
+    .map((id) => {
+      const m = seen.get(id)
+      // the row is cascaded away when a player is deleted, so this is only
+      // the gap between one query and the next
+      if (!m) return null
+      const c = m.club_id ? club.get(m.club_id as string) : null
+      const gone = Boolean(m.retired_at) || m.squad_role === 'Retired'
+      const state = gone
+        ? 'gone'
+        : m.club_id === null
+          ? (m.market_tier === myTier ? 'free_here' : 'free_elsewhere')
+          : m.club_id === myClubId
+            ? 'mine'
+            : m.not_for_sale ? 'not_for_sale' : 'open'
+      return {
+        id,
+        name: m.name as string,
+        age: Number(m.age ?? 0),
+        position: m.position as string,
+        overall_rating: Number(m.overall_rating ?? 0),
+        potential_rating: Number(m.potential_rating ?? 0),
+        profile: (m.profile as string) ?? null,
+        squad_role: (m.squad_role as string) ?? null,
+        injured_for: Number(m.injured_for ?? 0),
+        state,
+        clubId: (m.club_id as string) ?? null,
+        clubName: c?.name ?? null,
+        tier: (c?.league_tier as string) ?? (m.market_tier as string) ?? null,
+        managed: Boolean(c?.claimed_by),
+        noFee: Boolean(m.no_fee),
+        worth: m.club_id ? (worth.get(id) ?? null) : null,
+        price: m.club_id ? null : (m.no_fee ? 0 : (prices.get(id) ?? null)),
+        bid: bid.get(id) ?? null,
+      }
+    })
+    .filter((row): row is NonNullable<typeof row> => row !== null)
+    .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+}
+
+/**
  * Every player at every OTHER club in this manager's league, priced, with any
  * live bid of his own against the man (chat 73).
  *
@@ -680,7 +865,7 @@ async function recordTransfer(
  * today -- so matching a bid by name would put "already bid" against the
  * wrong man and hide a button that should work.
  */
-async function othersInLeague(myClubId: string) {
+async function othersInLeague(myClubId: string, managerId: string) {
   const { data: membership } = await supabaseAdmin
     .from('league_clubs')
     .select('league_id')
@@ -701,7 +886,7 @@ async function othersInLeague(myClubId: string) {
     supabaseAdmin.from('clubs').select('id, name, claimed_by').in('id', clubIds),
     supabaseAdmin
       .from('players')
-      .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, club_id')
+      .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, club_id, not_for_sale')
       .in('club_id', clubIds),
     supabaseAdmin
       .from('offers')
@@ -712,6 +897,8 @@ async function othersInLeague(myClubId: string) {
     // the database is the only place prices are worked out (chat 39)
     Promise.all(clubIds.map((id) => supabaseAdmin.rpc('squad_worth', { p_club: id }))),
   ])
+
+  const saved = await shortlistIds(managerId)
 
   const club = new Map((clubs ?? []).map((c) => [c.id as string, c]))
   const worth = new Map<string, number>()
@@ -750,6 +937,13 @@ async function othersInLeague(myClubId: string) {
         managed: Boolean(c?.claimed_by),
         worth: worth.get(p.id as string) ?? null,
         bid: bid.get(p.id as string) ?? null,
+        /**
+         * HIS OWNER HAS SAID NO, AND THE ROW SAYS SO (108). The button is
+         * replaced rather than greyed, because there is nothing to try: the
+         * refusal is in the database, where make_offer meets it.
+         */
+        notForSale: Boolean(p.not_for_sale),
+        shortlisted: saved.includes(p.id as string),
       }
     })
     .filter((p) => p.clubName !== '')

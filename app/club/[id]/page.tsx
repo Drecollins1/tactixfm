@@ -33,6 +33,8 @@ interface Man {
   squad_role: string | null
   injured_for: number | null
   no_fee: boolean | null
+  /** his manager says he cannot be bought at any price (108) */
+  not_for_sale?: boolean | null
   worth: number | null
   offer: { fee: number; status: string; counter_fee: number | null } | null
 }
@@ -121,7 +123,7 @@ export default function OtherClubPage() {
       // open the composer for the man the market sent us to
       if (wanted) {
         const him = men.find((m) => m.id === wanted)
-        if (him && !him.offer && !him.no_fee) {
+        if (him && !him.offer && !him.no_fee && !him.not_for_sale) {
           setPicked(him)
           setFee(him.worth ? String(Math.round(him.worth * 1.1)) : '')
         }
@@ -242,7 +244,16 @@ export default function OtherClubPage() {
                               ? ''
                               : `Worth ${fmt(p.worth)}`}
                         </span>
-                        {p.offer ? (
+                        {/*
+                          NOT FOR SALE (108). The words replace the button
+                          rather than greying it, because there is nothing to
+                          try: make_offer refuses him in the database, and a
+                          disabled control that might work on a second tap
+                          would be a worse lie than no control at all.
+                        */}
+                        {p.not_for_sale ? (
+                          <span className="ce-bid nfs">Not for sale</span>
+                        ) : p.offer ? (
                           <span className="ce-bid">
                             {p.offer.status === 'countered'
                               ? `They want ${fmt(Number(p.offer.counter_fee))}`
@@ -426,6 +437,7 @@ const css = `
 .ce-rate small { display:block; font-size:0.65rem; color:var(--muted); }
 .ce-deal { display:flex; align-items:center; gap:0.6rem; margin-top:0.4rem; padding-left:3.2rem; }
 .ce-worth { flex:1; font-size:0.8rem; color:var(--muted); }
+.ce-bid.nfs { color: var(--ink-dim, #9aa0a6); font-style: italic; }
 .ce-bid { font-size:0.8rem; color:var(--lamp); font-weight:600; }
 .ce-pill {
   background:var(--raised); color:var(--cream); border:1px solid var(--rule); border-radius:999px;

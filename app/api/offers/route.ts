@@ -44,6 +44,7 @@ const MESSAGES: Record<string, string> = {
   SAME_PLAYER: 'That is the same player.',
   THEY_CANNOT_AFFORD_IT: 'They cannot pay that balance.',
   ALREADY_OFFERED: 'You already have an offer in for him.',
+  NOT_FOR_SALE: 'He is not for sale.',
   NO_OFFER: 'That offer is gone.',
   OFFER_EXPIRED: 'That offer has expired.',
   NOT_YOUR_OFFER: 'That offer is not yours to answer.',
@@ -93,7 +94,7 @@ export async function GET(request: Request) {
 
       const { data: players } = await supabaseAdmin
         .from('players')
-        .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, no_fee')
+        .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, no_fee, not_for_sale')
         .eq('club_id', clubId)
         .order('overall_rating', { ascending: false })
 

@@ -16,7 +16,7 @@
  */
 
 import MarketScreen from '../../../components/MarketScreen'
-import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer } from '../../../components/MarketScreen'
+import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer, ShortlistMan } from '../../../components/MarketScreen'
 import type { Move } from '../../../lib/playerHistory'
 
 const CLUB = 'Da Newbreed FC'
@@ -97,6 +97,48 @@ const OTHERS: OtherPlayer[] = [
     bid: { fee: 206950, counterFee: 480000, status: 'countered', expiresAt: new Date(Date.now() + 14 * 3600_000).toISOString() } }),
   // the man you sold four days ago, now at the club you play next
   other({ id: 'o7', name: 'L. Asante', position: 'CB', overall_rating: 66, age: 23, clubName: 'Durban Rovers', managed: true, worth: 54000 }),
+  // and one his manager has said is NOT FOR SALE (108): the words stand
+  // where the offer button is, because there is nothing to try
+  other({ id: 'o8', name: 'K. Mokoena', position: 'ST', overall_rating: 87, age: 26, clubName: 'Harbour Rangers', managed: true, worth: 392000,
+    notForSale: true }),
+]
+
+/**
+ * A SHORTLIST WITH EVERY STATE ON IT (108), so the half can be looked at on
+ * a phone without a database: one to sign now, one his club have refused,
+ * one open to offers, one already bid for, one in another tier's pool, one
+ * who has become yours, and one who has left the game.
+ */
+const SHORTLIST: ShortlistMan[] = [
+  { id: 'o8', name: 'K. Mokoena', age: 26, position: 'ST', overall_rating: 87, potential_rating: 89,
+    profile: 'Poacher', squad_role: 'Starting XI', injured_for: 0, state: 'not_for_sale',
+    clubId: 'c9', clubName: 'Harbour Rangers', tier: 'Elite', managed: true, noFee: false,
+    worth: 392000, price: null, bid: null },
+  { id: 'f1', name: 'D. Mensah', age: 24, position: 'CB', overall_rating: 78, potential_rating: 84,
+    profile: 'Stopper', squad_role: 'Reserve', injured_for: 0, state: 'free_here',
+    clubId: null, clubName: null, tier: 'Elite', managed: false, noFee: false,
+    worth: null, price: 178000, bid: null },
+  { id: 'o1', name: 'S. Diallo', age: 27, position: 'CAM', overall_rating: 90, potential_rating: 92,
+    profile: 'Playmaker', squad_role: 'Starting XI', injured_for: 0, state: 'open',
+    clubId: 'c1', clubName: 'Nairobi City', tier: 'Elite', managed: true, noFee: false,
+    worth: 500000, price: null, bid: null },
+  { id: 'o6', name: 'C. Asante', age: 28, position: 'GK', overall_rating: 89, potential_rating: 89,
+    profile: 'Shot stopper', squad_role: 'Starting XI', injured_for: 0, state: 'open',
+    clubId: 'c6', clubName: 'Drey Fc', tier: 'Elite', managed: true, noFee: false,
+    worth: 480000, price: null,
+    bid: { fee: 206950, counterFee: 480000, status: 'countered', expiresAt: new Date(Date.now() + 14 * 3600_000).toISOString() } },
+  { id: 'f2', name: 'T. Nkosi', age: 30, position: 'LM', overall_rating: 71, potential_rating: 71,
+    profile: 'Winger', squad_role: 'Reserve', injured_for: 0, state: 'free_elsewhere',
+    clubId: null, clubName: null, tier: 'Silver', managed: false, noFee: false,
+    worth: null, price: 92000, bid: null },
+  { id: 'm1', name: 'A. Danso', age: 22, position: 'CM', overall_rating: 74, potential_rating: 86,
+    profile: 'Engine', squad_role: 'Bench', injured_for: 0, state: 'mine',
+    clubId: 'me', clubName: CLUB, tier: 'Elite', managed: true, noFee: false,
+    worth: 124000, price: null, bid: null },
+  { id: 'g1', name: 'E. Boateng', age: 36, position: 'CB', overall_rating: 64, potential_rating: 64,
+    profile: null, squad_role: 'Retired', injured_for: 0, state: 'gone',
+    clubId: null, clubName: null, tier: null, managed: false, noFee: false,
+    worth: null, price: null, bid: null },
 ]
 
 /**
@@ -144,6 +186,10 @@ export default function DevMarket() {
         offers={null}
         others={OTHERS}
         othersLoading={false}
+        shortlisted={['o8', 'f1', 'o1', 'o6', 'f2', 'm1', 'g1']}
+        shortlistCap={40}
+        shortlist={SHORTLIST}
+        shortlistLoading={false}
         loading={false}
         error={null}
         flash={null}

@@ -74,6 +74,8 @@ interface Player {
   retiring?: boolean
   apps?: number
   training_focus?: boolean
+  /** his manager says he cannot be bought at any price (108) */
+  not_for_sale?: boolean
 }
 
 /**
@@ -146,6 +148,10 @@ export default function SquadPage() {
   const [clubName, setClubName] = useState('')
   const [squadPicked, setSquadPicked] = useState(true)
   const [trainingSlots, setTrainingSlots] = useState(1)
+  /** live bids against each man, so marking him can name what it costs (108) */
+  const [bids, setBids] = useState<Record<string, number>>({})
+  /** the man whose "not for sale" is waiting on a second tap */
+  const [marking, setMarking] = useState<string | null>(null)
   const [formations, setFormations] = useState<string[]>([])
   const [shapes, setShapes] = useState<Record<string, Shape>>({})
   const [tactics, setTactics] = useState<string[]>([])
@@ -262,6 +268,7 @@ export default function SquadPage() {
       setClubName(String(body.club?.name ?? ''))
       setSquadPicked(Boolean(body.club?.squadPicked))
       setTrainingSlots(Number(body.club?.trainingSlots ?? 1))
+      setBids((body.bids ?? {}) as Record<string, number>)
       setFormations((body.formations ?? []) as string[])
       setShapes((body.shapes ?? {}) as Record<string, Shape>)
       setTactics((body.tactics ?? []) as string[])
@@ -764,6 +771,35 @@ export default function SquadPage() {
         : `${pl.name}: ${LABEL[want].toLowerCase()}.`,
     )
 
+  /**
+   * NOT FOR SALE (108), and off it again.
+   *
+   * Marking a man ENDS the live bids for him, so when there are any the
+   * first tap asks and the second does it -- the same two-tap shape the
+   * market uses for a purchase, for the same reason: the consequence is
+   * named before it happens, not reported afterwards. With no bids in the
+   * way it saves on the first tap, like training focus.
+   */
+  async function forSale(pl: Player, on: boolean) {
+    const waiting = bids[pl.id] ?? 0
+    if (on && waiting > 0 && marking !== pl.id) {
+      setMarking(pl.id)
+      return
+    }
+    setMarking(null)
+    await post(
+      { action: 'forsale', playerId: pl.id, forSale: on },
+      (body) => {
+        const ended = Number(
+          ((body.result ?? {}) as Record<string, unknown>).offersEnded ?? 0,
+        )
+        return on
+          ? `${pl.name} is not for sale.${ended > 0 ? ` ${ended} bid${ended === 1 ? '' : 's'} turned down.` : ''}`
+          : `${pl.name} can be bid for again.`
+      },
+    )
+  }
+
   /** Put a man on training focus, or take him off it (chat 41). */
   const focus = (p: Player, on: boolean) =>
     post(
@@ -1098,6 +1134,7 @@ export default function SquadPage() {
                   <span>{chosen.apps ?? 0} {(chosen.apps ?? 0) === 1 ? 'app' : 'apps'}</span>
                   {chosen.retiring ? <span className="warnish">Retiring</span> : null}
                   {chosen.training_focus ? <span className="goodish">On focus</span> : null}
+                  {chosen.not_for_sale ? <span className="warnish">Not for sale</span> : null}
                 </div>
                 <span className={`sq-legs ${legsClass(legs(chosen))}`}>
                   <i style={{ width: `${legs(chosen)}%` }} />
@@ -1265,7 +1302,37 @@ export default function SquadPage() {
                       >
                         {chosen.training_focus ? 'Off training focus' : `On training focus (${onFocus}/${trainingSlots})`}
                       </button>
+                      {/*
+                        NOT FOR SALE (108). Any man in the squad, not only the
+                        eleven, so it sits here with focus rather than with
+                        the instructions above -- those are about the side,
+                        this is about the club.
+                      */}
+                      <button
+                        type="button"
+                        className={marking === chosen.id ? 'sq-btn ghost sm warn' : 'sq-btn ghost sm'}
+                        disabled={busy}
+                        onClick={() => void forSale(chosen, !chosen.not_for_sale)}
+                      >
+                        {chosen.not_for_sale
+                          ? 'Make him available'
+                          : marking === chosen.id
+                            ? `Turn down ${bids[chosen.id]} bid${(bids[chosen.id] ?? 0) === 1 ? '' : 's'}?`
+                            : 'Not for sale'}
+                      </button>
                     </div>
+                    {chosen.not_for_sale ? (
+                      <p className="hint">
+                        Other managers see <b>Not for sale</b> where the offer button is, and
+                        the game refuses a bid for him however it is made.
+                      </p>
+                    ) : marking === chosen.id ? (
+                      <p className="hint">
+                        Marking him turns down{' '}
+                        {bids[chosen.id] === 1 ? 'the bid that is in for him' : `the ${bids[chosen.id]} bids that are in for him`}.
+                        Tap again to do it.
+                      </p>
+                    ) : null}
                   </>
                 )}
 
@@ -1642,6 +1709,8 @@ const css = `
   display:inline-flex;align-items:center;justify-content:center;font-family:inherit}
 .sq-btn.sm{min-height:44px;padding:11px 14px;font-size:13.5px}
 .sq-btn.go{flex:1;border-color:#55D98E;background:linear-gradient(180deg,#45C77F,#1C8552);color:#04140B;font-weight:700;font-size:15px}
+/* a tap that is about to turn bids down says so before it does (108) */
+.sq-btn.warn{border-color:var(--amber);color:var(--amber)}
 .sq-btn:disabled{opacity:.5;cursor:default}
 .sq-bar .saved{margin:0;text-align:center;font-size:13px;color:var(--dim);min-height:46px;display:flex;
   align-items:center;justify-content:center}
