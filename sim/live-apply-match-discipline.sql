@@ -18,8 +18,19 @@
 --
 --   owner     postgres
 --   security  SECURITY INVOKER, search_path=public
---   captured  2026-11-18T12:58 UTC, cluster 7642734024280108049, bench
---             marker absent (production, not the bench)
+--   acl       {postgres=X/postgres,service_role=X/postgres}  (not default)
+--   EXECUTE   anon false, authenticated false, service_role true
+--   captured  definition 2026-11-18T12:58 UTC, permissions 13:22 UTC,
+--             cluster 7642734024280108049, bench marker absent -- production.
+--             Both readings carry the same definition md5
+--             2818918b174b179e492f3b968450475a, so the body did not move
+--             between them.
+--
+-- BECAUSE OF THOSE PERMISSIONS, THIS FILE IS THE WHOLE ROLLBACK. 099's
+-- revoke names PUBLIC, anon and authenticated, none of which holds EXECUTE
+-- here, and its grant names service_role, which already has it. Both are
+-- no-ops against this state, and CREATE OR REPLACE leaves ownership and
+-- privileges alone.
 
 CREATE OR REPLACE FUNCTION public.apply_match_discipline(p_match uuid)
  RETURNS jsonb

@@ -353,15 +353,29 @@ grant execute on function public.apply_match_discipline(uuid) to service_role;
 -- PUBLIC -- and ensures service_role has it. Owner privileges are not
 -- affected.
 --
--- WHICH MEANS THE ROLLBACK IS NOT YET "BODY ONLY", and must not be called
--- that until the capture is in hand. CREATE OR REPLACE does preserve
--- permissions, but the two statements above are separate DDL and may change
--- them. The 18 November capture carried the definition and not the ACL, so
--- whether they are a no-op here is unknown. Capture this function's ACL
--- before applying:
+-- AND THE CAPTURE IS NOW IN HAND, SO THE ROLLBACK IS BODY ONLY. Read from
+-- production on 18 November 2026 at 13:22 UTC (cluster 7642734024280108049,
+-- bench marker absent), apply_match_discipline(uuid) holds:
 --
---   if PUBLIC, anon and authenticated already hold no EXECUTE, the two
---   statements change nothing and restoring the captured body is the whole
---   rollback;
---   if any of them does hold it, the rollback must also restore that grant
---   exactly as captured, and the capture is the only record of it.
+--   owner      postgres
+--   security   SECURITY INVOKER, search_path=public
+--   acl        {postgres=X/postgres,service_role=X/postgres}  (not default)
+--   EXECUTE    anon false, authenticated false, service_role true
+--
+-- So the revoke above removes nothing -- none of PUBLIC, anon or
+-- authenticated holds EXECUTE -- and the grant adds nothing, because
+-- service_role already has it from the same grantor without grant option.
+-- Both statements are no-ops against this state, and CREATE OR REPLACE does
+-- not touch ownership or privileges. Restoring the captured body is
+-- therefore the whole rollback:
+--
+--   psql -f sim/live-apply-match-discipline.sql
+--
+-- If that is ever run against a database where PUBLIC, anon or
+-- authenticated DOES hold EXECUTE, the revoke would remove it and the
+-- rollback would also need
+--
+--   grant execute on function public.apply_match_discipline(uuid) to <role>;
+--
+-- for exactly the roles the capture of THAT database recorded. On
+-- production today there are none.
