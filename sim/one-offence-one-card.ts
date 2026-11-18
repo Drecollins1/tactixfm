@@ -87,7 +87,7 @@ function actorsIn(e: MatchEvent): string[] {
 }
 
 ;(async () => {
-  const MATCHES = 400
+  const MATCHES = 2500
   const games: MatchEvent[][] = []
   for (let s = 1; s <= MATCHES; s++) games.push(play(s * 7919))
 

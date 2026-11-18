@@ -4,10 +4,39 @@
  *   npx --yes tsx sim/dismissal-journey.ts
  *
  * PostgreSQL 18.6 in this process (PGlite). No database is contacted: not
- * production, not the bench. The functions under test are the repository's
- * own bodies, read out of migration 091 — apply_match_discipline,
- * apply_due_discipline and cover_suspensions — which 095 records as
- * unchanged by it.
+ * production, not the bench.
+ *
+ * EXACTLY WHICH DEFINITIONS THIS TESTS, and what that is worth.
+ *
+ * Three bodies, all read out of 091_a_ban_a_manager_cannot_route_around.sql:
+ *
+ *   apply_match_discipline(uuid)   imposes and serves
+ *   cover_suspensions(uuid)        takes him out and sends somebody on
+ *   apply_due_discipline(integer)  the scheduler's pass
+ *
+ * 095 changed set_lineup, make_sub, set_sub_queue and flush_sub_queue, and
+ * states in terms that these three are unchanged by it -- so 091 is the
+ * latest text in this repository for all three.
+ *
+ * AN OLDER MIGRATION IS NOT PROOF OF WHAT IS DEPLOYED. What supports the
+ * claim is the 11 November 2026 function audit, which compared production's
+ * whole inventory against the repository: of 81 functions present on both
+ * sides, 78 were equivalent and 3 were materially different -- apply_rollover,
+ * cover_injuries and announce_change. None of the three tested here is among
+ * them, and none is among the 6 that exist only in production.
+ *
+ * That audit is a WEEK OLD and predates 095. To settle it on the day, read
+ * the three definitions from production, read-only:
+ *
+ *   select p.proname, md5(pg_get_functiondef(p.oid)) as fingerprint,
+ *          pg_get_functiondef(p.oid) as definition
+ *     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+ *    where n.nspname = 'public'
+ *      and p.proname in ('apply_match_discipline', 'cover_suspensions',
+ *                        'apply_due_discipline');
+ *
+ * If any comes back different from 091's text, this harness should be run
+ * again against what came back before the journey below is relied upon.
  *
  * THE JOURNEY, which is the one that happened on 18 November:
  *

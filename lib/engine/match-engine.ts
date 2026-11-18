@@ -1037,6 +1037,18 @@ function simulateMinute(
        * affects roughly 4% of second-yellow dismissals. See
        * CARDS-AND-SUSPENSIONS.md.
        */
+      /**
+       * THE BOOKING'S LINE IS DRAWN WHETHER OR NOT IT IS SHOWN.
+       *
+       * getCommentary() picks its sentence with Math.random, so it is one
+       * of the dice. Deciding the red first and only then drawing the line
+       * moved that draw -- and with it every random number after it: 38 of
+       * 300 matches came out differently, which sim/engine-unchanged.ts
+       * caught before any of this was offered. The line is taken here, in
+       * the place the old code took it, and simply not used when the card
+       * turns out to be a straight red.
+       */
+      const booking = getCommentary("yellow_card", fouler.name, defendingTeam.name, minute);
       const second = fouler.id != null && onAYellow.has(fouler.id);
       const straight = rand() < 0.04;
 
@@ -1075,7 +1087,7 @@ function simulateMinute(
        */
       if (!straight) {
         defStats.yellowCards++;
-        events.push({ minute, type: "yellow_card", team: foulSide, player: fouler.name, playerId: fouler.id ?? null, commentary: getCommentary("yellow_card", fouler.name, defendingTeam.name, minute) });
+        events.push({ minute, type: "yellow_card", team: foulSide, player: fouler.name, playerId: fouler.id ?? null, commentary: booking });
         // on the list because he was booked, not because he fouled
         if (fouler.id != null) onAYellow.add(fouler.id);
       }
