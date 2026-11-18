@@ -418,6 +418,47 @@ async function main() {
       `${afterMove[0].yellows_season}, ${afterMove[1].ban_matches}, ${afterMove[2].ban_matches}`)
 
     /* ============================================================ *
+     * 4b. A BAN IS STILL SERVED AFTER THE MAN HAS MOVED
+     * ============================================================ *
+     * 099 changes the IMPOSING loop only. The SERVING loop still resolves
+     * squads by current club, which is correct -- a ban travels with the
+     * player and is served wherever he is. Nothing above proves that,
+     * because every fixture there serves nobody, so this asks it directly
+     * and asks it of BOTH definitions.
+     *
+     * The outsider earns a two-match ban at his old club the day before
+     * this fixture, then transfers into the home club. He is not on the
+     * team sheet, so he missed the match -- and a match he missed serves
+     * one of it (093).
+     */
+    rule("4b. a ban earned elsewhere is served by the new club's fixture")
+    const earned = new Date(new Date(String(M.match_date)).getTime() - 86400000).toISOString()
+    const armBanned = async () => {
+      await zero(); await homeAgain(); await arm()
+      await db.query(
+        `update players set ban_matches = 2, ban_since = $2::timestamptz,
+           ban_reason = 'straight-red',
+           bans = jsonb_build_array(jsonb_build_object('since', $2::timestamptz,
+             'matches', 2, 'why', 'straight-red'))
+         where id = $1`, [P_OUT, earned])
+      /* and only now does he join a club that is playing */
+      await db.query('update players set club_id = $2 where id = $1', [P_OUT, H])
+    }
+    await db.query(OLD.sql); await armBanned(); await run()
+    const served098 = await discOf(P_OUT)
+    await db.query(NEW.sql); await armBanned(); await run()
+    const served099 = await discOf(P_OUT)
+    ok('the captured production body serves one match of it',
+      Number(served098.ban_matches) === 1, `ban ${served098.ban_matches}`)
+    ok('099 serves exactly the same',
+      Number(served099.ban_matches) === 1, `ban ${served099.ban_matches}`)
+    ok('and the reason and list survive the serving',
+      served099.ban_reason === 'straight-red'
+      && JSON.stringify(served099.bans).includes('"matches": 1')
+        || JSON.stringify(served099.bans).includes('"matches":1'),
+      `${served099.ban_reason} ${JSON.stringify(served099.bans)}`)
+    await homeAgain()
+    /* ============================================================ *
      * 5. THE ORDINARY CASE IS UNTOUCHED
      * ============================================================ */
     rule('5. nobody transfers: 098 and 099 must agree exactly')
