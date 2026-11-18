@@ -332,3 +332,24 @@ $fn$;
 
 revoke all on function public.apply_match_discipline(uuid) from public, anon, authenticated;
 grant execute on function public.apply_match_discipline(uuid) to service_role;
+
+-- ---------------------------------------------------------------------
+-- THE ROLLBACK
+--
+-- sim/live-apply-match-discipline.sql is apply_match_discipline exactly as
+-- production was running it on 18 November 2026, read from the SQL editor
+-- and parsed from its CSV export rather than retyped. Running that file puts
+-- the pre-099 function back.
+--
+-- CREATE OR REPLACE does not touch ownership or privileges, so the body is
+-- the only thing that moves in either direction. The two lines above restate
+-- the grants this function has carried since 091 -- service_role only -- and
+-- are a no-op where that is already true.
+--
+-- ONE THING TO CAPTURE BEFORE APPLYING, and it is not in hand yet: this
+-- function's current ACL. The 18 November capture carried the definition but
+-- not the grants, so if production holds a grantee beyond postgres and
+-- service_role, the revoke above would remove it and the rollback could not
+-- restore what was never recorded. The query at the head of
+-- sim/transfer-attribution.ts covers it; run it for
+-- apply_match_discipline(uuid) and keep the row.

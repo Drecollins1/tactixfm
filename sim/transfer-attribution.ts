@@ -237,6 +237,7 @@ async function main() {
       `select id, name from players where club_id = $1
         and id not in ($2,$3,$4) order by id limit 1`, [C, P_START, P_RED, P_SUB])
     const P_OUT = outsider.rows[0].id as string
+    const P_OUT_NAME = outsider.rows[0].name as string
 
     say(`   fixture   ${String(M.id)}  ${String(M.match_date)}`)
     say(`   home ${H}   away ${A}   third club ${C}`)
@@ -312,7 +313,21 @@ async function main() {
     const discOf = async (id: string) => (await db.query(
       `select ${DISC.join(',')} from players where id = $1`, [id])).rows[0] as Row
 
-    const OLD = fileDefining('098')
+    /**
+     * THE OLD SIDE IS THE BODY PRODUCTION IS RUNNING, not the migration that
+     * is believed to match it. sim/live-apply-match-discipline.sql was read
+     * out of the Supabase SQL editor on 18 November and parsed from its CSV
+     * export; its code is byte identical to 098 between the dollar quotes,
+     * which is why the two agree -- but the harness installs the CAPTURED
+     * text, so the reproduction is of production and not of a belief about
+     * it. If the capture is missing it falls back to 098 and says so.
+     */
+    const CAPTURE = 'sim/live-apply-match-discipline.sql'
+    const OLD = existsSync(CAPTURE)
+      ? { file: CAPTURE + ' (production, read 18 Nov)',
+          sql: readFileSync(CAPTURE, 'utf8').slice(
+                 readFileSync(CAPTURE, 'utf8').indexOf('CREATE OR REPLACE FUNCTION')) }
+      : fileDefining('098')
     const NEW = fileDefining('099')
     say(`\n   old definition from ${OLD.file}`)
     say(`   new definition from ${NEW.file}`)
@@ -432,6 +447,38 @@ async function main() {
     ok('with no sheet, the club test still attributes the card',
       Number(noSheet.yellows_season) === 1, `yellows ${noSheet.yellows_season}`)
 
+    /* ============================================================ *
+     * 6b. A CARD IS MATCHED BY ROW, NEVER BY NAME
+     * ============================================================ *
+     * The generator repeats surnames heavily -- three C. Asantes and four
+     * K. Adeyemis are in the game today -- so a pass that fell back to the
+     * NAME in an event would discipline whichever of them it found first.
+     * Both definitions key on playerId, and this is what holds them to it:
+     * the dismissal event carries the OUTSIDER'S NAME with the RED MAN'S
+     * id. The sanction must land on the id, and the namesake at a third
+     * club must be untouched.
+     */
+    rule("6b. the card event carries another man's name, and the right id")
+    await zero(); await homeAgain(); await arm()
+    await db.query(
+      `update matches set commentary = $2::jsonb where id = $1`,
+      [M.id, JSON.stringify([
+        { minute: 55, type: 'red_card', redKind: 'straight', team: 'home',
+          playerId: P_RED, player: P_OUT_NAME,
+          commentary: 'Straight red, under a name he shares.' },
+      ])])
+    await run()
+    {
+      const red = await discOf(P_RED)
+      const twin = await discOf(P_OUT)
+      ok('the man whose ID it was carries the sanction',
+        Number(red.ban_matches) === 3 && red.ban_reason === 'straight-red',
+        `ban ${red.ban_matches} ${red.ban_reason}`)
+      ok('and the namesake at another club is untouched',
+        Number(twin.ban_matches) === 0 && Number(twin.yellows_season) === 0,
+        `ban ${twin.ban_matches}, yellows ${twin.yellows_season}`)
+      say(`   the event named ${JSON.stringify(P_OUT_NAME)} and carried the red man's id`)
+    }
     /* the fixture as the pass found it, to prove the pass changed none of it */
     await zero(); await homeAgain(); await arm()
     const preRun = (await db.query(
