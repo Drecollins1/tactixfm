@@ -59,12 +59,43 @@
  * the activation table present and empty, the 091 backfill clean. So
  * production's apply_match_discipline was 098's text on that date.
  *
- * 099 WAS WRITTEN THAT EVENING, at 20:25, after that log entry, and NOTHING
- * ON DISK RECORDS IT BEING APPLIED. It is not merged either. So production
- * is running 098's body or 099's, and the files cannot say which.
+ * 099 WAS WRITTEN THAT EVENING, at 20:25, after that log entry, and nothing
+ * on disk recorded it being applied. It is not merged either.
  *
- * The 11 November audit cannot help: it compared production against main at
- * 5f67b17, before any of this existed.
+ * SO THE DEFINITIONS WERE READ FROM PRODUCTION, 18 November. Ola ran the
+ * query below in the Supabase SQL editor and exported the result; the five
+ * rows were parsed from that CSV, each checked against its own fingerprint,
+ * and compared body for body with this repository. Every one is byte
+ * identical to the text named above:
+ *
+ *   apply_match_discipline   098   11,627 chars   md5 a1d032ddbc089dea6e3abb63778788b4
+ *   apply_due_discipline     098    1,910 chars   md5 b4fce6ab77f3a42339d32328961aa53d
+ *   cover_suspensions        091    3,122 chars   md5 1cb040b77f35a5c987bc81fea87a18a4
+ *   took_part                093      393 chars   md5 11020a97337fc5d20b40ca637a3b446d
+ *   ban_summary              092      510 chars   md5 aa3455eab1682b1d1c9262398cc465c1
+ *
+ * (Those are md5s of the body between the dollar quotes. The whole
+ * pg_get_functiondef text differs from the migration source by about
+ * fifteen characters every time -- the header case and the $fn$ tag
+ * rendered as $function$ -- which is formatting, not code.)
+ *
+ * 099 IS NOT DEPLOYED. Production's imposing loop still reads
+ *
+ *     perform 1 from players
+ *      where id = r.pid and club_id in (v_m.home_club_id, v_m.away_club_id);
+ *     if not found then continue; end if;
+ *
+ * which is the current-club test 099 replaces. The asks_the_team_sheet
+ * column in that query came back true for apply_match_discipline, but that
+ * is 093's lineup_before in the SERVING loop, not 099's in the imposing one
+ * -- a reminder that a substring is not a diff.
+ *
+ * So the journey's main run is against exactly what production runs, and
+ * the 099 section at the foot is the variant that is NOT deployed, kept
+ * because it is the obvious next release.
+ *
+ * The 11 November audit was no help here: it compared production against
+ * main at 5f67b17, before any of this existed.
  *
  * To settle it on the day, read-only:
  *
