@@ -670,6 +670,9 @@ export const css = `
 
 .ce-players { list-style: none; margin: 0; padding: 0; }
 
+/* a man sent off is shown as gone and cannot be picked (18 November) */
+.ce-gone .ce-p { opacity: .55; }
+.ce-sentoff { display:block; margin-top:2px; color:#E2564A; font-weight:700; letter-spacing:.02em; }
 .ce-p {
   width: 100%;
   display: flex;

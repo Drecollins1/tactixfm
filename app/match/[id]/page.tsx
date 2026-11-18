@@ -1513,6 +1513,17 @@ export default function MatchPage() {
   const awayOnPitch = shortOf(awayShape, sentOff('away'))
 
   /**
+   * THE WORDS AND THE DOTS SAY THE SAME THING (Ola, 18 November).
+   *
+   * The dots have dropped a man per red card since chat 41; the "On the
+   * pitch now" label was the saved eleven's shape and did not. Both are
+   * built from the cards SHOWN SO FAR -- sentOff() counts revealed events
+   * only -- so neither can announce a dismissal the clock has not reached.
+   */
+  const myOnPitch = control?.mine === 'away' ? awayOnPitch : homeOnPitch
+  const onPitchLabel = `${myOnPitch.def}-${myOnPitch.mid}-${myOnPitch.fwd}`
+
+  /**
    * HALF TIME BOOKS ITSELF (chat 41, Ola: "can half time team talk not happen
    * automatically? not needing to click any button?").
    *
@@ -2042,6 +2053,7 @@ export default function MatchPage() {
                       }}
                       working={working}
                       playingNow={control.playingNow ?? control.formation}
+                      onPitchLabel={onPitchLabel}
                       savedFormation={control.savedFormation ?? null}
                       formations={control.formations}
                       proposal={proposal}
@@ -2522,6 +2534,7 @@ export default function MatchPage() {
                               setPickedOn={setPickedOn}
                               disabled={working || control.subsLeft <= 0}
                               legs={legsOf}
+                              sentOff={(id) => bookingFor(id).sentOff}
                             />
 
                             <div className="ce-donebar">
@@ -2592,6 +2605,7 @@ export default function MatchPage() {
                           setPlanNote(null)
                         }}
                         legs={legsOf}
+                        sentOff={(id) => bookingFor(id).sentOff}
                       />
                     )}
 
