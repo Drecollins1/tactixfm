@@ -1010,6 +1010,34 @@ export default function SquadPage() {
         {error ? <p className="sq-err" role="alert">{error}</p> : null}
         {flash && !error ? <p className="sq-flash">{flash}</p> : null}
 
+        {/*
+          WHY A SUSPENDED MAN IS STILL IN THE SIDE (Ola, 18 November).
+
+          A league ban does not take him out of the saved eleven: 095 moved
+          every refusal to the fixture, because only the fixture knows
+          whether it is a league match -- he may still play a friendly. So
+          between the dismissal and the next league kick-off his name stays
+          where the manager put it, and cover_suspensions takes him out at
+          kick-off and sends a substitute on.
+
+          That interval was silent, which is what made it look like a side
+          nobody was going to fix. It says so now, before it happens, and
+          the existing notice still says what happened afterwards.
+        */}
+        {placed.some((p) => banned(p.player as Player)) ? (
+          <p className="sq-warn">
+            {placed.filter((p) => banned(p.player as Player))
+              .map((p) => (p.player as Player).name).join(', ')}
+            {placed.filter((p) => banned(p.player as Player)).length === 1
+              ? ' is suspended and cannot play in a league match.'
+              : ' are suspended and cannot play in a league match.'}
+            {' '}Your side is left exactly as you picked it — he may still play a
+            friendly — and at league kick-off the game takes him out and sends on
+            the best fit substitute. You can pick the replacement yourself first if
+            you would rather choose.
+          </p>
+        ) : null}
+
         <div className="sq-body">
           <div
             className="sq-pitch"
@@ -1048,7 +1076,7 @@ export default function SquadPage() {
                   style={{ left: `${p.slot.x}%`, top: `${p.slot.y}%` }}
                   onClick={() => tap(man.id)}
                   aria-pressed={on}
-                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, ${off ? `worth ${worth} here of his own ${man.overall_rating}` : `rated ${man.overall_rating}`}, ${hurt(man) ? `injured for ${man.injured_for} matches` : `legs ${legs(man)} of 100`}`}
+                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, ${off ? `worth ${worth} here of his own ${man.overall_rating}` : `rated ${man.overall_rating}`}, ${banned(man) ? banWords(man) + ', ' : ''}${hurt(man) ? `injured for ${man.injured_for} matches` : `legs ${legs(man)} of 100`}`}
                 >
                   <span className="sq-wrapdisc">
                     <span className={`sq-disc ${band(worth)}${on ? ' sel' : ''}`}>
@@ -1056,6 +1084,15 @@ export default function SquadPage() {
                     </span>
                     {off ? <span className="sq-was" aria-hidden>{man.overall_rating}</span> : null}
                     {hurt(man) ? <span className="sq-hurt" aria-hidden>+</span> : null}
+                    {/*
+                      SUSPENDED, AND THE PITCH SAYS SO (Ola, 18 November).
+                      G. Afolabi was sent off on the 18th and his saved side
+                      still showed him standing at left back with nothing
+                      beside his name -- an eleven that cannot take the field
+                      as drawn. The badge is the same shape as the injury
+                      mark, in the card's own colour.
+                    */}
+                    {banned(man) ? <span className="sq-ban" aria-hidden>|</span> : null}
                   </span>
                   {/* Name, position and legs hang BELOW the badge and take no
                       taps of their own. The shirt used to be as tall as all
@@ -1590,6 +1627,8 @@ const css = `
 /* Injury is its OWN mark, never a full bar: a bar filled to 100% in red
    read as a man at full fitness (Ola, chat 59). The bar now always shows
    what his legs actually are; this says he cannot play. */
+.sq-ban{position:absolute;right:-6px;bottom:-4px;width:14px;height:18px;border-radius:3px;
+  background:#E2564A;color:#E2564A;font-size:0;line-height:0;border:1px solid #2A0F0C}
 .sq-hurt{position:absolute;top:-2px;left:-2px;width:14px;height:14px;border-radius:50%;
   background:#D65846;color:#fff;font-size:11px;font-weight:700;line-height:14px;text-align:center;
   box-shadow:0 0 0 2px #0A1A13}

@@ -1004,7 +1004,6 @@ function simulateMinute(
     defStats.fouls++;
     events.push({ minute, type: "foul", team: foulSide, player: fouler.name, commentary: getCommentary("foul", fouler.name, defendingTeam.name, minute) });
     if (rand() < 0.20) {
-      defStats.yellowCards++;
       /**
        * THE CARD SAYS WHICH MAN, NOT JUST WHICH NAME (chat 93).
        *
@@ -1017,8 +1016,6 @@ function simulateMinute(
        * else changes: who gets booked, and how often, is exactly as it was.
        * lib/bookings.ts reads it back.
        */
-      events.push({ minute, type: "yellow_card", team: foulSide, player: fouler.name, playerId: fouler.id ?? null, commentary: getCommentary("yellow_card", fouler.name, defendingTeam.name, minute) });
-
       /**
        * TWO YELLOWS IN ONE MATCH IS A SENDING-OFF (chat 93, approved).
        *
@@ -1041,8 +1038,48 @@ function simulateMinute(
        * CARDS-AND-SUSPENSIONS.md.
        */
       const second = fouler.id != null && onAYellow.has(fouler.id);
-      if (fouler.id != null) onAYellow.add(fouler.id);
       const straight = rand() < 0.04;
+
+      /**
+       * ONE OFFENCE, ONE CARD (Ola, 18 November).
+       *
+       * The booking used to be pushed before this, so a STRAIGHT red also
+       * showed a yellow for the very same foul: G. Afolabi was booked and
+       * sent off in the 29th minute of round 13 for one challenge, his
+       * season yellows went up by one, and the two cards side by side read
+       * as a second-yellow dismissal -- while the ban that followed was a
+       * straight red's three matches. There was no way to tell the two
+       * apart on the screen.
+       *
+       * Now the red is decided first and the yellow is shown only when it
+       * is really a booking:
+       *
+       *   straight red      the red alone. No yellow event, nothing added
+       *                     to his season count. An EARLIER yellow from a
+       *                     separate foul is untouched -- it is already in
+       *                     the events and stays there.
+       *   second yellow     the booking IS the second one, so the yellow is
+       *                     shown and then the red: that is what makes it a
+       *                     second-yellow dismissal rather than a straight one.
+       *   no red            the booking alone, exactly as before.
+       *
+       * BOTH DICE ARE STILL THROWN, IN THE SAME ORDER -- 0.20 for the card
+       * and 0.04 for the straight red -- so no other football moves. Only
+       * which card events come out of this branch changes.
+       *
+       * Where a man already on a booking commits a foul that also rolls the
+       * straight red, this still records "straight", as it always has; the
+       * yellow for THAT foul is now suppressed with every other straight
+       * red's. The labelling choice itself is unchanged and still flagged in
+       * CARDS-AND-SUSPENSIONS.md.
+       */
+      if (!straight) {
+        defStats.yellowCards++;
+        events.push({ minute, type: "yellow_card", team: foulSide, player: fouler.name, playerId: fouler.id ?? null, commentary: getCommentary("yellow_card", fouler.name, defendingTeam.name, minute) });
+        // on the list because he was booked, not because he fouled
+        if (fouler.id != null) onAYellow.add(fouler.id);
+      }
+
       if (straight || second) {
         defStats.redCards++;
         // he is off from this moment, not from the next time the match is
@@ -1143,7 +1180,34 @@ export function simulateMatch(
    * exactly where it stopped rather than inventing a fresh kick-off every
    * time a manager pauses.
    */
-  const men = layOutBoth(homeTeam, awayTeam);
+  /**
+   * AND THE ACCOUNT LOSES HIM AS WELL (Ola, 18 November).
+   *
+   * stillOn() has kept a dismissed man out of every DECISION since chat 93
+   * -- he cannot be booked, score, or give a foul away. The account was
+   * built from the full sides all the same, so he kept passing and carrying
+   * the ball in the move the commentary describes, and kept his place in
+   * the lay-out the pitch draws. In round 13 G. Afolabi was sent off in the
+   * 29th minute and was still being passed to in the 92nd.
+   *
+   * The set below is the dismissed men as THE ACCOUNT has reached them,
+   * which is not the same as sentOff: it grows only as each red card is
+   * narrated, so a man sent off in the 50th minute is still on the pitch
+   * for the 49th even though the engine has already played both. That is
+   * what keeps a card from showing itself early on a screen whose clock has
+   * not reached it -- the live code generates minutes ahead of what it
+   * reveals.
+   *
+   * He is still in his OWN dismissal: the red card is narrated before he is
+   * added, so the foul that sent him off is still his.
+   */
+  const gone = new Set<string>(
+    (resume ? resume.events : [])
+      .filter((e) => e.type === "red_card" && e.playerId)
+      .map((e) => e.playerId as string),
+  );
+  const laid = () => layOutBoth(stillOn(homeTeam, gone), stillOn(awayTeam, gone));
+  let men = laid();
   let carry: Carry = resume?.carry ?? KICK_OFF;
 
   /**
@@ -1155,10 +1219,15 @@ export function simulateMatch(
    */
   const account = (ev: MatchEvent) => {
     if (ev.team === null) return;   // atmosphere and whistles have no football in them
-    const seq = narrate(ev, homeTeam, awayTeam, men, carry);
+    const seq = narrate(ev, stillOn(homeTeam, gone), stillOn(awayTeam, gone), men, carry);
     ev.sequence = seq;
     ev.commentary = describe(ev, seq, ev.team === 'home' ? homeTeam.name : awayTeam.name);
     carry = { ball: seq.ball, possession: seq.possession, dead: seq.dead };
+    // after his own red card, and not before it
+    if (ev.type === "red_card" && ev.playerId && !gone.has(ev.playerId)) {
+      gone.add(ev.playerId);
+      men = laid();
+    }
   };
 
   const allEvents: MatchEvent[] = resume ? [...resume.events] : [];

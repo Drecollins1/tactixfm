@@ -45,6 +45,17 @@ interface PickerProps {
   hideOff?: Set<string>
   hideOn?: Set<string>
   legs: (p: Man) => ReactNode
+  /**
+   * WHO HAS BEEN SENT OFF IN THIS MATCH (Ola, 18 November).
+   *
+   * This sheet listed the eleven and knew nothing about dismissals, so a man
+   * who had walked in the 29th minute sat in it at 90+3 with nothing beside
+   * his name, and could be tapped as the man to take off. make_sub refuses
+   * that -- migration 089 raises SENT_OFF for the man going off and the man
+   * coming on -- so the tap could only ever end in an error. Absent, nothing
+   * is marked, which is what the planner on the squad page wants.
+   */
+  sentOff?: (id: string) => boolean
 }
 
 /**
@@ -54,7 +65,9 @@ interface PickerProps {
  */
 export function SubPicker({
   squad, pickedOff, pickedOn, setPickedOff, setPickedOn, disabled, hideOff, hideOn, legs,
+  sentOff,
 }: PickerProps) {
+  const gone = (id: string) => Boolean(sentOff?.(id))
   const pitch = squad.filter((p) => p.squad_role === 'Starting XI' && !hideOff?.has(p.id))
   const bench = squad.filter((p) => p.squad_role === 'Bench' && !hideOn?.has(p.id))
 
@@ -69,16 +82,20 @@ export function SubPicker({
             <p className="ce-line">{line.label}</p>
             <ul className="ce-players">
               {men.map((p) => (
-                <li key={p.id}>
+                <li key={p.id} className={gone(p.id) ? 'ce-gone' : undefined}>
                   <button
                     className={pickedOff === p.id ? 'ce-p on' : 'ce-p'}
-                    disabled={disabled}
+                    /* a man who has been sent off is not a man to take off:
+                       he has already left the pitch (089) */
+                    disabled={disabled || gone(p.id)}
                     onClick={() => setPickedOff(pickedOff === p.id ? null : p.id)}
                   >
                     <span className="ce-p-pos">{p.position}</span>
                     <span className="ce-p-name">
                       <span>{p.name}</span>
-                      {legs(p)}
+                      {gone(p.id)
+                        ? <small className="ce-sentoff">sent off</small>
+                        : legs(p)}
                     </span>
                     <span className="ce-p-rate">{p.overall_rating}</span>
                   </button>
@@ -191,6 +208,8 @@ interface PlannerProps {
   onAdd: () => void
   onRemove: (index: number) => void
   legs: (p: Man) => ReactNode
+  /** who has been sent off in this match, passed through to the sheet */
+  sentOff?: (id: string) => boolean
 }
 
 /**
@@ -201,7 +220,7 @@ interface PlannerProps {
  */
 export function SubPlanner({
   squad, plan, subsLeft, note, working,
-  pickedOff, pickedOn, setPickedOff, setPickedOn, onAdd, onRemove, legs,
+  pickedOff, pickedOn, setPickedOff, setPickedOn, onAdd, onRemove, legs, sentOff,
 }: PlannerProps) {
   const left = Math.max(0, subsLeft - plan.length)
   const off = squad.find((p) => p.id === pickedOff) ?? null
@@ -267,6 +286,7 @@ export function SubPlanner({
             hideOff={new Set(plan.map((q) => q.offId))}
             hideOn={new Set(plan.map((q) => q.onId))}
             legs={legs}
+            sentOff={sentOff}
           />
         </>
       )}

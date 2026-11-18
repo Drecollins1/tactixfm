@@ -125,6 +125,17 @@ export interface TacticalPitchProps {
   onToggle: () => void
   working: boolean
   playingNow: string
+  /**
+   * WHAT IS ACTUALLY STANDING THERE (Ola, 18 November).
+   *
+   * playingNow is the shape of the eleven on the team sheet, and the header
+   * printed it whatever had happened in the match: after G. Afolabi was sent
+   * off in round 13 it still read "5-4-1", ten outfield men, while nine were
+   * playing and the dots below had already dropped one. This is the same
+   * shape with the dismissals taken out -- the one the pitch is drawing --
+   * so the words and the dots agree. Absent, the header reads as before.
+   */
+  onPitchLabel?: string
   savedFormation: string | null
   formations: string[]
   proposal: Proposal | null
@@ -276,7 +287,7 @@ function placeOnPitch(men: Placing[], slots: Slot[]): { man: Placing; slot: Slot
 
 export default function TacticalPitch(props: TacticalPitchProps) {
   const {
-    open, onToggle, working, playingNow, savedFormation, formations,
+    open, onToggle, working, playingNow, onPitchLabel, savedFormation, formations,
     proposal, adjust, mode, onMode, subsMade, subsTotal, subsQueued, pausesLeft,
     onPitch, onBench, onPropose, onSwap, onBenchPick, onConfirm, onCancel,
     stickyFoot = 'low',
@@ -313,7 +324,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
           <div className="ce-tphead">
             <div>
               <span className="ce-tplabel">On the pitch now</span>
-              <strong>{proposal?.playingNow ?? playingNow}</strong>
+              <strong>{proposal?.playingNow ?? onPitchLabel ?? playingNow}</strong>
             </div>
             {proposal ? (
               <div className="ce-tpprop">

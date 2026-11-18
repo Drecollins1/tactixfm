@@ -354,6 +354,9 @@ export default function DevMatch() {
                 setPickedOn={setPickedOn}
                 disabled={subsLeft <= 0}
                 legs={legs}
+                /* one man sent off, so the sheet can be seen marking him and
+                   refusing the tap (18 November) */
+                sentOff={(id) => id === SQUAD[3].id}
               />
 
               <SwapBox
@@ -463,6 +466,7 @@ export default function DevMatch() {
                 setNote(null)
               }}
               legs={legs}
+              sentOff={(id) => id === SQUAD[3].id}
             />
             </>
           )}
