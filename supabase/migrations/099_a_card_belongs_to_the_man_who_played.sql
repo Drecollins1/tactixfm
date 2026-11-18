@@ -346,10 +346,22 @@ grant execute on function public.apply_match_discipline(uuid) to service_role;
 -- the grants this function has carried since 091 -- service_role only -- and
 -- are a no-op where that is already true.
 --
--- ONE THING TO CAPTURE BEFORE APPLYING, and it is not in hand yet: this
--- function's current ACL. The 18 November capture carried the definition but
--- not the grants, so if production holds a grantee beyond postgres and
--- service_role, the revoke above would remove it and the rollback could not
--- restore what was never recorded. The query at the head of
--- sim/transfer-attribution.ts covers it; run it for
--- apply_match_discipline(uuid) and keep the row.
+-- WHAT THE TWO STATEMENTS ABOVE ACTUALLY AFFECT. The revoke names PUBLIC,
+-- anon and authenticated and touches nothing else: a direct grant held by
+-- any other role survives it untouched. So applying this file removes
+-- EXECUTE from those three where they hold it -- directly or through
+-- PUBLIC -- and ensures service_role has it. Owner privileges are not
+-- affected.
+--
+-- WHICH MEANS THE ROLLBACK IS NOT YET "BODY ONLY", and must not be called
+-- that until the capture is in hand. CREATE OR REPLACE does preserve
+-- permissions, but the two statements above are separate DDL and may change
+-- them. The 18 November capture carried the definition and not the ACL, so
+-- whether they are a no-op here is unknown. Capture this function's ACL
+-- before applying:
+--
+--   if PUBLIC, anon and authenticated already hold no EXECUTE, the two
+--   statements change nothing and restoring the captured body is the whole
+--   rollback;
+--   if any of them does hold it, the rollback must also restore that grant
+--   exactly as captured, and the capture is the only record of it.
