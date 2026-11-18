@@ -8,35 +8,58 @@
  *
  * EXACTLY WHICH DEFINITIONS THIS TESTS, and what that is worth.
  *
- * Three bodies, all read out of 091_a_ban_a_manager_cannot_route_around.sql:
+ * AN EARLIER VERSION OF THIS FILE TOOK ALL THREE FROM 091 AND SAID SO AS
+ * THOUGH IT WERE THE LATEST TEXT. It is not. 095 leaves these three alone,
+ * but 092, 093, 094 and 098 do not: the chain for apply_match_discipline is
  *
- *   apply_match_discipline(uuid)   imposes and serves
- *   cover_suspensions(uuid)        takes him out and sends somebody on
- *   apply_due_discipline(integer)  the scheduler's pass
+ *   090 -> 091 -> 092 -> 093 -> 094 -> 098
  *
- * 095 changed set_lineup, make_sub, set_sub_queue and flush_sub_queue, and
- * states in terms that these three are unchanged by it -- so 091 is the
- * latest text in this repository for all three.
+ * and 098 is also the last word on apply_due_discipline. Testing 091's
+ * bodies meant testing a rule that had been replaced four times, and it
+ * missed 093 entirely -- which is not a detail: 093 is what stops a ban
+ * being served by a match the man actually PLAYED.
  *
- * AN OLDER MIGRATION IS NOT PROOF OF WHAT IS DEPLOYED. What supports the
- * claim is the 11 November 2026 function audit, which compared production's
- * whole inventory against the repository: of 81 functions present on both
- * sides, 78 were equivalent and 3 were materially different -- apply_rollover,
- * cover_injuries and announce_change. None of the three tested here is among
- * them, and none is among the 6 that exist only in production.
+ * So, as of main at 1d08f76, the latest text of each:
  *
- * That audit is a WEEK OLD and predates 095. To settle it on the day, read
- * the three definitions from production, read-only:
+ *   apply_match_discipline(uuid)   098   imposes and serves
+ *   apply_due_discipline(integer)  098   the scheduler's pass
+ *   cover_suspensions(uuid)        091   never replaced since
+ *   took_part(jsonb,text,uuid)     093   "was he on the sheet"
+ *   ban_summary(jsonb)             092   the list, summed
+ *   is_suspended(uuid)             090
+ *
+ * WHAT THE LATER ONES ADDED, and which this therefore now exercises:
+ *   092  a man carries a LIST of sanctions, each with the date earned, and
+ *        a qualifying match serves one match of the oldest already earned
+ *   093  a ban is served only by a match he MISSED -- took_part reads the
+ *        fixture's lineup_before
+ *   094  the squad is locked in id order before anything is read
+ *   098  the pass does nothing while a boundary exists and the application
+ *        has not been confirmed live
+ *
+ * AND NONE OF THAT ESTABLISHES WHAT IS DEPLOYED. The 11 November audit
+ * listed neither of these among its three material differences, but that
+ * audit compared production against main at 5f67b17 -- BEFORE the 089-098
+ * release bundle existed -- so its silence says nothing about which link in
+ * the chain production is running. A release file for 089 to 098 was
+ * prepared for production on 12 November
+ * (club-empire-cards/.release/089-098-production.sql, "It WRITES. Run it on
+ * production"), and that branch's own document still says nothing had been
+ * applied when it was written. Production certainly runs SOMETHING from 090
+ * onwards -- G. Afolabi's row carries the bans jsonb those migrations
+ * introduced -- but which text, this repository cannot say.
+ *
+ * To settle it on the day, read-only:
  *
  *   select p.proname, md5(pg_get_functiondef(p.oid)) as fingerprint,
  *          pg_get_functiondef(p.oid) as definition
  *     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
  *    where n.nspname = 'public'
  *      and p.proname in ('apply_match_discipline', 'cover_suspensions',
- *                        'apply_due_discipline');
+ *                        'apply_due_discipline', 'took_part', 'ban_summary');
  *
- * If any comes back different from 091's text, this harness should be run
- * again against what came back before the journey below is relied upon.
+ * If any comes back different from the text named above, this harness is to
+ * be run again against what came back before the journey below is relied on.
  *
  * THE JOURNEY, which is the one that happened on 18 November:
  *
@@ -91,7 +114,15 @@ create table matches (
   id uuid primary key, league_id uuid, season_id uuid, match_date timestamptz,
   home_club_id uuid, away_club_id uuid, status text, is_friendly boolean default false,
   forfeit text, started_at timestamptz, full_time_at timestamptz,
-  discipline_applied boolean not null default false, commentary jsonb default '[]'::jsonb);
+  discipline_applied boolean not null default false, commentary jsonb default '[]'::jsonb,
+  /* 093: who was actually on the sheet, which is what decides whether a
+     match served anybody's ban */
+  lineup_before jsonb);
+/* 098: the release boundary. No row at all means a project that was never
+   activated, which is the bench and everything before the release. */
+create table discipline_activation (
+  id integer primary key default 1, created_at timestamptz default now(),
+  app_live_at timestamptz);
 `
 
 /** the eleven, the bench and the reserves of a club that is not being watched */
@@ -133,14 +164,29 @@ update players set ban_matches = 2, ban_reason = 'second-yellow',
        ban_since = '2026-11-17T09:00:00Z' where id = '${BANNED_SUB}';
 `
 
-/** a completed league match whose commentary carries the cards the engine wrote */
-const played = (id: string, when: string, cards: string, friendly = false) => `
+/**
+ * A completed league match, with the cards the engine wrote AND the sheet it
+ * was played with.
+ *
+ * lineup_before is not decoration: 093 serves a ban only for a man who was
+ * NOT on it. An earlier version of this harness left it null, and
+ * took_part() answers false for a null sheet -- so every match served, and
+ * the rule it was meant to prove was never exercised at all.
+ */
+const played = (
+  id: string, when: string, cards: string,
+  opts: { friendly?: boolean; played_by?: string[] } = {},
+) => {
+  const friendly = Boolean(opts.friendly)
+  const sheet = JSON.stringify({ home: { xi: opts.played_by ?? [], bench: [] }, away: { xi: [], bench: [] } })
+  return `
 insert into matches (id, league_id, season_id, match_date, home_club_id, away_club_id,
-                     status, is_friendly, started_at, full_time_at, commentary)
+                     status, is_friendly, started_at, full_time_at, commentary, lineup_before)
 values ('${id}', ${friendly ? 'null' : `'${LEAGUE}'`}, '${SEASON}', '${when}',
         '${CLUB}', '${FOE}', 'completed', ${friendly}, '${when}', '${when}',
-        '${cards}'::jsonb);
+        '${cards}'::jsonb, '${sheet}'::jsonb);
 `
+}
 
 /** exactly what the engine writes for a straight red now: no yellow with it */
 const STRAIGHT_RED = JSON.stringify([
@@ -160,10 +206,19 @@ const note = (s: string) => checks.push(`      ${s}`)
 ;(async () => {
   const db = await PGlite.create()
   await db.exec(SCHEMA)
+  const m090 = migration('090_cards_that_follow_a_player.sql')
   const m091 = migration('091_a_ban_a_manager_cannot_route_around.sql')
-  await db.exec(fn(m091, 'apply_match_discipline'))
+  const m092 = migration('092_one_ban_at_a_time_in_the_order_they_were_earned.sql')
+  const m093 = migration('093_a_ban_is_served_by_a_match_he_missed.sql')
+  const m098 = migration('098_until_the_new_app_is_live.sql')
+  // the helpers first, each from the migration that last defined it
+  await db.exec(fn(m090, 'is_suspended'))
+  await db.exec(fn(m092, 'ban_summary'))
+  await db.exec(fn(m093, 'took_part'))
+  // then the three the journey is about, at the end of their chains
+  await db.exec(fn(m098, 'apply_match_discipline'))
+  await db.exec(fn(m098, 'apply_due_discipline'))
   await db.exec(fn(m091, 'cover_suspensions'))
-  await db.exec(fn(m091, 'apply_due_discipline'))
 
   const q = async <T = Record<string, unknown>>(sql: string) => (await db.query(sql)).rows as T[]
   const one = async <T = Record<string, unknown>>(sql: string) => (await q<T>(sql))[0]
@@ -178,7 +233,8 @@ const note = (s: string) => checks.push(`      ${s}`)
 
   // ----------------------------------------------------- 1. the dismissal
   title('he is sent off, and at full time the ban is imposed')
-  await db.exec(played('aaaa1111-0000-4000-8000-000000000001', '2026-11-18T09:00:00Z', STRAIGHT_RED))
+  await db.exec(played('aaaa1111-0000-4000-8000-000000000001', '2026-11-18T09:00:00Z', STRAIGHT_RED,
+    { played_by: [SENT, COVER] }))
   await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000001'::uuid)`)
   {
     const p = await man(SENT)
@@ -215,20 +271,24 @@ const note = (s: string) => checks.push(`      ${s}`)
 
   // ------------------------------------------- 4. and the ban is served
   title('the ban is served one qualifying match at a time')
-  await db.exec(played('aaaa1111-0000-4000-8000-000000000002', '2026-11-18T11:00:00Z', '[]'))
+  await db.exec(played('aaaa1111-0000-4000-8000-000000000002', '2026-11-18T11:00:00Z', '[]',
+    { played_by: [COVER] }))
   await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000002'::uuid)`)
   ok('two to go', Number((await man(SENT)).ban_matches) === 2, String((await man(SENT)).ban_matches))
 
-  await db.exec(played('aaaa1111-0000-4000-8000-000000000003', '2026-11-18T13:00:00Z', '[]', true))
+  await db.exec(played('aaaa1111-0000-4000-8000-000000000003', '2026-11-18T13:00:00Z', '[]',
+    { friendly: true, played_by: [COVER] }))
   await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000003'::uuid)`)
   ok('a friendly serves nothing', Number((await man(SENT)).ban_matches) === 2,
     String((await man(SENT)).ban_matches))
 
-  await db.exec(played('aaaa1111-0000-4000-8000-000000000004', '2026-11-18T15:00:00Z', '[]'))
+  await db.exec(played('aaaa1111-0000-4000-8000-000000000004', '2026-11-18T15:00:00Z', '[]',
+    { played_by: [COVER] }))
   await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000004'::uuid)`)
   ok('one to go', Number((await man(SENT)).ban_matches) === 1, String((await man(SENT)).ban_matches))
 
-  await db.exec(played('aaaa1111-0000-4000-8000-000000000005', '2026-11-18T17:00:00Z', '[]'))
+  await db.exec(played('aaaa1111-0000-4000-8000-000000000005', '2026-11-18T17:00:00Z', '[]',
+    { played_by: [COVER] }))
   await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000005'::uuid)`)
   {
     const p = await man(SENT)
@@ -248,6 +308,57 @@ const note = (s: string) => checks.push(`      ${s}`)
   await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000002'::uuid)`)
   ok('still served, not double-served', Number((await man(SENT)).ban_matches) === 0,
     String((await man(SENT)).ban_matches))
+
+  // --------------------------- 7. 093: a match he PLAYED serves nothing
+  title('a match he was on the sheet for serves none of his ban')
+  {
+    await db.exec(`update players set ban_matches = 2, ban_reason = 'straight-red',
+                     ban_since = '2026-11-18T09:00:00Z' where id = '${SENT}';`)
+    await db.exec(played('aaaa1111-0000-4000-8000-000000000006', '2026-11-18T19:00:00Z', '[]',
+      { played_by: [SENT, COVER] }))
+    await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000006'::uuid)`)
+    ok('still two to go, because he played it', Number((await man(SENT)).ban_matches) === 2,
+      String((await man(SENT)).ban_matches))
+    note('093. took_part() reads the fixture lineup_before; a man on the sheet')
+    note('played the match, and a match he played serves nothing. With a null')
+    note('sheet took_part answers false and EVERY match would serve -- which')
+    note('is how this harness passed before the sheets were filled in.')
+
+    await db.exec(played('aaaa1111-0000-4000-8000-000000000007', '2026-11-18T21:00:00Z', '[]',
+      { played_by: [COVER] }))
+    await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000007'::uuid)`)
+    ok('and the next one, which he missed, does serve',
+      Number((await man(SENT)).ban_matches) === 1, String((await man(SENT)).ban_matches))
+  }
+
+  // ------------------- 8. 098: nothing is disciplined before the app is live
+  title('098: the pass is inert between the boundary and the confirmation')
+  {
+    await db.exec(`insert into discipline_activation (id, app_live_at) values (1, null);`)
+    await db.exec(played('aaaa1111-0000-4000-8000-000000000008', '2026-11-19T09:00:00Z', STRAIGHT_RED,
+      { played_by: [COVER] }))
+    const r = await one<{ out: string }>(
+      `select apply_match_discipline('aaaa1111-0000-4000-8000-000000000008'::uuid)::text as out`)
+    ok('it skips, and says why', /AWAITING_APP_CONFIRMATION/.test(String(r.out)), String(r.out))
+    ok('the fixture is NOT claimed, so it can be done properly later',
+      (await one<{ a: boolean }>(`select discipline_applied a from matches
+         where id = 'aaaa1111-0000-4000-8000-000000000008'`)).a === false)
+
+    /* that fixture's commentary dismisses the SAME man again, so applying it
+       serves the one match he had left and then imposes a fresh three */
+    await db.exec(`update discipline_activation set app_live_at = now() where id = 1;`)
+    await db.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000008'::uuid)`)
+    {
+      const after = await man(SENT)
+      const claimed = (await one<{ a: boolean }>(`select discipline_applied a from matches
+        where id = 'aaaa1111-0000-4000-8000-000000000008'`)).a
+      ok('and once the application is confirmed live it applies', claimed === true)
+      ok('the new straight red is imposed', Number(after.ban_matches) === 3, String(after.ban_matches))
+      ok('and it is recorded as a straight red', after.ban_reason === 'straight-red',
+        String(after.ban_reason))
+    }
+    await db.exec(`delete from discipline_activation;`)
+  }
 
   await db.close()
   console.log('SENT OFF, AND NOBODY AT THE KEYBOARD — PostgreSQL in this process.')
