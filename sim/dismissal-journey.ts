@@ -21,7 +21,7 @@
  *
  * So, as of main at 1d08f76, the latest text of each:
  *
- *   apply_match_discipline(uuid)   098   imposes and serves
+ *   apply_match_discipline(uuid)   098   imposes and serves  (and see 099)
  *   apply_due_discipline(integer)  098   the scheduler's pass
  *   cover_suspensions(uuid)        091   never replaced since
  *   took_part(jsonb,text,uuid)     093   "was he on the sheet"
@@ -37,17 +37,34 @@
  *   098  the pass does nothing while a boundary exists and the application
  *        has not been confirmed live
  *
- * AND NONE OF THAT ESTABLISHES WHAT IS DEPLOYED. The 11 November audit
- * listed neither of these among its three material differences, but that
- * audit compared production against main at 5f67b17 -- BEFORE the 089-098
- * release bundle existed -- so its silence says nothing about which link in
- * the chain production is running. A release file for 089 to 098 was
- * prepared for production on 12 November
- * (club-empire-cards/.release/089-098-production.sql, "It WRITES. Run it on
- * production"), and that branch's own document still says nothing had been
- * applied when it was written. Production certainly runs SOMETHING from 090
- * onwards -- G. Afolabi's row carries the bans jsonb those migrations
- * introduced -- but which text, this repository cannot say.
+ * AND THERE IS A 099, WHICH IS NOT IN THIS REPOSITORY. Release A.1, "a card
+ * belongs to the man who played the match", lives on the branch
+ * cards-attribution-by-lineup and replaces apply_match_discipline once more:
+ * the imposing loop asked whether the carded man's CURRENT club was one of
+ * the two that played, so a transfer landing between the whistle and the
+ * tick discarded his cards. It asks the team sheet first and KEEPS the club
+ * test as an alternative, so it is a strict superset of 098's condition.
+ * main goes 098 -> 100, so 099 is not merged; migration 100 is a different
+ * repair (started_the_match, apply_match_fatigue) and settles nothing here.
+ *
+ * The last section of this file runs the same journey against 099's body
+ * when that branch is reachable on disk, so the result does not depend on
+ * which of the two production turns out to be running.
+ *
+ * WHAT PRODUCTION EVIDENCE THERE IS, AND WHERE IT STOPS.
+ *
+ * 089 to 098 ARE APPLIED. The release log on cards-attribution-by-lineup
+ * records it in terms, in the commit of 12 November 12:24: "Migrations 089
+ * to 098 are APPLIED to production and verified read-only" -- seven columns,
+ * the activation table present and empty, the 091 backfill clean. So
+ * production's apply_match_discipline was 098's text on that date.
+ *
+ * 099 WAS WRITTEN THAT EVENING, at 20:25, after that log entry, and NOTHING
+ * ON DISK RECORDS IT BEING APPLIED. It is not merged either. So production
+ * is running 098's body or 099's, and the files cannot say which.
+ *
+ * The 11 November audit cannot help: it compared production against main at
+ * 5f67b17, before any of this existed.
  *
  * To settle it on the day, read-only:
  *
@@ -75,7 +92,7 @@
  */
 
 import { PGlite } from '@electric-sql/pglite'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const HERE = join(import.meta.dirname ?? __dirname, '..')
@@ -361,6 +378,72 @@ const note = (s: string) => checks.push(`      ${s}`)
   }
 
   await db.close()
+
+  // ------------------- 9. and the same journey against 099, if it is there
+  title('099 — a card belongs to the man who played — reaches the same end')
+  {
+    /**
+     * 099 is on cards-attribution-by-lineup and not in this repository, so
+     * it is read from the sibling checkout when that is on disk. It replaces
+     * apply_match_discipline once more, widening ONE condition in the
+     * imposing loop; everything the journey asserts should be unchanged, and
+     * this is where that is checked rather than assumed.
+     */
+    const PLACES = [
+      join(HERE, 'supabase', 'migrations', '099_a_card_belongs_to_the_man_who_played.sql'),
+      join(HERE, '..', 'club-empire-cards', 'supabase', 'migrations',
+        '099_a_card_belongs_to_the_man_who_played.sql'),
+    ]
+    const where = PLACES.find((f) => existsSync(f))
+    if (!where) {
+      note('099 is not on this disk, so it was not run. The journey above is')
+      note('against 098, which the release log records as applied.')
+    } else {
+      const text = readFileSync(where, 'utf8')
+      const db2 = await PGlite.create()
+      await db2.exec(SCHEMA)
+      await db2.exec(fn(m090, 'is_suspended'))
+      await db2.exec(fn(m092, 'ban_summary'))
+      await db2.exec(fn(m093, 'took_part'))
+      await db2.exec(fn(text, 'apply_match_discipline'))   // 099's
+      await db2.exec(fn(m091, 'cover_suspensions'))
+      await db2.exec(SEED)   // SEED already carries the squad
+
+      const q2 = async <T = Record<string, unknown>>(sql: string) => (await db2.query(sql)).rows as T[]
+      const man2 = async (id: string) => (await q2<{ squad_role: string; ban_matches: number; ban_reason: string | null }>(
+        `select squad_role, ban_matches, ban_reason from players where id = '${id}'`))[0]
+
+      await db2.exec(played('aaaa1111-0000-4000-8000-000000000001', '2026-11-18T09:00:00Z', STRAIGHT_RED,
+        { played_by: [SENT, COVER] }))
+      await db2.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000001'::uuid)`)
+      const imposed = await man2(SENT)
+      ok('099 imposes the same three matches', Number(imposed.ban_matches) === 3, String(imposed.ban_matches))
+      ok('for the same reason', imposed.ban_reason === 'straight-red', String(imposed.ban_reason))
+
+      await db2.query(`select cover_suspensions('${CLUB}'::uuid)`)
+      ok('and the cover still takes him out', (await man2(SENT)).squad_role === 'Reserve',
+        (await man2(SENT)).squad_role)
+
+      await db2.exec(played('aaaa1111-0000-4000-8000-000000000006', '2026-11-18T19:00:00Z', '[]',
+        { played_by: [SENT, COVER] }))
+      await db2.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-000000000006'::uuid)`)
+      ok('a match he was on the sheet for still serves nothing',
+        Number((await man2(SENT)).ban_matches) === 3, String((await man2(SENT)).ban_matches))
+
+      for (const [i, when] of [['a', '11:00'], ['b', '13:00'], ['c', '15:00']].entries()) {
+        void i
+        await db2.exec(played(`aaaa1111-0000-4000-8000-00000000001${when[0]}`,
+          `2026-11-19T${when[1]}:00Z`, '[]', { played_by: [COVER] }))
+        await db2.query(`select apply_match_discipline('aaaa1111-0000-4000-8000-00000000001${when[0]}'::uuid)`)
+      }
+      const served = await man2(SENT)
+      ok('and three matches he missed serve it out', Number(served.ban_matches) === 0,
+        String(served.ban_matches))
+      note('099 read from ' + where.split(/[\/]/).slice(-4).join('/'))
+      await db2.close()
+    }
+  }
+
   console.log('SENT OFF, AND NOBODY AT THE KEYBOARD — PostgreSQL in this process.')
   console.log('No database was contacted.')
   for (const line of checks) console.log(line)
