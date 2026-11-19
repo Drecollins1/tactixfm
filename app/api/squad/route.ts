@@ -391,10 +391,21 @@ export async function GET(request: Request) {
       )
     }
 
+    /**
+     * HIS CARDS COME WITH HIM (109). `yellows_season` is the bookings
+     * counting toward his next five -- a cycle counter, not a season total,
+     * because five are subtracted the moment a ban is imposed -- and `bans`
+     * is the sanctions themselves, each one saying how many five-yellow
+     * groups went into it. The screen needs both and must not add them;
+     * lib/discipline.ts is the only thing that reads them.
+     *
+     * Two more columns on a select this route already makes. Every field is
+     * passed straight through to the page below, so nothing else changes.
+     */
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, plays, push, instruction, retiring, apps, training_focus, not_for_sale, pace, shooting, passing, defending',
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, yellows_season, bans, plays, push, instruction, retiring, apps, training_focus, not_for_sale, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })

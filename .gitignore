@@ -78,6 +78,16 @@ match-data.json
 # repository is a password in a repository, even for one minute.
 .bench-test-account.local
 
+# and the page sim/bench-signin-page.ts writes so a bench session can be handed
+# to a browser without the password crossing a terminal. It holds a short-lived
+# bench access token; `clean` deletes it, and this line is here for the run
+# where somebody forgets.
+/public/__bench-signin.html
+
+# the evidence for the five-yellow display (109): the harness log, the fixture
+# recording that puts the bench squad back, and the phone captures.
+/.evidence-109/
+
 # the control engine sim/switch-off.ts and sim/short-handed.ts compare against.
 # Recreated from git when needed (`git show <release>:lib/engine/match-engine.ts
 # > ...`), and a second copy of the engine in the tree is a thing somebody will
@@ -128,6 +138,17 @@ lib/engine/match-engine.before.ts
 .097-bench/
 .env.capture.local
 .098-bench/
+
+# 109: the bench's apply_match_discipline before the five-yellow count was
+# added to it, and the rows sim/five-yellow-group.ts puts back. Both are
+# copies of bench state -- never committed, and .109-bench/before.sql is the
+# only exact pre-change capture of that database there is.
+.109-bench/
+.five-yellow-group/
+
+# and the capture sim/apply-bench-migration.ts took when 108 was brought to
+# the bench so the squad screen could be looked at. Bench definitions.
+.108-bench/
 
 # sim/substitution-retry.ts: the roles, the owner and the staged fixtures it
 # puts back. A copy of bench rows, written before anything is touched and

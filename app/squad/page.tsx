@@ -49,6 +49,10 @@ import {
   playsValue, reshape, reshuffled, slotsFor, spotsOf, swapSpots, wantOf,
 } from '../../lib/squadShape'
 import type { Change, Lineup, Man, Move, Shape, Spots, Want } from '../../lib/squadShape'
+import {
+  cardChip, cardLines, cardSpoken, readCards, sanctionWords,
+} from '../../lib/discipline'
+import type { BanEntry } from '../../lib/discipline'
 
 interface Player {
   id: string
@@ -65,6 +69,14 @@ interface Player {
   ban_matches?: number | null
   /** straight-red, second-yellow or five-yellows */
   ban_reason?: string | null
+  /**
+   * BOOKINGS TOWARD HIS NEXT FIVE, not a season total: five are subtracted
+   * the moment they earn a ban. The five that earned one are inside `bans`.
+   * Read only through lib/discipline.ts, which keeps the two apart.
+   */
+  yellows_season?: number | null
+  /** the sanctions he has still to serve, each {since, matches, why, fives} */
+  bans?: BanEntry[] | null
   plays?: string | null
   /** where he stands on the pitch, as it was last saved */
   pitch_slot?: number | null
@@ -855,6 +867,42 @@ export default function SquadPage() {
        that correction look like a bug. */
     return `Suspended — ${n} more league ${n === 1 ? 'match' : 'matches'}${why}`
   }
+
+  /**
+   * AND WHAT HE HAS BEEN SHOWN (109).
+   *
+   * Beside banned()/banWords() for the same reason those two sit beside
+   * hurt(): a suspension and a booking read alike and are not the same
+   * thing. A manager acts on a booking BEFORE it costs him anything -- it
+   * is why he rests a man on four -- and acts on a suspension because it
+   * already has.
+   *
+   * THE ROW GETS A FRAGMENT AND THE PANEL GETS LINES. Both come from
+   * lib/discipline.ts, so the short form and the long form cannot disagree,
+   * and neither of them ever adds the pending five to the newer bookings.
+   */
+  const cardsOf = (p: Player) => readCards(p)
+  /**
+   * The square is a picture, so it is hidden from a screen reader and the
+   * same fact is given in words beside it. Two spans, one of them 1px.
+   */
+  const cardSpan = (p: Player, className?: string) => {
+    const c = cardsOf(p)
+    const chip = cardChip(c)
+    const said = cardSpoken(c)
+    if (!chip || !said) return null
+    return (
+      <>
+        <span className={className} aria-hidden>{chip}</span>
+        <span className="sq-sr">{said}</span>
+      </>
+    )
+  }
+
+  /** the man in the detail panel, worked out once rather than per line */
+  const chosenCards = readCards(chosen)
+  const chosenCardLines = cardLines(chosenCards)
+
   const onFocus = players.filter((p) => p.training_focus).length
   const against = pairWith ? byId.get(pairWith) ?? null : null
   const plan = chosen && against ? swapPlan(chosen, against) : null
@@ -887,6 +935,10 @@ export default function SquadPage() {
             : hurt(p)
             ? `Injured — out for ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
             : `Legs ${legs(p)} / 100`}
+          {/* His cards, on their own line: the two sides of this panel are
+              read across, so a fragment hung off the end of a line that is
+              sometimes a ban and sometimes legs would not line up. */}
+          {cardSpan(p) ? <><br />{cardSpan(p)}</> : null}
         </small>
         <span className={`sq-legs ${legsClass(legs(p))}`}>
           <i style={{ width: `${legs(p)}%` }} />
@@ -1076,7 +1128,7 @@ export default function SquadPage() {
                   style={{ left: `${p.slot.x}%`, top: `${p.slot.y}%` }}
                   onClick={() => tap(man.id)}
                   aria-pressed={on}
-                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, ${off ? `worth ${worth} here of his own ${man.overall_rating}` : `rated ${man.overall_rating}`}, ${banned(man) ? banWords(man) + ', ' : ''}${hurt(man) ? `injured for ${man.injured_for} matches` : `legs ${legs(man)} of 100`}`}
+                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, ${off ? `worth ${worth} here of his own ${man.overall_rating}` : `rated ${man.overall_rating}`}, ${banned(man) ? banWords(man) + ', ' : ''}${cardSpoken(cardsOf(man)) ? cardSpoken(cardsOf(man)) + ', ' : ''}${hurt(man) ? `injured for ${man.injured_for} matches` : `legs ${legs(man)} of 100`}`}
                 >
                   <span className="sq-wrapdisc">
                     <span className={`sq-disc ${band(worth)}${on ? ' sel' : ''}`}>
@@ -1184,6 +1236,53 @@ export default function SquadPage() {
                     ? ` · injured, out for ${chosen.injured_for} ${chosen.injured_for === 1 ? 'match' : 'matches'}`
                     : ''}
                 </p>
+
+                {/*
+                  HIS CARDS, IN FULL (109). The line above says he is
+                  suspended, for how long and why, which is where a RED CARD
+                  appears: by the suspension it is costing him, with the
+                  matches remaining, and not as a season tally -- a tally goes
+                  on counting after the ban has been served and a manager
+                  reading it cannot tell whether it still costs him anything.
+
+                  Below it, the bookings, in at most three short lines:
+
+                    the FIVE that have earned a suspension he has not
+                      finished serving, which are not in yellows_season at all
+                      because five were subtracted when the ban was imposed;
+                    the NEWER ones counting toward his next five;
+                    and, where an old sanction cannot say whether a group is
+                      inside it, that it cannot say.
+
+                  The first two are never added together. A man on five
+                  pending and two since is not on seven, and ×7 is a number
+                  no part of the database would agree with.
+                */}
+                {chosenCardLines.length > 0 || chosenCards.sanctions.length > 1 ? (
+                  <div className="sq-cards">
+                    {/* TWO OR MORE AT ONCE, each with its own reason and what
+                        is left of it. The line above sums them and names the
+                        one he is serving, which is right for the one case
+                        and not enough for this one. */}
+                    {chosenCards.sanctions.length > 1 ? (
+                      <ul className="sq-sanctions">
+                        {chosenCards.sanctions.map((s, i) => (
+                          <li key={`${s.why ?? 'unknown'}:${i}`}>{sanctionWords(s)}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {chosenCardLines.map((l) => (
+                      <p key={l.text} className={l.quiet ? 'sq-cardnote' : undefined}>
+                        {l.text === l.spoken ? l.text : (
+                          <>
+                            <span aria-hidden>{l.text}</span>
+                            <span className="sq-sr">{l.spoken}</span>
+                          </>
+                        )}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
 
                 {chosen.profile ? (
                   <p className="sq-kind">
@@ -1402,11 +1501,15 @@ export default function SquadPage() {
                   className={`sq-sub${picked === p.id ? ' on' : ''}${hurt(p) ? ' hurt' : ''}`}
                   onClick={() => tap(p.id)}
                   aria-pressed={picked === p.id}
-                  aria-label={`${p.name}, ${a(who(p.position))}, rated ${p.overall_rating}, ${hurt(p) ? `injured for ${p.injured_for} matches` : `legs ${legs(p)} of 100`}`}
+                  aria-label={`${p.name}, ${a(who(p.position))}, rated ${p.overall_rating}, ${banned(p) ? banWords(p) + ', ' : ''}${cardSpoken(cardsOf(p)) ? cardSpoken(cardsOf(p)) + ', ' : ''}${hurt(p) ? `injured for ${p.injured_for} matches` : `legs ${legs(p)} of 100`}`}
                 >
                   <span className="sq-wrapdisc">
                     <span className={`sq-disc ${band(p.overall_rating)}`}>{p.overall_rating}</span>
                     {hurt(p) ? <span className="sq-hurt" aria-hidden>+</span> : null}
+                    {/* The same badge the pitch carries. A suspended
+                        substitute cannot come on either, and the bench strip
+                        was the one place that did not say so. */}
+                    {banned(p) ? <span className="sq-ban" aria-hidden>|</span> : null}
                   </span>
                   <span className="sq-nm">{p.name}</span>
                   <span className="sq-sl">{p.position}</span>
@@ -1440,6 +1543,12 @@ export default function SquadPage() {
                           : hurt(p)
                           ? `Injured · ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
                           : `${p.age} yrs · legs ${legs(p)}`}
+                        {/* BEFORE the profile, not after it. A profile is two
+                            words and the line wraps on a narrow phone; the
+                            cards are the thing a manager is scanning for, so
+                            they go where they will not be the part pushed
+                            onto the second line. */}
+                        {cardSpan(p) ? <>{' · '}{cardSpan(p)}</> : null}
                         {p.profile ? ` · ${p.profile}` : ''}
                       </small>
                       <span className={`sq-legs tiny ${legsClass(legs(p))}`} aria-hidden>
@@ -1636,6 +1745,20 @@ const css = `
 .sq-row .pos.hurt{color:#E79585}
 .sq-legstext.hurt{color:#E79585 !important}
 .sq-legstext{margin:5px 0 0 !important;font-size:12.5px;color:var(--dim) !important}
+/*
+  HIS CARDS (109). Lines, not chips: a chip row puts "×5 pending" and "×2
+  new" side by side, which is exactly the reading this is here to prevent.
+  One fact per line, at the same size as the legs line above it, so the
+  panel grows by about 34px and nothing moves sideways on a 320px phone.
+*/
+.sq-cards{margin-top:4px}
+.sq-cards p{margin:2px 0 0 !important;font-size:12.5px;color:var(--gold) !important}
+.sq-cards p.sq-cardnote{color:var(--dim) !important;font-size:11.5px;line-height:1.35}
+.sq-sanctions{list-style:none;margin:2px 0 0;padding:0}
+.sq-sanctions li{font-size:12.5px;color:#E79585}
+/* The square is a picture and the words beside it are the fact, so one of
+   the two is always hidden. Same rule as .tr-sr on the training screen. */
+.sq-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* The same four colours the details panel uses, shrunk to fit a shirt.
    Stamina decides a team selection, so it belongs where the eye already
    is -- on the pitch, on the bench and down the reserves (chat 58). */
