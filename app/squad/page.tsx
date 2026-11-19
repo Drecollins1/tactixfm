@@ -88,6 +88,15 @@ interface Player {
   training_focus?: boolean
   /** his manager says he cannot be bought at any price (108) */
   not_for_sale?: boolean
+  /**
+   * SOMEBODY ELSE OWNS HIM (110). Null for everyone in his own squad. He is
+   * picked like anyone else -- club_id is what the eleven and the engine
+   * read, and it says this club -- but he cannot be sold, swapped, marked
+   * not for sale or lent on, and he goes home at the season's end.
+   */
+  owner_club_id?: string | null
+  /** when he goes back: 22:00 WAT on the season's last Sunday */
+  loan_until?: string | null
 }
 
 /**
@@ -1224,6 +1233,7 @@ export default function SquadPage() {
                   {chosen.retiring ? <span className="warnish">Retiring</span> : null}
                   {chosen.training_focus ? <span className="goodish">On focus</span> : null}
                   {chosen.not_for_sale ? <span className="warnish">Not for sale</span> : null}
+                  {chosen.owner_club_id ? <span className="goodish">On loan</span> : null}
                 </div>
                 <span className={`sq-legs ${legsClass(legs(chosen))}`}>
                   <i style={{ width: `${legs(chosen)}%` }} />
@@ -1444,20 +1454,37 @@ export default function SquadPage() {
                         the instructions above -- those are about the side,
                         this is about the club.
                       */}
-                      <button
-                        type="button"
-                        className={marking === chosen.id ? 'sq-btn ghost sm warn' : 'sq-btn ghost sm'}
-                        disabled={busy}
-                        onClick={() => void forSale(chosen, !chosen.not_for_sale)}
-                      >
-                        {chosen.not_for_sale
-                          ? 'Make him available'
-                          : marking === chosen.id
-                            ? `Turn down ${bids[chosen.id]} bid${(bids[chosen.id] ?? 0) === 1 ? '' : 's'}?`
-                            : 'Not for sale'}
-                      </button>
+                      {/*
+                        AND NOT ON A BORROWED MAN (110). set_not_for_sale
+                        raises ON_LOAN for him, and it has to: the mark makes
+                        players_not_for_sale_guard refuse any club-to-club
+                        move, so marking somebody else's player would block
+                        his own journey home. The button is hidden rather
+                        than left to fail.
+                      */}
+                      {!chosen.owner_club_id && (
+                        <button
+                          type="button"
+                          className={marking === chosen.id ? 'sq-btn ghost sm warn' : 'sq-btn ghost sm'}
+                          disabled={busy}
+                          onClick={() => void forSale(chosen, !chosen.not_for_sale)}
+                        >
+                          {chosen.not_for_sale
+                            ? 'Make him available'
+                            : marking === chosen.id
+                              ? `Turn down ${bids[chosen.id]} bid${(bids[chosen.id] ?? 0) === 1 ? '' : 's'}?`
+                              : 'Not for sale'}
+                        </button>
+                      )}
                     </div>
-                    {chosen.not_for_sale ? (
+                    {chosen.owner_club_id ? (
+                      <p className="hint">
+                        He is here <b>on loan</b> and goes back at the end of the
+                        season. He can be picked like anyone else, but he cannot be
+                        sold, swapped, marked not for sale or lent on.{' '}
+                        <a href="/loans">Loans</a>
+                      </p>
+                    ) : chosen.not_for_sale ? (
                       <p className="hint">
                         Other managers see <b>Not for sale</b> where the offer button is, and
                         the game refuses a bid for him however it is made.

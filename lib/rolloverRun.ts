@@ -227,7 +227,31 @@ export async function runRollover(
     }
   }
 
-  // ---- 3. apply the rest, atomically -----------------------------------
+  // ---- 3. every loan home, before anything is deleted ------------------
+  /**
+   * HERE AND NOWHERE ELSE (110). This is the only point in the season's turn
+   * where all three things are true at once: every match has been played, so
+   * no loan ends with a man on a pitch; the drain has finished; and nothing
+   * has been deleted yet.
+   *
+   * It must come BEFORE apply_rollover, which deletes the clubs that are
+   * going. A loaned-out player's club_id is the BORROWING club, so he is not
+   * caught by `delete from players where club_id = any(v_delete_clubs)` --
+   * and then `delete from clubs` fails on players.owner_club_id, which has no
+   * ON DELETE action precisely so that it does. That is the safety net; this
+   * call is what means it is never needed.
+   *
+   * It must also come before the ageing that /api/rollover runs next, because
+   * the retire plan is built from club_id: a man still away would be recorded
+   * as retiring from the club he was borrowed by.
+   *
+   * Idempotent, so a tick that gets here twice costs one query. Not wrapped
+   * in a try: if loans cannot be returned, the rollover must stop rather than
+   * walk into the deletions.
+   */
+  const returned = await call(db as unknown as Rpc, 'return_loans_at_rollover', {})
+
+  // ---- 4. apply the rest, atomically -----------------------------------
   const { data, error } = await db.rpc('apply_rollover', { p_plan: plan })
 
   if (error) {

@@ -405,7 +405,14 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, yellows_season, bans, plays, push, instruction, retiring, apps, training_focus, not_for_sale, pace, shooting, passing, defending',
+        /**
+         * owner_club_id SAYS HE IS SOMEBODY ELSE'S (110). He is in this
+         * squad and picked like anyone else -- club_id is what the eleven,
+         * the engine and the discipline all read, and it is truthful -- but
+         * the card has to say so, because he cannot be sold, swapped, marked
+         * not for sale or lent on, and he goes home at the season's end.
+         */
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, yellows_season, bans, plays, push, instruction, retiring, apps, training_focus, not_for_sale, owner_club_id, loan_until, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
