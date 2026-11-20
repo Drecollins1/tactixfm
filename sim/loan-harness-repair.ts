@@ -54,7 +54,8 @@ import { readFileSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
 import {
   AUDIT, JOURNAL, RestoreFailed, captureInstalled, captureRows, clearJournal, dropCapture,
-  journalState, restoreFromCapture, restoreRowsOnly,
+  findJournals, journalState, restoreFromCapture, restoreRowsOnly,
+  type JournalState,
 } from './loanJournal'
 
 function env() {
@@ -103,10 +104,34 @@ async function main() {
      * 2, 3 and 4 below are a different question, and section 4 is explicit
      * that part of it cannot be answered at all.
      */
-    const st = journalState()
+    /**
+     * EVERY JOURNAL IN .110-bench, not just the harness's. A browser journey
+     * keeps journey.json; looking only for section-u.json found "no file",
+     * saw rows in the capture table, and took the rows-only path -- which
+     * restores the rows and leaves the window stub, with a complete journal
+     * sitting next to it. Found by doing it.
+     */
+    const found = findJournals()
+    if (found.length > 0) {
+      say(`   journals on disk: ${found.map((f) => `${f.file} (${f.state.kind})`).join(', ')}`)
+    }
+    if (found.length > 1) {
+      say('')
+      say('   MORE THAN ONE JOURNAL. Two staged runs cannot be told apart by')
+      say('   this script -- the capture table holds one set of rows and each')
+      say('   journal claims a different run id. Deal with them one at a time:')
+      for (const f of found) {
+        const r = f.state.kind === 'present' ? f.state.journal.runId : '(unreadable)'
+        say(`     ${f.file}  run ${r}`)
+      }
+      say('   Nothing has been written.')
+      process.exit(2)
+    }
+    const st: JournalState = found[0]?.state ?? journalState()
+    const file = found[0]?.file ?? JOURNAL
     const held = await captureRows(c)
     const live = await captureInstalled(c)
-    say(`   ${JOURNAL}: ${st.kind}${st.kind === 'malformed' ? ` -- ${st.why}` : ''}`)
+    say(`   ${file}: ${st.kind}${st.kind === 'malformed' ? ` -- ${st.why}` : ''}`)
     say(`   public.${AUDIT}: ${held === null ? 'not there' : `${held} captured rows`}`)
     say(`   capture trigger: ${live.length === 0 ? 'not installed'
       : `LIVE on ${live.length} tables (${live.join(', ')})`}`)
@@ -163,8 +188,8 @@ async function main() {
             for (const l of line.split('\n')) say(`   ${l}`)
           }
           await dropCapture(c, j)
-          clearJournal()
-          say(`   ${JOURNAL} and public.${AUDIT} removed.`)
+          clearJournal(file)
+          say(`   ${file} and public.${AUDIT} removed.`)
         } catch (e) {
           if (e instanceof RestoreFailed) {
             for (const l of e.lines) say(`   ${l}`)

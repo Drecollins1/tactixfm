@@ -28,7 +28,8 @@ import { readFileSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
 import { rolloverGateIso } from '../lib/rolloverGate'
 import {
-  AUDIT, JOURNAL, RestoreFailed, beginCapture, captureInstalled, captureRows, clearJournal,
+  AUDIT, JOURNAL, RestoreFailed, beginCapture, captureInstalled, captureRows,
+  clearJournal, releaseCapture,
   dropCapture, journalState, restoreFromCapture, type Journal,
 } from './loanJournal'
 
@@ -1102,7 +1103,20 @@ async function main() {
        * definitions, which a row trigger cannot see, and is the crash flag.
        */
       journal = await beginCapture(c, { functions: ['transfer_window_open'] })
+      /**
+       * AND THE CONNECTIONS THIS RUN OWNS SAY SO. The trigger fires for
+       * every session; without this GUC it recorded every session, and the
+       * clean-up would then have deleted another session's inserted rows and
+       * reverted its updates on a shared bench -- while reporting a clean
+       * restore. Only c and c2 are tagged. c3, which does the restoring, is
+       * deliberately not: it must not record itself.
+       */
+      for (const cl of [c, c2]) {
+        await cl.query(`select set_config('tactix.capture', $1, false)`, [journal.runId])
+      }
       say(`   capture on: ${journal.watched.join(', ')}`)
+      say(`   scoped to this run (${journal.runId.slice(0, 8)}) on its own two`
+        + ' connections; no role allow-list, so nothing else is recorded')
       say(`   journal:    ${JOURNAL} (${journal.functions.length} function`
         + ` definition recorded, ${journal.unkeyed.length} table by digest)`)
 
@@ -1591,6 +1605,17 @@ async function main() {
       }
       try { await c.query('rollback') } catch { /* nothing open */ }
       try { await c2.query('rollback') } catch { /* nothing open */ }
+      /**
+       * CLEAR THE RUN TAG BEFORE EITHER CONNECTION GOES BACK TO THE POOL.
+       * TEST_PG is the session-mode pooler, where a SET can outlive the
+       * client that made it -- a fresh client was seen picking up a
+       * connection still carrying another process's tactix.capture. A live
+       * tag loose in the pool would have the next client's writes recorded
+       * as this test's and undone with them.
+       */
+      for (const cl of [c, c2]) {
+        try { await releaseCapture(cl) } catch { /* connection already gone */ }
+      }
       try { await c2.end() } catch { /* already gone */ }
 
       if (journal) {

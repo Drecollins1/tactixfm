@@ -52,8 +52,11 @@
  * have, and it says nothing about damage done before this run started --
  * see sim/loan-harness-repair.ts for that, which is a different question.
  */
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync,
+} from 'node:fs'
 import { dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
 
 export const JOURNAL = '.110-bench/section-u.json'
 /** the capture table, named like the marker table sim/benchOnly.ts checks */
@@ -78,6 +81,17 @@ export interface Journal {
   functions: { name: string; def: string }[]
   /** the tables the capture trigger is attached to */
   watched: string[]
+  /**
+   * This run's id. Only a session whose `tactix.capture` GUC holds it has
+   * its writes recorded -- which is what keeps the clean-up off another
+   * session's work.
+   */
+  runId: string
+  /**
+   * Roles whose writes are captured as well, for connections the test
+   * cannot tag: the app's pool. Empty for the plain harness.
+   */
+  roles: string[]
   /** tables with no id: row count and digest, taken before the phase */
   unkeyed: { table: string; rows: number; digest: string }[]
   /**
@@ -127,11 +141,39 @@ export function journalState(file = JOURNAL): JournalState {
     return { kind: 'malformed', why: `it is not JSON: ${String((e as Error).message)}` }
   }
   const j = parsed as Partial<Journal>
-  if (typeof j?.startedAt !== 'string' || !Array.isArray(j?.watched)
+  if (typeof j?.startedAt !== "string" || typeof j?.runId !== "string"
+    || !Array.isArray(j?.watched) || !Array.isArray(j?.roles)
     || !Array.isArray(j?.functions) || !Array.isArray(j?.unkeyed)) {
     return { kind: 'malformed', why: 'it is JSON but not a journal (missing fields)' }
   }
   return { kind: 'present', journal: j as Journal }
+}
+
+/**
+ * EVERY JOURNAL ON DISK, not just the harness's.
+ *
+ * The repair tool looked only at section-u.json. With a browser journey
+ * legitimately staged -- its journal is journey.json -- it therefore found no
+ * file, saw rows in the capture table, and took the "rows only, function
+ * definitions unknown" path: it restored the rows and left the window stub,
+ * when a complete journal was sitting next to it the whole time. Caught by
+ * doing it: the journey staging was undone under me.
+ *
+ * So the question is "is ANY journal on disk", and more than one is its own
+ * answer rather than a guess.
+ */
+export function findJournals(dir = '.110-bench'): {
+  file: string; state: JournalState
+}[] {
+  if (!existsSync(dir)) return []
+  const out: { file: string; state: JournalState }[] = []
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.json')) continue
+    const file = `${dir}/${name}`
+    const state = journalState(file)
+    if (state.kind !== 'absent') out.push({ file, state })
+  }
+  return out
 }
 
 export function writeJournal(j: Journal, file = JOURNAL): void {
@@ -202,35 +244,97 @@ export async function captureRows(c: Queryable): Promise<number | null> {
  * cannot fail is not a check, and the only way to show it can fail is to
  * break it on purpose.
  */
-export async function installCaptureHelpers(c: Queryable): Promise<void> {
+export async function installCaptureHelpers(
+  c: Queryable, runId: string, roles: string[] = [],
+): Promise<void> {
   /**
+   * WHOSE WRITE IS IT? The trigger fires for EVERY session, and the first
+   * version recorded every one of them -- so the clean-up would have deleted
+   * another session's inserted rows and reverted its updates, on a shared
+   * bench, while reporting a clean restore. Explicit ids do not help with
+   * that at all: they are precise about WHICH row and say nothing about
+   * whose.
+   *
+   * So a write is this run's only if the session says so:
+   *
+   *   1. tactix.capture matches this run's id. A GUC is per connection, so
+   *      the test sets it on the connections it owns and nothing else can
+   *      have it. This is the real isolation.
+   *   2. or the role is on an allow-list the journal recorded. The browser
+   *      journey drives the app, whose connections are a pool it does not
+   *      own and cannot tag -- PostgREST hands each request to
+   *      `service_role`. So the journey opts those in by role, which is
+   *      blunter: while a journey is staged, another dev server writing to
+   *      this bench as service_role WOULD be captured. Stated rather than
+   *      pretended away, and the plain harness passes no roles at all.
+   *
    * FIRST WRITE PER ROW WINS, which is what `on conflict do nothing` buys:
    * a row inserted and then changed is recorded as an insert (so it is
    * deleted), and a row changed twice keeps the state before the first
    * change.
    */
+  const roleTest = roles.length === 0
+    ? 'false'
+    : `current_user = any (array[${roles.map((r) => `'${r.replace(/'/g, "''")}'`).join(', ')}]::text[])`
+  /**
+   * AND THE BACKEND IS RECORDED WITH EVERY ROW.
+   *
+   * TEST_PG goes through Supabase's pooler in SESSION mode, and session
+   * state there can outlive the client that set it: a fresh client picked up
+   * a connection still carrying a `tactix.capture` value another process had
+   * written. That is why `releaseCapture` clears the tag before any
+   * connection closes, why the run id is a fresh uuid every time (so a
+   * leaked tag from an earlier run can never match a later one), and why the
+   * only remaining hazard is a HARD-KILLED process -- which leaves the
+   * journal and the capture table behind anyway, for the repair tool.
+   *
+   * The pid is not a security boundary -- a reused server connection keeps
+   * its pid -- it is EVIDENCE. The restore reports how many distinct
+   * backends the captured writes came from, so a writer nobody expected
+   * shows up in the output instead of being invisible.
+   */
   await c.query(`
     create or replace function ${WATCH_FN}() returns trigger
     language plpgsql as $fn$
+    declare mine boolean;
     begin
+      mine := coalesce(current_setting('tactix.capture', true), '')
+              = '${runId}';
+      if not mine then mine := ${roleTest}; end if;
+      if not mine then
+        if tg_op = 'DELETE' then return old; end if;
+        return new;
+      end if;
+
       if tg_op = 'INSERT' then
-        insert into public.${AUDIT} (tbl, row_id, op, old_row)
-        values (tg_table_name, new.id, 'insert', null)
+        insert into public.${AUDIT} (tbl, row_id, op, old_row, backend)
+        values (tg_table_name, new.id, 'insert', null, pg_backend_pid())
         on conflict (tbl, row_id) do nothing;
         return new;
       end if;
-      insert into public.${AUDIT} (tbl, row_id, op, old_row)
-      values (tg_table_name, old.id, lower(tg_op), to_jsonb(old))
+      insert into public.${AUDIT} (tbl, row_id, op, old_row, backend)
+      values (tg_table_name, old.id, lower(tg_op), to_jsonb(old), pg_backend_pid())
       on conflict (tbl, row_id) do nothing;
       if tg_op = 'DELETE' then return old; end if;
       return new;
     end $fn$`)
 
-  /** write every column of a captured row back, or put the row back */
+  /**
+   * Write every column of a captured row back -- or, if the test DELETED it,
+   * put the whole row back.
+   *
+   * GET DIAGNOSTICS, NOT `if not found`. A dynamic EXECUTE does not set
+   * FOUND: the first version read whatever FOUND was left at by the
+   * `select ... into cols, sel` above it, which is always true, so the insert
+   * branch was unreachable and a deleted row was never put back at all. The
+   * verification would have caught it -- the diff reports __row: missing and
+   * the restore throws -- so nothing could have passed quietly, but the
+   * restore itself was broken.
+   */
   await c.query(`
     create or replace function ${PUT_BACK}(p_tbl text, p_id uuid, p_old jsonb)
-    returns void language plpgsql as $fn$
-    declare cols text; sel text;
+    returns text language plpgsql as $fn$
+    declare cols text; sel text; n integer;
     begin
       select string_agg(quote_ident(column_name), ', ' order by ordinal_position),
              string_agg('r.' || quote_ident(column_name), ', ' order by ordinal_position)
@@ -242,11 +346,14 @@ export async function installCaptureHelpers(c: Queryable): Promise<void> {
         'update public.%I t set (%s) = (select %s from'
         || ' jsonb_populate_record(null::public.%I, $1) r) where t.id = $2',
         p_tbl, cols, sel, p_tbl) using p_old, p_id;
-      if not found then
-        execute format(
-          'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1)',
-          p_tbl, p_tbl) using p_old;
-      end if;
+      get diagnostics n = row_count;
+      if n > 0 then return 'updated'; end if;
+
+      execute format(
+        'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1)',
+        p_tbl, p_tbl) using p_old;
+      get diagnostics n = row_count;
+      return case when n > 0 then 'reinserted' else 'nothing' end;
     end $fn$`)
 
   /** EVERY column, both ways: what is missing and what is extra */
@@ -271,7 +378,11 @@ export async function installCaptureHelpers(c: Queryable): Promise<void> {
 
 export async function beginCapture(
   c: Queryable,
-  opts: { functions: string[]; file?: string; notes?: Record<string, unknown> },
+  opts: {
+    functions: string[]; file?: string; notes?: Record<string, unknown>;
+    /** roles whose writes to capture as well; the app's pool cannot be tagged */
+    roles?: string[];
+  },
 ): Promise<Journal> {
   const file = opts.file ?? JOURNAL
 
@@ -282,11 +393,14 @@ export async function beginCapture(
       row_id  uuid        not null,
       op      text        not null,
       old_row jsonb,
+      backend integer,
       at      timestamptz not null default now(),
       unique (tbl, row_id)
     )`)
   await c.query(`truncate public.${AUDIT}`)
-  await installCaptureHelpers(c)
+  const runId = randomUUID()
+  const roles = opts.roles ?? []
+  await installCaptureHelpers(c, runId, roles)
 
 
   const watched: string[] = []
@@ -319,11 +433,27 @@ export async function beginCapture(
   for (const t of UNKEYED) unkeyed.push(await digestOf(c, t))
 
   const journal: Journal = {
-    startedAt: new Date().toISOString(), functions, watched, unkeyed,
+    startedAt: new Date().toISOString(), functions, watched, unkeyed, runId, roles,
     notes: opts.notes,
   }
   writeJournal(journal, file)
   return journal
+}
+
+/**
+ * CLEAR THIS CONNECTION'S TAG, and do it before the connection closes.
+ *
+ * Under the session-mode pooler a `SET` can outlive the client that made it:
+ * a fresh client was observed picking up a connection still carrying a
+ * `tactix.capture` value from a process that had already exited. Left alone
+ * that is a live tag in the pool, and the next client to land on it would
+ * have its writes recorded as the test's and undone with them.
+ *
+ * Cleared, the residue is the empty string, which can never equal a run id.
+ * Call it in a `finally`, on every connection that was tagged.
+ */
+export async function releaseCapture(c: Queryable): Promise<void> {
+  await c.query(`select set_config('tactix.capture', '', false)`)
 }
 
 /** Take the capture off, so a restore is not itself captured. */
@@ -346,7 +476,10 @@ export async function dropCapture(c: Queryable, j?: Journal): Promise<void> {
 
 /* --------------------------------------------------------------- restore */
 
-interface Captured { seq: number; tbl: string; row_id: string; op: string; old_row: unknown }
+interface Captured {
+  seq: number; tbl: string; row_id: string; op: string; old_row: unknown
+  backend: number | null
+}
 
 /**
  * Put the bench back and PROVE it, column by column.
@@ -370,12 +503,20 @@ export async function restoreFromCapture(
     + ' so nothing below records itself')
 
   const rows = (await c.query(
-    `select seq, tbl, row_id, op, old_row from public.${AUDIT} order by seq desc`))
+    `select seq, tbl, row_id, op, old_row, backend from public.${AUDIT}
+      order by seq desc`))
     .rows as Captured[]
   const made = rows.filter((r) => r.op === 'insert')
   const changed = rows.filter((r) => r.op !== 'insert')
   out.push(`capture: ${rows.length} rows -- ${made.length} created by the test,`
     + ` ${changed.length} changed or removed`)
+  /* the backends those writes came from: evidence, not a boundary */
+  const backends = [...new Set(rows.map((r) => r.backend).filter((b) => b !== null))]
+  if (backends.length > 0) {
+    out.push(`capture: written by ${backends.length} backend(s)`
+      + ` [${backends.join(', ')}] -- the run's own connections, or the app's`
+      + ' pool where a role allow-list was given')
+  }
   for (const t of j.watched) {
     const n = rows.filter((r) => r.tbl === t).length
     if (n > 0) {
@@ -437,10 +578,33 @@ export async function restoreFromCapture(
    */
   await c.query(`select set_config('tactix.loan_move', 'on', false)`)
   let same = 0
+  let reinserted = 0
   try {
-    for (const r of changed) {
-      await c.query(`select ${PUT_BACK}($1, $2, $3::jsonb)`,
-        [r.tbl, r.row_id, JSON.stringify(r.old_row)])
+    /**
+     * SEVERAL PASSES, because a row the test DELETED is put back by
+     * re-inserting it, and a re-insert can be refused by a foreign key until
+     * the row it points at is back. Updates never need a second pass; a pair
+     * of deletions can. Each pass must make progress or the loop stops and
+     * the verification below reports what is still missing.
+     */
+    let waiting = [...changed]
+    for (let p = 0; p < 6 && waiting.length > 0; p++) {
+      const again: Captured[] = []
+      let moved = 0
+      for (const r of waiting) {
+        try {
+          const how = String(await val(`select ${PUT_BACK}($1, $2, $3::jsonb)`,
+            [r.tbl, r.row_id, JSON.stringify(r.old_row)]))
+          if (how === 'reinserted') reinserted++
+          moved++
+        } catch { again.push(r) }
+      }
+      if (moved === 0) break
+      waiting = again
+    }
+    if (waiting.length > 0) {
+      bad.push(`${waiting.length} captured rows could not be written back: `
+        + waiting.map((r) => `${r.tbl}/${r.row_id}`).join(', '))
     }
     for (const r of changed) {
       const d = await val(`select ${DIFF}($1, $2, $3::jsonb)`,
@@ -453,7 +617,8 @@ export async function restoreFromCapture(
   } finally {
     await c.query(`select set_config('tactix.loan_move', 'off', false)`)
   }
-  out.push(`changed rows: ${same} of ${changed.length} identical on EVERY column`)
+  out.push(`changed rows: ${same} of ${changed.length} identical on EVERY column`
+    + (reinserted > 0 ? ` (${reinserted} had been deleted and were put back whole)` : ''))
 
   /* 4. the tables with no id, by digest */
   for (const u of j.unkeyed) {
@@ -492,6 +657,7 @@ export async function restoreRowsOnly(c: Queryable): Promise<string[]> {
   if (n === null) return [`public.${AUDIT} is not there; there is nothing to put back`]
   const lines = await restoreFromCapture(c, {
     startedAt: 'unknown', functions: [], watched: WATCH, unkeyed: [],
+    runId: 'unknown', roles: [],
   })
   await dropCapture(c)
   return [

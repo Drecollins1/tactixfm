@@ -39,7 +39,8 @@ import { Client } from 'pg'
 import { readFileSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
 import {
-  AUDIT, RestoreFailed, beginCapture, captureInstalled, captureRows, clearJournal, dropCapture,
+  AUDIT, RestoreFailed, beginCapture, captureInstalled, captureRows, clearJournal,
+  dropCapture, releaseCapture,
   journalState, restoreFromCapture,
 } from './loanJournal'
 
@@ -120,6 +121,20 @@ async function main() {
      * request left "You have 200,000 coins" on screen beside a balance that
      * was really 225,000.
      */
+    /**
+     * TAG THIS CONNECTION BEFORE ANY SUBCOMMAND WRITES.
+     *
+     * --set-coins changes a manager's balance, and it used to run before the
+     * run id was set -- so the capture would not have recorded it and --down
+     * would not have put it back. Any subcommand can write; the tag belongs
+     * here, once, as soon as there is a journal to read it from.
+     */
+    const staged = journalState(FILE)
+    if (staged.kind === 'present') {
+      await c.query(`select set_config('tactix.capture', $1, false)`,
+        [staged.journal.runId])
+    }
+
     const sc = process.argv.indexOf('--set-coins')
     if (sc >= 0) {
       const n = Number(process.argv[sc + 1])
@@ -186,13 +201,29 @@ async function main() {
        * nothing in the notes is used to restore anything, which the capture
        * table decides on its own.
        */
+      /**
+       * THE JOURNEY HAS TO CAPTURE THE APP'S WRITES, and it cannot tag the
+       * app's connections: PostgREST owns that pool and hands each request
+       * to `service_role` (sim/bench-who-writes.ts prints it). So those
+       * roles are opted in by name, which is BLUNTER than the GUC the
+       * harness uses -- while a journey is staged, another dev server
+       * writing to this bench as service_role would be captured and undone
+       * with it. That is the price of cleaning up after a real browser
+       * session, and it is why the plain harness passes no roles at all.
+       */
       const journal = await beginCapture(c, {
         file: FILE,
         functions: ['transfer_window_open'],
         notes: { myClub, P, Q },
+        roles: ['service_role', 'authenticated', 'anon', 'authenticator'],
       })
+      await c.query(`select set_config('tactix.capture', $1, false)`, [journal.runId])
       say(`journal written: ${FILE}`)
       say(`   capture on: ${journal.watched.join(', ')}`)
+      say(`   this run: ${journal.runId.slice(0, 8)} (this connection)`)
+      say(`   plus the app's roles: ${journal.roles.join(', ')}`)
+      say('   WHILE THIS IS STAGED, do not let anything else write to the bench')
+      say('   as one of those roles: it would be captured and undone too.')
       say(`   transfer_window_open recorded: ${journal.functions.length === 1}`)
 
       await c.query(
@@ -232,6 +263,7 @@ async function main() {
       say(`${FILE} is ${st.kind}: run --up first.`)
       process.exit(2)
     }
+    /* the tag was set above, before any subcommand could write */
     const notes = (st.journal.notes ?? {}) as { myClub?: string; P?: string; Q?: string }
     const P = String(notes.P), Q = String(notes.Q)
     const mgrOf = async (club: string) =>
@@ -273,6 +305,10 @@ async function main() {
 
     say('Pass one of --up, --propose-to-me, --accept-for-them <id>, --state, --down')
     void Q
-  } finally { await c.end() }
+  } finally {
+    /* the run tag must not go back to the session-mode pooler still set */
+    try { await releaseCapture(c) } catch { /* already gone */ }
+    await c.end()
+  }
 }
 main().catch((e) => { console.error('FAILED:', e.message ?? e); process.exit(1) })
