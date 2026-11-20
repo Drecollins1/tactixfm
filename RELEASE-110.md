@@ -413,12 +413,21 @@ and here is what closed them.
 
 ### Blockers that remain
 
-1. **Nothing here has been reviewed by anyone but me.** Five rounds of review
-   found a transaction-local guard, a lock cycle on the real entry path, an
-   unscoped capture trigger that destroyed another session's work, a put-back
-   that could not put a row back, and a preflight whose eight result sets
-   would have lost the rollback on export. That rate does not suggest a sixth
-   round would find nothing.
+1. **The source has had independent review through Codex; the bench suites
+   have not been independently executed.** That is the accurate split, and an
+   earlier version of this list said flatly that nobody but me had reviewed
+   any of it, which was wrong.
+
+   Review has found real defects at a steady rate — a transaction-local
+   guard, a lock cycle on the real entry path (`respond_offer`, the door the
+   app actually uses), an unscoped capture trigger that destroyed another
+   session's work, a put-back that could not put a row back, and a preflight
+   whose eight result sets would have lost the rollback on export. What is
+   *not* independently confirmed is the **running** of the seven harnesses:
+   the 513 assertions, and the bench state they were measured against, are my
+   execution and my report of it. Anyone wanting to confirm them can — every
+   harness is in `sim/`, each verifies the bench target before it writes, and
+   `sim/rollback-rehearsal.ts` rolls everything back — but nobody has.
 2. **Three squads are at 28** — see the finding below. Nothing is refused
    today, but those three managers lose the ability to make a straight cash
    purchase the moment 110 is applied, and they will not know why unless they
@@ -436,9 +445,18 @@ and here is what closed them.
 back `(none)`, so nothing already in flight breaks on the day. But
 `complete_offer` gains a 28-player ceiling it has never had, so for those
 three clubs a straight purchase will be refused with *"That would take a
-squad past 28 players"* until they sell or lend someone. A swap still
+squad past 28 players"* until they **sell or release someone**. A swap still
 completes — the check is inside the straight-deal branch and a one-for-one
 swap is net zero.
+
+**Lending somebody out does NOT make room, and an earlier draft of this
+paragraph said it did.** It is the opposite of how the feature works, and
+section 3.1 of `PLAYER-LOANS.md` says so: `squad_load(c)` counts
+`club_id = c` **plus** `owner_club_id = c`, so a man who goes out on loan
+moves from the first count to the second and the total does not move. That
+is deliberate — the parent reserves his return place, which is what makes a
+mandatory return safe and is why the return path needs no exception. A club
+at 28 that lends a player is still at 28.
 
 Two other things the capture recorded, neither a blocker:
 
