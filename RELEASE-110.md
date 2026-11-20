@@ -15,7 +15,7 @@ what is not settled.
 | | |
 |---|---|
 | branch | `player-loans` |
-| head | see the PR; this file was written against `d825e98` plus the release files |
+| head | `d00ca59` |
 | base | `main` |
 | diff | 35 files, +7,750 / −22 — of which **20 files are `sim/`** (test harnesses) |
 
