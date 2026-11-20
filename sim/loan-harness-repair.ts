@@ -52,7 +52,10 @@
 import { Client } from 'pg'
 import { readFileSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
-import { JOURNAL, clearJournal, readJournal, restoreFromJournal } from './loanJournal'
+import {
+  AUDIT, JOURNAL, RestoreFailed, captureInstalled, captureRows, clearJournal, dropCapture,
+  journalState, restoreFromCapture, restoreRowsOnly,
+} from './loanJournal'
 
 function env() {
   for (const file of ['.env.test.local', '.env.local']) {
@@ -93,21 +96,87 @@ async function main() {
 
     /* ---- 1. a crashed run, if there is one ---------------------------- */
     rule('1. A CRASHED RUN OF THE COMMITTING HALF')
-    const j = readJournal()
-    if (!j) {
-      say(`   ${JOURNAL} is not on disk, so no run is mid-flight.`)
+    /**
+     * "RESTORED" HERE MEANS ONE THING ONLY: every row the capture recorded
+     * is identical, column by column, to the state it was in when THAT RUN
+     * started. It says nothing about damage done before that run -- sections
+     * 2, 3 and 4 below are a different question, and section 4 is explicit
+     * that part of it cannot be answered at all.
+     */
+    const st = journalState()
+    const held = await captureRows(c)
+    const live = await captureInstalled(c)
+    say(`   ${JOURNAL}: ${st.kind}${st.kind === 'malformed' ? ` -- ${st.why}` : ''}`)
+    say(`   public.${AUDIT}: ${held === null ? 'not there' : `${held} captured rows`}`)
+    say(`   capture trigger: ${live.length === 0 ? 'not installed'
+      : `LIVE on ${live.length} tables (${live.join(', ')})`}`)
+    if (st.kind === 'malformed') {
+      say('')
+      say('   REFUSING TO GUESS. A journal that cannot be parsed is not an')
+      say('   absent one: the function definitions it recorded are gone, so a')
+      say('   restore from it would put back rows and leave the window stub.')
+      say(`   The captured rows in public.${AUDIT} are still there and still`)
+      say('   hold the whole old row of everything the run changed. Read them')
+      say('   by hand, or if this bench is expendable, re-run')
+      say('   sim/bench-catch-up.ts. Nothing is being written.')
+      process.exit(2)
+    }
+    if (st.kind === 'absent' && (held ?? 0) === 0) {
+      if (live.length === 0 && held === null) {
+        say('   No run is mid-flight.')
+      } else {
+        say('')
+        say('   Nothing was captured, but the apparatus is still installed --')
+        say('   a run that died before its first write. Left alone, the trigger')
+        say('   would quietly record every other harness\'s writes into a table')
+        say('   nobody reads.')
+        if (!apply) {
+          say('   Pass --apply to take it off.')
+        } else {
+          await dropCapture(c)
+          say(`   removed: trigger off ${live.length} tables,`
+            + ` public.${AUDIT} and the helper functions dropped`)
+          say(`   trigger now: ${(await captureInstalled(c)).length === 0
+            ? 'not installed' : 'STILL THERE'}`)
+        }
+      }
+    } else if (st.kind === 'absent') {
+      say('')
+      say(`   The file is gone but public.${AUDIT} holds ${held} rows, so a run`)
+      say('   DID change the bench. Without the file the function definitions')
+      say('   are unrecorded. Restoring the rows only:')
+      if (!apply) {
+        say('   pass --apply.')
+      } else {
+        const rows = await restoreRowsOnly(c)
+        for (const l of rows) say(`   ${l}`)
+      }
     } else {
-      say(`   ${JOURNAL} is on disk, from a run that started ${j.startedAt}.`)
-      say(`   It records ${j.clubs.length} clubs, ${j.managers.length} managers,`
-        + ` ${j.players.length} players and ${j.matches.length} matches.`)
+      const j = st.journal
+      say(`   from a run that started ${j.startedAt};`
+        + ` ${j.functions.length} function definition(s) recorded`)
       if (!apply) {
         say('   Pass --apply to restore from it.')
       } else {
-        for (const line of await restoreFromJournal(c, j)) {
-          for (const l of line.split('\n')) say(`   ${l}`)
+        try {
+          for (const line of await restoreFromCapture(c, j)) {
+            for (const l of line.split('\n')) say(`   ${l}`)
+          }
+          await dropCapture(c, j)
+          clearJournal()
+          say(`   ${JOURNAL} and public.${AUDIT} removed.`)
+        } catch (e) {
+          if (e instanceof RestoreFailed) {
+            for (const l of e.lines) say(`   ${l}`)
+          } else {
+            say(`   RESTORE FAILED: ${String((e as Error).message ?? e)}`)
+          }
+          say('')
+          say('   NOTHING WAS CLEARED. The journal and the capture table are')
+          say('   where they were, which is the only reason another attempt is')
+          say('   possible at all.')
+          process.exit(1)
         }
-        clearJournal()
-        say(`   ${JOURNAL} removed.`)
       }
     }
 
@@ -188,11 +257,28 @@ async function main() {
     say('   be reported as a restoration that did not happen. So: left alone,')
     say('   and written down here instead.')
 
-    rule('WHAT THE HARNESS WILL DO FROM NOW ON')
-    say('   Nothing like this again: the committing half writes every row it is')
-    say(`   about to change into ${JOURNAL} BEFORE changing it, restores from`)
-    say('   that file on a fresh connection, deletes rows by recorded id rather')
-    say('   than by a time window, and refuses to start while the file exists.')
+    rule('WHAT THE HARNESS DOES NOW, SO THIS CANNOT RECUR')
+    say('   The DATABASE keeps the record. For the length of the committing')
+    say(`   half, a trigger on every table in play writes into public.${AUDIT}`)
+    say('   the id of each row the test touches and, for a change, the WHOLE')
+    say('   OLD ROW. First write per row wins, so what is stored is the state')
+    say('   before the test reached it.')
+    say('')
+    say('   Nothing is therefore inferred: the rows it created are known by id')
+    say('   whoever else was writing at the time, the rows it changed are the')
+    say('   only ones put back, every side effect in every watched table is')
+    say('   covered whatever its type, and EVERY COLUMN is compared afterwards.')
+    say('   A single difference throws and keeps both the file and the capture')
+    say('   table -- the first version collected mismatches into a list and')
+    say('   cleared the journal anyway.')
+    say('')
+    say('   "Restored" means identical to the state recorded at the start of')
+    say('   THAT run. It is not a claim about section 4 above, which is older')
+    say('   damage and cannot be undone at all.')
+    say('')
+    say('   sim/capture-selftest.ts tests all of that, including that a restore')
+    say('   which cannot succeed does throw: a clean-up nobody checks is not a')
+    say('   check.')
     say('')
     if (!apply) say('   REPORT ONLY. Nothing was written. Pass --apply to act.')
     say()

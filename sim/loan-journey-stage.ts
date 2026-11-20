@@ -39,7 +39,8 @@ import { Client } from 'pg'
 import { readFileSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
 import {
-  clearJournal, readJournal, recordJournal, restoreFromJournal, writeJournal,
+  AUDIT, RestoreFailed, beginCapture, captureInstalled, captureRows, clearJournal, dropCapture,
+  journalState, restoreFromCapture,
 } from './loanJournal'
 
 const FILE = '.110-bench/journey.json'
@@ -80,12 +81,27 @@ async function main() {
          join auth.users u on u.id = m.id
         where u.email = $1`, [TEST_EMAIL])
     if (process.argv.includes('--down')) {
-      const j = readJournal(FILE)
-      if (!j) { say(`${FILE} is not there, so nothing was staged.`); return }
-      say(`restoring from ${FILE} (staged ${j.startedAt})`)
-      for (const line of await restoreFromJournal(c, j)) say(`   ${line}`)
+      const st = journalState(FILE)
+      if (st.kind === 'absent') { say(`${FILE} is not there, so nothing was staged.`); return }
+      if (st.kind === 'malformed') {
+        say(`${FILE} is on disk and UNREADABLE: ${st.why}`)
+        say(`The captured rows in public.${AUDIT} still hold every old row.`)
+        say('Use sim/loan-harness-repair.ts --apply, which handles this case.')
+        process.exit(2)
+      }
+      say(`restoring from ${FILE} (staged ${st.journal.startedAt})`)
+      try {
+        for (const line of await restoreFromCapture(c, st.journal)) say(`   ${line}`)
+      } catch (e) {
+        if (e instanceof RestoreFailed) for (const l of e.lines) say(`   ${l}`)
+        else say(`   RESTORE FAILED: ${String((e as Error).message ?? e)}`)
+        say('')
+        say(`   NOTHING CLEARED. ${FILE} and public.${AUDIT} are where they were.`)
+        process.exit(1)
+      }
+      await dropCapture(c, st.journal)
       clearJournal(FILE)
-      say(`${FILE} removed`)
+      say(`${FILE} and public.${AUDIT} removed`)
       return
     }
 
@@ -137,12 +153,16 @@ async function main() {
       return
     }
 
-    const j = readJournal(FILE)
+    const st = journalState(FILE)
 
     if (process.argv.includes('--up')) {
-      if (j) {
-        say(`${FILE} already exists (staged ${j.startedAt}).`)
-        say('Run --down first, or the restore will not know the real originals.')
+      const held = await captureRows(c)
+      const live = await captureInstalled(c)
+      if (st.kind !== 'absent' || (held ?? 0) > 0 || live.length > 0) {
+        if (st.kind !== 'absent') say(`${FILE} already exists (${st.kind}).`)
+        if ((held ?? 0) > 0) say(`public.${AUDIT} holds ${held} captured rows.`)
+        if (live.length > 0) say(`the capture trigger is live on ${live.length} tables.`)
+        say('Run --down first, or sim/loan-harness-repair.ts --apply.')
         process.exit(2)
       }
       /* two counterparties, neither of them ours, with the most men */
@@ -160,14 +180,20 @@ async function main() {
       if (freeMgrs.length < 2) throw new Error('the bench has no two spare managers')
       const mP = String(freeMgrs[0].id), mQ = String(freeMgrs[1].id)
 
-      /* RECORD FIRST. Our own club is in the list too, because the journey
-         moves its men. */
-      const journal = await recordJournal(c, [myClub, P, Q])
-      writeJournal(journal, FILE)
+      /**
+       * CAPTURE ON BEFORE THE FIRST CHANGE. The clubs go in `notes` only so
+       * that the later subcommands know which ones this staging claimed --
+       * nothing in the notes is used to restore anything, which the capture
+       * table decides on its own.
+       */
+      const journal = await beginCapture(c, {
+        file: FILE,
+        functions: ['transfer_window_open'],
+        notes: { myClub, P, Q },
+      })
       say(`journal written: ${FILE}`)
-      say(`   window captured: ${journal.windowDef ? 'yes' : 'NO -- stop'}`)
-      say(`   ${journal.clubs.length} clubs, ${journal.managers.length} managers,`
-        + ` ${journal.players.length} players, ${journal.matches.length} matches`)
+      say(`   capture on: ${journal.watched.join(', ')}`)
+      say(`   transfer_window_open recorded: ${journal.functions.length === 1}`)
 
       await c.query(
         `create or replace function public.transfer_window_open() returns boolean
@@ -202,8 +228,12 @@ async function main() {
       return
     }
 
-    if (!j) { say(`${FILE} is not there: run --up first.`); process.exit(2) }
-    const [, P, Q] = j.clubIds
+    if (st.kind !== 'present') {
+      say(`${FILE} is ${st.kind}: run --up first.`)
+      process.exit(2)
+    }
+    const notes = (st.journal.notes ?? {}) as { myClub?: string; P?: string; Q?: string }
+    const P = String(notes.P), Q = String(notes.Q)
     const mgrOf = async (club: string) =>
       String(await val('select claimed_by from clubs where id=$1', [club]))
 
@@ -216,7 +246,7 @@ async function main() {
             and owner_club_id is null
             and coalesce(squad_role,'') <> 'Starting XI'
             and coalesce(not_for_sale,false) = false
-          order by overall_rating desc limit 1`, [j.clubIds[0]])
+          order by overall_rating desc limit 1`, [String(notes.myClub)])
       if (!man.id) throw new Error('no lendable man at the test club')
       const fee = Number(man.cap)
       const r = (await one('select propose_loan($1,$2,$3) as r',

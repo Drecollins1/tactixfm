@@ -461,6 +461,35 @@ player — two different locks, so neither saw the other: both read
 purchases raced the same way, and `complete_offer` had never had a ceiling at
 all.
 
+**And so does `respond_offer`, which is the door the app actually uses.**
+Putting `complete_offer` on the lock was not enough, because
+`app/api/offers/route.ts` does not call `complete_offer`:
+
+```sql
+select * into v_o from offers where id = p_offer for update;   -- respond_offer, line 4
+...
+return complete_offer(p_offer);                                -- several branches later
+```
+
+So the real path ran **offers → matches → clubs**, against `answer_loan`'s
+**matches → clubs → … → offers** — because the last thing an acceptance does
+is expire every bid for the man it has just lent. Opposite order, one cycle,
+and Postgres kills one of the two: on the bench it killed the *loan*, so the
+manager accepting a loan request got `deadlock detected` and the rival bid
+went through instead.
+
+No test of `complete_offer` could have found it, because no such test ever
+takes the offer row before the clubs — which is precisely what the entry
+point does. `respond_offer` now takes `loan_lock` first, by the same shape:
+read the row unlocked to learn which two clubs it is about, take the locks,
+then take the row `FOR UPDATE` and check it still names the same pair.
+Reproduced and then fixed in section AA of `sim/loans.ts`, which calls both
+functions exactly as the app calls them.
+
+The other movers were checked and need nothing: `buy_player`, `sell_player`,
+`offer_for_star` and `promote_prospect` all take the club row first already,
+and none of them locks an offer or a match before it.
+
 **Scheduled fixtures are locked, which looks like far too much.** It is the
 point. A kickoff, in `lib/playMatch.ts`, is
 
@@ -556,6 +585,22 @@ notice tomorrow on a path that has nothing to do with loans.
 | `complete_offer`'s two debits become conditional | nothing, unless two things spent the same coins at once — in which case the second is refused instead of the balance going negative. Same error codes |
 | `replace_squad` refuses while a LENDER is playing | a takeover of a club that is holding someone else's player waits until that player's parent club has finished its match. `replace_squad` already refused while its own club was playing; this is the second club it now reaches through `loan_close` |
 
-`complete_offer` and `replace_squad` also take the match-row locks now. That
-changes no outcome — `loan_lock` refuses nothing — but it means either can
-briefly wait on a kickoff claim, and a kickoff can briefly wait on them.
+`complete_offer`, `respond_offer` and `replace_squad` also take the match-row
+locks now. That changes no outcome — `loan_lock` refuses nothing — but it
+means any of them can briefly wait on a kickoff claim, and a kickoff can
+briefly wait on them.
+
+### 10.1 And four messages a manager could not have read
+
+`say()` in `app/api/offers/route.ts`, `friendly()` in the market route and the
+chain in the squad route all fall through to the raw database message when a
+code is not in their map. These codes are new to those paths, so without
+them a manager would have been shown the word `SQUAD_FULL`:
+
+| route | code | now reads |
+|---|---|---|
+| offers | `ON_LOAN` | He is on loan from another club, so he cannot be part of a deal. |
+| offers | `SQUAD_FULL` | That would take a squad past 28 players. |
+| offers | `OFFER_CHANGED` | That offer changed while you were answering it. Try again. |
+| market | `ON_LOAN` | He is on loan from another club. He is not yours to sell. |
+| squad | `ON_LOAN` | He is on loan from another club, so you cannot mark him. |

@@ -28,8 +28,8 @@ import { readFileSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
 import { rolloverGateIso } from '../lib/rolloverGate'
 import {
-  JOURNAL, clearJournal, readJournal, recordJournal, restoreFromJournal, writeJournal,
-  type Journal,
+  AUDIT, JOURNAL, RestoreFailed, beginCapture, captureInstalled, captureRows, clearJournal,
+  dropCapture, journalState, restoreFromCapture, type Journal,
 } from './loanJournal'
 
 function env() {
@@ -152,6 +152,7 @@ async function main() {
        */
       ['complete_offer', '110-17'], ['complete_offer', '110-17a'],
       ['complete_offer', '110-18'], ['complete_offer', '110-19'],
+      ['respond_offer', '110-21'], ['respond_offer', '110-21a'],
       ['replace_squad', '110-20'],
     ]
     /**
@@ -185,7 +186,8 @@ async function main() {
      * update` on clubs or matches written out by hand somewhere else is
      * exactly how the order drifts back apart.
      */
-    for (const fn of ['answer_loan', 'loan_close', 'complete_offer', 'replace_squad']) {
+    for (const fn of ['answer_loan', 'loan_close', 'complete_offer', 'replace_squad',
+      'respond_offer']) {
       const n = await val(c,
         `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
           where n.nspname='public' and p.proname=$1
@@ -984,12 +986,40 @@ async function main() {
        .110-bench/section-u.json FIRST -- see sim/loanJournal.ts for what the
        first version of this got wrong and why the file exists. */
 
-    const stale = readJournal()
-    if (stale) {
+    /**
+     * TWO WAYS TO BE DIRTY, AND BOTH REFUSE A START.
+     *
+     * The file says a run began and did not finish. The capture table on the
+     * bench says the same thing independently, and survives the file being
+     * deleted by hand. A MALFORMED file is its own answer: the first version
+     * read "absent" and "unparseable" the same way, so the likeliest thing a
+     * killed process leaves behind -- a half-written file -- read as "nothing
+     * was staged" and the next run would have started on a dirty bench with
+     * no record at all of what to put back.
+     */
+    const stale = journalState()
+    const held = await captureRows(c)
+    const live = await captureInstalled(c)
+    if (stale.kind !== 'absent' || (held ?? 0) > 0 || live.length > 0) {
       say()
       say('REFUSING TO START THE COMMITTING HALF.')
-      say(`   ${JOURNAL} is still on disk. A run that started`)
-      say(`   ${stale.startedAt} did not finish putting the bench back.`)
+      if (stale.kind === 'malformed') {
+        say(`   ${JOURNAL} is on disk and UNREADABLE: ${stale.why}`)
+        say('   It is not treated as absent. Nothing is assumed about the bench.')
+      } else if (stale.kind === 'present') {
+        say(`   ${JOURNAL} is still on disk. A run that started`)
+        say(`   ${stale.journal.startedAt} did not finish putting the bench back.`)
+      }
+      if ((held ?? 0) > 0) {
+        say(`   public.${AUDIT} holds ${held} captured rows, so the bench itself`)
+        say('   says a run is unfinished -- whatever the file says.')
+      }
+      if (live.length > 0) {
+        say(`   the capture trigger is LIVE on ${live.length} tables. An empty`)
+        say('   capture table is not a clean bench: a run that died before its')
+        say('   first write leaves exactly this, and the trigger goes on')
+        say('   recording every other harness into a table nobody reads.')
+      }
       say('   Restore it first:  npx tsx sim/loan-harness-repair.ts --apply')
       say('   Nothing has been written.')
       fail++
@@ -1063,18 +1093,18 @@ async function main() {
       const clubIds = [A, B, Cc, Dd]
       const mgrIds = [mA, mB, mC, mD]
 
-      /* EVERYTHING THIS PHASE MAY TOUCH, read and written to disk before the
-         first change. The file is also the crash flag. */
-      journal = await recordJournal(c, clubIds)
-      writeJournal(journal)
-      say(`   journal written: ${JOURNAL}`)
-      say(`     ${journal.clubs.length} clubs, ${journal.managers.length} managers,`
-        + ` ${journal.players.length} players, ${journal.matches.length} matches`)
-      say(`     balances recorded: ${journal.managers
-        .map((m) => `${m.id.slice(0, 8)}=${m.coins}`).join(', ')}`)
-      say(`     already there: ${journal.preLoans.length} loans,`
-        + ` ${journal.preOffers.length} offers, ${journal.preTransfers.length} loan transfers,`
-        + ` ${journal.preNotifications.length} loan notices`)
+      /**
+       * THE DATABASE KEEPS THE RECORD FROM HERE ON. A trigger on every table
+       * in play writes the whole old row to public.__tactix_test_writes
+       * before the test changes it, first write per row winning -- so what
+       * has to go back is told to us rather than worked out afterwards from
+       * which rows appeared at which clubs. The file records the function
+       * definitions, which a row trigger cannot see, and is the crash flag.
+       */
+      journal = await beginCapture(c, { functions: ['transfer_window_open'] })
+      say(`   capture on: ${journal.watched.join(', ')}`)
+      say(`   journal:    ${JOURNAL} (${journal.functions.length} function`
+        + ` definition recorded, ${journal.unkeyed.length} table by digest)`)
 
       await c.query(
         `create or replace function public.transfer_window_open() returns boolean
@@ -1394,6 +1424,141 @@ async function main() {
         await c.query(`update matches set status='scheduled' where id=$1`, [m2])
       }
 
+      /* ============================================================ AA */
+      rule('AA. THE PATH THE APP ACTUALLY USES: respond_offer')
+      /**
+       * EVERY TEST ABOVE CALLS complete_offer DIRECTLY, AND THE APP DOES NOT.
+       *
+       * app/api/offers/route.ts calls `respond_offer`, which locks the OFFER
+       * ROW first -- `select * into v_o from offers where id = p_offer for
+       * update`, its fourth line -- and only then, several branches later,
+       * calls complete_offer, which is where loan_lock takes the matches and
+       * the clubs. So the real path runs
+       *
+       *     offers -> matches -> clubs
+       *
+       * while answer_loan runs matches -> clubs -> loans -> players -> and
+       * then, at the very end, expires every bid for the man it has just
+       * lent -- offers. Two transactions, opposite order, one cycle:
+       *
+       *     the loan holds the clubs and wants the offer
+       *     the sale holds the offer and wants the clubs
+       *
+       * Testing complete_offer on its own could never show this, because
+       * nothing in that test ever takes the offer row before the clubs.
+       *
+       * THE INTERLEAVING IS REAL, not simulated: the only thing hoisted is
+       * answer_loan's own first act, taking the club locks, so that the sale
+       * can reach its lock while the loan is between the clubs and the
+       * offers. Both functions are then called exactly as the app calls them.
+       */
+      /**
+       * A -> Cc for the loan and Dd -> A for the bid, because one successful
+       * agreement per pair per season is the rule and V, X3 and X4 have
+       * already used A-B, Cc-B and Dd-B between them. The pair rule is a
+       * product decision, so the test works round it rather than round the
+       * rule.
+       */
+      await purses(500000)
+      for (const [club, want] of [[Cc, 27], [Dd, 27]] as [string, number][]) {
+        let load = await loadOf(club)
+        while (load > want) {
+          const to = String(await val(c,
+            `select id from clubs where id = any($1::uuid[]) and id <> $2
+              order by squad_load(id) asc, id limit 1`, [clubIds, club]))
+          const spare = await val(c,
+            `select id from players where club_id=$1 and academy_club_id is null
+                and owner_club_id is null and position <> 'GK'
+                and coalesce(squad_role,'') <> 'Starting XI'
+              order by overall_rating asc limit 1`, [club])
+          if (!spare) break
+          await c.query('update players set club_id=$2 where id=$1', [String(spare), to])
+          load--
+        }
+        eq(`room at ${club === Cc ? 'the borrower' : 'the buyer'}`,
+          (await loadOf(club)) < 28, true)
+      }
+      eq('and the lender can spare a man', await val(c,
+        'select (playable($1) - 1 >= 18)', [A]), true)
+
+      const pm = await pickFrom(A)              // A's man, wanted two ways
+      const lr = String(((await one(c,
+        'select propose_loan($1,$2,0) as r', [mC, pm])).r as Row).id)
+      const or2 = String(((await one(c,
+        'select make_offer($1,$2,$3) as r', [mD, pm, 1])).r as Row).id)
+      eq('one man, a loan asked of his club and a bid for him', await val(c,
+        `select count(*)::int from offers where player_id=$1 and status='pending'`,
+        [pm]), 1)
+
+      await c.query('begin')
+      await c2.query('begin')
+      /* the loan takes the clubs, which is the first thing answer_loan does */
+      await c.query('select loan_lock($1::uuid[])', [[A, Cc]])
+      /* the sale, through the REAL entry point, from the selling manager */
+      const aa = await blocks('the sale waits for the clubs the loan is holding',
+        'c2', () => c2.query('select respond_offer($1,$2,$3,$4)',
+          [mA, or2, 'accept', null]))
+      /* and now the loan reaches for the offer row, which is the cycle */
+      let cycle: string | null = null
+      let loanWon = false
+      try {
+        await c.query('select answer_loan($1,$2,$3)', [mA, lr, 'accept'])
+        loanWon = true
+      } catch (e) {
+        cycle = String((e as Error).message ?? e).split('\n')[0]
+      }
+      /**
+       * COMMIT THE LOAN BEFORE READING WHAT THE SALE SAID. The sale is
+       * waiting on the clubs this transaction holds, so it cannot answer
+       * until this one lets go -- and waiting for it first is how the same
+       * mistake the `blocks` helper documents comes back in another shape.
+       * Before the splice the deadlock hid it: Postgres killed a statement
+       * and something came back at once. With the cycle gone, the wait is a
+       * real wait, and the first version of these lines sat in it until the
+       * server's statement_timeout.
+       */
+      try { await c.query('commit') } catch { await c.query('rollback') }
+      const sale = await aa.p
+      ok('NO DEADLOCK: Postgres did not have to kill either of them',
+        !/deadlock/i.test(cycle ?? '') && !/deadlock/i.test(String(sale.err?.message ?? '')),
+        `loan: ${cycle ?? 'ok'} | sale: ${String(sale.err?.message ?? 'ok').split('\n')[0]}`)
+      ok('the loan went through', loanWon, cycle ?? '')
+      raised(sale, 'ALREADY_DECIDED',
+        'and the sale is refused cleanly, the bid having been expired by the loan')
+      await c2.query('rollback')
+      inFlight.q = null
+      eq('he is on loan, not sold', await val(c,
+        'select owner_club_id from players where id=$1', [pm]), A)
+      eq('and the bid for him is expired', await val(c,
+        'select status from offers where id=$1', [or2]), 'expired')
+
+      /* and the counter-payment branch, which is the OTHER door into
+         complete_offer from respond_offer: `pay` on a countered offer */
+      rule('AA2. THE COUNTER-PAYMENT DOOR INTO complete_offer')
+      /**
+       * `pay` is the second way respond_offer reaches complete_offer, and it
+       * is the one that moves money as well as a man. Staged independently
+       * of AA, which may have ended either way while the cycle was still
+       * open.
+       */
+      await purses(500000)
+      await fillTo(26)
+      eq('the seller is above the floor', await val(c,
+        'select (playable($1) > 18)', [Cc]), true)
+      const pm2 = await pickFrom(Cc)
+      const op2 = String(((await one(c,
+        'select make_offer($1,$2,$3) as r', [mB, pm2, 1])).r as Row).id)
+      const countered = (await one(c, 'select respond_offer($1,$2,$3,$4) as r',
+        [mC, op2, 'counter', 2000])).r as Row
+      eq('the seller countered', countered.status, 'countered')
+      const paid = (await one(c, 'select respond_offer($1,$2,$3,$4) as r',
+        [mB, op2, 'pay', null])).r as Row
+      ok('and the buyer can pay the counter', paid.ok === true, JSON.stringify(paid))
+      eq('the man moved', await val(c,
+        'select club_id from players where id=$1', [pm2]), B)
+      eq('and it is recorded as accepted', await val(c,
+        'select status from offers where id=$1', [op2]), 'accepted')
+
       /* leave nothing open behind us; the journal puts the rest back */
       await c.query('select return_loans_at_rollover()')
       eq('every loan this phase opened is closed', await val(c,
@@ -1429,21 +1594,33 @@ async function main() {
       try { await c2.end() } catch { /* already gone */ }
 
       if (journal) {
-        rule('Z. PUTTING THE BENCH BACK, FROM THE FILE')
+        rule('Z. PUTTING THE BENCH BACK, AND PROVING IT COLUMN BY COLUMN')
         const c3 = new Client({ connectionString: conn })
         await c3.connect()
         await patient(c3)
         try {
-          for (const line of await restoreFromJournal(c3, journal)) {
+          for (const line of await restoreFromCapture(c3, journal)) {
             for (const l of line.split('\n')) say(`   ${l}`)
           }
+          /**
+           * CLEARED ONLY WHEN THE RESTORE RETURNED. A mismatch throws, so
+           * neither of these runs -- which is the point. The first version
+           * collected mismatches into a list of messages and cleared the
+           * journal anyway, destroying the only record of what to put back
+           * at the exact moment it was still needed.
+           */
+          await dropCapture(c3, journal)
           clearJournal()
-          say(`   ${JOURNAL} removed, so the bench is no longer flagged dirty`)
+          say(`   ${JOURNAL} and public.${AUDIT} removed: the bench is clean`)
         } catch (e) {
-          say(`   RESTORE FAILED: ${String((e as Error).message ?? e)}`)
-          say(`   ${JOURNAL} is LEFT IN PLACE. Run:`)
-          say('     npx tsx sim/loan-harness-repair.ts --apply')
           fail++
+          if (e instanceof RestoreFailed) {
+            for (const l of e.lines) say(`   ${l}`)
+          } else {
+            say(`   RESTORE FAILED: ${String((e as Error).message ?? e)}`)
+            say(`   ${JOURNAL} and public.${AUDIT} are LEFT IN PLACE. Run:`)
+            say('     npx tsx sim/loan-harness-repair.ts --apply')
+          }
         } finally { await c3.end() }
       }
     }

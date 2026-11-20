@@ -1062,6 +1062,64 @@ begin
   raise notice '%', r;
 
   /**
+   * 110-21: THE DOOR THE APP ACTUALLY USES.
+   *
+   * 110-17 put complete_offer on loan_lock, and complete_offer is NOT how a
+   * sale begins. app/api/offers/route.ts calls `respond_offer`, whose fourth
+   * line is
+   *
+   *     select * into v_o from offers where id = p_offer for update;
+   *
+   * and which only reaches complete_offer -- and therefore loan_lock --
+   * several branches later, on `accept` or on `pay`. So the real path ran
+   *
+   *     offers -> matches -> clubs
+   *
+   * against answer_loan's matches -> clubs -> loans -> players -> offers,
+   * because the last thing an acceptance does is expire every bid for the
+   * man it has just lent. Opposite order, one cycle, and Postgres kills one
+   * of them: on the bench it killed the LOAN, so the manager accepting a
+   * loan request got "deadlock detected" and the bid went through instead.
+   *
+   * Reproduced in section AA of sim/loans.ts before this splice existed.
+   * None of the direct complete_offer tests could show it, because none of
+   * them ever takes the offer row before the clubs -- which is exactly what
+   * the entry point does.
+   *
+   * SO THE LOCKS COME FIRST HERE TOO, by the same shape answer_loan and
+   * complete_offer use: read the row unlocked to learn which clubs it is
+   * about, take the locks in the stated order, then take the row FOR UPDATE
+   * and check it still names the same two clubs.
+   *
+   * The `if not found then raise NO_OFFER` on the line below is left where
+   * it is and still does its job: an offer that vanished between the two
+   * reads leaves v_o null and is reported as missing rather than as changed.
+   */
+  r := public.splice_once('respond_offer',
+    '  v_swapped boolean;',
+    '  v_swapped boolean;
+  v_lock_a  uuid; /* 110-21a */
+  v_lock_b  uuid;',
+    '110-21a');
+  raise notice '%', r;
+
+  r := public.splice_once('respond_offer',
+    'select * into v_o from offers where id = p_offer for update;',
+    '/* 110-21 */
+  select from_club_id, to_club_id into v_lock_a, v_lock_b
+    from offers where id = p_offer;
+  if not found then raise exception ''NO_OFFER''; end if;
+  perform loan_lock(array[v_lock_a, v_lock_b]);
+
+  select * into v_o from offers where id = p_offer for update;
+  if found and (v_o.from_club_id is distinct from v_lock_a
+     or v_o.to_club_id is distinct from v_lock_b) then
+    raise exception ''OFFER_CHANGED'';
+  end if;',
+    '110-21');
+  raise notice '%', r;
+
+  /**
    * 110-18 and 110-19: THE DEBIT BECOMES THE CONDITION.
    *
    * Both sides of the money here read the balance, compared it and then

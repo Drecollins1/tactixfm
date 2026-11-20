@@ -99,6 +99,13 @@ const MESSAGES: Record<string, string> = {
   BAD_OFFER: 'That is not an offer he would consider.',
   NO_OFFERS_LEFT: 'He will not talk again today. Come back tomorrow.',
   NOT_YOURS: 'That player is not in your squad.',
+  /**
+   * 110-9: sell_player's only ownership test was `club_id = v_club.id`, so a
+   * borrower could sell someone else's player into the free-agent pool and
+   * keep the coins. It refuses now, and `friendly()` falls through to
+   * "Something went wrong: ON_LOAN" without this line.
+   */
+  ON_LOAN: 'He is on loan from another club. He is not yours to sell.',
   IN_XI: 'That player is in your Starting XI. Take him out of the XI first.',
   SQUAD_TOO_SMALL: `You need at least ${SQUAD_MIN} players. Buy someone first.`,
   NEED_TWO_KEEPERS: 'You must keep at least 2 goalkeepers.',

@@ -51,6 +51,26 @@ const MESSAGES: Record<string, string> = {
   ALREADY_DECIDED: 'That offer has already been answered.',
   NOT_COUNTERED: 'There is nothing to pay.',
   BAD_ACTION: 'That is not something you can do.',
+  /**
+   * THE THREE 110 ADDED TO THIS PATH. Without them `say()` falls through to
+   * the raw message, so a manager would have been shown the word SQUAD_FULL.
+   *
+   *   ON_LOAN        make_offer and complete_offer now refuse a borrowed man
+   *                  (110-1, 110-2, 110-5): he is not his club's to sell.
+   *   SQUAD_FULL     complete_offer gained a 28-player ceiling it never had
+   *                  (110-3). It is the straight-sale branch only, so a swap
+   *                  at 28 still completes and never says this.
+   *   OFFER_CHANGED  respond_offer and complete_offer read the offer once
+   *                  unlocked to learn which clubs to lock, then read it
+   *                  again under the locks (110-17, 110-21). If the pair
+   *                  moved in between -- which needs the row to be rewritten
+   *                  in those microseconds -- they refuse rather than decide
+   *                  on the wrong clubs. Vanishingly rare, and it must still
+   *                  read as English.
+   */
+  ON_LOAN: 'He is on loan from another club, so he cannot be part of a deal.',
+  SQUAD_FULL: 'That would take a squad past 28 players.',
+  OFFER_CHANGED: 'That offer changed while you were answering it. Try again.',
 }
 
 const say = (message: string) => {
