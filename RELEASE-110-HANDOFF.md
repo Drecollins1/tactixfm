@@ -13,10 +13,18 @@ must be read fresh on the day.
 | | |
 |---|---|
 | branch | `player-loans` |
-| **final head — approve this** | **`bf49743`** (`bf49743a80c1b1f00b8ae8c5fff449c598fd6406`) |
+| **candidate — approve this** | **`bf49743`** (`bf49743a80c1b1f00b8ae8c5fff449c598fd6406`) |
 | the loan implementation in it | unchanged since **`f8c4b10`**, which is where the suites were first run |
+| branch tip | `bf49743` plus documentation-only commits (this file naming its own commit would be a hash that changes every time the file does, which is why the candidate is named instead) |
 | PR | [#28](https://github.com/OlayinkaAkingbade/club-empire/pull/28), draft |
 | base | `main` |
+
+**Check the tip is only documentation ahead of the candidate** before you
+merge. This returns nothing if so, and names any file that is not:
+
+```powershell
+git fetch origin player-loans; git diff --name-only bf49743..origin/player-loans -- app lib components supabase
+```
 
 **What moved between `f8c4b10` and `bf49743`, and what did not.** Four files
 changed: `110_RELEASE_DAY.sql` (the settled-window correction), two markdown
