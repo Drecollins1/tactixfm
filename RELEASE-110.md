@@ -55,7 +55,8 @@ what is not settled.
 | `npx tsx sim/capture-selftest.ts --before` | 6 failed, on purpose — the clean-up defects reproduced |
 | `npm run build` | clean; `/loans`, `/api/loans`, `/dev/loans` in the route table |
 | CI on #28 | 2 passing, 0 failing |
-| `npx tsx sim/release-files-run.ts` | preflight runs read-only; all 27 rollback statements run and roll back |
+| `npx tsx sim/preflight-check.ts` | **62 passed, 0 failed** — one statement, read-only, all ten definitions present and whole |
+| `npx tsx sim/release-files-run.ts` | **7 passed, 0 failed** — the preconditions REFUSE (open loan, live match, skipped C1 paste), and the structural statements run. **Not a complete rollback test** — see section 3 |
 | `npx tsx sim/release-verify.ts` | **11 passed, 0 failed** — step 5's own queries, checked |
 
 Everything above is the **bench** (`zmbyehqbmvbooxrhxhkw`), which after
@@ -68,10 +69,20 @@ bench is not production, and section 5 says what that leaves open.
 
 Five steps. Steps 1 and 2 are not optional: step 2 **is** the rollback.
 
-### Step 1 — preflight (read-only)
+### Step 1 — preflight (read-only) — **this is the only step open now**
 
-Run `supabase/migrations/110_PREFLIGHT.sql` in the Club Empire SQL editor and
-keep the output. It answers:
+Run `supabase/migrations/110_PREFLIGHT.sql` in the Club Empire SQL editor,
+**download the one result as CSV, and send the file back.**
+
+It is a **single statement** returning a single grid, which is the whole
+point: the first version was eight statements, and the editor shows only the
+last one's result — so "download the result" would have fetched the count of
+outstanding offers and left the ten function definitions, which are the entire
+rollback, on the floor. 62 assertions in `sim/preflight-check.ts` hold it to
+one statement, to read-only, and to carrying all ten definitions whole with
+their signatures, both fingerprints, owners and permissions.
+
+It answers:
 
 - does anything 110 creates already exist? (decides drop-vs-restore in the
   rollback — every row should read *absent*)
@@ -85,10 +96,16 @@ keep the output. It answers:
   them find out.
 - is anything live right now?
 
-### Step 2 — save the rollback
+### Step 2 — save the rollback, then rehearse it
 
-Copy section 5's `rollback_sql` column into
-`supabase/migrations/110_ROLLBACK_PRODUCTION.sql` and **commit it**.
+From the CSV, take section **8**'s `definition` column — ten complete
+`create or replace function` statements — and anything in section **9b**, and
+save them as `supabase/migrations/110_ROLLBACK_PRODUCTION.sql`. **Commit it.**
+
+Then section 6 of this document: install that baseline on the bench, apply 110
+on top, and rehearse the *complete* rollback with the ten definitions in it,
+asserting rather than printing. Until that has been done, the rollback has
+never been tested where it matters.
 
 Those ten bodies cannot come from this repository. `apply_rollover` differs
 from it in two places (migration 105), `sell_player` is 032 plus 033's
@@ -215,15 +232,57 @@ with no visible cause.
 ## 3. Rollback
 
 `supabase/migrations/110_ROLLBACK.sql` is the order and the preconditions;
-`110_ROLLBACK_PRODUCTION.sql` (from preflight step 2) is the ten bodies. All
-27 statements of the first have been run end to end on the bench inside a
-transaction that rolled back — `sim/release-files-run.ts`.
+`110_ROLLBACK_PRODUCTION.sql` (from the preflight export) is the ten bodies.
+
+**Every precondition is a refusal, not a label.** The first version asked
+them as SELECTs called `must_be_zero` and `should_be_zero` and then carried
+straight on into `drop trigger`, `drop function` and `alter table … drop
+column`. A select stops nothing: pasted in one go — which is how a file like
+this is actually run — it would have dropped `owner_club_id` with a loan open
+and nobody the wiser until a manager noticed he owned somebody else's player.
+They are `do … raise exception` blocks now, inside one transaction, so a
+refusal undoes everything before it.
+
+It also **asserts that the ten captured definitions were pasted**. Skipping
+step C1 would have dropped the loan functions and left `complete_offer`,
+`make_offer` and the rest still calling `loan_lock` and `squad_load` — every
+sale and every takeover broken, by a rollback that reported success.
+
+**What has and has not been rehearsed.** The structural statements have run on
+the bench inside a transaction that rolled back — the drops, the rename, the
+column removal, in order, bench untouched afterwards (`sim/release-files-run.ts`).
+That is **not a complete rollback test** and must not be called one: step C1
+is a comment, so the rehearsal never restored a single one of the ten. It
+proved the drops parse and run, and nothing about the part that matters most.
+
+The complete rehearsal needs the export, and is section 6 below.
 
 **Permissions are preserved by construction.** Every pre-existing function
 goes back with `create or replace`, which keeps the owner and the ACL. Nothing
 below drops one. A drop-and-recreate would reset them to Postgres's default of
 `EXECUTE TO PUBLIC` — which is how a locked-down function quietly becomes
 callable from a browser.
+
+### The order, and how new loans are stopped while it happens
+
+Withdrawal takes minutes and the game is live throughout, so the order is
+fixed and the reason is specific — not "it does not matter much".
+
+| | what | why here |
+|---|---|---|
+| **0** | DB, on its own: `revoke execute on propose_loan and answer_loan from service_role` | **this is how new loan requests are prevented.** Those two are the only doors that CREATE a loan, and `/api/loans` reaches them through the service key — so a proposal or an acceptance fails immediately. `loan_close`, `return_loan_early` and `return_loans_at_rollover` are deliberately left alone, so everyone already out can still come home. Nobody can start something in the window. |
+| **A** | DB: `return_loans_at_rollover()`, then a DO block that **raises** unless no player is owned elsewhere | dropping `owner_club_id` with a loan open does not fail — it loses the fact and leaves the player at the borrowing club for nothing. Raises `MATCH_IN_PLAY` if either club of any loan is playing; wait for full time and run it again, it is idempotent. |
+| **B** | **App: revert the branch, deploy, confirm `/squad` loads** | `app/api/squad/route.ts` selects `owner_club_id, loan_until`. PostgREST errors on a column that is not there, so dropping them with the loan-aware build still live breaks **the squad screen** — the one every manager uses daily, not the loan screen. That is the whole argument for this direction. |
+| **C** | DB: the rest, in one transaction, between rounds | re-checks A's conditions (the game has been running since), asserts the ten were pasted, then the guard, the new functions, the rename, the columns — and asserts nothing of 110 is left before it commits. |
+
+Reverting the app *first* would have taken `lib/rolloverRun.ts`'s call to
+`return_loans_at_rollover` with it, so a rollover landing in the window would
+reach `apply_rollover` with a loan open and fail its club deletion. Step A
+having already emptied the loans is what makes B safe.
+
+Between step 0 and step B, `/loans` is still on screen and a proposal fails
+with a permission error. That is the cost of doing this while the game is
+live, and it is the smaller cost: refused, not half-done.
 
 The order, and why:
 
@@ -300,9 +359,13 @@ are recorded, which is why it is renamed rather than dropped.
    connection string on the machine this was built on, deliberately
    (`production-keys-live-only-in-the-main-checkout`), so I cannot run the
    preflight or produce `110_ROLLBACK_PRODUCTION.sql`. **Until that file
-   exists there is no rollback for the ten spliced functions.** Ola has to run
-   steps 1 and 2.
-2. **The dry run (step 3) has not been done against production's bodies.**
+   exists there is no rollback for the ten spliced functions.** Ola runs
+   step 1 and sends the CSV back; everything else in this blocker list is
+   downstream of it.
+2. **The complete rollback has never been rehearsed** — section 3 and section
+   6. The structural statements run; step C1, the ten definitions, is a
+   comment, so no test has ever restored one. The rehearsal needs the export.
+3. **The dry run (step 3) has not been done against production's bodies.**
    Every splice anchor was verified against the *bench*, which after repair
    matched production byte-for-byte for the nine functions measured on 19
    November — but `respond_offer`, spliced only yesterday, was never part of
@@ -310,7 +373,7 @@ are recorded, which is why it is renamed rather than dropped.
    (`select * into v_o from offers where id = p_offer for update;`) and single
    lines are CRLF-proof, but *measured* beats *argued*. The dry run settles it
    in one paste.
-3. **Nothing here has been reviewed by anyone but me.** Four rounds of review
+4. **Nothing here has been reviewed by anyone but me.** Four rounds of review
    found a transaction-local guard, a lock cycle on the real entry path, an
    unscoped capture trigger that destroyed another session's work, and a
    put-back that could not put a row back. That rate does not suggest the
@@ -360,3 +423,59 @@ screen, early return with no refund, `PAIR_USED`, and 375×812 with no
 overflow. Repeating it properly would need a genuinely separate database or
 capture scoped to one HTTP request. Neither exists, and neither is worth
 building to repeat checks already recorded.
+
+---
+
+## 6. The complete rollback rehearsal — waiting on the export
+
+Section 3 says plainly what has and has not been rehearsed: the structural
+statements run, step C1 is a comment, so **not one of the ten definitions has
+ever been restored in a test.** This is what closes that, and it cannot start
+until the preflight export comes back.
+
+### What it needs from the export
+
+`110_ROLLBACK_PRODUCTION.sql` — the ten `create or replace function`
+statements from section 8's `definition` column, plus anything in 9b.
+
+### What the rehearsal does, on the bench
+
+1. **Install the captured baseline.** Run the ten captured statements on the
+   bench, so it is running production's pre-110 bodies rather than its own.
+   Record `md5(replace(prosrc, chr(13), ''))`, the signature, the owner and
+   the ACL of each — that is the baseline to come back to.
+2. **Apply 110** on top of it, exactly as production will: `begin;` the whole
+   migration `commit;`.
+3. **Run the complete rollback**, step 0 through C7, with C1 filled in from
+   the capture.
+4. **Assert, not print.** Every one of these fails the run if it does not
+   hold:
+
+| assertion | how |
+|---|---|
+| all ten bodies are back, byte for byte | `md5_lf` equals the step-1 baseline for each of the ten |
+| all ten kept their permissions | `proacl` and `proowner` equal the baseline, string for string |
+| none still mentions a loan object | no `/* 110-`, no `loan_lock`, `squad_load`, `playable(`, `owner_club_id` |
+| no outstanding loan ownership | no `players.owner_club_id` column, and before it was dropped, no row with one set |
+| history preserved | `loans_before_rollback_110` still holds every row the rehearsal created, with its player and club **names**; the `loan`/`loan_return` transfers rows still there; the `loan_*` notifications still there |
+| appearances and discipline untouched | a borrowed player's `apps`, `senior_apps_total`, `yellows_season`, `bans`, `ban_matches` equal what they were before the loan |
+| **a purchase still works** | `make_offer` → `respond_offer 'accept'` → the man changes club, the coins move once, both ways round |
+| **a counter-payment still works** | `make_offer` → `respond_offer 'counter'` → `respond_offer 'pay'` |
+| **a swap still works** | a one-for-one swap completes |
+| **a takeover still works** | `replace_squad` on a club with a picked squad |
+| **the refusals are back to pre-110** | a purchase that would take a squad past 28 **completes again**, because the ceiling was 110's and the rollback removed it. That is the sharpest proof the right body went back: it is a behaviour only the pre-110 code has. |
+| the preconditions refuse | with a loan deliberately left open, step A and step C0 **raise** and change nothing; with C1 deliberately skipped, C2 raises and the drops do not run |
+
+5. **And the bench goes back to its own state afterwards**, through the same
+   capture mechanism everything else uses (`sim/loanJournal.ts`), with every
+   column compared — plus the ten bodies put back to the bench's own, since
+   step 1 overwrote them with production's.
+
+The last two rows of that table are the ones worth the trouble. Everything
+else checks that the rollback did what it said; those two check that it did
+something only a correct rollback could do.
+
+### Why it is not done yet
+
+It needs production's bodies, and there is no production connection string on
+this machine. The export is the blocker, and it is the first item in section 5.
