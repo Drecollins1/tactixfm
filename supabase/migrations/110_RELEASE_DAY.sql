@@ -50,6 +50,49 @@
 --                       going any further.
 
 with
+/* ---------------------------------------------------------------------
+   THE SETTLED WINDOW, computed once.
+
+   Three conditions, not one. An earlier version of this file asked only
+   whether anything was live, which passes in the SIX-MINUTE GAP BETWEEN
+   BATCHES -- a round plays five matches every six minutes, so "nothing
+   live" is true for a few seconds roughly ten times an hour, with the next
+   five kickoffs moments away. Applying 110 there takes locks on match rows
+   that the next batch's kickoff claim needs.
+
+   So:
+     live_or_in_progress   0. 'in_progress' is the moment between the claim
+                           and the save, which is just as much men on a
+                           pitch -- replace_squad has counted both since
+                           chat 59.
+     overdue_unplayed      0. `status='scheduled'` with `match_date` in the
+                           past, which is sim/match-health.ts's definition.
+                           A fixture that should have kicked off and did not
+                           means the scheduler is behind, and the round is
+                           not over however quiet it looks.
+     minutes_to_next       25 or more. Long enough to paste, read, and stop
+                           if the reading is wrong.
+
+   The cards-and-suspensions release used 45 minutes for the same rule,
+   because that was a staged activation across two sittings. This is one
+   paste in one transaction. 25 is what Ola set for it.
+   --------------------------------------------------------------------- */
+w as (
+  select
+    (select count(*) from matches
+      where status in ('live','in_progress'))::int as live_now,
+    (select count(*) from matches
+      where status = 'scheduled' and match_date < now())::int as overdue,
+    (select min(match_date) from matches
+      where status = 'scheduled' and match_date > now()) as next_off
+),
+wv as (
+  select w.*,
+    case when w.next_off is null then null
+         else floor(extract(epoch from (w.next_off - now())) / 60)::int
+    end as mins
+    from w
+),
 spliced(name, md5_lf) as (values
   -- from 110_CAPTURE_PRODUCTION.csv, 2026-11-20 15:05:10.563492+00
   ('buy_player',       'e84de85257bae572f5b2eb1047e33aca'),
@@ -64,12 +107,64 @@ spliced(name, md5_lf) as (values
   ('set_not_for_sale', 'f65ed1e955d2fa59ba6eab4b06999019')
 ),
 rows_out as (
-  select 1 as seq, 'read at' as item, now()::text as value, '' as what_to_do
+  select 1 as seq, 'read at (UTC)' as item, now()::text as value,
+         'every row below is as of this instant' as what_to_do
   union all
-  select 2, 'live_or_in_progress',
-         (select count(*)::text from matches
-           where status in ('live','in_progress')),
-         'MUST BE 0 before you apply. 110 locks match rows.'
+  select 1, 'read at (WAT)',
+         to_char(now() at time zone 'Africa/Lagos', 'Dy DD Mon HH24:MI:SS'),
+         'the clock the managers are on'
+
+  /* --------------------------------------------------------- the window */
+  union all
+  select 2, 'window: live or in_progress', wv.live_now::text,
+         case when wv.live_now = 0 then 'clear'
+              else 'HOLD -- men are on a pitch' end
+    from wv
+  union all
+  select 2, 'window: overdue unplayed', wv.overdue::text,
+         case when wv.overdue = 0 then 'clear'
+              else 'HOLD -- a fixture that should have kicked off has not,'
+                || ' so the round is not over however quiet it looks' end
+    from wv
+  union all
+  select 2, 'window: next kickoff (UTC)',
+         coalesce(wv.next_off::text, 'NO FUTURE FIXTURE SCHEDULED'),
+         case when wv.next_off is null
+              then 'a reported state, not a missing value: nothing is about'
+                || ' to kick off. Check whether the season is played out and'
+                || ' a rollover is due before reading this as clear air.'
+              else 'the thing the 25 minutes is measured to' end
+    from wv
+  union all
+  select 2, 'window: next kickoff (WAT)',
+         coalesce(to_char(wv.next_off at time zone 'Africa/Lagos',
+                          'Dy DD Mon HH24:MI'), 'none'),
+         '' from wv
+  union all
+  select 2, 'window: minutes to next kickoff',
+         coalesce(wv.mins::text, 'n/a -- no future fixture'),
+         case when wv.next_off is null then 'nothing to wait for'
+              when wv.mins >= 25 then 'clear -- 25 or more required'
+              else 'HOLD -- 25 required. This is the gap between batches:'
+                || ' a round plays five matches every six minutes, so'
+                || ' "nothing live" is true for seconds at a time with the'
+                || ' next five kickoffs moments away.' end
+    from wv
+  union all
+  select 2, '>>> WINDOW VERDICT',
+         case when wv.live_now > 0
+                then 'HOLD -- ' || wv.live_now || ' live or in progress'
+              when wv.overdue > 0
+                then 'HOLD -- ' || wv.overdue || ' overdue unplayed'
+              when wv.next_off is null
+                then 'OPEN -- but NO FUTURE FIXTURE is scheduled; read that'
+                  || ' row before treating this as clear air'
+              when wv.mins < 25
+                then 'HOLD -- only ' || wv.mins || ' min to the next kickoff'
+              else 'OPEN -- ' || wv.mins || ' min of clear air'
+         end,
+         'nothing is pasted that writes unless this says OPEN'
+    from wv
   union all
   select 3, 'squads_at_28', c.name || ' (' ||
          (select count(*) from players p where p.club_id = c.id)::text || ')',

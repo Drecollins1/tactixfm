@@ -170,12 +170,28 @@ begin;
 commit;
 ```
 
-**Pick the window.** 110 takes locks on `matches` rows, including scheduled
-ones, so applying it mid-round makes kickoffs wait on it for the length of the
-transaction. Matches run in 6-minute batches; between rounds, with
-`status in ('live','in_progress')` returning nothing, is the moment.
+**Pick the window, and it is three conditions.** 110 takes locks on `matches`
+rows, **including scheduled ones**, so applying it mid-round makes kickoffs
+wait on it for the length of the transaction.
 
-The transfer window state does not matter — 110 writes no game row.
+| | |
+|---|---|
+| nothing `live` or `in_progress` | `in_progress` is the moment between the kickoff claim and the save |
+| nothing overdue and unplayed | `status='scheduled'` with `match_date` in the past: the scheduler is behind and the round is not over |
+| **25 minutes or more to the next kickoff** | |
+
+`status in ('live','in_progress')` returning nothing is **not** sufficient on
+its own, and an earlier version of this document said it was. A round plays
+five matches every six minutes, so that condition is true for a few seconds
+roughly ten times an hour **with the next five kickoffs moments away** — and
+that is precisely when 110's locks collide with a kickoff claim.
+`110_RELEASE_DAY.sql` reads all three and gives one `>>> WINDOW VERDICT` row;
+`sim/window-gate-check.ts` proves it refuses the between-batches gap and
+accepts genuine clear air.
+
+Re-read it before the dry run, again before the apply, and again before the
+merge if time has passed. The transfer window state does not matter — 110
+writes no game row.
 
 ### Step 5 — verify
 
@@ -467,8 +483,9 @@ Two other things the capture recorded, neither a blocker:
   because a minor-version gap is the sort of thing that is obvious only after
   it matters.
 - **six matches were live at the moment of capture.** Harmless for a
-  read-only select, and a reminder that step 4 of the apply — which takes
-  locks on match rows, scheduled ones included — belongs between rounds.
+  read-only select, and the clearest reason the settled window is re-read on
+  the day rather than taken from here: that reading was true of a Friday
+  afternoon and says nothing about release day.
   `transfer_window_open()` was `false` and `0` offers awaited an answer.
 
 ### Observations that can only come from production use

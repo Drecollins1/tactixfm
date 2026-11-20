@@ -51,10 +51,11 @@ existing function's permissions change.
 | `sim/preflight-check.ts` | **62 passed, 0 failed** |
 | `sim/capture-selftest.ts` | **41 passed, 0 failed** |
 | `sim/release-day-check.ts` | **25 passed, 0 failed** |
+| `sim/window-gate-check.ts` | **14 passed, 0 failed** — the settled window, eight cases, including the between-batches gap |
 | `sim/release-verify.ts` | **11 passed, 0 failed** |
 | `sim/release-files-run.ts` | **7 passed, 0 failed** |
 | `sim/release-day-run.ts` | **7 passed, 0 failed** |
-| | **545 assertions, 0 failures** |
+| | **559 assertions, 0 failures** |
 | `npm run build` | clean; `/loans`, `/api/loans`, `/dev/loans` in the route table |
 | CI on #28 | 2 passing, 0 failing |
 
@@ -90,11 +91,42 @@ and the reason is specific.
 # Club Empire SQL editor: paste supabase/migrations/110_RELEASE_DAY.sql
 ```
 
-Read-only. Four things must hold before anything is pasted that writes:
+Read-only, one grid. It prints **`read at`** in UTC and WAT, so every row
+below is dated, and it gives a single **`>>> WINDOW VERDICT`** row.
+
+#### The settled window — all three, not just the first
 
 | row | required |
 |---|---|
-| `live_or_in_progress` | **0.** 110 locks match rows, scheduled ones included; applying mid-round makes kickoffs wait on the transaction. Matches run in 6-minute batches — use the gap |
+| `window: live or in_progress` | **0.** `in_progress` is the moment between the kickoff claim and the save, which is just as much men on a pitch |
+| `window: overdue unplayed` | **0.** `status='scheduled'` with `match_date` in the past — a fixture that should have kicked off and did not. The scheduler is behind and the round is not over, however quiet it looks |
+| `window: next kickoff` | printed explicitly, UTC **and** WAT |
+| `window: minutes to next kickoff` | **25 or more** |
+| **`>>> WINDOW VERDICT`** | must read **OPEN**. Nothing that writes is pasted otherwise |
+
+**Why all three.** A round plays five matches every six minutes, so *"nothing
+live"* is true for a few seconds roughly ten times an hour **with the next
+five kickoffs moments away**. A gate that asks only about `live` opens in that
+gap — and 110 takes locks on match rows, scheduled ones included, which is
+exactly what the next batch's kickoff claim needs. The previous version of
+this file asked only about `live`, and nothing had caught it because the bench
+happened to be quiet whenever it ran.
+
+25 minutes is what you set for this release. The cards-and-suspensions release
+used 45, for a staged activation across two sittings; this is one paste in one
+transaction.
+
+**No future fixture is its own reported state, not a blank.** The next-kickoff
+row reads `NO FUTURE FIXTURE SCHEDULED`, the minutes row reads
+`n/a -- no future fixture`, and the verdict says *OPEN — but NO FUTURE FIXTURE
+is scheduled; read that row before treating this as clear air*, because it may
+mean the season is played out and a rollover is due rather than that the
+coast is clear.
+
+#### The rest of the gate
+
+| row | required |
+|---|---|
 | `body: <each of ten>` | **`unchanged since the capture`, all ten.** If one has changed, STOP: the captured rollback would restore the wrong body. Re-run `110_PREFLIGHT.sql`, regenerate with `sim/capture-verify.ts --write`, re-run `sim/rollback-rehearsal.ts` |
 | `already_applied: 110 markers` | **0** |
 | `offers_now_refused` | expect `(none)`. If not, those offers were made under the old rule and will fail under the new one — tell those managers or let the offers settle |
@@ -105,7 +137,11 @@ Read-only. Four things must hold before anything is pasted that writes:
 capture's own `6 matches live` and `3 squads at 28` were true of a Friday
 afternoon; this file re-asks.
 
-### Step 2 — dry run
+**Re-read immediately before each write, and again before merging if time has
+passed.** Not once for the sitting: once before the dry run, once before the
+apply, once before the merge. The window closes every six minutes.
+
+### Step 2 — dry run — **re-read step 1 first**
 
 ```powershell
 # Club Empire SQL editor:
@@ -120,7 +156,9 @@ discovery now — all 24 anchors have been counted in the captured bodies and
 appear exactly once — but the capture is a snapshot and the editor is a place
 where hands have edited bodies before.
 
-### Step 3 — apply
+### Step 3 — apply — **re-read step 1 first**
+
+The dry run takes a minute or two and the window moves in six. Read it again.
 
 ```powershell
 # Club Empire SQL editor:
@@ -137,9 +175,12 @@ locked to `service_role` with RLS on, the 13 new functions unreachable by
 `anon`/`authenticated`, and the ten spliced functions' owner and ACL **equal to
 the capture's section 8, row for row**.
 
-### Step 5 — the application
+### Step 5 — the application — **re-read step 1 if time has passed**
 
-Merge #28 into `main`; Vercel deploys from `main`.
+Merge #28 into `main`; Vercel deploys from `main`. A deploy redeploys the app
+under whoever is looking at it, so the same window rule applies to the merge
+as to the migration — and the squad route refuses saves while a club's match
+is on, so the new controls would not work for those managers anyway.
 
 **After the migration, not before.** `/api/loans` answers errors until the
 functions exist, and the new screen is the only thing that calls them. Do not
