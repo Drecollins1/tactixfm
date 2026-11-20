@@ -15,7 +15,7 @@ what is not settled.
 | | |
 |---|---|
 | branch | `player-loans` |
-| head | see the PR |
+| head | `226caf3` |
 | base | `main` |
 | diff | 35 files, +7,750 / −22 — of which **20 files are `sim/`** (test harnesses) |
 
