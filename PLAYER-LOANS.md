@@ -337,8 +337,30 @@ senior players and cannot be loaned.
 | afterwards | nothing. No instalments, no per-match payment, no settlement at the return |
 
 The re-check at acceptance is the safety, not the proposal check — this is
-what `complete_offer` does today, re-reading the payer's coins under the lock
-even though `make_offer` already checked.
+what `complete_offer` does today, re-reading the payer's coins even though
+`make_offer` already checked.
+
+**And the debit is the condition, not something checked beforehand.** Reading
+the balance, comparing it and then subtracting is three statements, and the
+first two answer about a balance nobody is holding: a purchase completing in
+another connection between the read and the subtraction takes the same coins,
+and both go through. One thousand coins paid for a thousand-coin signing and
+a thousand-coin loan fee, ending at minus a thousand. `buy_player` has always
+done it the right way —
+
+```sql
+update managers set coins = coins - v_price
+ where id = p_manager and coins >= v_price;
+if not found then raise exception 'NOT_ENOUGH_COINS'; end if;
+```
+
+— and `answer_loan` now does the same. So does `complete_offer`, on **both**
+sides of its money: fixing only the loan would prove nothing, because
+whichever path still read first could be the one that overspent. Same error
+codes (`NOT_ENOUGH_COINS`, `THEY_CANNOT_AFFORD_IT`), same messages; the only
+difference is that a balance can no longer go below zero. Purses therefore
+need no place in the lock order, because no path reads one and later writes
+it.
 
 Coins live on `managers`, not `clubs`, so the fee moves manager to manager and
 `managers` rows join the transaction. The fee is a non-negative integer:
@@ -396,6 +418,68 @@ if he goes back early."*
 - **No loan, hand-back or return while either club has a match in play.** The
   test is `status in ('live','in_progress')`, the broader pair `replace_squad`
   uses, not `complete_offer`'s `'live'` alone.
+- **It lives in `loan_close`, so all three return paths inherit it.** The
+  borrower handing him back, `replace_squad` rebuilding a squad around him,
+  and the rollover sweep all go through that one function. Before, only
+  `return_loan_early` checked, and it checked with an unlocked read — so a
+  takeover could hand a man back into a club that was in the middle of a
+  match, and the rollover could do it to both.
+- **And it is asked about BOTH clubs**: the one he is leaving and the parent
+  he is going back to. A parent in play while the borrower rebuilds is the
+  case the first version could not see at all.
+- **A refusal at the rollover is a loud failure, not a stranded player.**
+  `rolloverRun` only reaches the sweep after the drain, so nothing can
+  legitimately be in play; if something is, the rollover stops, he stays on
+  loan, and the season has not turned.
+
+### 7.0 The lock order, and coordinating with kickoff
+
+Every path that moves a player between clubs calls one function first,
+`loan_lock(uuid[])`, with every club it is about to touch:
+
+1. the **match** rows of those clubs, ascending by id;
+2. the **club** rows, ascending by id;
+
+and after that each path takes its own deal row (an offer or a loan) and then
+the players. It is a lock and not a check — it refuses nothing — which is
+what made it safe to add to the live sale path.
+
+**Matches before clubs**, because `replace_squad` has done it in that order
+since chat 59 and it is the one destructive path that fires mid-week. Had the
+loan functions taken the clubs first, a takeover and an acceptance running
+together would have held one lock each and waited for the other for ever. The
+existing order wins; the new code falls in behind it. `replace_squad` takes
+the whole set up front (its own club plus the parent of every man it holds on
+loan) so that the `loan_close` calls it makes later find everything already
+held, in order.
+
+**`complete_offer` now calls it too**, which is the whole of the fix for a
+purchase and a loan racing for the last place in a squad. Before, the loan
+path locked both club rows and the sale path locked only the offer and the
+player — two different locks, so neither saw the other: both read
+`squad_load` as 27, both decided there was room, and both landed. Two
+purchases raced the same way, and `complete_offer` had never had a ceiling at
+all.
+
+**Scheduled fixtures are locked, which looks like far too much.** It is the
+point. A kickoff, in `lib/playMatch.ts`, is
+
+```sql
+update matches set status = 'in_progress' where id = ? and status = 'scheduled'
+```
+
+— one atomic claim on a row that is still *scheduled*. Locking only the live
+rows would be reading a status nobody is holding: the claim slips in
+immediately afterwards and the engine then reads an eleven a return has
+already emptied. Holding the scheduled row is what makes the two coordinate.
+Whoever arrives first wins and the other sees the committed answer: if the
+return wins, the kickoff waits and then reads the squad the return left; if
+the kickoff wins, the return sees `in_progress` and says `MATCH_IN_PLAY`.
+Both directions are tested, with two connections, in section Y of
+`sim/loans.ts`.
+
+The rows are held for one short transaction, and a kickoff's own claim commits
+at once, so neither waits on the other for long.
 - **Returns run at the rollover, before anything else.** The call goes in
   `lib/rolloverRun.ts` immediately before `apply_rollover`, which is the only
   point at which every match of the season is complete, the drain has
@@ -457,3 +541,21 @@ borrowing manager can also hand him back early from the badge.
 - No change to `set_lineup` or `restore_lineups`. Both select by `club_id`,
   which a loan keeps truthful. Their deployed bodies match no text in this
   repository, which is recorded as a known unknown rather than touched.
+
+---
+
+## 10. What it DOES change on paths that are already live
+
+Three things, none of them loan-only. Listed here rather than buried in the
+migration, because they are the parts of this change that a manager could
+notice tomorrow on a path that has nothing to do with loans.
+
+| change | what a manager sees |
+|---|---|
+| `complete_offer` gains a 28-player ceiling | an accepted offer that would take a squad past 28 is refused with `SQUAD_FULL`. It could do it before. Inside the straight-deal branch only, so a one-for-one swap at 28 stays legal |
+| `complete_offer`'s two debits become conditional | nothing, unless two things spent the same coins at once — in which case the second is refused instead of the balance going negative. Same error codes |
+| `replace_squad` refuses while a LENDER is playing | a takeover of a club that is holding someone else's player waits until that player's parent club has finished its match. `replace_squad` already refused while its own club was playing; this is the second club it now reaches through `loan_close` |
+
+`complete_offer` and `replace_squad` also take the match-row locks now. That
+changes no outcome — `loan_lock` refuses nothing — but it means either can
+briefly wait on a kickoff claim, and a kickoff can briefly wait on them.

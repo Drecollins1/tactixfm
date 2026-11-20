@@ -273,14 +273,118 @@ returns timestamptz language sql stable set search_path to 'public' as $function
 $function$;
 
 
+-- ==================================================================== 4b
+-- THE LOCK ORDER, WRITTEN DOWN ONCE AND TAKEN BY ONE FUNCTION
+/**
+ * EVERY PATH THAT MOVES A PLAYER BETWEEN CLUBS CALLS THIS FIRST, with every
+ * club it is about to touch. Nothing else takes these locks, so the order
+ * cannot drift out of step between functions:
+ *
+ *     1. the MATCH rows of those clubs, ascending by id
+ *     2. the CLUB rows, ascending by id
+ *
+ * and after that each path takes its own deal row (an offer or a loan) and
+ * then the players. Purses are not in the order at all, because no path
+ * reads a balance and then writes it: every debit here is conditional, the
+ * way buy_player has always done it, so two spenders cannot both pass.
+ *
+ * WHY MATCHES BEFORE CLUBS, and not the other way round. Because
+ * replace_squad has done it in that order since chat 59, and it is the one
+ * destructive path that fires mid-week. Had the loan functions taken the
+ * clubs first and the matches second, a takeover and an acceptance running
+ * together would have held one lock each and waited for the other for ever.
+ * The existing order wins; the new code falls in behind it.
+ *
+ * WHY 'scheduled' IS IN THE LIST, which looks like far too much to lock.
+ * Because a kickoff is
+ *
+ *     update matches set status = 'in_progress' where id = ? and status = 'scheduled'
+ *
+ * in lib/playMatch.ts -- one atomic claim on a row that is still SCHEDULED.
+ * Locking only the live rows would be reading a status nobody is holding:
+ * the claim would slip in immediately afterwards and the engine would then
+ * read an eleven that a return had already emptied. Holding the scheduled
+ * row is what makes the two coordinate -- whoever arrives first wins and the
+ * other sees the committed answer. The rows are held for the length of one
+ * short transaction, and a kickoff's own claim commits at once, so neither
+ * waits on the other for long.
+ *
+ * It is a LOCK AND NOT A CHECK. Nothing here refuses anything, so adding the
+ * call to a path changes no manager's experience of it -- which is why it
+ * could be put into complete_offer without altering what completes.
+ */
+create or replace function public.loan_lock(p_clubs uuid[])
+returns void language plpgsql set search_path to 'public' as $function$
+declare v_id uuid;
+begin
+  for v_id in
+    select m.id from matches m
+     where (m.home_club_id = any(p_clubs) or m.away_club_id = any(p_clubs))
+       and m.status in ('scheduled', 'live', 'in_progress')
+     order by m.id
+  loop
+    perform 1 from matches where id = v_id for update;
+  end loop;
+
+  for v_id in
+    select c.id from clubs c where c.id = any(p_clubs) order by c.id
+  loop
+    perform 1 from clubs where id = v_id for update;
+  end loop;
+end;
+$function$;
+
+/**
+ * IS EITHER OF THEM PLAYING? Asked only ever AFTER loan_lock, so a kickoff
+ * that was in flight has committed by the time this statement takes its
+ * snapshot. Read before the lock it is the same unlocked guess
+ * complete_offer has always made.
+ *
+ * 'live' is the engine's status; 'in_progress' is the moment between the
+ * claim and the save, which is just as much men on a pitch. replace_squad
+ * counts both, and so does this.
+ */
+create or replace function public.loan_match_in_play(p_clubs uuid[])
+returns boolean language sql stable set search_path to 'public' as $function$
+  select exists (
+    select 1 from matches
+     where status in ('live', 'in_progress')
+       and (home_club_id = any(p_clubs) or away_club_id = any(p_clubs)))
+$function$;
+
+
 -- ==================================================================== 5
 -- HE GOES HOME, AND NOTHING MAY BLOCK IT
 /**
  * ONE PLACE, called by the borrower handing him back, by the rollover, and by
  * replace_squad when a club is rebuilt around him. A return is involuntary,
- * so it checks nothing: no squad minimum, no squad ceiling, no window, no
- * keeper count. It cannot need to -- squad_load counted him at his parent
- * throughout, so coming home cannot breach anything.
+ * so it checks nothing about SIZE: no squad minimum, no squad ceiling, no
+ * window, no keeper count. It cannot need to -- squad_load counted him at his
+ * parent throughout, so coming home cannot breach anything.
+ *
+ * IT DOES CHECK ONE THING, AND IT CHECKS IT FOR BOTH CLUBS. A return takes a
+ * man off one pitch and puts him on another club's books, and the engine
+ * reads the eleven out of the players table every time it advances a match.
+ * So neither club may be playing -- not the borrower he is leaving, and not
+ * the PARENT he is going back to, which is the case the first version missed
+ * entirely: a parent in the middle of a match while the borrower rebuilds his
+ * squad would have had a man appear in his squad mid-game and, if the return
+ * promoted someone out of the borrower's bench, a side changed under a live
+ * match at the other end too.
+ *
+ * AND IT IS CHECKED UNDER THE LOCK, not read and hoped for. loan_lock holds
+ * the match rows of both clubs -- including the SCHEDULED ones, because the
+ * kickoff claim in lib/playMatch.ts is an update of a scheduled row -- so a
+ * kickoff racing a return is decided by whichever gets there first instead of
+ * by luck. If the return wins, the kickoff waits and then reads the squad the
+ * return left. If the kickoff wins, the return sees 'in_progress' and says so.
+ *
+ * THIS IS THE ONE CHECK ON THE PATH, so every caller inherits it: the
+ * borrower handing him back, replace_squad, and the rollover sweep. At the
+ * rollover nothing can legitimately be in play -- rolloverRun only reaches
+ * this after the drain -- so a refusal there is a loud failure of the whole
+ * rollover and not a stranded player: he stays on loan, and the season has
+ * not turned.
  *
  * IDEMPOTENT. A loan already closed answers `already` instead of raising, so
  * a retried rollover tick costs one query and changes nothing.
@@ -298,6 +402,24 @@ declare
   v_season uuid;
   v_role   text;
 begin
+  /**
+   * The pair, read WITHOUT a lock, only to find out which clubs to lock --
+   * the same shape answer_loan uses, and for the same reason: the locks have
+   * to be taken in the stated order before the row that names them can be
+   * trusted, so the row is read twice and the second read is the one that
+   * counts.
+   */
+  select * into v_l from loans where id = p_loan;
+  if not found then raise exception 'NO_LOAN'; end if;
+  if v_l.status <> 'accepted' or v_l.returned_at is not null then
+    return jsonb_build_object('ok', true, 'already', true, 'loan', p_loan);
+  end if;
+
+  perform loan_lock(array[v_l.owner_club_id, v_l.borrow_club_id]);
+  if loan_match_in_play(array[v_l.owner_club_id, v_l.borrow_club_id]) then
+    raise exception 'MATCH_IN_PLAY';
+  end if;
+
   select * into v_l from loans where id = p_loan for update;
   if not found then raise exception 'NO_LOAN'; end if;
 
@@ -490,21 +612,19 @@ $function$;
  * earlier, exactly as make_offer checks coins that complete_offer checks
  * again.
  *
- * THE LOCK ORDER IS STATED ONCE AND KEPT: both club rows in ascending id
- * order, then the loans row, then the player. complete_offer locks the offer
- * and then the player and never the buying club, which is why two
- * acceptances at once can both read a count below 28 -- so the club rows are
- * taken here before anything is counted.
+ * THE LOCKS COME FROM loan_lock AND NOWHERE ELSE -- the match rows of both
+ * clubs, then both club rows, both ascending -- and then this function takes
+ * the loans row and the player. complete_offer now calls the same function
+ * with the same two clubs, which is the whole of the fix for a purchase and
+ * an acceptance racing for the last place in a squad: before, this one locked
+ * the clubs and that one locked only the offer, so the two read the same count
+ * of 27 and both landed.
  *
- * CLUBS FIRST, AND THAT ORDER IS NOT ARBITRARY. replace_squad claims the club
- * (`update clubs set squad_selected_at`) and only then sends borrowed men
- * home through loan_close, which takes the loans row. Had this function
- * taken the loans row first and the clubs second, a takeover and an
- * acceptance running together would hold one lock each and wait for the
- * other for ever. So the loan row is read WITHOUT a lock to find out which
- * clubs are involved, the clubs are locked, and only then is the same row
- * taken FOR UPDATE and read again -- because anything learned before a lock
- * is a guess.
+ * THE ROW IS READ TWICE ON PURPOSE. The locks have to be taken before the row
+ * that names which clubs they are can be believed, so the first read is
+ * unlocked and only chooses the locks, and the second -- FOR UPDATE, after
+ * them -- is the one every decision is made from. If the pair changed in
+ * between, LOAN_CHANGED rather than a decision made on the wrong rows.
  */
 create or replace function public.answer_loan(
   p_manager uuid,
@@ -534,11 +654,11 @@ begin
   if v_l.status <> 'pending' then raise exception 'ALREADY_DECIDED'; end if;
 
   if p_action = 'accept' then
-    -- the clubs, lowest id first, before the loans row and before any count
+    -- the matches and then the clubs, through the one function that states
+    -- the order, before the loans row and before any count
     v_first  := least(v_l.owner_club_id, v_l.borrow_club_id);
     v_second := greatest(v_l.owner_club_id, v_l.borrow_club_id);
-    perform 1 from clubs where id = v_first for update;
-    perform 1 from clubs where id = v_second for update;
+    perform loan_lock(array[v_first, v_second]);
   end if;
 
   -- now the row itself, and everything decided again from what it really says
@@ -591,12 +711,11 @@ begin
   -- sell_player decided with IN_XI. The owner takes him out first.
   if coalesce(v_p.squad_role, '') = 'Starting XI' then raise exception 'IN_XI'; end if;
 
-  if exists (
-    select 1 from matches
-     where status in ('live','in_progress')
-       and (home_club_id in (v_owner.id, v_borrow.id)
-            or away_club_id in (v_owner.id, v_borrow.id))
-  ) then raise exception 'MATCH_IN_PLAY'; end if;
+  -- read AFTER loan_lock, so a kickoff that was in flight has committed and
+  -- this statement's snapshot can see it
+  if loan_match_in_play(array[v_owner.id, v_borrow.id]) then
+    raise exception 'MATCH_IN_PLAY';
+  end if;
 
   if (select count(*) from players where club_id = v_borrow.id
        and owner_club_id is not null) >= 2 then raise exception 'BORROW_FULL'; end if;
@@ -623,15 +742,41 @@ begin
        and greatest(owner_club_id, borrow_club_id) = v_second
   ) then raise exception 'PAIR_USED'; end if;
 
-  -- THE FEE, REVALIDATED. The cap moves with his rating and his age, and the
-  -- balance moves with everything he has bought since he asked.
+  /**
+   * THE FEE, REVALIDATED. The cap moves with his rating and his age, and the
+   * balance moves with everything the borrowing manager has bought since he
+   * asked.
+   *
+   * AND THE DEBIT IS THE CONDITION, not something checked beforehand. This
+   * used to read the balance, compare it, and then subtract -- three
+   * statements, and the first two answer about a balance nobody is holding.
+   * A purchase completing in another connection between the read and the
+   * subtraction took the same coins, and both went through: 1,000 coins paid
+   * for a 1,000-coin signing and a 1,000-coin loan fee, ending at -1,000.
+   *
+   * buy_player has done it the right way since it was written:
+   *
+   *     update managers set coins = coins - v_price
+   *      where id = p_manager and coins >= v_price;
+   *     if not found then raise exception 'NOT_ENOUGH_COINS'; end if;
+   *
+   * One statement. Postgres takes the row lock, re-evaluates `coins >= fee`
+   * against the committed value, and matches nothing if the money has gone --
+   * so whatever order two spenders interleave in, the second one finds the
+   * balance it is actually spending. Copied here verbatim in shape, including
+   * the error code, so nothing a manager sees changes.
+   *
+   * It is a plain `update ... where`, so it needs no place in the lock order:
+   * no path reads a purse and later writes it.
+   */
   if coalesce(v_p.no_fee, false) and v_l.fee <> 0 then raise exception 'NO_FEE_PLAYER'; end if;
   v_cap := loan_fee_cap(v_p.overall_rating, v_p.age);
   if v_l.fee > v_cap then raise exception 'FEE_TOO_HIGH'; end if;
   if v_l.fee > 0 then
-    select coalesce(coins, 0) into v_coins from managers where id = v_borrow.claimed_by;
-    if v_coins < v_l.fee then raise exception 'NOT_ENOUGH_COINS'; end if;
-    update managers set coins = coins - v_l.fee where id = v_borrow.claimed_by;
+    update managers set coins = coalesce(coins, 0) - v_l.fee
+     where id = v_borrow.claimed_by and coalesce(coins, 0) >= v_l.fee
+    returning coins into v_coins;
+    if not found then raise exception 'NOT_ENOUGH_COINS'; end if;
     update managers set coins = coalesce(coins, 0) + v_l.fee where id = v_owner.claimed_by;
   end if;
 
@@ -710,13 +855,14 @@ begin
     raise exception 'ALREADY_DECIDED';
   end if;
 
-  if exists (
-    select 1 from matches
-     where status in ('live','in_progress')
-       and (home_club_id in (v_l.owner_club_id, v_l.borrow_club_id)
-            or away_club_id in (v_l.owner_club_id, v_l.borrow_club_id))
-  ) then raise exception 'MATCH_IN_PLAY'; end if;
-
+  /**
+   * No match check here any more. It used to be an unlocked `exists` read at
+   * exactly this point, which answers about a moment that has already passed:
+   * a kickoff claimed between this statement and the write got through. The
+   * check now lives inside loan_close, under loan_lock, where it covers this
+   * path, replace_squad and the rollover sweep at once instead of only this
+   * one. MATCH_IN_PLAY still comes back to the caller unchanged.
+   */
   return loan_close(p_loan, 'handed back early');
 end;
 $function$;
@@ -783,6 +929,8 @@ revoke all on function public.playable(uuid) from public, anon, authenticated;
 revoke all on function public.loan_fee_cap(integer, integer) from public, anon, authenticated;
 revoke all on function public.rollover_gate_at(timestamptz) from public, anon, authenticated;
 revoke all on function public.loan_returns_at() from public, anon, authenticated;
+revoke all on function public.loan_lock(uuid[]) from public, anon, authenticated;
+revoke all on function public.loan_match_in_play(uuid[]) from public, anon, authenticated;
 
 grant execute on function public.loan_close(uuid, text) to service_role;
 grant execute on function public.propose_loan(uuid, uuid, integer) to service_role;
@@ -795,6 +943,8 @@ grant execute on function public.playable(uuid) to service_role;
 grant execute on function public.loan_fee_cap(integer, integer) to service_role;
 grant execute on function public.rollover_gate_at(timestamptz) to service_role;
 grant execute on function public.loan_returns_at() to service_role;
+grant execute on function public.loan_lock(uuid[]) to service_role;
+grant execute on function public.loan_match_in_play(uuid[]) to service_role;
 
 
 -- ==================================================================== 9
@@ -828,10 +978,29 @@ create or replace function public.splice_once(
   p_name text, p_find text, p_replace text, p_marker text
 )
 returns text language plpgsql as $function$
-declare v text; n integer;
+declare v text; n integer; m text;
 begin
   v := public.one_def(p_name);
-  if position(p_marker in v) > 0 then return p_name || ': already'; end if;
+  /**
+   * THE MARKER IS LOOKED FOR AS A WHOLE COMMENT, not as a substring, and
+   * that is not tidiness.
+   *
+   * Every replacement below writes its marker as a block comment holding
+   * nothing but the marker. The first version of this searched for the bare
+   * marker instead, so splicing 110-17a into complete_offer put the text
+   * 110-17a in the body -- and the NEXT splice, looking for 110-17, found
+   * it inside 110-17a,
+   * decided it had already run, and silently did nothing. The lock it was
+   * supposed to install was simply absent, and the harness's own marker
+   * check was fooled in exactly the same way, so it reported the splice
+   * present. Two tests then failed for a reason that had nothing to do with
+   * what they were testing.
+   *
+   * Searching for the delimited comment cannot be fooled by a longer marker
+   * that starts with a shorter one.
+   */
+  m := '/* ' || p_marker || ' */';
+  if position(m in v) > 0 then return p_name || ': already'; end if;
   n := (length(v) - length(replace(v, p_find, ''))) / length(p_find);
   if n <> 1 then
     raise exception '110: expected "%" exactly once in %, found %', p_find, p_name, n;
@@ -847,6 +1016,93 @@ begin
 
   /* ---- complete_offer: the single completion point every deal passes
           through, so this is where a borrowed man must not be sold ------- */
+
+  /**
+   * 110-17: THE LOCKS, AND THE RACE THEY CLOSE.
+   *
+   * complete_offer locked the offer row and then the player, and never the
+   * buying club. answer_loan locks both clubs. Two different locks, so the
+   * two paths did not see each other at all: with a squad of 27, an offer
+   * being completed and a loan being accepted both read squad_load as 27,
+   * both decided there was room, and both landed -- 29. Two purchases raced
+   * the same way, because neither held anything the other wanted either.
+   *
+   * So it calls the same loan_lock, with the same two clubs, before it reads
+   * anything. The offer row has to be read first to learn which clubs those
+   * are, and that read is therefore UNLOCKED and used for nothing else: the
+   * row is taken FOR UPDATE again afterwards, and OFFER_CHANGED if the pair
+   * moved underneath. Exactly the shape answer_loan uses.
+   *
+   * loan_lock only locks. It refuses nothing, raises nothing and changes no
+   * outcome of a deal that was going to complete, which is what makes it
+   * safe to put on the live sale path.
+   */
+  r := public.splice_once('complete_offer',
+    '  v_season  uuid;',
+    '  v_season  uuid;
+  v_lock_a  uuid; /* 110-17a */
+  v_lock_b  uuid;',
+    '110-17a');
+  raise notice '%', r;
+
+  r := public.splice_once('complete_offer',
+    'select * into v_o from offers where id = p_offer for update;',
+    '/* 110-17 */
+  select from_club_id, to_club_id into v_lock_a, v_lock_b
+    from offers where id = p_offer;
+  if not found then raise exception ''NO_OFFER''; end if;
+  perform loan_lock(array[v_lock_a, v_lock_b]);
+
+  select * into v_o from offers where id = p_offer for update;
+  if v_o.from_club_id is distinct from v_lock_a
+     or v_o.to_club_id is distinct from v_lock_b then
+    raise exception ''OFFER_CHANGED'';
+  end if;',
+    '110-17');
+  raise notice '%', r;
+
+  /**
+   * 110-18 and 110-19: THE DEBIT BECOMES THE CONDITION.
+   *
+   * Both sides of the money here read the balance, compared it and then
+   * subtracted -- three statements, and the first two answer about a balance
+   * nobody is holding. So a loan fee and a purchase could take the same coins
+   * and both go through, ending below zero. Fixing it only in answer_loan
+   * would have proved nothing: whichever path still read first could be the
+   * one that overspent.
+   *
+   * buy_player has had the right shape all along -- subtract conditionally
+   * and let `not found` be the refusal -- so the subtraction becomes that.
+   * Same error codes, same messages; the only difference is that a balance
+   * cannot go below zero any more.
+   *
+   * THE READ ABOVE EACH ONE IS LEFT WHERE IT IS, deliberately. It is now
+   * what make_offer's identical read has always been: a cheap early refusal
+   * on a stale number. The statement below is the one that decides.
+   *
+   * EVERY ANCHOR HERE IS ONE LINE, and that is not a style choice. The
+   * deployed bodies carry CRLF line endings -- complete_offer has 174
+   * carriage returns in it -- so an anchor written across two lines with \n
+   * between them matches nothing at all, which is exactly how the first
+   * version of these two failed. A single line is the same bytes either way.
+   */
+  r := public.splice_once('complete_offer',
+    'update managers set coins = coins - v_fee where id = v_buyer.claimed_by;',
+    '/* 110-18 */ update managers set coins = coalesce(coins, 0) - v_fee
+       where id = v_buyer.claimed_by and coalesce(coins, 0) >= v_fee;
+      if not found then raise exception ''NOT_ENOUGH_COINS''; end if;',
+    '110-18');
+  raise notice '%', r;
+
+  /* the negative-fee branch: the SELLER is the one paying, and `coins +
+     v_fee` with v_fee below zero is the subtraction */
+  r := public.splice_once('complete_offer',
+    'update managers set coins = coins + v_fee where id = v_seller.claimed_by;',
+    '/* 110-19 */ update managers set coins = coalesce(coins, 0) + v_fee
+       where id = v_seller.claimed_by and coalesce(coins, 0) >= -v_fee;
+      if not found then raise exception ''THEY_CANNOT_AFFORD_IT''; end if;',
+    '110-19');
+  raise notice '%', r;
 
   r := public.splice_once('complete_offer',
     'if v_p.club_id is distinct from v_seller.id then raise exception ''ALREADY_GONE''; end if;',
@@ -999,6 +1255,40 @@ begin
    * the delete never matched them. The new manager inherits them, and they
    * are not recalled because the parent picked a new squad.
    */
+  /**
+   * 110-20: THE TAKEOVER TAKES ITS LOCKS FOR BOTH CLUBS, UP FRONT.
+   *
+   * replace_squad already locks its own club's match rows and then the club
+   * row -- that is where the order in loan_lock comes from. But 110-16 below
+   * makes it reach a SECOND club: it sends every borrowed man home, and
+   * loan_close locks the parent's rows too. Taken there, those locks arrive
+   * after this function's own, so a takeover and an acceptance between the
+   * same two clubs could hold one each and wait for the other for ever --
+   * and a lower-numbered parent club makes the order descending into the
+   * bargain.
+   *
+   * So the whole set is taken HERE, before this function locks anything:
+   * this club plus the parent of every man it is holding on loan, through
+   * the one function that states the order. Its own loop below then finds
+   * those rows already held, which costs nothing, and 110-16's loan_close
+   * calls find theirs held too.
+   */
+  r := public.splice_once('replace_squad',
+    '  for v_match in',
+    '  /* 110-20 */
+  perform loan_lock((
+    select coalesce(array_agg(distinct s.x), array[]::uuid[]) from (
+      select p_club_id as x
+      union
+      select l.owner_club_id from loans l
+       where l.borrow_club_id = p_club_id
+         and l.status = ''accepted'' and l.returned_at is null
+    ) s where s.x is not null));
+
+  for v_match in',
+    '110-20');
+  raise notice '%', r;
+
   r := public.splice_once('replace_squad',
     'delete from players where club_id = p_club_id;',
     '/* 110-16 */

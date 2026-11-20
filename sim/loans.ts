@@ -27,6 +27,10 @@ import { Client } from 'pg'
 import { readFileSync } from 'node:fs'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
 import { rolloverGateIso } from '../lib/rolloverGate'
+import {
+  JOURNAL, clearJournal, readJournal, recordJournal, restoreFromJournal, writeJournal,
+  type Journal,
+} from './loanJournal'
 
 function env() {
   for (const file of ['.env.test.local', '.env.local']) {
@@ -102,6 +106,25 @@ async function main() {
   const ref = requireBenchConnection(conn)
   const c = new Client({ connectionString: conn })
   await c.connect()
+  /**
+   * THE SERVER'S OWN TIMEOUT WOULD DECIDE THE CONCURRENCY TESTS.
+   *
+   * A test that proves one statement BLOCKS on another has to leave it
+   * blocked for a second or two. The bench's statement_timeout is shorter
+   * than that, so the first run of V and W reported
+   * "canceling statement due to statement timeout" instead of SQUAD_FULL --
+   * the lock was held, the proof was right, and the server killed the
+   * waiting statement before the other transaction could commit. Raised,
+   * not removed: 0 would turn a genuine deadlock into a hang.
+   *
+   * sim/pgTarget.ts already sets 600_000 for the rollover harnesses; this is
+   * the same decision, said at the one point where it matters.
+   */
+  const patient = async (cl: Client) => {
+    await cl.query(`set statement_timeout = '60s'`)
+    await cl.query(`set idle_in_transaction_session_timeout = '120s'`)
+  }
+  await patient(c)
   try {
     await requireBenchServer(c, ref)
     say('\nPLAYER LOANS, ON THE BENCH')
@@ -119,11 +142,30 @@ async function main() {
       ['buy_player', '110-11'], ['offer_for_star', '110-12'],
       ['promote_prospect', '110-13'], ['set_not_for_sale', '110-14'],
       ['player_state', '110-15'], ['replace_squad', '110-16'],
+      /**
+       * The second round. These have their own markers rather than extending
+       * the ones above, and that is the point: a splice whose marker is
+       * already in the body is SKIPPED, so a bench still carrying the first
+       * version of 110 would have re-run the migration, been told
+       * "already" sixteen times, and then been tested as though the races
+       * had been fixed. New markers make a stale bench fail here instead.
+       */
+      ['complete_offer', '110-17'], ['complete_offer', '110-17a'],
+      ['complete_offer', '110-18'], ['complete_offer', '110-19'],
+      ['replace_squad', '110-20'],
     ]
+    /**
+     * THE MARKER IS LOOKED FOR AS A WHOLE COMMENT, exactly as splice_once
+     * now does. Searching for the bare text is how this check came to
+     * report 110-17 present when the splice had never run: the earlier
+     * 110-17a had put the string "110-17a" in the body, and "110-17" is
+     * inside it. The test passed and the lock was missing.
+     */
     for (const [fn, mark] of wanted) {
       const n = await val(c,
         `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-          where n.nspname='public' and p.proname=$1 and position($2 in p.prosrc) > 0`, [fn, mark])
+          where n.nspname='public' and p.proname=$1
+            and position('/* ' || $2 || ' */' in p.prosrc) > 0`, [fn, mark])
       ok(`${fn} carries ${mark}`, Number(n) === 1, `found in ${n} copies`)
     }
     /* the helpers must be gone: a migration that leaves its own tools behind
@@ -133,6 +175,82 @@ async function main() {
         `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
           where n.nspname='public' and p.proname=$1`, [h])
       ok(`${h} was dropped`, Number(n) === 0, `${n} left behind`)
+    }
+
+    /**
+     * ONE LOCK ORDER MEANS ONE FUNCTION TAKES IT. Read off pg_proc rather
+     * than off the migration file, so it is the installed body being
+     * checked. Any path that moves a player between clubs has to call
+     * loan_lock, and no path may take these locks for itself -- a `for
+     * update` on clubs or matches written out by hand somewhere else is
+     * exactly how the order drifts back apart.
+     */
+    for (const fn of ['answer_loan', 'loan_close', 'complete_offer', 'replace_squad']) {
+      const n = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname=$1
+            and position('loan_lock' in p.prosrc) > 0`, [fn])
+      ok(`${fn} takes its locks through loan_lock`, Number(n) === 1)
+    }
+    for (const fn of ['loan_lock', 'loan_match_in_play']) {
+      const n = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname=$1`, [fn])
+      eq(`${fn} exists`, n, 1)
+    }
+
+    /**
+     * AND NO BALANCE IS SUBTRACTED WITHOUT A CONDITION. The overspend was
+     * three statements where one would do, and what makes it safe is that
+     * the SUBTRACTION carries the test -- not that the read above it is
+     * gone. In answer_loan the read went, because nothing else used it. In
+     * complete_offer it stays, exactly as make_offer's identical read
+     * stays: a cheap early refusal on a stale number, with the statement
+     * below it deciding. So what is asserted is the thing that matters.
+     */
+    {
+      const bad = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='complete_offer'
+            and p.prosrc ~ 'set coins = coins [-+] v_fee'`)
+      ok('complete_offer has no unconditional debit left', Number(bad) === 0,
+        'an `update managers set coins = coins - v_fee` is still there')
+      for (const cond of ['coalesce\\(coins, 0\\) >= v_fee',
+        'coalesce\\(coins, 0\\) >= -v_fee']) {
+        const n = await val(c,
+          `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+            where n.nspname='public' and p.proname='complete_offer'
+              and p.prosrc ~ $1`, [cond])
+        ok(`complete_offer debits only on ${cond.replace(/\\/g, '')}`, Number(n) === 1)
+      }
+      const loan = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='answer_loan'
+            and p.prosrc ~ 'coalesce\\(coins, 0\\) >= v_l.fee'`)
+      eq('answer_loan debits the fee conditionally', loan, 1)
+      const read = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='answer_loan'
+            and p.prosrc ~ 'into +v_coins +from +managers'`)
+      ok('and reads no purse beforehand at all', Number(read) === 0,
+        'the select-then-subtract is still there')
+    }
+    /* the one that always did it right, and is the precedent for both */
+    {
+      const n = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='buy_player'
+            and p.prosrc ~ 'coins >= v_price'`)
+      eq('buy_player still has the conditional debit it always had', n, 1)
+    }
+    /* and the unlocked read return_loan_early used to make is gone */
+    {
+      const n = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='return_loan_early'
+            and position('from matches' in p.prosrc) > 0`)
+      ok('return_loan_early no longer reads matches for itself', Number(n) === 0,
+        'the unlocked check is still there')
     }
 
     rule('B. THE RETURN DATE, AGAINST lib/rolloverGate.ts')
@@ -401,6 +519,55 @@ async function main() {
       await refuses(c, 'a straight buy at 28 is refused', 'SQUAD_FULL',
         'select complete_offer($1)', [o2])
 
+      rule('J2. THE SALE PATH STILL PAYS, AND STILL REFUSES')
+      /**
+       * 110-18 rewrote complete_offer's debit from read-the-balance,
+       * compare, subtract into one conditional update. That is the live sale
+       * path, so the money is proved rather than assumed: the same error code
+       * when it cannot be afforded, and the same coins moving when it can.
+       */
+      {
+        const seller = Cc
+        /* J drained the seller towards the floor; put men back from the
+           fourth club so SQUAD_TOO_SMALL is not what answers */
+        let atSeller = Number(await val(c,
+          'select count(*)::int from players where club_id=$1', [seller]))
+        const donors = (await c.query(
+          `select id from players where club_id=$1 and academy_club_id is null
+              and owner_club_id is null and position <> 'GK'
+              and coalesce(squad_role,'') <> 'Starting XI'
+            order by overall_rating asc limit 15`, [String(clubs[3].id)])).rows as Row[]
+        for (const d of donors) {
+          if (atSeller >= 22) break
+          await c.query('update players set club_id=$2 where id=$1', [d.id, seller])
+          atSeller++
+        }
+        /* and room at the buyer, so SQUAD_FULL is not what answers either */
+        const out1 = await pick(B, 'and owner_club_id is null')
+        await c.query('update players set club_id=$2 where id=$1', [out1, seller])
+        eq('room at the buyer', await val(c, 'select squad_load($1)', [B]), 27)
+
+        await c.query('update managers set coins=100 where id=$1', [mB])
+        await c.query('update managers set coins=0 where id=$1', [mC])
+        const t1 = await pick(seller)
+        const oPoor = String(await val(c,
+          `insert into offers (player_id, from_club_id, to_club_id, fee)
+           values ($1,$2,$3,400) returning id`, [t1, B, seller]))
+        await refuses(c, 'a fee it cannot afford is still NOT_ENOUGH_COINS',
+          'NOT_ENOUGH_COINS', 'select complete_offer($1)', [oPoor])
+        eq('and nothing was taken', await val(c, 'select coins from managers where id=$1', [mB]), 100)
+
+        await c.query('update managers set coins=1000 where id=$1', [mB])
+        await allows(c, 'and with the coins there the sale completes',
+          'select complete_offer($1)', [oPoor])
+        eq('the buyer paid exactly once', await val(c,
+          'select coins from managers where id=$1', [mB]), 600)
+        eq('and the seller was paid once', await val(c,
+          'select coins from managers where id=$1', [mC]), 400)
+        eq('the man changed clubs', await val(c,
+          'select club_id from players where id=$1', [t1]), B)
+      }
+
       rule('K. THE RESERVED PLACE IS REAL')
       /* the owner is at 25 of his own with one away: squad_load counts 26.
          Fill him to 28 of load and the next signing must be refused even
@@ -566,25 +733,160 @@ async function main() {
       } else {
         say('   (skipped: no academy prospects on the bench)')
       }
-      /* a live match stops everything */
-      await c.query(`update matches set status='live' where id = (select id from matches limit 1)`)
-      const liveClubs = await one(c,
-        `select home_club_id h, away_club_id a from matches where status='live' limit 1`)
-      await c.query(`update clubs set claimed_by=$2, squad_selected_at=now() where id=$1`,
-        [String(liveClubs.h), mA])
-      await refuses(c, 'nothing moves while a match is live', 'MATCH_IN_PLAY',
-        'select propose_loan($1,$2,0)',
-        [mB, String(await val(c,
-          `select id from players where club_id=$1 and academy_club_id is null
-              and position<>'GK' and coalesce(squad_role,'')<>'Starting XI' limit 1`,
-          [String(liveClubs.h)]))])
-      await c.query(`update matches set status='completed' where status='live'`)
+      /**
+       * A LIVE MATCH STOPS EVERYTHING -- and the fixture is chosen BY CLUB
+       * AND BY ID, which it was not.
+       *
+       * It used to be `where id = (select id from matches limit 1)`, with no
+       * order by, and then it re-pointed the OWNER's manager at whichever
+       * club that fixture happened to belong to. An unordered limit 1 is
+       * whatever the heap scan reaches first, so it changes when rows are
+       * rewritten -- and the journal restore rewrites a hundred and forty
+       * match rows every run. The next run picked a different fixture, the
+       * re-pointing took the BORROWER's club away from its manager, and
+       * section T then failed with NO_CLUB: a test three sections later,
+       * broken by an unordered limit here.
+       *
+       * So: a fixture of the owner's, lowest id first, and nothing is
+       * re-claimed at all.
+       */
+      /**
+       * AND THE PAIR IS CHOSEN SO THAT NOTHING ELSE CAN ANSWER FIRST.
+       * MATCH_IN_PLAY is one of the LAST checks propose_loan makes, so every
+       * earlier one has to pass or the test proves something else: the first
+       * attempt used the owner, which by now has lent two men out, and the
+       * refusal that came back was LEND_FULL. So the third club lends --
+       * nothing of its own is away, the pair has not been used, and the
+       * preconditions are asserted rather than hoped for.
+       */
+      let atC = Number(await val(c, 'select playable($1)', [Cc]))
+      const topUp = (await c.query(
+        `select id from players where club_id=$1 and academy_club_id is null
+            and owner_club_id is null and position <> 'GK'
+            and coalesce(squad_role,'') <> 'Starting XI'
+          order by overall_rating asc limit 10`, [String(clubs[3].id)])).rows as Row[]
+      for (const t of topUp) {
+        if (atC >= 20) break
+        await c.query('update players set club_id=$2 where id=$1', [t.id, Cc])
+        atC++
+      }
+      eq('the third club can spare a man', await val(c, 'select (playable($1) - 1 >= 18)', [Cc]), true)
+      eq('and has lent nobody yet', await val(c,
+        'select count(*)::int from players where owner_club_id=$1', [Cc]), 0)
+      eq('the borrower has nobody in', await val(c,
+        'select count(*)::int from players where club_id=$1 and owner_club_id is not null',
+        [B]), 0)
+      const liveId = await val(c,
+        `select id from matches where home_club_id=$1 or away_club_id=$1
+          order by id limit 1`, [Cc])
+      if (liveId) {
+        await c.query(`update matches set status='live' where id=$1`, [liveId])
+        await refuses(c, 'nothing moves while a match is live', 'MATCH_IN_PLAY',
+          'select propose_loan($1,$2,0)', [mB, await pick(Cc)])
+        await c.query(`update matches set status='completed' where status='live'`)
+      } else {
+        say('   (skipped: no fixture for the third club on this bench)')
+      }
 
       rule('Q. A RETRIED ANSWER, AND A RETRIED RETURN')
       await refuses(c, 'the same request cannot be accepted twice', 'ALREADY_DECIDED',
         'select answer_loan($1,$2,$3)', [mA, l2id, 'accept'])
       const twice = (await one(c, 'select loan_close($1,$2) as r', [loanId, 'retry'])).r as Row
       eq('closing a closed loan says so instead of raising', twice.already, true)
+
+      rule('Q2. MATCH SAFETY ON EVERY RETURN PATH, BOTH CLUBS')
+      /**
+       * A RETURN IS THREE CALLERS, AND ONLY ONE OF THEM USED TO CHECK.
+       * return_loan_early read matches for itself; loan_close -- which is
+       * what replace_squad and the rollover sweep actually call -- checked
+       * nothing at all. So a takeover could hand a man back into a club that
+       * was in the middle of a match, and the rollover could do it to both.
+       *
+       * The check now lives in loan_close, so these are the same check seen
+       * from three doors. And it is asked about BOTH clubs: the one he is
+       * leaving and the PARENT he is going back to.
+       *
+       * l2id is A lending to D, still open from N.
+       */
+      const liveAt = async (club: string) => {
+        await c.query(`update matches set status='completed' where status in ('live','in_progress')`)
+        const m = await val(c,
+          `select id from matches
+            where (home_club_id=$1 or away_club_id=$1) order by id limit 1`, [club])
+        if (!m) return null
+        await c.query(`update matches set status='live' where id=$1`, [m])
+        return String(m)
+      }
+      const noneLive = async () =>
+        c.query(`update matches set status='completed' where status in ('live','in_progress')`)
+
+      /**
+       * A LOAN OF ITS OWN, from B to D, so this section can end by returning
+       * one and still leave R and S the loans they are about to test. A->D
+       * and A->C stay exactly as N left them; the pair rule means a returned
+       * A->D could never be re-made.
+       */
+      const lq = String(((await one(c,
+        'select propose_loan($1,$2,0) as r', [mD, await pick(B)])).r as Row).id)
+      await c.query('select answer_loan($1,$2,$3)', [mB, lq, 'accept'])
+      eq('a second loan into D is open', await val(c,
+        `select status from loans where id=$1`, [lq]), 'accepted')
+      eq('and the A->D one still is', await val(c,
+        `select status from loans where id=$1`, [l2id]), 'accepted')
+
+      /* 1. the BORROWER is playing */
+      if (await liveAt(D)) {
+        await refuses(c, 'the borrower cannot hand him back mid-match', 'MATCH_IN_PLAY',
+          'select return_loan_early($1,$2)', [mD, lq])
+        await refuses(c, 'and loan_close refuses on its own, not only through the door',
+          'MATCH_IN_PLAY', 'select loan_close($1,$2)', [lq, 'direct'])
+        await refuses(c, 'the rollover sweep refuses too, rather than emptying a live side',
+          'MATCH_IN_PLAY', 'select return_loans_at_rollover()')
+      } else { say('   (skipped: no fixture for the borrowing club on this bench)') }
+
+      /* 2. the PARENT is playing and the borrower is not -- the case the
+            first version could not see at all */
+      if (await liveAt(A)) {
+        eq('the borrower is not the one playing', await val(c,
+          `select count(*)::int from matches where status='live'
+            and (home_club_id=$1 or away_club_id=$1)`, [D]), 0)
+        await refuses(c, 'he cannot be sent home into a parent that is playing',
+          'MATCH_IN_PLAY', 'select return_loan_early($1,$2)', [mD, l2id])
+        await refuses(c, 'nor by the rollover', 'MATCH_IN_PLAY',
+          'select return_loans_at_rollover()')
+        /* and the loan whose own pair is quiet is still returnable, so the
+           refusal is about the clubs involved and not about any match */
+        eq('the B->D loan\'s own pair is not playing', await val(c,
+          'select loan_match_in_play(array[$1::uuid,$2::uuid])', [B, D]), false)
+        /**
+         * AND THE TAKEOVER. replace_squad's own check is about ITS club, and
+         * its club is not playing -- so before 110-20 and the check inside
+         * loan_close, this rebuilt D's squad and pushed a man into a live
+         * match at A.
+         */
+        await c.query('update clubs set squad_selected_at = null where id=$1', [D])
+        await refuses(c, 'and a takeover at the borrower cannot do it either',
+          'MATCH_IN_PLAY', 'select replace_squad($1,$2::jsonb)',
+          [D, JSON.stringify(Array.from({ length: 25 }, (_, i) => ({
+            name: `Live ${i}`, age: 24, position: i < 3 ? 'GK' : 'CM',
+            overall_rating: 60, potential_rating: 70, squad_role: 'Reserve',
+          })))])
+        eq('and the takeover changed nothing', await val(c,
+          'select (squad_selected_at is null) from clubs where id=$1', [D]), true)
+        eq('the loan is still open', await val(c,
+          `select status from loans where id=$1`, [l2id]), 'accepted')
+      } else { say('   (skipped: no fixture for the owning club on this bench)') }
+
+      /* 3. nobody playing: every door opens again */
+      await noneLive()
+      await c.query('update clubs set squad_selected_at=now() where id=$1', [D])
+      await allows(c, 'with nobody playing the borrower can hand him back',
+        'select return_loan_early($1,$2)', [mD, lq])
+      eq('and he went home', await val(c,
+        `select status from loans where id=$1`, [lq]), 'returned')
+      eq('the loans R and S need are untouched', await val(c,
+        `select count(*)::int from loans where id in ($1,$2) and status='accepted'`,
+        [l1, l2id]), 2)
 
       rule('R. A TAKEOVER DOES NOT EAT ANYONE')
       /**
@@ -604,9 +906,11 @@ async function main() {
       const after = await one(c, 'select club_id, owner_club_id from players where id=$1', [borrowed])
       eq('the borrowed man was not deleted', after.club_id, A)
       eq('and he is his owner\'s again', after.owner_club_id, null)
+      /* scoped to THIS pair: Q2 opened and closed a loan into D as well, so
+         a bare count of D's returned loans is 2 and says nothing */
       eq('the loan is recorded as returned', await val(c,
         `select count(*)::int from loans
-          where borrow_club_id=$1 and status='returned'`, [D]), 1)
+          where borrow_club_id=$1 and owner_club_id=$2 and status='returned'`, [D, A]), 1)
       eq('D has exactly the new 25', await val(c,
         'select count(*)::int from players where club_id=$1', [D]), 25)
       /* and a loan OUT survives a rebuild of the OWNER's squad */
@@ -671,126 +975,477 @@ async function main() {
       say('\n   (every staged row rolled back)')
     }
 
-    /* ================================================================ U
-       CONCURRENCY, which needs two connections and so cannot share that
-       transaction. It stages its own clubs and restores them in a finally. */
+    /* ============================================================ U to Z
+       THE COMMITTING HALF.
 
-    rule('U. TWO ACCEPTANCES AT ONCE')
+       Proving that one transaction BLOCKS another needs two connections, so
+       this part cannot live inside the rollback. It therefore writes to the
+       bench for real, and everything it is about to change is written into
+       .110-bench/section-u.json FIRST -- see sim/loanJournal.ts for what the
+       first version of this got wrong and why the file exists. */
+
+    const stale = readJournal()
+    if (stale) {
+      say()
+      say('REFUSING TO START THE COMMITTING HALF.')
+      say(`   ${JOURNAL} is still on disk. A run that started`)
+      say(`   ${stale.startedAt} did not finish putting the bench back.`)
+      say('   Restore it first:  npx tsx sim/loan-harness-repair.ts --apply')
+      say('   Nothing has been written.')
+      fail++
+      say()
+      say(`${pass} passed, ${fail} failed`)
+      process.exit(1)
+    }
+
     const c2 = new Client({ connectionString: conn })
     await c2.connect()
-    const snapshot: Row[] = []
-    let staged = false
-    try {
-      const clubs = (await c.query(
-        `select c.id from clubs c
-          order by (select count(*) from players p where p.club_id=c.id) desc limit 3`)).rows as Row[]
-      const mgrs = (await c.query('select id, coins from managers order by id limit 3')).rows as Row[]
-      const A = String(clubs[0].id), B = String(clubs[1].id), Cc = String(clubs[2].id)
-      const mA = String(mgrs[0].id), mB = String(mgrs[1].id), mC = String(mgrs[2].id)
+    await patient(c2)
+    let journal: Journal | null = null
+    /**
+     * A query left in flight, and WHICH CONNECTION it is on. Both matter: a
+     * query blocked on a lock can only finish once the OTHER connection has
+     * let go, so the clean-up has to roll back the other one first. Rolling
+     * back the connection the blocked query is on would simply queue behind
+     * it and wait for ever.
+     */
+    type Settled = { ok: boolean; err?: Error }
+    /**
+     * The waiting query, carrying THE OTHER CONNECTION rather than a label,
+     * so the clean-up cannot pick the wrong one.
+     */
+    const inFlight: { q: { p: Promise<Settled>; other: Client } | null } = { q: null }
 
-      /* what has to go back */
-      for (const t of [A, B, Cc]) {
-        snapshot.push(await one(c, 'select id, claimed_by, league_tier, squad_selected_at from clubs where id=$1', [t]))
-      }
-      const coinsWere = mgrs.map((m) => ({ id: String(m.id), coins: Number(m.coins) }))
-      staged = true
+    /**
+     * A statement that must STILL be waiting on a lock after `ms`.
+     *
+     * IT RETURNS THE PROMISE INSIDE A BOX, and that is load-bearing. An
+     * `async` function that returns a promise has it flattened by `await` at
+     * the call site, so `const v = await blocks(...)` waited for the blocked
+     * query -- which cannot finish until the other transaction commits,
+     * which the next line was about to do. The run hung until the bench's
+     * two-minute statement_timeout killed the waiter, and every one of these
+     * tests reported "canceling statement due to statement timeout" instead
+     * of the refusal it was looking for. The box is not a thenable, so
+     * nothing is flattened and the caller decides when to wait.
+     */
+    const blocks = async (
+      name: string, on: 'c' | 'c2', run: () => Promise<unknown>, ms = 1500,
+    ): Promise<{ p: Promise<Settled> }> => {
+      let settled = false
+      const p: Promise<Settled> = run()
+        .then(() => { settled = true; return { ok: true } })
+        .catch((e: Error) => { settled = true; return { ok: false, err: e } })
+      inFlight.q = { p, other: on === 'c' ? c2 : c }
+      await new Promise((r) => setTimeout(r, ms))
+      ok(name, !settled, 'it answered without waiting, so the lock was not held')
+      return { p }
+    }
+    const raised = (r: Settled, code: string, name: string) =>
+      ok(name, !r.ok && String(r.err?.message ?? '').includes(code),
+        r.ok ? 'it was allowed' : String(r.err?.message ?? '').split('\n')[0])
+    const allowed = (r: Settled, name: string) =>
+      ok(name, r.ok, String(r.err?.message ?? '').split('\n')[0])
+
+    try {
+      rule('U. STAGING THE COMMITTING HALF, AND WRITING IT DOWN FIRST')
+
+      const cl = (await c.query(
+        `select c.id from clubs c
+          order by (select count(*) from players p where p.club_id=c.id) desc, c.id
+          limit 4`)).rows as Row[]
+      const mg = (await c.query('select id, coins from managers order by id limit 4')).rows as Row[]
+      if (cl.length < 4 || mg.length < 4) throw new Error('the bench has too little to stage')
+      const A = String(cl[0].id), B = String(cl[1].id)
+      const Cc = String(cl[2].id), Dd = String(cl[3].id)
+      const mA = String(mg[0].id), mB = String(mg[1].id)
+      const mC = String(mg[2].id), mD = String(mg[3].id)
+      const clubIds = [A, B, Cc, Dd]
+      const mgrIds = [mA, mB, mC, mD]
+
+      /* EVERYTHING THIS PHASE MAY TOUCH, read and written to disk before the
+         first change. The file is also the crash flag. */
+      journal = await recordJournal(c, clubIds)
+      writeJournal(journal)
+      say(`   journal written: ${JOURNAL}`)
+      say(`     ${journal.clubs.length} clubs, ${journal.managers.length} managers,`
+        + ` ${journal.players.length} players, ${journal.matches.length} matches`)
+      say(`     balances recorded: ${journal.managers
+        .map((m) => `${m.id.slice(0, 8)}=${m.coins}`).join(', ')}`)
+      say(`     already there: ${journal.preLoans.length} loans,`
+        + ` ${journal.preOffers.length} offers, ${journal.preTransfers.length} loan transfers,`
+        + ` ${journal.preNotifications.length} loan notices`)
 
       await c.query(
         `create or replace function public.transfer_window_open() returns boolean
            language sql stable set search_path to 'public' as $f$ select true $f$`)
-      await c.query(`update clubs set claimed_by=$2, squad_selected_at=now() where id=$1`, [A, mA])
-      await c.query(`update clubs set claimed_by=$2, squad_selected_at=now() where id=$1`, [B, mB])
-      await c.query(`update clubs set claimed_by=$2, squad_selected_at=now() where id=$1`, [Cc, mC])
-      await c.query('update managers set coins = 500000')
-
-      /* two different men of A's, asked for by B and by C. Accepting both
-         would take A past two out only if the cap were read without a lock;
-         here the point is the SQUAD_FULL ceiling at one borrower, so both
-         requests are for the SAME borrower B and B is one place short. */
-      const two = (await c.query(
-        `select id from players where club_id=$1 and academy_club_id is null
-            and position<>'GK' and coalesce(squad_role,'')<>'Starting XI'
-            and coalesce(not_for_sale,false)=false
-          order by overall_rating desc limit 2`, [A])).rows as Row[]
-      const lx = String(((await one(c, 'select propose_loan($1,$2,0) as r', [mB, String(two[0].id)])).r as Row).id)
-      const ly = String(((await one(c, 'select propose_loan($1,$2,0) as r', [mB, String(two[1].id)])).r as Row).id)
-
-      /* put B one short of the ceiling */
-      let load = Number(await val(c, 'select squad_load($1)', [B]))
-      const movers = (await c.query(
-        `select id from players where club_id=$1 and academy_club_id is null
-            and owner_club_id is null and coalesce(squad_role,'')<>'Starting XI'
-          order by overall_rating asc limit 20`, [Cc])).rows as Row[]
-      for (const m of movers) {
-        if (load >= 27) break
-        await c.query('update players set club_id=$2 where id=$1', [m.id, B])
-        load++
+      /* BY ID, every one of them. Not `update clubs set claimed_by = null`,
+         and not `update managers set coins = 500000`. */
+      for (const [club, mgr, tier] of [[A, mA, 'Bronze'], [B, mB, 'Elite'],
+        [Cc, mC, 'Silver'], [Dd, mD, 'Gold']] as [string, string, string][]) {
+        await c.query(
+          `update clubs set claimed_by=$2, squad_selected_at=now(), league_tier=$3
+            where id=$1`, [club, mgr, tier])
       }
-      eq('the borrower has room for exactly one', await val(c, 'select squad_load($1)', [B]), 27)
+      const purses = async (n: number) =>
+        c.query('update managers set coins = $2 where id = any($1::uuid[])', [mgrIds, n])
+      await purses(500000)
+      await c.query(
+        `update matches set status='completed'
+          where status in ('live','in_progress')
+            and (home_club_id = any($1::uuid[]) or away_club_id = any($1::uuid[]))`,
+        [clubIds])
 
       /**
-       * BOTH IN FLIGHT, AND THE SECOND MUST WAIT.
-       *
-       * The first version of this test awaited both together and then
-       * committed -- which hangs for ever, by its own doing: the second
-       * acceptance blocks on the club row the first is holding, and the first
-       * is never committed because the test is waiting for the second. The
-       * hang WAS the proof that the lock exists, but it is no use as a test.
-       *
-       * So: open both, let the first finish, start the second and show it is
-       * still blocked, commit the first, and only then read what the second
-       * says. If the club lock were missing it would answer at once and both
-       * would take the last place.
+       * ONE MAN IS NEVER HANDED OUT TWICE. The first version picked the
+       * highest-rated eligible man at the club every time, so X3's purchase
+       * target and X4's loan target were the SAME player: the purchase moved
+       * him, and the loan then answered ALREADY_GONE instead of the
+       * NOT_ENOUGH_COINS the test was about. Everything handed out is
+       * remembered and excluded.
        */
+      const spoken: string[] = []
+      const pickFrom = async (club: string) => {
+        const id = String(await val(c,
+          `select id from players
+            where club_id=$1 and academy_club_id is null and position <> 'GK'
+              and owner_club_id is null
+              and coalesce(squad_role,'') <> 'Starting XI'
+              and coalesce(not_for_sale,false) = false
+              and id <> all($2::uuid[])
+            order by overall_rating desc limit 1`, [club, spoken]))
+        spoken.push(id)
+        return id
+      }
+      const loadOf = async (club: string) =>
+        Number(await val(c, 'select squad_load($1)', [club]))
+      const capOf = async (player: string) => Number(await val(c,
+        'select loan_fee_cap(overall_rating, age) from players where id=$1', [player]))
+      const coinsOf = async (mgr: string) =>
+        Number(await val(c, 'select coins from managers where id=$1', [mgr]))
+
+      /** the borrower to exactly `target` of load, moving men to or from Dd */
+      const fillTo = async (target: number) => {
+        let load = await loadOf(B)
+        const movers = (await c.query(
+          `select id from players where club_id=$1 and academy_club_id is null
+              and owner_club_id is null and position <> 'GK'
+              and coalesce(squad_role,'') <> 'Starting XI'
+            order by overall_rating asc limit 30`, [Dd])).rows as Row[]
+        for (const m of movers) {
+          if (load >= target) break
+          await c.query('update players set club_id=$2 where id=$1', [m.id, B])
+          load++
+        }
+        while (load > target) {
+          const back = await val(c,
+            `select id from players where club_id=$1 and academy_club_id is null
+                and owner_club_id is null and position <> 'GK'
+                and coalesce(squad_role,'') <> 'Starting XI'
+              order by overall_rating asc limit 1`, [B])
+          if (!back) break
+          await c.query('update players set club_id=$2 where id=$1', [String(back), Dd])
+          load--
+        }
+        return loadOf(B)
+      }
+      eq('the borrower has room for exactly one', await fillTo(27), 27)
+
+      /* ============================================================ V */
+      rule('V. A PURCHASE AND A LOAN RACING FOR THE LAST PLACE')
+      /**
+       * THE RACE THAT WAS STILL OPEN. answer_loan locked both club rows;
+       * complete_offer locked the offer and the player and never the buying
+       * club. So the two paths held nothing the other wanted: both read
+       * squad_load(B) as 27, both decided there was room, and both landed.
+       * 110-17 puts complete_offer on the same loan_lock, which is the only
+       * reason the second one below has to wait at all.
+       */
+      const lv = String(((await one(c,
+        'select propose_loan($1,$2,0) as r', [mB, await pickFrom(A)])).r as Row).id)
+      const ov = String(((await one(c,
+        'select make_offer($1,$2,$3) as r', [mB, await pickFrom(Cc), 1])).r as Row).id)
+
       await c.query('begin')
       await c2.query('begin')
-      await c.query('select answer_loan($1,$2,$3) as r', [mA, lx, 'accept'])
-
-      let secondSettled = false
-      const r2 = c2.query('select answer_loan($1,$2,$3) as r', [mA, ly, 'accept'])
-        .then((v) => { secondSettled = true; return { ok: true as const, v } })
-        .catch((e) => { secondSettled = true; return { ok: false as const, e } })
-      await new Promise((res) => setTimeout(res, 1500))
-      ok('the second acceptance is blocked while the first is open', !secondSettled,
-        'it answered without waiting, so the club row was not locked')
-
+      await c.query('select answer_loan($1,$2,$3)', [mA, lv, 'accept'])
+      say(`   the lender's man has moved: squad_load(borrower) is`
+        + ` ${await loadOf(B)} as the acceptance sees it`)
+      const v = await blocks('the purchase waits while the acceptance is open',
+        'c2', () => c2.query('select complete_offer($1)', [ov]))
       await c.query('commit')
-      const got = await r2
-      if (got.ok) { await c2.query('commit') } else { await c2.query('rollback') }
-
-      const loadNow = Number(await val(c, 'select squad_load($1)', [B]))
-      ok('the second was refused once it could see the first',
-        !got.ok && String((got as { e: Error }).e.message).includes('SQUAD_FULL'),
-        got.ok ? 'it was allowed' : String((got as { e: Error }).e.message).split('\n')[0])
-      eq('and the ceiling held exactly', loadNow, 28)
+      raised(await v.p, 'SQUAD_FULL', 'and is refused once it can see the acceptance')
+      /* READ AFTER THE ROLLBACK. A raised function leaves c2's transaction
+         aborted, where every statement is refused -- which is how the first
+         version of this diagnostic took the run down with it. */
+      await c2.query('rollback')
+      eq('the refused purchase left the offer alone', await val(c2,
+        'select status from offers where id=$1', [ov]), 'pending')
+      inFlight.q = null
+      eq('the ceiling held exactly', await loadOf(B), 28)
       eq('one man is away, not two', await val(c,
         'select count(*)::int from players where owner_club_id=$1', [A]), 1)
 
-      await c.query('select return_loans_at_rollover()')
-    } finally {
-      /* put the staged rows back, pass or fail */
-      if (staged) {
-        for (const s of snapshot) {
-          await c.query(
-            `update clubs set claimed_by=$2, league_tier=$3, squad_selected_at=$4 where id=$1`,
-            [s.id, s.claimed_by, s.league_tier, s.squad_selected_at])
-        }
-        await c.query('update managers set coins = 1000 where coins = 500000')
-        /* this phase commits, so everything it wrote has to be taken out by
-           hand -- the loan rows, the two transfers rows and the notices --
-           or the next run measures them instead of itself */
-        const since = `now() - interval '1 hour'`
-        await c.query(`delete from loans where proposed_at > ${since}`)
-        await c.query(`delete from transfers
-                        where transfer_type in ('loan','loan_return')
-                          and created_at > ${since}`)
-        await c.query(`delete from notifications
-                        where kind in ('loan_proposed','loan_accepted',
-                                       'loan_refused','loan_returned')
-                          and created_at > ${since}`)
-        say('   (staged clubs and coins restored, test rows removed)')
+      /* ============================================================ W */
+      rule('W. TWO PURCHASES RACING FOR THE LAST PLACE')
+      /**
+       * The same race with no loan in it at all. complete_offer against
+       * complete_offer was unprotected before 110-17 for the same reason, and
+       * an accepted offer could take a squad past 28 even on its own, because
+       * complete_offer had never had a ceiling at all.
+       */
+      await c.query('select return_loan_early($1,$2)', [mB, lv])
+      eq('the borrower is one short again', await loadOf(B), 27)
+      const ow1 = String(((await one(c,
+        'select make_offer($1,$2,$3) as r', [mB, await pickFrom(Cc), 1])).r as Row).id)
+      const ow2 = String(((await one(c,
+        'select make_offer($1,$2,$3) as r', [mB, await pickFrom(Dd), 1])).r as Row).id)
+
+      await c.query('begin')
+      await c2.query('begin')
+      await c.query('select complete_offer($1)', [ow1])
+      const w = await blocks('the second purchase waits for the first',
+        'c2', () => c2.query('select complete_offer($1)', [ow2]))
+      await c.query('commit')
+      raised(await w.p, 'SQUAD_FULL', 'and is refused rather than making 29')
+      await c2.query('rollback')
+      inFlight.q = null
+      eq('the squad is 28 and not 29', await loadOf(B), 28)
+
+      /* ============================================================ X */
+      rule('X. TWO THINGS SPENDING THE SAME COINS')
+      await fillTo(26)
+      /**
+       * X1, THE BUG AS IT WAS. Read the balance, compare it, then subtract:
+       * three statements, and the first two answer about a balance nobody is
+       * holding. Run here by hand, on purpose, so what was wrong is on the
+       * record rather than described.
+       */
+      await c.query('update managers set coins = 2000 where id=$1', [mB])
+      await c.query('begin')
+      await c2.query('begin')
+      await c.query(
+        `update managers set coins = coalesce(coins,0) - 2000
+          where id=$1 and coalesce(coins,0) >= 2000`, [mB])
+      eq('the first spender took it', await coinsOf(mB), 0)
+      eq('the second still sees the old balance',
+        await val(c2, 'select coins from managers where id=$1', [mB]), 2000)
+      const x1 = await blocks('and its unconditional subtraction waits on the row',
+        'c2', () => c2.query('update managers set coins = coins - 2000 where id=$1', [mB]))
+      await c.query('commit')
+      await x1.p
+      inFlight.q = null
+      eq('THE OLD SHAPE OVERSPENDS: the balance went below zero',
+        await val(c2, 'select coins from managers where id=$1', [mB]), -2000)
+      await c2.query('rollback')
+
+      /**
+       * X2, THE SHAPE buy_player HAS ALWAYS USED, in the same race. One
+       * statement, and the condition is re-evaluated against the committed
+       * value, so the second spender simply matches nothing.
+       */
+      await c.query('update managers set coins = 2000 where id=$1', [mB])
+      await c.query('begin')
+      await c2.query('begin')
+      await c.query(
+        `update managers set coins = coalesce(coins,0) - 2000
+          where id=$1 and coalesce(coins,0) >= 2000`, [mB])
+      const x2 = await blocks('the conditional debit waits on the row too',
+        'c2', () => c2.query(
+          `update managers set coins = coalesce(coins,0) - 2000
+            where id=$1 and coalesce(coins,0) >= 2000`, [mB]))
+      await c.query('commit')
+      allowed(await x2.p, 'and then goes through without raising')
+      inFlight.q = null
+      eq('having matched no rows: the balance is zero, not minus two thousand',
+        await val(c2, 'select coins from managers where id=$1', [mB]), 0)
+      await c2.query('rollback')
+
+      /**
+       * X3, THROUGH THE REAL FUNCTIONS. A loan fee and a purchase reaching
+       * for the same coins, which is the case that matters: fixing only
+       * answer_loan would have proved nothing, because whichever path still
+       * read first could be the one that overspent.
+       */
+      const payCc = await pickFrom(Cc)
+      const feeX = await capOf(payCc)
+      ok('there is a player worth a fee at the third club', feeX >= 500, `cap ${feeX}`)
+      const sellDd = await pickFrom(Dd)
+      await c.query('update managers set coins = $2 where id=$1', [mB, feeX])
+      const coinsD0 = await coinsOf(mD)
+      const lx = String(((await one(c,
+        'select propose_loan($1,$2,$3) as r', [mB, payCc, feeX])).r as Row).id)
+      const ox = String(((await one(c,
+        'select make_offer($1,$2,$3) as r', [mB, sellDd, feeX])).r as Row).id)
+
+      await c.query('begin')
+      await c2.query('begin')
+      const accepted = (await one(c,
+        'select answer_loan($1,$2,$3) as r', [mC, lx, 'accept'])).r as Row
+      eq('the loan fee was paid', accepted.fee, feeX)
+      const x3 = await blocks('a purchase for the same coins waits',
+        'c2', () => c2.query('select complete_offer($1)', [ox]))
+      await c.query('commit')
+      raised(await x3.p, 'NOT_ENOUGH_COINS', 'and is refused for want of coins')
+      await c2.query('rollback')
+      inFlight.q = null
+      eq('the balance is nothing, never negative', await coinsOf(mB), 0)
+      const oxRow = await one(c,
+        `select id, status, from_club_id, to_club_id, player_id, fee
+           from offers where id=$1`, [ox])
+      eq('the refused purchase left the offer pending', oxRow.status, 'pending')
+      if (String(oxRow.status) !== 'pending') {
+        say(`      ox=${ox}  row=${JSON.stringify(oxRow)}`)
       }
-      await c2.end()
+      eq('the man did not move', await val(c,
+        'select club_id from players where id=$1', [sellDd]), Dd)
+      eq('and his club was not paid', await coinsOf(mD), coinsD0)
+
+      /* ============================================================ X4 */
+      rule('X4. THE SAME RACE, THE OTHER WAY ROUND')
+      await c.query('select return_loan_early($1,$2)', [mB, lx])
+      await c.query('update managers set coins = $2 where id=$1', [mB, feeX])
+      const payDd = await pickFrom(Dd)
+      const feeD = await capOf(payDd)
+      ok('and a player worth a fee at the fourth', feeD >= 500, `cap ${feeD}`)
+      const ly = String(((await one(c,
+        'select propose_loan($1,$2,$3) as r', [mB, payDd, feeD])).r as Row).id)
+      const coinsD1 = await coinsOf(mD)
+
+      await c.query('begin')
+      await c2.query('begin')
+      await c.query('select complete_offer($1)', [ox])
+      const x4 = await blocks('the loan acceptance waits for the purchase',
+        'c2', () => c2.query('select answer_loan($1,$2,$3)', [mD, ly, 'accept']))
+      await c.query('commit')
+      raised(await x4.p, 'NOT_ENOUGH_COINS', 'and is refused for want of coins')
+      await c2.query('rollback')
+      inFlight.q = null
+      eq('the balance is nothing, never negative', await coinsOf(mB), 0)
+      eq('the refused loan did not become accepted', await val(c,
+        'select status from loans where id=$1', [ly]), 'pending')
+      eq('no loan transfer was written for it', await val(c,
+        `select count(*)::int from transfers
+          where transfer_type='loan' and player_id=$1`, [payDd]), 0)
+      eq('nobody is owned by the would-be lender', await val(c,
+        'select count(*)::int from players where owner_club_id=$1', [Dd]), 0)
+      eq('and the lender was paid for the SALE only, not the loan as well',
+        await coinsOf(mD), coinsD1 + feeX)
+
+      /* ============================================================ Y */
+      rule('Y. A KICKOFF AND A RETURN, COORDINATED RATHER THAN HOPED FOR')
+      /**
+       * A kickoff is one statement in lib/playMatch.ts:
+       *
+       *   update matches set status='in_progress' where id=? and status='scheduled'
+       *
+       * so a return that only READ the status was asking about a moment that
+       * had already passed: the claim landed immediately afterwards and the
+       * engine then read an eleven the return had already emptied. loan_lock
+       * holds the SCHEDULED row, which is what makes the two take turns.
+       */
+      await purses(500000)
+      await fillTo(26)
+      const lzOk = (await one(c,
+        'select answer_loan($1,$2,$3) as r', [mD, ly, 'accept'])).r as Row
+      ok('a loan is open for this', lzOk.ok === true, JSON.stringify(lzOk))
+
+      const sched = (await c.query(
+        `select id from matches
+          where (home_club_id = any($1::uuid[]) or away_club_id = any($1::uuid[]))
+            and status = 'scheduled' order by id limit 2`, [[B, Dd]])).rows as Row[]
+      if (sched.length < 2) {
+        say('   (skipped: fewer than two scheduled fixtures for these two clubs)')
+      } else {
+        const m1 = String(sched[0].id), m2 = String(sched[1].id)
+
+        /* the return gets there first, so the kickoff waits and then reads
+           the squad the return left */
+        await c.query('begin')
+        await c2.query('begin')
+        await c.query('select loan_lock($1::uuid[])', [[B, Dd]])
+        const y1 = await blocks('a kickoff waits while a return holds the fixture',
+          'c2', () => c2.query(
+            `update matches set status='in_progress' where id=$1 and status='scheduled'`,
+            [m1]))
+        await c.query('commit')
+        allowed(await y1.p, 'and then claims it, once, against the committed squad')
+        inFlight.q = null
+        eq('the claim took the fixture', await val(c2,
+          'select status from matches where id=$1', [m1]), 'in_progress')
+        await c2.query('rollback')
+
+        /* and the kickoff gets there first, so the return is REFUSED rather
+           than reading a status nobody was holding */
+        await c2.query('begin')
+        await c2.query(
+          `update matches set status='in_progress' where id=$1 and status='scheduled'`,
+          [m2])
+        await c.query('begin')
+        const y2 = await blocks('a return waits while a kickoff is uncommitted',
+          'c', () => c.query('select return_loan_early($1,$2)', [mB, ly]))
+        await c2.query('commit')
+        raised(await y2.p, 'MATCH_IN_PLAY',
+          'and is then refused, having seen the committed kickoff')
+        await c.query('rollback')
+        inFlight.q = null
+        eq('the loan is still open', await val(c,
+          'select status from loans where id=$1', [ly]), 'accepted')
+        await c.query(`update matches set status='scheduled' where id=$1`, [m2])
+      }
+
+      /* leave nothing open behind us; the journal puts the rest back */
+      await c.query('select return_loans_at_rollover()')
+      eq('every loan this phase opened is closed', await val(c,
+        'select count(*)::int from players where owner_club_id is not null'), 0)
+    } finally {
+      /**
+       * PUT THE BENCH BACK, AND SAY WHAT WAS PROVED.
+       *
+       * The ORDER here is the whole point of this block:
+       *
+       *   1. LET A BLOCKED QUERY GO. It is waiting on a lock the other
+       *      connection holds, so that one is rolled back first. Rolling back
+       *      the connection the query is ON would queue behind it for ever.
+       *   2. END ANY OPEN TRANSACTION ON BOTH. A failure above can leave a
+       *      connection inside an ABORTED transaction, where every restore
+       *      statement would be refused -- and the first version of this ran
+       *      the restore on that same connection and would have reported
+       *      success either way.
+       *   3. RESTORE ON A THIRD, CLEAN CONNECTION, from the file. Never from
+       *      memory, and never to a value that was not read off this database
+       *      before the run.
+       */
+      const waiting = inFlight.q
+      if (waiting) {
+        try { await waiting.other.query('rollback') } catch { /* nothing open */ }
+        await Promise.race([
+          Promise.allSettled([waiting.p]),
+          new Promise((r) => setTimeout(r, 5000)),
+        ])
+      }
+      try { await c.query('rollback') } catch { /* nothing open */ }
+      try { await c2.query('rollback') } catch { /* nothing open */ }
+      try { await c2.end() } catch { /* already gone */ }
+
+      if (journal) {
+        rule('Z. PUTTING THE BENCH BACK, FROM THE FILE')
+        const c3 = new Client({ connectionString: conn })
+        await c3.connect()
+        await patient(c3)
+        try {
+          for (const line of await restoreFromJournal(c3, journal)) {
+            for (const l of line.split('\n')) say(`   ${l}`)
+          }
+          clearJournal()
+          say(`   ${JOURNAL} removed, so the bench is no longer flagged dirty`)
+        } catch (e) {
+          say(`   RESTORE FAILED: ${String((e as Error).message ?? e)}`)
+          say(`   ${JOURNAL} is LEFT IN PLACE. Run:`)
+          say('     npx tsx sim/loan-harness-repair.ts --apply')
+          fail++
+        } finally { await c3.end() }
+      }
     }
 
     say()
