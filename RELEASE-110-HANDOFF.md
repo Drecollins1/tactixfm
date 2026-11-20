@@ -13,19 +13,37 @@ must be read fresh on the day.
 | | |
 |---|---|
 | branch | `player-loans` |
-| **candidate commit** | **`f8c4b10`** (`f8c4b101a0013229e4afe0237dda606cd368b460`) |
+| **final head — approve this** | **`bf49743`** (`bf49743a80c1b1f00b8ae8c5fff449c598fd6406`) |
+| the loan implementation in it | unchanged since **`f8c4b10`**, which is where the suites were first run |
 | PR | [#28](https://github.com/OlayinkaAkingbade/club-empire/pull/28), draft |
 | base | `main` |
 
-Anything after `f8c4b10` on this branch is documentation only. If a later
-commit touches `app/`, `lib/`, `components/` or `supabase/`, it is a new
-candidate and the checks below have to be re-run against it.
+**What moved between `f8c4b10` and `bf49743`, and what did not.** Four files
+changed: `110_RELEASE_DAY.sql` (the settled-window correction), two markdown
+documents, and one new harness, `sim/window-gate-check.ts`. Nothing that
+ships changed — provable in one command, and it returns nothing:
 
-### Scope, re-checked at `f8c4b10`
+```powershell
+git diff --stat f8c4b10..bf49743 -- app lib components supabase/migrations/110_a_player_can_be_borrowed.sql supabase/migrations/110_ROLLBACK.sql supabase/migrations/110_ROLLBACK_PRODUCTION.sql supabase/migrations/110_CAPTURE_PRODUCTION.csv
+```
 
-**51 files** against `origin/main`, of which **29 are `sim/` test harnesses**
-and 4 more are documentation, `.gitignore` and `.gitattributes`. That leaves
-**12 application files and 6 SQL files** — the whole product surface:
+So the migration, the rollback, the captured bodies and every application
+file are byte-identical to the commit the suites were first green on. The
+suites were then **re-run in full at `bf49743`** anyway — the table below is
+that run, not the earlier one.
+
+`110_RELEASE_DAY.sql` is release control, not the feature: it writes nothing
+and is never applied. It changed because it was wrong, and §3 step 1 says how.
+
+If a later commit touches `app/`, `lib/`, `components/` or the shipped SQL, it
+is a new candidate and the checks have to be re-run against it.
+
+### Scope, re-checked at `bf49743`
+
+**53 files** against `origin/main`, of which **30 are `sim/` test harnesses**
+and 5 are documentation, `.gitignore` and `.gitattributes`. That leaves
+**12 application files and 6 SQL files** — the whole product surface, and of
+the six SQL files only one is ever applied:
 
 | what | files |
 |---|---|
@@ -41,7 +59,7 @@ trigger; **13 new functions**, each revoked from `public`/`anon`/
 `authenticated`; and **10 existing functions spliced in 24 places**. No
 existing function's permissions change.
 
-### Checks, re-run at `f8c4b10`
+### Checks, re-run at `bf49743`
 
 | | |
 |---|---|
