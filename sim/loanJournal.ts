@@ -88,8 +88,13 @@ export interface Journal {
    */
   runId: string
   /**
-   * Roles whose writes are captured as well, for connections the test
-   * cannot tag: the app's pool. Empty for the plain harness.
+   * ALWAYS EMPTY, AND KEPT ONLY SO AN OLD JOURNAL STILL PARSES.
+   *
+   * It used to hold roles whose writes were captured as well, for the app's
+   * connection pool. That made the capture record every write by those roles
+   * on a shared bench -- withdrawn on 20 November. beginCapture refuses a
+   * non-empty list and the trigger does not consult it, so a journal
+   * carrying one cannot bring the behaviour back.
    */
   roles: string[]
   /** tables with no id: row count and digest, taken before the phase */
@@ -245,7 +250,7 @@ export async function captureRows(c: Queryable): Promise<number | null> {
  * break it on purpose.
  */
 export async function installCaptureHelpers(
-  c: Queryable, runId: string, roles: string[] = [],
+  c: Queryable, runId: string,
 ): Promise<void> {
   /**
    * WHOSE WRITE IS IT? The trigger fires for EVERY session, and the first
@@ -255,27 +260,35 @@ export async function installCaptureHelpers(
    * that at all: they are precise about WHICH row and say nothing about
    * whose.
    *
-   * So a write is this run's only if the session says so:
+   * SO A WRITE IS THIS RUN'S IF, AND ONLY IF, THE SESSION SAYS SO:
+   * tactix.capture matches this run's id. A GUC is per connection, so the
+   * test sets it on the connections it owns and nothing else has it.
    *
-   *   1. tactix.capture matches this run's id. A GUC is per connection, so
-   *      the test sets it on the connections it owns and nothing else can
-   *      have it. This is the real isolation.
-   *   2. or the role is on an allow-list the journal recorded. The browser
-   *      journey drives the app, whose connections are a pool it does not
-   *      own and cannot tag -- PostgREST hands each request to
-   *      `service_role`. So the journey opts those in by role, which is
-   *      blunter: while a journey is staged, another dev server writing to
-   *      this bench as service_role WOULD be captured. Stated rather than
-   *      pretended away, and the plain harness passes no roles at all.
+   * THERE WAS A SECOND WAY IN AND IT IS GONE. A role allow-list used to opt
+   * the app's connections in by name, because the browser journey drives
+   * the app and PostgREST's pool cannot be tagged -- it hands each request
+   * to `service_role`. That made the capture record EVERY service_role
+   * write on this shared bench while a journey was staged, which is to say
+   * it was not scoped at all for the duration: another dev server's work
+   * would have been captured and undone with the test's.
+   *
+   * Ola, 20 November: "Remove or disable that broad role-capture mode on the
+   * shared bench. Do not rerun it there." So the trigger no longer consults
+   * the role at all, and beginCapture REFUSES a non-empty allow-list -- a
+   * refusal in code rather than a convention, so it cannot be turned back on
+   * by editing a journal or passing an argument.
+   *
+   * A browser journey on this bench is therefore not available, and nothing
+   * here should be called isolated. Doing one properly needs either a
+   * genuinely separate database or capture scoped to the individual request;
+   * neither is built, and neither is worth building to repeat UI checks that
+   * are already recorded (see the notes for round two and round four).
    *
    * FIRST WRITE PER ROW WINS, which is what `on conflict do nothing` buys:
    * a row inserted and then changed is recorded as an insert (so it is
    * deleted), and a row changed twice keeps the state before the first
    * change.
    */
-  const roleTest = roles.length === 0
-    ? 'false'
-    : `current_user = any (array[${roles.map((r) => `'${r.replace(/'/g, "''")}'`).join(', ')}]::text[])`
   /**
    * AND THE BACKEND IS RECORDED WITH EVERY ROW.
    *
@@ -300,7 +313,6 @@ export async function installCaptureHelpers(
     begin
       mine := coalesce(current_setting('tactix.capture', true), '')
               = '${runId}';
-      if not mine then mine := ${roleTest}; end if;
       if not mine then
         if tg_op = 'DELETE' then return old; end if;
         return new;
@@ -386,6 +398,29 @@ export async function beginCapture(
 ): Promise<Journal> {
   const file = opts.file ?? JOURNAL
 
+  /**
+   * THE ROLE ALLOW-LIST IS REFUSED, not ignored -- and refused BEFORE
+   * anything is created.
+   *
+   * It existed so a browser journey could capture the app's writes, and on a
+   * shared bench that meant capturing every service_role write for the
+   * length of the journey: somebody else's work undone with the test's. Ola
+   * withdrew it on 20 November.
+   *
+   * A refusal at the call site rather than a silently empty list -- and
+   * first, because a refused call that had already created the capture table
+   * leaves the bench looking like a run is in flight. The self-test caught
+   * exactly that.
+   */
+  if ((opts.roles ?? []).length > 0) {
+    throw new Error(
+      'beginCapture: a role allow-list is no longer accepted. It captured'
+      + ' every write by those roles on a shared bench, which is not scoping.'
+      + ' A browser journey needs a genuinely separate database or'
+      + ' request-level capture; neither exists, so there is no safe'
+      + ' broad-capture mode to ask for.')
+  }
+
   await c.query(`
     create table if not exists public.${AUDIT} (
       seq     bigserial primary key,
@@ -399,8 +434,8 @@ export async function beginCapture(
     )`)
   await c.query(`truncate public.${AUDIT}`)
   const runId = randomUUID()
-  const roles = opts.roles ?? []
-  await installCaptureHelpers(c, runId, roles)
+  const roles: string[] = []
+  await installCaptureHelpers(c, runId)
 
 
   const watched: string[] = []
@@ -514,8 +549,8 @@ export async function restoreFromCapture(
   const backends = [...new Set(rows.map((r) => r.backend).filter((b) => b !== null))]
   if (backends.length > 0) {
     out.push(`capture: written by ${backends.length} backend(s)`
-      + ` [${backends.join(', ')}] -- the run's own connections, or the app's`
-      + ' pool where a role allow-list was given')
+      + ` [${backends.join(', ')}] -- only connections carrying this run's tag`
+      + ' can be in here, so this is the run\'s own')
   }
   for (const t of j.watched) {
     const n = rows.filter((r) => r.tbl === t).length

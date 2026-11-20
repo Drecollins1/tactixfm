@@ -73,6 +73,51 @@ async function main() {
     Object.values(await one(sql, p))[0]
   try {
     await requireBenchServer(c, ref)
+    if (process.argv.includes('--up')) {
+      /**
+       * --up IS WITHDRAWN ON THIS BENCH, and this is the only target there
+       * is: sim/benchOnly.ts refuses every other database by design.
+       *
+       * It worked by capturing every write made by the app's roles, because
+       * PostgREST owns that connection pool and it cannot be tagged per run.
+       * On a bench other sessions share, that is not scoping: for the length
+       * of a staged journey, somebody else's service_role write would have
+       * been captured and then undone along with the test's. The round-four
+       * notes called the role allow-list "blunter" and said so out loud,
+       * which is not the same as it being safe.
+       *
+       * Ola, 20 November: "Remove or disable that broad role-capture mode on
+       * the shared bench. Do not rerun it there."
+       *
+       * WHAT WOULD BE NEEDED instead -- not built, and deliberately not:
+       *
+       *   a genuinely separate database, so there is nobody else to disturb;
+       *   or capture scoped to the individual HTTP request, which means the
+       *   app telling the database which request it is acting for.
+       *
+       * Neither is worth building to repeat UI checks that are already
+       * recorded: the signed-in journey of 20 November is written up in the
+       * round-two and round-four notes, with its limits stated, and that
+       * evidence stands as taken.
+       *
+       * --down and --state still work, because a bench left dirty by an
+       * earlier staging still has to be put back.
+       */
+      say('REFUSING: --up is withdrawn.')
+      say('')
+      say('  It captured every write by the app\'s roles (service_role and')
+      say('  friends) for the length of a staged journey. On a bench other')
+      say('  sessions share, that would capture and then UNDO their work.')
+      say('')
+      say('  --down and --state still work, for putting back a bench an')
+      say('  earlier staging left dirty.')
+      say('')
+      say('  A browser journey needs a genuinely separate database, or')
+      say('  capture scoped to one HTTP request. Neither exists here. The')
+      say('  UI checks this was for are already recorded -- see the round-two')
+      say('  and round-four notes -- and stand with their limits stated.')
+      process.exit(2)
+    }
     await c.query(`set statement_timeout = '60s'`)
 
     /** the test account's club and manager, whatever ids they got */
@@ -170,94 +215,7 @@ async function main() {
 
     const st = journalState(FILE)
 
-    if (process.argv.includes('--up')) {
-      const held = await captureRows(c)
-      const live = await captureInstalled(c)
-      if (st.kind !== 'absent' || (held ?? 0) > 0 || live.length > 0) {
-        if (st.kind !== 'absent') say(`${FILE} already exists (${st.kind}).`)
-        if ((held ?? 0) > 0) say(`public.${AUDIT} holds ${held} captured rows.`)
-        if (live.length > 0) say(`the capture trigger is live on ${live.length} tables.`)
-        say('Run --down first, or sim/loan-harness-repair.ts --apply.')
-        process.exit(2)
-      }
-      /* two counterparties, neither of them ours, with the most men */
-      const others = (await c.query(
-        `select c.id from clubs c
-          where c.id <> $1 and c.claimed_by is null
-          order by (select count(*) from players p where p.club_id=c.id) desc, c.id
-          limit 2`, [myClub])).rows as Row[]
-      if (others.length < 2) throw new Error('the bench has no two free clubs')
-      const P = String(others[0].id), Q = String(others[1].id)
-      const freeMgrs = (await c.query(
-        `select m.id from managers m
-          where m.id <> $1 and not exists (select 1 from clubs c where c.claimed_by = m.id)
-          order by m.id limit 2`, [myMgr])).rows as Row[]
-      if (freeMgrs.length < 2) throw new Error('the bench has no two spare managers')
-      const mP = String(freeMgrs[0].id), mQ = String(freeMgrs[1].id)
 
-      /**
-       * CAPTURE ON BEFORE THE FIRST CHANGE. The clubs go in `notes` only so
-       * that the later subcommands know which ones this staging claimed --
-       * nothing in the notes is used to restore anything, which the capture
-       * table decides on its own.
-       */
-      /**
-       * THE JOURNEY HAS TO CAPTURE THE APP'S WRITES, and it cannot tag the
-       * app's connections: PostgREST owns that pool and hands each request
-       * to `service_role` (sim/bench-who-writes.ts prints it). So those
-       * roles are opted in by name, which is BLUNTER than the GUC the
-       * harness uses -- while a journey is staged, another dev server
-       * writing to this bench as service_role would be captured and undone
-       * with it. That is the price of cleaning up after a real browser
-       * session, and it is why the plain harness passes no roles at all.
-       */
-      const journal = await beginCapture(c, {
-        file: FILE,
-        functions: ['transfer_window_open'],
-        notes: { myClub, P, Q },
-        roles: ['service_role', 'authenticated', 'anon', 'authenticator'],
-      })
-      await c.query(`select set_config('tactix.capture', $1, false)`, [journal.runId])
-      say(`journal written: ${FILE}`)
-      say(`   capture on: ${journal.watched.join(', ')}`)
-      say(`   this run: ${journal.runId.slice(0, 8)} (this connection)`)
-      say(`   plus the app's roles: ${journal.roles.join(', ')}`)
-      say('   WHILE THIS IS STAGED, do not let anything else write to the bench')
-      say('   as one of those roles: it would be captured and undone too.')
-      say(`   transfer_window_open recorded: ${journal.functions.length === 1}`)
-
-      await c.query(
-        `create or replace function public.transfer_window_open() returns boolean
-           language sql stable set search_path to 'public' as $f$ select true $f$`)
-      for (const [club, mgr] of [[P, mP], [Q, mQ]] as [string, string][]) {
-        await c.query(
-          `update clubs set claimed_by=$2, squad_selected_at=now() where id=$1`,
-          [club, mgr])
-      }
-      await c.query('update managers set coins = 200000 where id = any($1::uuid[])',
-        [[myMgr, mP, mQ]])
-      await c.query(
-        `update matches set status='completed'
-          where status in ('live','in_progress')
-            and (home_club_id = any($1::uuid[]) or away_club_id = any($1::uuid[]))`,
-        [[myClub, P, Q]])
-
-      say('')
-      say(`window open:        ${String(await val('select transfer_window_open()'))}`)
-      say(`our club:           ${myClub}`)
-      say(`lender to us    (P) ${P}`)
-      say(`borrower from us (Q) ${Q}`)
-      say(`our coins:          ${String(await val(
-        'select coins from managers where id=$1', [myMgr]))}`)
-      say('')
-      say('Now: --propose-to-me puts a request from US in front of P... no:')
-      say('  --propose-to-me  = P asks to borrow one of OUR men, so the test')
-      say('                     account can ACCEPT it in the real screen.')
-      say('  the browser then proposes to Q itself, and --accept-for-them')
-      say('                     answers as Q, so the test account can hand')
-      say('                     him back in the real screen.')
-      return
-    }
 
     if (st.kind !== 'present') {
       say(`${FILE} is ${st.kind}: run --up first.`)

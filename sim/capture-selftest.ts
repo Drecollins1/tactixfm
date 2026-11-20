@@ -337,7 +337,7 @@ async function main() {
         'select to_jsonb(t) as j from notifications t where t.id=$1', [doomed])
       eq('and identical on EVERY column',
         JSON.stringify(doomedAfter.j), JSON.stringify(doomedBefore.j))
-      await installCaptureHelpers(c, j1.runId, j1.roles)
+      await installCaptureHelpers(c, j1.runId)
       await dropCapture(c, j1)
       clearJournal(FILE)
       /* it was the test's own row from the start; take it away for good */
@@ -392,7 +392,7 @@ async function main() {
     ok(`and public.${AUDIT} still holds the record`, (await captureRows(c) ?? 0) > 0)
 
     /* put the real helper back and try again: the record was always sound */
-    await installCaptureHelpers(c, j2.runId, j2.roles)
+    await installCaptureHelpers(c, j2.runId)
     const ok2 = await restoreFromCapture(c, j2)
     ok('a second attempt, with the put-back working, succeeds',
       ok2.some((l) => l.startsWith('restored:')))
@@ -402,24 +402,46 @@ async function main() {
     clearJournal(FILE)
 
     /* ------------------------------------------------------------------ F */
-    rule('F. THE ROLE ALLOW-LIST, WHICH IS HOW THE APP IS CAPTURED')
+    rule('F. THE APP\'S ROLE IS NEVER CAPTURED, AND CANNOT BE ASKED FOR')
     /**
-     * The browser journey drives the app, and the app's connections are
-     * PostgREST's pool: the test cannot set a GUC on them. PostgREST hands
-     * each request to a role -- `service_role` for a service key -- so the
-     * journey opts those in by name.
+     * This section used to prove the role allow-list BOTH ways: on the list
+     * a service_role write was captured, off it was not. The capture was the
+     * point -- it was how a browser journey cleaned up after the app, whose
+     * connections PostgREST owns and the test cannot tag.
      *
-     * Proved here without a browser, because `set role service_role` is
-     * exactly what PostgREST does to the connection before running the
-     * request. Both directions: with the role on the list it is captured,
-     * and with an empty list (what the plain harness passes) it is not.
+     * It was withdrawn on 20 November, because on a bench other sessions
+     * share, capturing every write by a role for the length of a staged
+     * journey is not scoping: somebody else's work would be captured and
+     * then undone with the test's. Saying it was "blunter" was not the same
+     * as it being safe.
+     *
+     * So the assertion is inverted. A write arriving as the app's role is
+     * never recorded, and there is no argument that makes it so -- asking
+     * raises, at the call site, rather than quietly doing nothing.
+     *
+     * `set role service_role` is exactly what PostgREST does to the
+     * connection before running a request, so this is the app's write
+     * without a browser.
      */
-    for (const [label, roles, wantCaptured] of [
-      ['on the allow-list', ['service_role'], true],
-      ['with no allow-list', [], false],
-    ] as [string, string[], boolean][]) {
-      const jf = await beginCapture(c, { file: FILE, functions: [], roles })
-      /* a connection that never sets the GUC, acting as the app's role */
+    {
+      let refused: string | null = null
+      try {
+        await beginCapture(c, {
+          file: FILE, functions: [], roles: ['service_role'],
+        })
+      } catch (e) { refused = String((e as Error).message) }
+      ok('asking for a role allow-list is refused', refused !== null,
+        'it was accepted')
+      ok('and the refusal says why', /not scoping|shared bench|separate database/
+        .test(refused ?? ''), (refused ?? '').slice(0, 160))
+      eq('nothing was installed by the refused call',
+        await captureRows(c), null)
+      eq('and no journal was written', existsSync(FILE), false)
+
+      const jf = await beginCapture(c, { file: FILE, functions: [] })
+      await c.query(`select set_config('tactix.capture', $1, false)`, [jf.runId])
+      eq('a capture now has no roles at all', jf.roles.length, 0)
+
       const asApp = new Client({ connectionString: conn })
       await asApp.connect()
       await asApp.query('set role service_role')
@@ -434,21 +456,18 @@ async function main() {
           .split('\n')[0]})`)
       }
       if (wrote) {
-        const seen = Number(await val(
-          `select count(*)::int from public.${AUDIT} where row_id=$1`, [wrote]))
-        eq(`a write as service_role, ${label}`, seen > 0, wantCaptured)
-        if (!wantCaptured) {
-          /* not captured, so the clean-up must not touch it: remove it here */
-          await asApp.query('delete from notifications where id=$1', [wrote])
-        }
+        eq('a write as the app\'s role is NOT captured', await val(
+          `select count(*)::int from public.${AUDIT} where row_id=$1`, [wrote]), 0)
       }
       await asApp.query('reset role')
-      await asApp.end()
       await restoreFromCapture(c, jf)
-      if (wrote && wantCaptured) {
-        eq('and the capture removed it', await val(
-          'select count(*)::int from notifications where id=$1', [wrote]), 0)
+      if (wrote) {
+        eq('so the clean-up leaves it exactly where it is', await val(
+          'select count(*)::int from notifications where id=$1', [wrote]), 1)
+        /* it was never the capture's business, so it is ours to remove */
+        await asApp.query('delete from notifications where id=$1', [wrote])
       }
+      await asApp.end()
       await dropCapture(c, jf)
       clearJournal(FILE)
     }
