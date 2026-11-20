@@ -23,7 +23,7 @@ import { useManager } from '../../lib/useManager'
 const fmt = (n: number) => n.toLocaleString('en-GB')
 
 export default function LoansPage() {
-  const { loading: authLoading, signedIn, manager } = useManager({ requireAuth: true })
+  const { loading: authLoading, signedIn, manager, refresh } = useManager({ requireAuth: true })
   const loans = useLoans(!authLoading && signedIn)
   const [openClub, setOpenClub] = useState<LoanClub | null>(null)
   const [squad, setSquad] = useState<LoanPlayer[] | null>(null)
@@ -33,6 +33,32 @@ export default function LoansPage() {
     setSquad(null)
     if (club) setSquad(await loans.squadOf(club.id))
   }, [loans])
+
+  /**
+   * THE BALANCE IS RE-READ AFTER AN ACTION, because a fee moves coins and
+   * this page prints the total twice -- in the lede and in the sheet, where
+   * it sits directly above the box a manager types the next fee into.
+   *
+   * useLoans.load() refreshes the loans; it has no reason to know about the
+   * manager. So accepting a 25,000-coin request reloaded the lists and left
+   * "You have 200,000 coins" on screen next to a balance that was really
+   * 225,000 -- seen on the bench, signed in, after accepting through this
+   * screen. In the other direction it is worse than untidy: a manager who
+   * has just paid a fee would be told he can afford one he cannot.
+   */
+  const act = useCallback(async (
+    id: string, action: 'accept' | 'refuse' | 'withdraw' | 'return',
+  ) => {
+    await loans.act(id, action)
+    await refresh()
+    /**
+     * And the open club's list, for the same reason onAsk reloads it: it
+     * carries "you have asked for him" per man. Taking a request back from
+     * the list above left that line on the card below, so the sheet said he
+     * was already asked for when he was not.
+     */
+    if (openClub) setSquad(await loans.squadOf(openClub.id))
+  }, [loans, refresh, openClub])
 
   return (
     <main className="ln-page">
@@ -67,7 +93,7 @@ export default function LoansPage() {
             // rather than guessed at
             if (done && openClub) setSquad(await loans.squadOf(openClub.id))
           }}
-          onAct={(id, action) => void loans.act(id, action)}
+          onAct={(id, action) => void act(id, action)}
         />
       )}
     </main>

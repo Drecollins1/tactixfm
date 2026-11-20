@@ -90,19 +90,26 @@ interface Queryable {
   query(sql: string, params?: unknown[]): Promise<{ rows: unknown[]; rowCount?: number | null }>
 }
 
-export function writeJournal(j: Journal): void {
-  const dir = dirname(JOURNAL)
+/**
+ * The path is a parameter so that anything else that has to write to the
+ * bench and put it back can keep its own journal in the same shape --
+ * sim/loan-journey-stage.ts, which stages a signed-in walk through the real
+ * screens, keeps .110-bench/journey.json and restores from it with the same
+ * function. One mechanism, one set of mistakes already made.
+ */
+export function writeJournal(j: Journal, file = JOURNAL): void {
+  const dir = dirname(file)
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
-  writeFileSync(JOURNAL, JSON.stringify(j, null, 2), 'utf8')
+  writeFileSync(file, JSON.stringify(j, null, 2), 'utf8')
 }
 
-export function readJournal(): Journal | null {
-  if (!existsSync(JOURNAL)) return null
-  try { return JSON.parse(readFileSync(JOURNAL, 'utf8')) as Journal } catch { return null }
+export function readJournal(file = JOURNAL): Journal | null {
+  if (!existsSync(file)) return null
+  try { return JSON.parse(readFileSync(file, 'utf8')) as Journal } catch { return null }
 }
 
-export function clearJournal(): void {
-  if (existsSync(JOURNAL)) unlinkSync(JOURNAL)
+export function clearJournal(file = JOURNAL): void {
+  if (existsSync(file)) unlinkSync(file)
 }
 
 /** everything the phase is about to touch, read before it touches any of it */
@@ -286,9 +293,27 @@ export async function restoreFromJournal(
     const r = await c.query(sql, p)
     out.push(`${label}: ${r.rowCount ?? 0} removed (scoped to recorded ids)`)
   }
-  await gone('loans', `delete from loans where id <> all($1::uuid[])
+  /**
+   * THE NOTICES GO FIRST, and by the LOAN they are about as well as by the
+   * club they were sent to.
+   *
+   * A loan notice reaches BOTH clubs, and the other club need not be one of
+   * the journal's: proposing to a club that was not staged -- which the
+   * signed-in journey does, since the browser can ask any club in the game --
+   * leaves that club a notice about a loan row that is about to be deleted.
+   * Scoped by club alone it survived, pointing at nothing. So the loans this
+   * restore is about to remove are listed first, and their notices are
+   * removed by subject_id as well.
+   */
+  const doomed = ((await c.query(
+    `select id from loans where id <> all($1::uuid[])
       and (owner_club_id = any($2::uuid[]) or borrow_club_id = any($2::uuid[]))`,
-  [j.preLoans, j.clubIds])
+    [j.preLoans, j.clubIds])).rows as { id: string }[]).map((r) => r.id)
+  await gone('notices about those loans', `delete from notifications
+      where kind like 'loan%' and id <> all($1::uuid[]) and subject_id = any($2::uuid[])`,
+  [j.preNotifications, doomed])
+
+  await gone('loans', `delete from loans where id = any($1::uuid[])`, [doomed])
   await gone('offers', `delete from offers where id <> all($1::uuid[])
       and (from_club_id = any($2::uuid[]) or to_club_id = any($2::uuid[]))`,
   [j.preOffers, j.clubIds])
