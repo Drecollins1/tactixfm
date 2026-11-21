@@ -273,7 +273,7 @@ the straight-deal branch and one-for-one is net zero.
 ## 6. What is not settled
 
 1. **The bench suites have not been independently executed.** The source has
-   had independent review through Codex; the 545 assertions and the bench
+   had independent review through Codex; the 559 assertions and the bench
    state behind them are my execution and my report. Every harness is in
    `sim/`, each verifies its target before writing, and the rehearsal rolls
    back — so anyone can confirm them. Nobody has.
@@ -288,7 +288,27 @@ the straight-deal branch and one-for-one is net zero.
    refusing while a lender is playing. Plus `respond_offer` now taking the
    match locks, which changes no outcome.
 5. **Observations only use can settle**: the ceiling in practice, the fee cap
-   against real squad values, one agreement per pair with fifteen managers, the
-   first real rollover with a loan open. Computer clubs cannot lend or borrow —
-   `decide_offer_ai` and `ai_offers_round` have no source in the repository —
-   and the guard trigger covers them regardless.
+   against real squad values, one agreement per pair with fifteen managers.
+   Computer clubs cannot lend or borrow — `decide_offer_ai` and
+   `ai_offers_round` have no source in the repository — and the guard trigger
+   covers them regardless.
+6. **OUTSTANDING PRODUCTION VERIFICATION: the first natural rollover with
+   active loans.** Recorded as an open item, not a passed check. The rollover
+   calls `return_loans_at_rollover` BEFORE `apply_rollover`, inside a try, so
+   that a loan which cannot be returned stops the rollover rather than letting
+   it delete a club out from under a lent player (`lib/rolloverRun.ts`). That
+   ordering and that return are **bench evidence only**.
+
+   What has been tested is **not** the same thing, and must not be reported as
+   if it were. `sim/release-verify.ts` checks the *date arithmetic* —
+   `loan_returns_at()` lands at 22:00 WAT on the season's last Sunday — and
+   today's production rollover reading checks the *gate state*: no plan frozen,
+   gate opens Sun 22 Nov 22:00 WAT. **Neither exercises the return itself on
+   production data.** A correct gate instant says nothing about whether the
+   men come home when the season actually turns.
+
+   Production's gate opens ~35 hours after this release, and Ola has chosen to
+   release before it rather than wait. So the first natural rollover with loans
+   open is the first real test of that path, it happens on production, and it
+   is unverified until it has run. Nobody is watching it automatically; no
+   watcher has been started.
