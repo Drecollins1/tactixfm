@@ -556,10 +556,22 @@ export default function MarketScreen({
             <small>his club have said no</small>
           </span>
         ) : live ? (
-          <span className="mk-do waiting" aria-live="off">
+          /**
+           * 111: A BID IN IS A STATUS, NOT A DEAD END. This was a span, so
+           * a man you had already bid for could not be reached from the
+           * market at all -- and since a standing bid stops another BID and
+           * says nothing about a loan, that shut the loan out too. Same
+           * words, same place, now a way through to the chooser, which
+           * decides for itself what is still allowed.
+           */
+          <a
+            className="mk-do bid waiting"
+            href={`/club/${p.clubId}?player=${p.id}${search ? `&from=${encodeURIComponent(search)}` : ''}`}
+            onClick={rememberWhereHeWas}
+          >
             Bid in
             <small>{live.status === 'countered' ? 'they answered' : hoursLeft(live.expiresAt)}</small>
-          </span>
+          </a>
         ) : (
           <a
             className="mk-do bid"
@@ -623,10 +635,13 @@ export default function MarketScreen({
           <span className="mk-do waiting nfs">Not for sale<small>his club have said no</small></span>
         ) : p.state === 'open' ? (
           p.bid ? (
-            <span className="mk-do waiting">
+            /* the shortlist's copy of the same thing, for the same reason */
+            <a className="mk-do bid waiting"
+              href={`/club/${p.clubId}?player=${p.id}&from=${encodeURIComponent(search)}`}
+              onClick={rememberWhereHeWas}>
               Bid in
               <small>{p.bid.status === 'countered' ? 'they answered' : hoursLeft(p.bid.expiresAt)}</small>
-            </span>
+            </a>
           ) : (
             <a className="mk-do bid" href={`/club/${p.clubId}?player=${p.id}&from=${encodeURIComponent(search)}`}
               onClick={rememberWhereHeWas}>

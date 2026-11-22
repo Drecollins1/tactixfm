@@ -23,6 +23,7 @@ import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 import { whenBack } from '../../../components/LoanBoard'
 import OfferChoice from '../../../components/OfferChoice'
+import { installDevMock } from '../../../lib/devMock'
 
 /** one man as the loans route describes him (111) */
 interface LoanMan {
@@ -124,6 +125,15 @@ export default function OtherClubPage() {
    * propose_loan the Loans tab uses. Nothing about a loan is decided on this
    * page; it only asks, and shows what the database says.
    */
+  /**
+   * Scripted answers, on localhost and only when a tab has asked for them --
+   * see lib/devMock.ts. In a useState initialiser because that runs during
+   * the FIRST RENDER, before any effect on this page or in useManager, which
+   * is the only moment early enough to be in front of their fetches.
+   * It returns on any other host, so there is nothing of it on the live site.
+   */
+  useState(() => { installDevMock(); return null })
+
   const [mode, setMode] = useState<'choose' | 'buy' | 'loan'>('choose')
   const [loanFee, setLoanFee] = useState('0')
   const [loanSaid, setLoanSaid] = useState<string | null>(null)
@@ -226,7 +236,7 @@ export default function OtherClubPage() {
   /**
    * BUY AND LOAN ARE DIFFERENT QUESTIONS (111, Ola).
    *
-   * A free agent (`no_fee`) has no purchase to make here -- he is signed from
+   * A man under a resale hold (`no_fee`) has no price, so no purchase to make
    * the market -- and a man you already have a bid in for cannot be bid for
    * twice. Neither of those says anything about borrowing him, and the first
    * version of this hid the whole chooser for both, so a graduate who could

@@ -31,7 +31,8 @@ export type LoanLoad = 'idle' | 'loading' | 'ready' | 'failed'
 export interface OfferChoiceProps {
   /** his name, only for the labels a screen reader reads */
   name: string
-  /** a free agent: nothing to buy here, which says nothing about borrowing */
+  /** his resale hold is on (no_fee): no price, so no purchase -- which says
+   *  nothing about borrowing him */
   noFee: boolean
   /** a bid already in: no second bid, which also says nothing about borrowing */
   hasBid: boolean
@@ -89,7 +90,15 @@ export default function OfferChoice(p: OfferChoiceProps) {
             : p.load === 'failed' ? 'The loan terms would not load.'
             : !canBuy && canLoan
               ? (p.noFee
-                ? 'He is a free agent, so there is nothing to buy here — but he can be borrowed.'
+                /**
+                 * NOT "a free agent". `no_fee` is a resale hold, and it is
+                 * carried by a club's own academy graduate as much as by
+                 * anyone nobody owns -- calling him a free agent tells a
+                 * manager his club does not have him, which is false.
+                 * What is true is the narrow thing: no price, so no
+                 * purchase, and a loan for nothing if the rules allow it.
+                 */
+                ? 'He cannot be bought at the moment, but he may be borrowed for no fee.'
                 : 'You already have a bid in for him, so there is nothing more to buy — but he can still be borrowed.')
               : canBuy && ready && !canLoan
                 ? `Buy him outright. ${why ?? ''}`

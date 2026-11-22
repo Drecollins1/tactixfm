@@ -48,9 +48,11 @@ const CASES: Case[] = [
     terms: terms({ cap: 25000, min: 12500 }), load: 'ready', clubHuman: true,
   },
   {
-    title: 'A free-agent graduate',
-    note: 'Nothing to BUY here, and he may be borrowed for nothing. The first '
-      + 'version hid this whole chooser.',
+    title: 'A graduate under a resale hold',
+    note: 'no_fee is a resale hold: no price, so no purchase. A club\'s own '
+      + 'academy graduate carries it too, not only somebody nobody owns, which '
+      + 'is why the words are not "free agent". He may still be borrowed for '
+      + 'nothing. The first version hid this whole chooser.',
     name: 'T. Adeyemi', noFee: true, hasBid: false,
     terms: terms({ no_fee: true, cap: 0, min: 0 }), load: 'ready', clubHuman: false,
   },
