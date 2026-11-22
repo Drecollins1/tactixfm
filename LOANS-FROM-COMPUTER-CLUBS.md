@@ -5,8 +5,9 @@ applied, merged or deployed. Scope: **a human manager asks a computer club for
 a loan.** Computer clubs do not ask for players and do not borrow.
 
 Every approved loan rule stays as it is: the return date, the reserved return
-place, two in and two out, one agreement per pair per season, no academy
-players, the fee cap, the squad floor, the keeper rule.
+place, two in and two out, one agreement per pair per season, the academy
+rule exactly as 110 shipped it (§2a), the fee cap, the squad floor, the
+keeper rule.
 
 ---
 
@@ -48,11 +49,11 @@ Everything below is built from those two and from migration 110 as shipped.
 Take `ai_offers_round`'s own protections, which are already live and already
 describe what a computer club considers expendable, and keep 110's.
 
-Already enforced by `propose_loan`, unchanged — he must not be an academy
-player, must be at a club, must not already be on loan, must not be marked
-not for sale, must not be retired; the borrower must be under 28 by
-`squad_load`; the lender must keep `playable(owner) - 1 >= 18`; a goalkeeper
-needs two other keepers to stay behind.
+Already enforced by `propose_loan`, unchanged — he must be at a club, must not
+already be on loan, must not be marked not for sale, must not be retired; the
+borrower must be under 28 by `squad_load`; the lender must keep
+`playable(owner) - 1 >= 18`; a goalkeeper needs two other keepers to stay
+behind. The academy rule is §2a.
 
 Added, matching `ai_offers_round` exactly:
 
@@ -69,11 +70,72 @@ would be lendable under the rules above. The bench is 20 clubs; production is
 about 100, of which roughly 85 are unmanaged. The shape is what matters here,
 not the counts.
 
-**One new rule I recommend, and it is a product decision — see §7.1.** Leave
-at least one other free player on his **position line**: computer squads on
-the bench have a thinnest line of 2 and an average of 6, so it almost never
-bites, and when it does it stops a club being stripped of its only left-back
-by a rule that was only ever looking at the eleven.
+**One new rule I recommend, and it is a product decision — see §7.1.** It is
+set out precisely in §2b. "Leave one other man on his line", which the first
+draft of this document proposed, is **not** a protection: see why below.
+
+---
+
+## 2a. The academy rule, stated exactly
+
+110 ships one line — `if v_p.academy_club_id is not null then raise exception
+'NOT_A_SENIOR'` — and the API's squad query matches it with
+`.is('academy_club_id', null)`. Spelled out, and unchanged here:
+
+| | |
+|---|---|
+| **an unpromoted prospect** (`academy_club_id` set) | **not lendable.** He is at the academy, not in the squad |
+| **a promoted graduate** (`academy_club_id` null, `club_id` set) | **lendable like any other senior.** Promotion clears the academy link, so nothing about his past restricts him |
+| **a `no_fee` player** | **lendable, but only for nothing.** `propose_loan` already raises `NO_FEE_PLAYER` on any non-zero fee, and `answer_loan` re-checks it at acceptance |
+
+That last row is why the free-loan policy in §3 must exempt him: refusing free
+requests outright would make a `no_fee` player unborrowable, since zero is the
+only fee the rules allow for him.
+
+---
+
+## 2b. The position rule, precisely
+
+**The first draft was wrong to call "one other man on his line" a protection.**
+The lines are only four — `position_line` returns `GK`, `DEF`, `MID`, `FWD`,
+and all of `CB, LB, RB, LWB, RWB` are one line — so "one other defender
+stays" says nothing about a left-back.
+
+**But the game does not model a left-back either, and that is the point.**
+`lib/arrangeXi.ts` is explicit: a man standing in a slot on his own line
+*"loses nothing for the distance"* — `fit` is 1 at `lineGap` 0, 0.9 one line
+away and 0.75 two. **A centre-back plays left-back at full strength.** So
+"its only left-back" is not a coverage problem in this game's rules; losing a
+**line** is.
+
+The game's own measure of that is the club's shape. `clubs.selected_formation`
+holds it, `linesFor()` in `lib/aiStyle.ts` says how many men each line wants
+(4-3-3 → 4/3/3, 3-5-2 → 3/5/2, 5-3-2 → 5/3/2, 4-2-3-1 and 4-5-1 → 4/5/1,
+anything else → 4/4/2), and `rolesForShape` fills the eleven line by line.
+
+So, the smallest useful protection:
+
+> **A computer club refuses to lend a man if, afterwards, it would have fewer
+> fit free players on his line than its own selected formation needs on that
+> line.**
+
+- *fit* — `coalesce(injured_for, 0) = 0`. An injured man cannot cover, and
+  110's existing floor counts bodies, not availability.
+- *free* — `owner_club_id is null` and `academy_club_id is null`: his own
+  seniors, nobody else's.
+- *GK* — already covered, and more strictly: 110 requires **two** other
+  keepers behind, where the shape needs one.
+
+A 4-4-2 club with five defenders, two of them hurt, will not lend a defender —
+three fit defenders cannot fill four shirts. The same club lends a sixth
+midfielder without a murmur. Nothing here can force a man out of his line,
+which is the only thing the engine actually penalises.
+
+**It needs one new helper, `line_need(formation text, line text)`, mirroring
+`linesFor()` plus `GK = 1`** — a second copy of a table that already exists in
+TypeScript, so it gets the treatment `sim/loan-gate.ts` gives the return date:
+a test that walks every formation name and asserts the SQL and the TS agree,
+rather than two copies trusted to stay in step.
 
 ---
 
@@ -95,16 +157,62 @@ notification, no new scheduled sweep.
 `decide_loan_ai(p_loan)` in `judge_swap_offer`'s style — deterministic, no
 `random()`:
 
-1. **Refuse** if any protection in §2 fails, with a plain reason.
-2. **Otherwise weigh the fee against the cap.** `loan_fee_cap(rating, age)` is
-   already the ceiling. Accept when `fee >= half the cap`, refuse below it.
-3. **A free request** (`fee = 0`) is refused — *except* for a `no_fee` player,
-   whom the game already values at nothing and for whom `propose_loan` forces
-   a zero fee anyway.
+1. **Refuse** if any protection in §2, §2a or §2b fails, with a plain reason.
+2. **Otherwise weigh the fee against the minimum** defined in §3a.
+3. **Free requests** are refused, with the two exemptions in §3a.
 
 Deterministic matters: `propose_loan` already raises `ALREADY_PROPOSED`, so a
 manager cannot re-roll a refusal, and a rule he can learn is better than a
 die he cannot see.
+
+### 3a. The fee, exactly
+
+The ceiling is unchanged — `loan_fee_cap(rating, age) = least(floor(
+player_price × 0.25 / 500) × 500, 25000)`. The computer club's **minimum**:
+
+> **half the cap, rounded UP to the next 500, and never more than the cap.**
+>
+> ```sql
+> least((ceil(loan_fee_cap(r, a) / 2.0 / 500) * 500)::int, loan_fee_cap(r, a))
+> ```
+
+The `least(...)` is not decoration: it is what stops the rounding from pushing
+the minimum above the ceiling on a small cap, which would leave a player with
+no legal fee at all.
+
+Two worked examples, computed from the live functions, not by hand:
+
+| | rating 90, age 28 | rating 50, age 30 |
+|---|---|---|
+| `player_price` | 500,000 | 9,000 |
+| a quarter of it | 125,000 | 2,250 |
+| **cap** (quartered, floored to 500, then the 25,000 ceiling) | **25,000** | **2,000** |
+| half the cap | 12,500 | 1,000 |
+| rounded up to 500 | 12,500 | 1,000 |
+| **minimum fee** | **12,500** | **1,000** |
+| as a share of his price | **2.5%** | **11.1%** |
+
+**So it is not one-eighth of his price, and saying so would be wrong.** A
+quarter, halved, is an eighth only while the 25,000 ceiling is not biting.
+Measured across the range: rating 40 → **25%** of price (cap 500, minimum 500
+— the rounding makes the minimum *equal* the cap, so there is exactly one
+legal fee), 50 → 11.1%, 65 → 12.2%, 70 → 12.5%, 75 → 9.9%, 80 → 6.3%,
+85 → 4.0%, 90 → **2.5%**. The eighth holds in the middle and collapses at both
+ends.
+
+**Free loans — refused, with exactly two exemptions:**
+
+1. **A `no_fee` player.** Zero is the only fee the rules permit for him
+   (§2a), so refusing free would make him unborrowable.
+2. **A player whose cap is 0**, which happens when his price is under 2,000:
+   a quarter of it floors to nothing, so zero is again the only legal fee.
+   Reachable but rare — **186 of the 1,750 rating/age combinations**, and
+   **no senior on the bench is one today** (the lowest cap in the game is
+   1,000). Written down because an unhandled zero would otherwise refuse a
+   request no manager could ever get right.
+
+Everything else at `fee = 0` is refused: *"We will not let him go for
+nothing."*
 
 ---
 
@@ -192,20 +300,62 @@ must do everything `answer_loan` does, in the same order.
 Nothing in the return paths, the rollover, the guard trigger, the squad screen
 or the market screen needs touching.
 
+### 6a. Where the manager finds the answer later
+
+The answer is instant, but a manager who closes the tab must still be able to
+find it. Three places, none of them new:
+
+1. **His inbox.** `decide_loan_ai` inserts the same notifications
+   `answer_loan` already does — `loan_accepted` ("He is yours until the season
+   ends", linking to `/squad`) or `loan_refused` ("They will not lend you
+   him", linking to `/loans`). A computer club's answer therefore arrives
+   exactly as a manager's would.
+2. **The loans screen.** The `loans` row persists with `status` `accepted` or
+   `refused` and its `decided_at`, so "You have asked for" shows what came of
+   it.
+3. **Transfer history, unchanged.** An accepted loan writes the same
+   `transfers` row as any other — `transfer_type = 'loan'`, the fee as the
+   price, the season — because it goes through the same `loan_accept`.
+
+### 6b. Shared acceptance code, and what must cover it
+
+`loan_accept` is an engineering decision, not a product one: one copy of the
+lock order, the conditional debit, the guard bypass, the `transfers` row and
+the cancelling of other bids. Re-issuing `answer_loan` to call it is the cost.
+
+What has to be proved before it ships:
+
+- **Human-to-human loans are unchanged.** The existing 241 assertions in
+  `sim/loans.ts` run against the refactored `answer_loan` as a regression
+  suite, not as new work. Any difference is the refactor's fault.
+- **Concurrency through the real entry point.** The races are staged through
+  **`propose_loan`**, which is what the application calls — never by calling
+  `decide_loan_ai` or `loan_accept` directly. A lock-order test that starts
+  its transaction past the entry point starts it past the cycle, which is the
+  mistake that hid the `respond_offer` deadlock until it was reproduced
+  through `respond_offer` itself.
+- The cases that matter: two managers asking the same computer club's player
+  at once; a request landing as a kickoff is claimed; a request landing as the
+  club is taken over (§5); the borrower's 28th place being taken between the
+  ask and the answer.
+
 ---
 
 ## 7. The genuine decisions — these are yours
 
-1. **Position protection.** Should a computer club keep at least one other
-   free player on the same position line? *(Recommend yes. Rarely bites;
-   stops a squad being stripped of its only specialist.)*
-2. **The accept threshold.** Half the fee cap. *(Recommend. The cap is already
-   a quarter of his value, so half the cap is an eighth — cheap, but not
-   nothing.)*
-3. **Free loans.** Refused except for a `no_fee` player. *(Recommend. The
-   alternative — free because a computer club has no use for coins — makes
-   every reserve in the game free to borrow and empties the decision of
-   content.)*
+1. **Position protection — §2b.** A computer club refuses if it would be left
+   with fewer **fit free players on that man's line** than its own
+   `selected_formation` needs there. *(Recommend. It is the only coverage the
+   engine actually models: within a line, `fit` is 1 — a centre-back plays
+   left-back at full strength — and only crossing a line costs 0.9 or 0.75.)*
+2. **The minimum fee — §3a.** Half the cap, rounded **up** to the next 500,
+   never above the cap. *(Recommend. Not "an eighth of his price": that holds
+   only in the middle band, and runs from 25% of price at the bottom to 2.5%
+   at the top, where the 25,000 ceiling bites.)*
+3. **Free loans — §3a.** Refused, with exactly two exemptions: a `no_fee`
+   player, and a player whose cap rounds to 0. *(Recommend. Both are cases
+   where zero is the only fee the rules allow, so refusing would make him
+   unborrowable. Everything else pays.)*
 4. **One agreement per pair.** Applies to computer clubs automatically, so a
    manager gets one loan per computer club per season, across ~85 of them.
    *(Recommend unchanged.)*
