@@ -76,7 +76,7 @@ owner and ACL survives.
 | `sim/loans-from-ai.ts` | **49 / 0** |
 | `sim/line-need.ts` | **32 / 0** |
 | `sim/rollback-111-rehearsal.ts` | **17 / 0** |
-| the other eleven | **338 / 0** unchanged |
+| the other eleven | **346 / 0** unchanged |
 | `npm run build`, `tsc --noEmit` | clean |
 
 **Human-to-human loans are the regression suite, not new work.** The 241
