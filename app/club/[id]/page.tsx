@@ -270,6 +270,20 @@ export default function OtherClubPage() {
           : r.status === 'refused' ? (r.why ?? 'They said no.')
           : r.why ?? 'Asked. They have 24 hours to answer.')
       await loadLoanInfo()
+    } catch {
+      /**
+       * A SUBMISSION THAT CANNOT LEAVE THE PHONE MUST STILL SAY SO. There
+       * was no catch here: a fetch that rejects -- no signal, the server
+       * gone -- threw out of this function, the button went back to "Ask for
+       * him" and NOTHING appeared. A manager would tap it again, and again,
+       * with no way to tell whether the first one had gone through.
+       *
+       * Found by the dev mock the moment it started failing closed on an
+       * unscripted write: the request was refused, which is exactly what a
+       * dead connection looks like from in here, and the screen said
+       * nothing at all.
+       */
+      setLoanSaid('That did not reach them. Check your connection and try again.')
     } finally {
       setBusy(false)
     }

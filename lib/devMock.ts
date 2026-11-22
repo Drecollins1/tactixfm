@@ -8,8 +8,18 @@
  * app/club/[id], which needs a session and real data to draw anything.
  *
  * So the transport is swapped and NOTHING ELSE IS. Every line of the page's
- * own logic runs; only the answers are scripted. No credentials, no writes,
- * nothing that leaves the machine.
+ * own logic runs; only the answers are scripted.
+ *
+ * IT FAILS CLOSED. The first version ended `if (!key) return real(...)`,
+ * so anything the script forgot went straight to the real backend -- and
+ * "it is only localhost" is not isolation: the dev server holds the bench's
+ * service key, and a POST nobody scripted would have been a real write to a
+ * real database. An unscripted application request is now REFUSED and
+ * recorded, which is the behaviour that makes a missing entry a test
+ * failure instead of a silent success.
+ *
+ * Only the framework's own assets are let through, because the page cannot
+ * render without them and none of them is an API.
  *
  * THE GATE IS THE HOSTNAME, not an env var. `process.env` reaches the client
  * only through NEXT_PUBLIC_, which is a build-time string and could be wrong
@@ -17,16 +27,22 @@
  * flag lives in sessionStorage, which starts empty in every tab. Both must
  * be true, so this is dead code anywhere a manager will ever be.
  *
- * Usage, from the browser console on a localhost page:
+ * Usage, from the browser console on a localhost page. KEYS ARE
+ * `METHOD /pathname`, matched exactly -- never by substring, so one route's
+ * read and write cannot be confused for each other:
  *
  *   sessionStorage.setItem('tactix.mock', JSON.stringify({
- *     '/api/me':    [{ status: 200, body: {...} }],
- *     '/api/loans': [{ status: 500, body: {ok:false} }, { status: 200, body: {...} }],
+ *     'GET /api/me':     [{ status: 200, body: {...} }],
+ *     'GET /api/loans':  [{ status: 500, body: {...} }, { status: 200, body: {...} }],
+ *     'POST /api/loans': [{ status: 200, body: {...} }],
  *   }))
  *
  * Each entry is a QUEUE: the first call takes the first answer, the second
  * the second, and the last one repeats. That is what makes "fail, then Try
  * again, then succeed" a thing a test can actually stage.
+ *
+ * What was refused is in `window.__tactixUnexpected`. A journey that ends
+ * with anything in it has not proved what it set out to.
  */
 
 interface Scripted {
@@ -38,7 +54,23 @@ interface Scripted {
 
 interface MockWindow {
   __tactixMockOn?: boolean
-  __tactixCalls?: { url: string; method: string; at: number }[]
+  __tactixCalls?: { key: string; at: number }[]
+  /** every request that had no entry and was refused: test failures, all */
+  __tactixUnexpected?: { key: string; why: string; at: number }[]
+}
+
+/**
+ * The framework's own files, which the page needs to exist at all and none
+ * of which is an API. Everything else -- any route of this app, any
+ * Supabase host, anything on any other origin -- fails closed.
+ */
+function isFrameworkAsset(url: URL, sameOrigin: boolean): boolean {
+  if (!sameOrigin) return false
+  const p = url.pathname
+  return p.startsWith('/_next/')
+    || p.startsWith('/__nextjs')
+    || p === '/favicon.ico'
+    || /\.(js|mjs|css|map|woff2?|ttf|png|jpg|jpeg|svg|webp|ico|json)$/.test(p)
 }
 
 export function installDevMock(): void {
@@ -60,27 +92,44 @@ export function installDevMock(): void {
   const real = window.fetch.bind(window)
   w.__tactixMockOn = true
   w.__tactixCalls = []
+  w.__tactixUnexpected = []
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input
-      : input instanceof URL ? input.toString()
-      : input.url
-    const method = (init?.method ?? 'GET').toUpperCase()
-    w.__tactixCalls!.push({ url, method, at: Date.now() })
-
     /**
-     * A key may name the method -- 'POST /api/loans' -- because one route
-     * answers two different questions and a single queue shared between the
-     * read and the write would hand the submission the answer meant for the
-     * next load. Longest match wins, so the specific key beats the general.
+     * THE METHOD COMES FROM THE REQUEST WHEN THERE IS ONE. `init.method` is
+     * undefined for `fetch(new Request(url, {method:'POST'}))`, and reading
+     * only init would have called that a GET and handed it the GET's answer.
+     * init still wins when both are given, which is fetch's own rule.
      */
-    const target = `${method} ${url}`
-    const key = Object.keys(script)
-      .filter((k) => target.includes(k) || url.includes(k))
-      .sort((a, b) => b.length - a.length)[0]
-    if (!key) return real(input, init)
+    const asRequest = typeof Request !== 'undefined' && input instanceof Request
+      ? input : null
+    const href = typeof input === 'string' ? input
+      : input instanceof URL ? input.toString()
+      : asRequest ? asRequest.url
+      : String(input)
+    const method = (init?.method ?? asRequest?.method ?? 'GET').toUpperCase()
 
-    const queue = script[key]
+    const url = new URL(href, window.location.origin)
+    const sameOrigin = url.origin === window.location.origin
+    const key = `${method} ${url.pathname}`
+    w.__tactixCalls!.push({ key, at: Date.now() })
+
+    if (isFrameworkAsset(url, sameOrigin)) return real(input, init)
+
+    /* EXACT, on method and path. No substring, so GET and POST of one route
+       are two different things and a longer path cannot swallow a shorter. */
+    const queue = Object.prototype.hasOwnProperty.call(script, key)
+      ? script[key] : null
+
+    if (!queue || queue.length === 0) {
+      const why = sameOrigin
+        ? 'no entry for this route in the script'
+        : 'a request off this origin, which the mock never forwards'
+      w.__tactixUnexpected!.push({ key, why, at: Date.now() })
+      console.error('[tactix] REFUSED (unscripted):', key, '--', why)
+      throw new TypeError(`tactix dev mock refused ${key}: ${why}`)
+    }
+
     const next = queue.length > 1 ? queue.shift()! : queue[0]
     if (next.delay) await new Promise((r) => setTimeout(r, next.delay))
 
@@ -90,5 +139,6 @@ export function installDevMock(): void {
     })
   }
 
-  console.info('[tactix] dev mock installed for', Object.keys(script).join(', '))
+  console.info('[tactix] dev mock installed, failing closed. Scripted:',
+    Object.keys(script).join(' | '))
 }
