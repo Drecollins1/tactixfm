@@ -1,0 +1,154 @@
+# Migration 111 — a computer club will lend
+
+**Draft. Not applied, not merged, not deployed.** 110 is live on production
+since 22 November; this sits on top of it and changes none of its rules.
+
+---
+
+## 1. Scope
+
+A human manager may ask a **computer club** for a loan, and it answers at
+once. Computer clubs do not ask for players and do not borrow — out of scope,
+untouched.
+
+And **"Make an offer" now asks Buy or Loan**, so a man can be borrowed from
+the screen where you found him instead of only from the Loans tab.
+
+Unchanged, every one of them: the return date, the reserved return place, two
+in and two out, one agreement per pair per season, the academy rule, the fee
+cap, the 18-man floor, two keepers, the guard trigger, the rollover.
+
+## 2. What it does
+
+| | |
+|---|---|
+| **who it will lend** | not in its Starting XI, not injured, not marked unavailable — `ai_offers_round`'s own protections, which are already live — plus the cover rule below |
+| **the cover it keeps** | it refuses if it would be left with fewer **fit, free players on that man's line** than its own `selected_formation` needs there |
+| **what it wants** | **half the fee cap, rounded up to 500, never above the cap** |
+| **free** | refused, except for a `no_fee` man and for a man whose cap rounds to 0 — the two cases where zero is the only legal fee |
+| **where the fee goes** | the borrower pays; **nobody is credited**, exactly as `complete_offer` already does when a manager buys from a computer club |
+| **when** | inside the same request, the shape `make_offer` already uses for a bid |
+
+**Why the line and not the position.** `position_line` has four values and
+`CB, LB, RB, LWB, RWB` are all `DEF`, so "one other defender stays" says
+nothing about a left-back. But the game does not model a left-back either:
+`lib/arrangeXi.ts` is explicit that a man in a slot **on his own line**
+*"loses nothing for the distance"* — `fit` 1 at `lineGap` 0, 0.9 one line
+away, 0.75 two. **A centre-back plays left-back at full strength.** Losing a
+*line* is the only thing the engine penalises, and the club's own shape says
+how many each line wants.
+
+**Who counts as cover.** Men available for a league match by the game's own
+rules — not injured (`injured_for`), not serving a ban (`ban_matches`, what
+`is_suspended` reads), his own (`owner_club_id is null`), a senior
+(`academy_club_id is null`). **He is excluded by id, not by subtracting one**:
+a man already injured or suspended was never in the count, so lending him
+costs the club nothing it had.
+
+**It is not an eighth of his price.** A quarter halved is an eighth only while
+the 25,000 ceiling is not biting. From the live functions: rating 40 → 25% of
+price, 70 → 12.5%, 90 → **2.5%**.
+
+## 3. The files
+
+| | |
+|---|---|
+| `supabase/migrations/111_a_computer_club_will_lend.sql` | the migration |
+| `supabase/migrations/111_ROLLBACK.sql` | **generated** by `sim/make-111-rollback.ts`, lifting 110's two bodies out character for character |
+| `sim/loans-from-ai.ts` | the decision, 49 assertions |
+| `sim/line-need.ts` | SQL and TypeScript formation tables agree, 32 |
+| `sim/rollback-111-rehearsal.ts` | the rollback rehearsed, 17 |
+| `sim/loans.ts` § AB | the races, through `propose_loan` |
+| app | `app/api/loans/route.ts`, `lib/useLoans.ts`, `components/LoanBoard.tsx`, `app/club/[id]/page.tsx`, `app/loans/page.tsx`, `app/dev/loans/DevLoans.tsx` |
+
+New in the database: `line_need`, `loan_cover_ok`, `loan_min_fee`,
+`loan_accept`, `decide_loan_ai`, and the column `loans.decision_note`.
+Replaced: `propose_loan`, `answer_loan`. **Nothing is dropped**, so every
+owner and ACL survives.
+
+## 4. Results
+
+**All green on the bench, 15 harnesses:**
+
+| | |
+|---|---|
+| `sim/loans.ts` | **253 / 0** — the 241 that guarded 110, plus § AB |
+| `sim/loans-from-ai.ts` | **49 / 0** |
+| `sim/line-need.ts` | **32 / 0** |
+| `sim/rollback-111-rehearsal.ts` | **17 / 0** |
+| the other eleven | **338 / 0** unchanged |
+| `npm run build`, `tsc --noEmit` | clean |
+
+**Human-to-human loans are the regression suite, not new work.** The 241
+assertions written for 110 run against the refactored `answer_loan`. Five
+changed, and all five were assertions about *where* the code lives — the
+lock, the conditional debit — which moved into `loan_accept` with the accept
+half. One behaviour assertion was turned round on purpose: `a computer club
+does not lend` was 110's blanket refusal and is now `a computer club no
+longer refuses out of hand`.
+
+**Two bugs the tests caught before anyone saw them:**
+
+1. **A `no_fee` man was refused for offering the only fee he is allowed.**
+   `decide_loan_ai` compared 0 against the minimum without exempting him.
+2. **The rollback's own proof matched `loan_accept` inside `loan_accepted`** —
+   the `110-17` inside `110-17a` mistake again. It refused its own rehearsal.
+
+**The races, staged through `propose_loan`** — the entry point the application
+calls, never `decide_loan_ai` or `loan_accept`, because a test that starts
+past the entry point starts past the cycle:
+
+- two managers asking the same computer club for the same man: the second
+  **waits**, and when let through finds him gone. One loan, one transfer row,
+  one owner.
+- a request while that club is playing: `MATCH_IN_PLAY`.
+- **the takeover**, decided *after* `loan_lock` holds both club rows: a club
+  that has just gained a manager is left **pending for him**.
+
+**The lock order.** 110's `propose_loan` locked the player and nothing else.
+Now that it can accept, it would have held players and wanted matches and
+clubs while `answer_loan` held matches and clubs and wanted players — a
+cycle. So for a computer club it reads the player **unlocked** to learn whose
+he is, takes `loan_lock`, then re-reads him `for update`. A request to a
+managed club takes no club locks at all, exactly as before.
+
+## 5. Release requirements
+
+1. **110 must be applied first.** It is, since 22 November.
+2. **Fresh readings on the day**, the same three-condition settled window as
+   110: zero live or in-progress, zero overdue unplayed, 25+ minutes to the
+   next kickoff. `110_RELEASE_DAY.sql` still reads it.
+3. **Check the baseline first.** Production's `propose_loan` and `answer_loan`
+   must still be 110's own text before 111 replaces them — if a body has been
+   hand-edited in the SQL editor, the rollback would put back something that
+   was never running. `sim/make-111-rollback.ts` prints both md5s.
+4. **Dry run, then apply**, `begin … rollback;` then `begin … commit;`.
+5. **The application after the migration**, as with 110: `/api/loans` asks for
+   `loan_min_fee`, which does not exist until 111 lands.
+6. **Rollback**: `111_ROLLBACK.sql`, one transaction, every precondition a
+   `raise`. It **refuses while any request is still waiting for an answer**.
+
+**What a rollback does not undo, and this is deliberate.** A loan already
+agreed with a computer club **keeps running** — the player's owner, his
+return date and his `transfers` row are 110's columns, and `loan_close`,
+`return_loan_early` and `return_loans_at_rollover` never ask whether an owner
+has a manager. He still goes home on the Sunday. What stops is *new* requests.
+Rehearsed, not assumed.
+
+## 6. What is not settled
+
+1. **Nothing is verified on production.** Bench only, as everything here
+   always is until it ships.
+2. **The screens have not been seen rendered.** `tsc` and `npm run build` are
+   clean and the fixtures type-check, but the Buy/Loan choice on the club page
+   and the computer clubs in the loan list have not been looked at in a
+   browser. The dev fixture route `/dev/loans` renders `LoanBoard` without a
+   database; the club page needs a signed-in session against production data,
+   which is not mine to use.
+3. **The first natural rollover with active loans is still outstanding** —
+   Sunday 29 November, 22:00 WAT, recorded in `RELEASE-110-HANDOFF.md` §6.
+   111 does not change that path, and now there is a second way for a loan to
+   exist when it arrives.
+4. **The economy.** Fees paid to a computer club leave the game. Bounded —
+   25,000 cap, two loans in at a time, one agreement per club per season — but
+   it is a new sink and only use will show its size.

@@ -22,6 +22,18 @@ import { useParams, useSearchParams } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
 
+/** one man as the loans route describes him (111) */
+interface LoanMan {
+  id: string
+  cap: number
+  min: number
+  away: boolean
+  no_fee: boolean | null
+  not_for_sale: boolean | null
+  squad_role: string | null
+  asked: unknown | null
+}
+
 interface Man {
   id: string
   name: string
@@ -101,6 +113,21 @@ export default function OtherClubPage() {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
+  /**
+   * BUY OR LOAN (111, Ola). "Make an offer" used to mean one thing, and the
+   * only way to borrow was to find the man again on the Loans tab. Tapping
+   * it now asks which, and Buy is the flow that was always here, untouched.
+   *
+   * The loan side calls /api/loans -- the SAME route and therefore the same
+   * propose_loan the Loans tab uses. Nothing about a loan is decided on this
+   * page; it only asks, and shows what the database says.
+   */
+  const [mode, setMode] = useState<'choose' | 'buy' | 'loan'>('choose')
+  const [loanFee, setLoanFee] = useState('0')
+  const [loanSaid, setLoanSaid] = useState<string | null>(null)
+  const [loanInfo, setLoanInfo] = useState<Map<string, LoanMan> | null>(null)
+  const [returnsAt, setReturnsAt] = useState<string | null>(null)
+
   const load = useCallback(async () => {
     try {
       const { data } = await supabase.auth.getSession()
@@ -138,6 +165,66 @@ export default function OtherClubPage() {
   useEffect(() => {
     if (!authLoading && signedIn) void load()
   }, [authLoading, signedIn, load])
+
+  /**
+   * What the loan rules say about each man here, asked of the loans route so
+   * that the ceiling, the floor and the reasons are the database's and not a
+   * second copy of them on this page.
+   */
+  const loadLoanInfo = useCallback(async () => {
+    const { data } = await supabase.auth.getSession()
+    const t = data.session?.access_token
+    if (!t) return
+    const res = await fetch(`/api/loans?club=${clubId}`, {
+      headers: { authorization: `Bearer ${t}` },
+    })
+    const j = await res.json()
+    if (!j?.ok) return
+    const m = new Map<string, LoanMan>()
+    for (const x of (j.players ?? []) as LoanMan[]) m.set(String(x.id), x)
+    setLoanInfo(m)
+    setReturnsAt(j.returnsAt ?? null)
+  }, [clubId])
+
+  /** why he cannot be borrowed, in the order propose_loan decides it */
+  function loanBlock(id: string): string | null {
+    const info = loanInfo?.get(id)
+    if (!info) return null
+    if (info.away) return 'He is already out on loan.'
+    if (info.not_for_sale) return 'His club have marked him not for sale.'
+    if (info.squad_role === 'Starting XI') return 'He is in their starting eleven.'
+    if (info.asked) return 'You have already asked for him.'
+    return null
+  }
+
+  async function askLoan() {
+    if (!picked) return
+    setBusy(true)
+    setLoanSaid(null)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const t = data.session?.access_token
+      const res = await fetch('/api/loans', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          playerId: picked.id,
+          fee: Math.max(0, Math.round(Number(loanFee) || 0)),
+        }),
+      })
+      const j = await res.json()
+      if (!j?.ok) { setLoanSaid(String(j?.error ?? 'That did not work.')); return }
+      const r = (j.result ?? {}) as { status?: string; why?: string }
+      /* a computer club answers at once; a manager has 24 hours */
+      setLoanSaid(
+        r.status === 'accepted' ? 'Agreed. He is yours until the season ends.'
+          : r.status === 'refused' ? (r.why ?? 'They said no.')
+          : r.why ?? 'Asked. They have 24 hours to answer.')
+      await loadLoanInfo()
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function offer() {
     if (!picked) return
@@ -266,6 +353,9 @@ export default function OtherClubPage() {
                               setPicked(open ? null : p)
                               setFee(p.worth ? String(Math.round(p.worth * 1.1)) : '')
                               setNotice(null)
+                              setMode('choose')
+                              setLoanSaid(null)
+                              if (!loanInfo) void loadLoanInfo()
                             }}
                           >
                             {open ? 'Cancel' : 'Make an offer'}
@@ -274,7 +364,75 @@ export default function OtherClubPage() {
                       </div>
                     )}
 
-                    {open && (
+                    {/**
+                      * THE TWO CHOICES (111). Buy is the flow that was
+                      * always here. Loan asks the same propose_loan the
+                      * Loans tab asks, through the same route.
+                      */}
+                    {open && mode === 'choose' && (
+                      <div className="ce-form ce-two">
+                        <button className="ce-go" onClick={() => setMode('buy')}>
+                          Buy
+                        </button>
+                        <button
+                          className="ce-go"
+                          onClick={() => {
+                            setMode('loan')
+                            const info = loanInfo?.get(p.id)
+                            setLoanFee(String(
+                              info && !club?.human && !info.no_fee ? info.min : 0))
+                          }}
+                        >
+                          Loan
+                        </button>
+                        <small>
+                          Buy him outright, or borrow him until the end of the
+                          season and give him back.
+                        </small>
+                      </div>
+                    )}
+
+                    {open && mode === 'loan' && (
+                      <div className="ce-form">
+                        {loanBlock(p.id) ? (
+                          <small className="ce-said">{loanBlock(p.id)}</small>
+                        ) : (
+                          <>
+                            <label htmlFor="loanfee">Loan fee</label>
+                            <input
+                              id="loanfee"
+                              inputMode="numeric"
+                              value={loanFee}
+                              disabled={Boolean(loanInfo?.get(p.id)?.no_fee)}
+                              onChange={(e) =>
+                                setLoanFee(e.target.value.replace(/[^0-9]/g, ''))}
+                            />
+                            <button className="ce-go" onClick={() => void askLoan()}
+                              disabled={busy}>
+                              {busy ? 'Asking' : 'Ask for him'}
+                            </button>
+                            <small>
+                              He goes back on{' '}
+                              <b>{returnsAt
+                                ? new Date(returnsAt).toLocaleDateString(undefined,
+                                  { weekday: 'short', day: 'numeric', month: 'short' })
+                                : 'the last day of the season'}</b>.{' '}
+                              {loanInfo?.get(p.id)?.no_fee
+                                ? 'He can only be borrowed for nothing.'
+                                : <>Most you may offer:{' '}
+                                  <b>{fmt(loanInfo?.get(p.id)?.cap ?? 0)}</b>.{' '}
+                                  {club?.human === false && <>They will not take less
+                                    than <b>{fmt(loanInfo?.get(p.id)?.min ?? 0)}</b>,
+                                    and they answer at once.</>}</>}
+                              {' '}No refund if you send him back early.
+                            </small>
+                          </>
+                        )}
+                        {loanSaid && <small className="ce-said">{loanSaid}</small>}
+                      </div>
+                    )}
+
+                    {open && mode === 'buy' && (
                       <div className="ce-form">
                         <label htmlFor="fee">{swap ? 'Balance in coins' : 'Your offer'}</label>
                         <input
@@ -457,4 +615,10 @@ const css = `
   font-family:'Barlow Semi Condensed', system-ui, sans-serif; font-weight:700; font-size:0.95rem; cursor:pointer;
 }
 .ce-go:disabled { opacity:0.5; }
+/* BUY OR LOAN (111). Two equal taps, side by side on a phone -- big enough
+   to hit and the same size as each other, because neither is the lesser
+   choice. The caption drops below them on its own line, as every other
+   caption in this form does. */
+.ce-two .ce-go { flex:1 1 0; min-height:44px; }
+.ce-form small.ce-said { flex-basis:100%; color:var(--cream); opacity:0.95; }
 `

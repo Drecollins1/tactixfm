@@ -82,6 +82,7 @@ export default function LoansPage() {
           away={loans.away}
           made={loans.made}
           received={loans.received}
+          past={loans.past}
           notice={loans.notice}
           busy={loans.busy}
           openClub={openClub}

@@ -26,10 +26,10 @@ function nextSunday(): string {
 }
 
 const clubs: LoanClub[] = [
-  { id: 'c1', name: 'Lusaka Warriors', tier: 'Elite', badge: null, league: 'Elite League 1' },
-  { id: 'c2', name: 'Da Newbreed FC', tier: 'Bronze', badge: null, league: 'Bronze League 1' },
-  { id: 'c3', name: 'Flaming F/C', tier: 'Gold', badge: null, league: 'Gold League 1' },
-  { id: 'c4', name: 'Jesus is lord', tier: 'Bronze', badge: null, league: 'Bronze League 2' },
+  { id: 'c1', name: 'Lusaka Warriors', tier: 'Elite', badge: null, league: 'Elite League 1', human: true },
+  { id: 'c2', name: 'Da Newbreed FC', tier: 'Bronze', badge: null, league: 'Bronze League 1', human: true },
+  { id: 'c3', name: 'Flaming F/C', tier: 'Gold', badge: null, league: 'Gold League 1', human: false },
+  { id: 'c4', name: 'Jesus is lord', tier: 'Bronze', badge: null, league: 'Bronze League 2', human: false },
 ]
 
 const row = (o: Partial<LoanRow>): LoanRow => ({
@@ -42,7 +42,7 @@ const row = (o: Partial<LoanRow>): LoanRow => ({
 const man = (o: Partial<LoanPlayer>): LoanPlayer => ({
   id: 'p0', name: 'A Player', age: 24, position: 'CM', overall_rating: 68,
   squad_role: 'Reserve', injured_for: 0, no_fee: false, not_for_sale: false,
-  owner_club_id: null, cap: 12000, away: false, asked: null, ...o,
+  owner_club_id: null, cap: 12000, min: 6000, away: false, asked: null, ...o,
 })
 
 export default function DevLoans() {

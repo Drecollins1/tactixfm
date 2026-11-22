@@ -47,7 +47,11 @@ const MESSAGES: Record<string, string> = {
   ON_LOAN: 'He is on loan, so he cannot be moved.',
   NOT_FOR_SALE: 'His club have marked him not for sale.',
   GONE: 'He has retired.',
-  NOT_MANAGED: 'That club has no manager, and only managers agree loans.',
+  /* 111: a computer club answers now. This is left for the one case that
+     remains -- a BORROWER with no manager, which only a broken session
+     could produce -- and reworded so it no longer says computer clubs
+     refuse, which they do not. */
+  NOT_MANAGED: 'Only a managed club can borrow a player.',
   BAD_FEE: 'Offer a real amount, or nothing.',
   NO_FEE_PLAYER: 'He costs nothing, so he can only be borrowed for nothing.',
   FEE_TOO_HIGH: 'That is more than the limit for him.',
@@ -141,11 +145,23 @@ export async function GET(request: Request) {
        * second chance to disagree with it.
        */
       const caps = new Map<string, number>()
+      const mins = new Map<string, number>()
       for (const p of players ?? []) {
         const { data: cap } = await supabaseAdmin.rpc('loan_fee_cap', {
           p_rating: p.overall_rating, p_age: p.age,
         })
         caps.set(String(p.id), Number(cap ?? 0))
+        /**
+         * AND WHAT A COMPUTER CLUB WANTS (111), asked of the database for
+         * the same reason: loan_min_fee is what decide_loan_ai measures the
+         * offer against, and `half, rounded up, never above the cap` written
+         * out again here would be a second chance to disagree with it.
+         * A no_fee man is the one exemption and is shown as nothing.
+         */
+        const { data: min } = await supabaseAdmin.rpc('loan_min_fee', {
+          p_rating: p.overall_rating, p_age: p.age,
+        })
+        mins.set(String(p.id), p.no_fee ? 0 : Number(min ?? 0))
       }
 
       const { data: asked } = await supabaseAdmin
@@ -168,6 +184,7 @@ export async function GET(request: Request) {
         players: (players ?? []).map((p) => ({
           ...p,
           cap: caps.get(String(p.id)) ?? 0,
+          min: mins.get(String(p.id)) ?? 0,
           asked: pending.get(String(p.id)) ?? null,
           away: Boolean(p.owner_club_id),
         })),
@@ -179,15 +196,18 @@ export async function GET(request: Request) {
     }
 
     /**
-     * EVERY MANAGED CLUB IN THE GAME, every league and every tier, which is
-     * the approved requirement and the one thing the market screen cannot
-     * show. A computer club is left out because propose_loan refuses one:
-     * decide_offer_ai and ai_offers_round have no source in this repository.
+     * EVERY CLUB IN THE GAME, every league and every tier, which is the
+     * approved requirement and the one thing the market screen cannot show.
+     *
+     * 111 TOOK THE FILTER OUT. Computer clubs used to be left out here
+     * because propose_loan refused them outright, while this screen's own
+     * lede promised "any club, in any league or any tier" -- the gap Ola
+     * asked to close. decide_loan_ai answers for them now, so they belong in
+     * the list. `human` tells them apart and the screen says which is which.
      */
     const { data: clubs } = await supabaseAdmin
       .from('clubs')
       .select('id, name, league_tier, badge_color, claimed_by')
-      .not('claimed_by', 'is', null)
       .order('name')
 
     const { data: memberships } = await supabaseAdmin
@@ -201,7 +221,7 @@ export async function GET(request: Request) {
 
     const { data: loans } = await supabaseAdmin
       .from('loans')
-      .select('id, player_id, owner_club_id, borrow_club_id, fee, status, player_name, owner_club_name, borrow_club_name, proposed_at, expires_at, decided_at, returned_at')
+      .select('id, player_id, owner_club_id, borrow_club_id, fee, status, player_name, owner_club_name, borrow_club_name, proposed_at, expires_at, decided_at, returned_at, decision_note')
       .or(`owner_club_id.eq.${mine.id},borrow_club_id.eq.${mine.id}`)
       .order('proposed_at', { ascending: false })
       .limit(60)
@@ -218,6 +238,10 @@ export async function GET(request: Request) {
         .map((c) => ({
           id: c.id, name: c.name, tier: c.league_tier, badge: c.badge_color,
           league: leagueOf.get(String(c.id))?.name ?? null,
+          /* 111: the list is every club now, so the screen has to say which
+             kind each one is -- a manager has 24 hours to answer, a computer
+             club answers while you wait */
+          human: Boolean(c.claimed_by),
         })),
       /** men of mine who are away, and men of theirs who are here */
       out: live.filter((l) => l.owner_club_id === mine.id),

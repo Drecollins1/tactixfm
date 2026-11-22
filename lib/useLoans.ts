@@ -29,6 +29,8 @@ export interface LoanRow {
   borrow_club_name: string | null
   expires_at: string | null
   returned_at: string | null
+  /** 111: why a computer club said no, kept on the row */
+  decision_note?: string | null
 }
 
 export interface LoanClub {
@@ -37,6 +39,13 @@ export interface LoanClub {
   tier: string | null
   badge: string | null
   league: string | null
+  /**
+   * 111. Managed by a person, who has 24 hours to answer, or a computer
+   * club, which answers while you wait. The screen says which, because the
+   * two are a different thing to do and waiting for one that will never
+   * reply is the worst of the two to get wrong.
+   */
+  human: boolean
 }
 
 export interface LoanPlayer {
@@ -52,6 +61,13 @@ export interface LoanPlayer {
   owner_club_id: string | null
   /** the most this manager may offer for him, from loan_fee_cap */
   cap: number
+  /**
+   * 111: the least a COMPUTER club will take, from loan_min_fee -- half the
+   * cap, rounded up to 500, never above it. 0 for a no_fee man, who may only
+   * ever be borrowed for nothing. Meaningless at a managed club, which makes
+   * up its own mind, and the screen only shows it for a computer one.
+   */
+  min: number
   /** already somebody else's borrowed man */
   away: boolean
   asked: { id: string; fee: number } | null
@@ -73,6 +89,13 @@ export function useLoans(ready: boolean) {
   const [away, setAway] = useState<LoanRow[]>([])
   const [made, setMade] = useState<LoanRow[]>([])
   const [received, setReceived] = useState<LoanRow[]>([])
+  /**
+   * 111: WHAT CAME OF THE ONES ALREADY ANSWERED. A computer club answers
+   * while you wait, so the answer used to exist only in the reply to one
+   * request -- gone the moment the tab closed. The route has always returned
+   * `past`; nothing read it. Now the screen does.
+   */
+  const [past, setPast] = useState<LoanRow[]>([])
 
   const load = useCallback(async () => {
     const t = await token()
@@ -89,6 +112,7 @@ export function useLoans(ready: boolean) {
     setAway(j.out ?? [])
     setMade(j.made ?? [])
     setReceived(j.received ?? [])
+    setPast(j.past ?? [])
   }, [])
 
   useEffect(() => { if (ready) void load() }, [ready, load])
@@ -124,7 +148,7 @@ export function useLoans(ready: boolean) {
 
   return {
     loading, notice, busy, returnsAt, clubId, clubs,
-    here, away, made, received,
+    here, away, made, received, past,
     reload: load, squadOf, send,
     ask: (playerId: string, fee: number) => send({ playerId, fee }),
     act: (loanId: string, action: 'accept' | 'refuse' | 'withdraw' | 'return') =>
