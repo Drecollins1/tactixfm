@@ -21,6 +21,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
+import { whenBack } from '../../../components/LoanBoard'
+import OfferChoice from '../../../components/OfferChoice'
 
 /** one man as the loans route describes him (111) */
 interface LoanMan {
@@ -127,7 +129,31 @@ export default function OtherClubPage() {
   const [loanSaid, setLoanSaid] = useState<string | null>(null)
   const [loanInfo, setLoanInfo] = useState<Map<string, LoanMan> | null>(null)
   const [returnsAt, setReturnsAt] = useState<string | null>(null)
+  const [loanLoad, setLoanLoad] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle')
+  /** whether the club being looked at is managed, from the loans route */
+  const [loanClubHuman, setLoanClubHuman] = useState<boolean | null>(null)
 
+  const loadLoanInfo = useCallback(async () => {
+    setLoanLoad('loading')
+    try {
+      const { data } = await supabase.auth.getSession()
+      const t = data.session?.access_token
+      if (!t) { setLoanLoad('failed'); return }
+      const res = await fetch(`/api/loans?club=${clubId}`, {
+        headers: { authorization: `Bearer ${t}` },
+      })
+      const j = await res.json()
+      if (!j?.ok) { setLoanLoad('failed'); return }
+      const m = new Map<string, LoanMan>()
+      for (const x of (j.players ?? []) as LoanMan[]) m.set(String(x.id), x)
+      setLoanInfo(m)
+      setReturnsAt(j.returnsAt ?? null)
+      setLoanClubHuman(j.club?.human ?? null)
+      setLoanLoad('ready')
+    } catch {
+      setLoanLoad('failed')
+    }
+  }, [clubId])
   const load = useCallback(async () => {
     try {
       const { data } = await supabase.auth.getSession()
@@ -147,12 +173,26 @@ export default function OtherClubPage() {
       setPlayers(men)
       setOwnSquad((body.ownSquad ?? []) as Man[])
 
-      // open the composer for the man the market sent us to
+      /**
+       * Open the chooser for the man the market sent us to.
+       *
+       * 111: THE TERMS ARE FETCHED HERE TOO. They used to be fetched only
+       * when the button was tapped, so arriving from the market -- which is
+       * the whole point of `?player=` -- opened the panel with no cap, no
+       * floor and no return date, and the Loan side had nothing to show.
+       *
+       * And the gate is `not_for_sale` alone now. `no_fee` and an existing
+       * bid stop a PURCHASE, not a loan, and skipping the open for them left
+       * a borrowable man with no way in from this screen.
+       */
       if (wanted) {
         const him = men.find((m) => m.id === wanted)
-        if (him && !him.offer && !him.no_fee && !him.not_for_sale) {
+        if (him && !him.not_for_sale) {
           setPicked(him)
+          setMode('choose')
+          setLoanSaid(null)
           setFee(him.worth ? String(Math.round(him.worth * 1.1)) : '')
+          void loadLoanInfo()
         }
       }
     } catch {
@@ -160,42 +200,41 @@ export default function OtherClubPage() {
     } finally {
       setLoading(false)
     }
-  }, [clubId, wanted])
+  }, [clubId, wanted, loadLoanInfo])
 
   useEffect(() => {
     if (!authLoading && signedIn) void load()
   }, [authLoading, signedIn, load])
 
   /**
-   * What the loan rules say about each man here, asked of the loans route so
-   * that the ceiling, the floor and the reasons are the database's and not a
-   * second copy of them on this page.
+   * Why he cannot be borrowed, in the order propose_loan decides it.
+   *
+   * `undefined` means NOT KNOWN YET, which is a different thing from "he can
+   * be": until the terms are loaded nothing is offered and nothing is
+   * submitted. A page that guessed here would be guessing about a payment.
    */
-  const loadLoanInfo = useCallback(async () => {
-    const { data } = await supabase.auth.getSession()
-    const t = data.session?.access_token
-    if (!t) return
-    const res = await fetch(`/api/loans?club=${clubId}`, {
-      headers: { authorization: `Bearer ${t}` },
-    })
-    const j = await res.json()
-    if (!j?.ok) return
-    const m = new Map<string, LoanMan>()
-    for (const x of (j.players ?? []) as LoanMan[]) m.set(String(x.id), x)
-    setLoanInfo(m)
-    setReturnsAt(j.returnsAt ?? null)
-  }, [clubId])
-
-  /** why he cannot be borrowed, in the order propose_loan decides it */
-  function loanBlock(id: string): string | null {
+  function loanBlock(id: string): string | null | undefined {
     const info = loanInfo?.get(id)
-    if (!info) return null
+    if (!info) return undefined
     if (info.away) return 'He is already out on loan.'
     if (info.not_for_sale) return 'His club have marked him not for sale.'
     if (info.squad_role === 'Starting XI') return 'He is in their starting eleven.'
     if (info.asked) return 'You have already asked for him.'
     return null
   }
+
+  /**
+   * BUY AND LOAN ARE DIFFERENT QUESTIONS (111, Ola).
+   *
+   * A free agent (`no_fee`) has no purchase to make here -- he is signed from
+   * the market -- and a man you already have a bid in for cannot be bid for
+   * twice. Neither of those says anything about borrowing him, and the first
+   * version of this hid the whole chooser for both, so a graduate who could
+   * be borrowed for nothing had no way to be asked for from this screen at
+   * all. Each limit now applies to its own button.
+   */
+  const canBuy = (p: Man) => !p.not_for_sale && !p.no_fee && !p.offer
+  const canLoan = (p: Man) => !p.not_for_sale && loanBlock(p.id) === null
 
   async function askLoan() {
     if (!picked) return
@@ -338,15 +377,21 @@ export default function OtherClubPage() {
                           disabled control that might work on a second tap
                           would be a worse lie than no control at all.
                         */}
-                        {p.not_for_sale ? (
-                          <span className="ce-bid nfs">Not for sale</span>
-                        ) : p.offer ? (
+                        {/**
+                          * 111: a standing bid is still SHOWN, but it no
+                          * longer replaces the way in -- it stops another
+                          * bid, not a loan.
+                          */}
+                        {p.offer && (
                           <span className="ce-bid">
                             {p.offer.status === 'countered'
                               ? `They want ${fmt(Number(p.offer.counter_fee))}`
                               : `You bid ${fmt(p.offer.fee)}`}
                           </span>
-                        ) : p.no_fee ? null : (
+                        )}
+                        {p.not_for_sale ? (
+                          <span className="ce-bid nfs">Not for sale</span>
+                        ) : (
                           <button
                             className="ce-pill"
                             onClick={() => {
@@ -355,7 +400,7 @@ export default function OtherClubPage() {
                               setNotice(null)
                               setMode('choose')
                               setLoanSaid(null)
-                              if (!loanInfo) void loadLoanInfo()
+                              if (loanLoad !== 'ready') void loadLoanInfo()
                             }}
                           >
                             {open ? 'Cancel' : 'Make an offer'}
@@ -368,68 +413,30 @@ export default function OtherClubPage() {
                       * THE TWO CHOICES (111). Buy is the flow that was
                       * always here. Loan asks the same propose_loan the
                       * Loans tab asks, through the same route.
+                      *
+                      * The chooser and the loan panel live in
+                      * components/OfferChoice.tsx so that /dev/offer can
+                      * render the real thing rather than a copy of it.
                       */}
-                    {open && mode === 'choose' && (
-                      <div className="ce-form ce-two">
-                        <button className="ce-go" onClick={() => setMode('buy')}>
-                          Buy
-                        </button>
-                        <button
-                          className="ce-go"
-                          onClick={() => {
-                            setMode('loan')
-                            const info = loanInfo?.get(p.id)
-                            setLoanFee(String(
-                              info && !club?.human && !info.no_fee ? info.min : 0))
-                          }}
-                        >
-                          Loan
-                        </button>
-                        <small>
-                          Buy him outright, or borrow him until the end of the
-                          season and give him back.
-                        </small>
-                      </div>
-                    )}
-
-                    {open && mode === 'loan' && (
-                      <div className="ce-form">
-                        {loanBlock(p.id) ? (
-                          <small className="ce-said">{loanBlock(p.id)}</small>
-                        ) : (
-                          <>
-                            <label htmlFor="loanfee">Loan fee</label>
-                            <input
-                              id="loanfee"
-                              inputMode="numeric"
-                              value={loanFee}
-                              disabled={Boolean(loanInfo?.get(p.id)?.no_fee)}
-                              onChange={(e) =>
-                                setLoanFee(e.target.value.replace(/[^0-9]/g, ''))}
-                            />
-                            <button className="ce-go" onClick={() => void askLoan()}
-                              disabled={busy}>
-                              {busy ? 'Asking' : 'Ask for him'}
-                            </button>
-                            <small>
-                              He goes back on{' '}
-                              <b>{returnsAt
-                                ? new Date(returnsAt).toLocaleDateString(undefined,
-                                  { weekday: 'short', day: 'numeric', month: 'short' })
-                                : 'the last day of the season'}</b>.{' '}
-                              {loanInfo?.get(p.id)?.no_fee
-                                ? 'He can only be borrowed for nothing.'
-                                : <>Most you may offer:{' '}
-                                  <b>{fmt(loanInfo?.get(p.id)?.cap ?? 0)}</b>.{' '}
-                                  {club?.human === false && <>They will not take less
-                                    than <b>{fmt(loanInfo?.get(p.id)?.min ?? 0)}</b>,
-                                    and they answer at once.</>}</>}
-                              {' '}No refund if you send him back early.
-                            </small>
-                          </>
-                        )}
-                        {loanSaid && <small className="ce-said">{loanSaid}</small>}
-                      </div>
+                    {open && (
+                      <OfferChoice
+                        name={p.name}
+                        noFee={Boolean(p.no_fee)}
+                        hasBid={Boolean(p.offer)}
+                        terms={loanInfo?.get(p.id) ?? null}
+                        load={loanLoad}
+                        clubHuman={loanClubHuman}
+                        back={whenBack(returnsAt)}
+                        coins={Number(manager?.coins ?? 0)}
+                        busy={busy}
+                        mode={mode}
+                        fee={loanFee}
+                        said={loanSaid}
+                        onMode={setMode}
+                        onFee={setLoanFee}
+                        onAsk={() => void askLoan()}
+                        onRetry={() => void loadLoanInfo()}
+                      />
                     )}
 
                     {open && mode === 'buy' && (

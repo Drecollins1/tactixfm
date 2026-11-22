@@ -103,6 +103,8 @@ button.ln-card:disabled { cursor: default; opacity: 0.5; }
   font-variant-numeric: tabular-nums; }
 .ln-warn { margin: 10px 0 0; font-size: 0.82rem; opacity: 0.8; line-height: 1.45; }
 .ln-none { margin: 0 0 10px; font-size: 0.88rem; opacity: 0.55; }
+/* only /dev/loans uses this, to separate its two boards */
+.ln-rule { border: 0; border-top: 1px solid rgba(255,255,255,0.14); margin: 26px 0 14px; }
 @media (prefers-color-scheme: light) {
   .ln-card, .ln-badge, .ln-btn, .ln-said { background: rgba(0,0,0,0.06); }
   .ln-btn.go { background: #1f7a3f; color: #fff; }

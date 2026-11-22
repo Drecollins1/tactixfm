@@ -526,6 +526,7 @@ declare
   v_id     uuid;
   v_until  timestamptz;
   v_ai     boolean;
+  v_locked uuid;        -- the club the locks were actually taken on
 begin
   if not transfer_window_open() then raise exception 'WINDOW_SHUT'; end if;
 
@@ -541,8 +542,9 @@ begin
   if v_ai is null then raise exception 'NOT_AT_A_CLUB'; end if;
 
   if v_ai then
-    perform loan_lock(array[least(v_p.club_id, v_borrow.id),
-                            greatest(v_p.club_id, v_borrow.id)]);
+    v_locked := v_p.club_id;
+    perform loan_lock(array[least(v_locked, v_borrow.id),
+                            greatest(v_locked, v_borrow.id)]);
   end if;
 
   select * into v_p from players where id = p_player for update;
@@ -556,8 +558,29 @@ begin
     raise exception 'GONE';
   end if;
 
+  /**
+   * HE MUST STILL BE AT THE CLUB THE LOCKS WERE TAKEN ON.
+   *
+   * This is the check the comment above used to promise and not make. The
+   * locks were taken on v_locked, read BEFORE the lock and therefore from a
+   * snapshot that another transaction may have moved on: a sale completing
+   * in that gap leaves this one holding two clubs that have nothing to do
+   * with where he now is, and everything below -- the squad counts, the
+   * match check, the pair rule -- would then be asked about the wrong club
+   * entirely, unlocked. Checking claimed_by alone does not catch it, because
+   * the club he moved to may be a computer club too.
+   *
+   * So it is compared by id, and a move refuses rather than relocks: taking
+   * a second pair of club locks here, after holding one pair, is how a lock
+   * order becomes a cycle. The manager asks again and the second attempt
+   * locks the right pair from the start.
+   */
+  if v_locked is not null and v_p.club_id is distinct from v_locked then
+    raise exception 'LOAN_CHANGED';
+  end if;
+
   select * into v_owner from clubs where id = v_p.club_id;
-  /* he must not have moved clubs between the unlocked read and the lock */
+  /* and the club must not have changed hands in that same gap */
   if v_ai and v_owner.claimed_by is not null then v_ai := false; end if;
   if (not v_ai) and v_owner.claimed_by is null then raise exception 'LOAN_CHANGED'; end if;
 

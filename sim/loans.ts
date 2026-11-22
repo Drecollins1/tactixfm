@@ -1737,6 +1737,77 @@ async function main() {
         }
       }
 
+      rule('AC. HE MOVES CLUB BETWEEN THE READ AND THE LOCK (111)')
+      /**
+       * propose_loan reads the player UNLOCKED to learn whose he is, takes
+       * loan_lock on that pair, and only then re-reads him for update. The
+       * gap between those two is real: a sale completing in it leaves this
+       * transaction holding two clubs that have nothing to do with where he
+       * now is -- and every count below, the squad sizes, the match check,
+       * the pair rule, would be asked about the wrong club, unlocked.
+       *
+       * The first version of 111 only re-checked claimed_by, which does not
+       * catch it at all when the club he moved to is a computer club too.
+       *
+       * STAGED BY HOLDING THE LOCK, not by guessing at timing: c2 takes the
+       * very locks propose_loan will want, moves him while c is stuck on
+       * them, and commits. c then wakes inside propose_loan, past its first
+       * read, which is exactly the window being tested.
+       */
+      if (!aiClub) {
+        say('   (skipped: no computer club to stage it with)')
+      } else {
+        const ai = String(aiClub)
+        const mover = String(await val(c,
+          `select p.id from players p
+            where p.club_id=$1 and p.academy_club_id is null and p.owner_club_id is null
+              and p.position <> 'GK' and coalesce(p.squad_role,'') <> 'Starting XI'
+              and coalesce(p.injured_for,0)=0 and coalesce(p.not_for_sale,false)=false
+            order by p.overall_rating asc limit 1`, [ai]))
+        const elsewhere = String(await val(c,
+          `select id from clubs where id <> $1 and id <> $2 order by id limit 1`, [ai, B]))
+        const fee2 = Number(await val(c,
+          `select public.loan_min_fee(overall_rating, age)::int from players where id=$1`,
+          [mover]))
+        const purse = Number(await val(c, 'select coins from managers where id=$1', [mB]))
+        const loansBefore = Number(await val(c,
+          `select count(*)::int from loans where player_id=$1`, [mover]))
+        /* section AB may have used the same man -- both sections pick the
+           cheapest spare at this club -- so what is asserted is that THIS
+           attempt wrote nothing, not that nothing was ever written */
+        const movesBefore = Number(await val(c,
+          `select count(*)::int from transfers
+            where player_id=$1 and transfer_type='loan'`, [mover]))
+
+        await c2.query('begin')
+        await c2.query('select loan_lock($1::uuid[])',
+          [[ai, B].sort()])
+        await c.query('begin')
+        const stuck = await blocks(
+          'the request waits on the clubs it must lock', 'c',
+          () => c.query('select propose_loan($1,$2,$3) as r', [mB, mover, fee2]))
+        /* he is sold out from under it while it waits */
+        await c2.query('update players set club_id=$2 where id=$1', [mover, elsewhere])
+        await c2.query('commit')
+        const out = await stuck.p
+        ok('and when it wakes it refuses: he is not where it locked',
+          !out.ok && /LOAN_CHANGED/.test(String(out.err?.message ?? '')),
+          out.ok ? 'it was allowed' : String(out.err?.message ?? '').split('\n')[0])
+        try { await c.query('rollback') } catch { /* nothing open */ }
+
+        eq('no coins moved', await val(c,
+          'select coins from managers where id=$1', [mB]), purse)
+        eq('no loan was written', await val(c,
+          `select count(*)::int from loans where player_id=$1`, [mover]), loansBefore)
+        eq('and no loan transfer either', await val(c,
+          `select count(*)::int from transfers
+            where player_id=$1 and transfer_type='loan'`, [mover]), movesBefore)
+        eq('he is where the other transaction put him', await val(c,
+          'select club_id from players where id=$1', [mover]), elsewhere)
+        eq('and nobody is on loan because of it', await val(c,
+          'select count(*)::int from players where owner_club_id=$1', [ai]), 0)
+      }
+
       /* leave nothing open behind us; the journal puts the rest back */
       await c.query('select return_loans_at_rollover()')
       eq('every loan this phase opened is closed', await val(c,
