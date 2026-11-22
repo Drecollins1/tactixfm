@@ -247,3 +247,7 @@ lib/engine/match-engine.before.ts
 !.release/instructions/*.jpg
 !.release/instructions/*.md
 .transfer-attribution/
+
+# the recording of what the bench held before 110 was spliced onto it, so a
+# function can be put back one at a time. A local capture, not source.
+/.110-bench/

@@ -1,385 +1,585 @@
 /**
- * Tactix FM — the rollback rehearsal for PR #21, on the bench
+ * Tactix FM — the COMPLETE rollback rehearsal: production's baseline, then
+ * 110, then the whole rollback, with assertions.
  *
- *   npx --yes tsx sim/rollback-rehearsal.ts new     with the NEW build up
- *   npx --yes tsx sim/rollback-rehearsal.ts old     with the OLD build up
- *   npx --yes tsx sim/rollback-rehearsal.ts compare read-only, either build
- *   npx --yes tsx sim/rollback-rehearsal.ts tidy    drop the snapshot tables
+ *   npx --yes tsx sim/rollback-rehearsal.ts
  *
- * THE BENCH ONLY, migration 107 left applied, and both phases go through the
- * app's own routes with a real manager's token -- never a direct write.
+ * THE BENCH ONLY, AND IT CHANGES NOTHING. Everything happens inside one
+ * transaction that always rolls back. DDL is transactional in Postgres --
+ * `create or replace function`, `alter table add/drop column`, `create
+ * table`, `drop table`, `create/drop trigger` all included -- so the bench
+ * is untouched whether this passes or fails, and there is no clean-up to get
+ * wrong. (The committing half of sim/loans.ts cannot work this way because
+ * it needs two connections to prove a lock; nothing here does.)
  *
- * WHAT IT IS FOR. The release package says a rollback keeps every saved
- * choice and that the game ignores it. That is read from the code on `main`.
- * This plays it out: the new build writes `press` and `bringout` into
- * `players.instruction` AND into a live match's orders, the snapshot of
- * section 3b is taken, and then the CURRENT PRODUCTION CODE is put in front
- * of exactly that state and asked to do ordinary things.
+ * WHY IT EXISTS. The earlier rehearsal ran the rollback's DROPS and called
+ * it tested. Step C1 -- the ten captured definitions -- was a comment, so
+ * not one body was ever restored, and the thing most likely to go wrong went
+ * unexercised. Ola, 20 November: "Do not describe that as a complete
+ * rollback test."
  *
- * For each stored value it records what the old build actually does --
- * ignores it, preserves it, or clears it -- including when the manager saves
- * an order that has nothing to do with instructions.
+ * WHAT IT PROVES, in order:
  *
- * `new` leaves .rollback-rehearsal.json so `old` works on the same men.
+ *   1. production's captured bodies install, and are what the capture says
+ *   2. 110 applies on top of them, all 24 splices landing
+ *   3. a real loan can be agreed, with a fee, so there is ownership, money
+ *      and history to put at risk
+ *   4. the complete rollback runs -- step 0, step A, C1 from the capture,
+ *      C2's assertion, and every drop
+ *   5. and afterwards: every body, owner and ACL back to the captured
+ *      baseline; no loan ownership anywhere; the history kept; and the
+ *      PURCHASE, COUNTER-PAYMENT, SWAP and TAKEOVER paths working again --
+ *      including the one behaviour only a pre-110 body has.
  */
 import { Client } from 'pg'
-import { createClient } from '@supabase/supabase-js'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { requireBenchConnection, requireBenchServer } from './benchOnly'
+import { statements, statementsNoTx } from './sqlStatements'
 
-const BASE = process.env.TACTIX_BASE ?? 'http://localhost:3100'
-const CRON = process.env.CRON_SECRET ?? 'bench-only-not-a-secret'
-const STATE = '.rollback-rehearsal.json'
-const STAGED = '.live-instruction.json'
+const CSV = 'supabase/migrations/110_CAPTURE_PRODUCTION.csv'
+const MIGRATION = 'supabase/migrations/110_a_player_can_be_borrowed.sql'
+const ROLLBACK = 'supabase/migrations/110_ROLLBACK.sql'
+const PRODUCTION_BODIES = 'supabase/migrations/110_ROLLBACK_PRODUCTION.sql'
 
-const MID = ['CDM', 'CM', 'CAM', 'LM', 'RM']
-const DEF = ['CB', 'LB', 'RB']
+const SPLICED = ['buy_player', 'complete_offer', 'make_offer', 'offer_for_star',
+  'player_state', 'promote_prospect', 'replace_squad', 'respond_offer',
+  'sell_player', 'set_not_for_sale']
 
-type Man = { id: string; name: string; position: string; plays: string | null }
-type State = {
-  matchId: string; clubId: string; email: string; password: string
-  savedPress: Man; savedBring: Man; livePress: Man; liveBring: Man; bystander: Man
-}
-
-let failures = 0
-function note(what: string, ok: boolean | null, detail = '') {
-  if (ok === false) failures++
-  const mark = ok === null ? '--  ' : ok ? 'ok  ' : 'FAIL'
-  console.log(`   ${mark}  ${what}${detail ? `  -- ${detail}` : ''}`)
-}
+const LOAN_FNS = ['squad_load', 'playable', 'loan_fee_cap', 'rollover_gate_at',
+  'loan_returns_at', 'loan_lock', 'loan_match_in_play', 'loan_close',
+  'propose_loan', 'answer_loan', 'return_loan_early',
+  'return_loans_at_rollover', 'expire_loans', 'name_the_loan',
+  'players_on_loan_guard', 'one_def', 'splice_once']
 
 function env() {
   for (const file of ['.env.test.local', '.env.local']) {
-    let text = ''
-    try { text = readFileSync(file, 'utf8') } catch { continue }
-    for (const line of text.split(/\r?\n/)) {
+    let t = ''
+    try { t = readFileSync(file, 'utf8') } catch { continue }
+    for (const line of t.split(/\r?\n/)) {
       const m = /^([A-Z_]+)=(.*)$/.exec(line.trim())
       if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^"|"$/g, '')
     }
   }
 }
 
-async function main() {
-  env()
-  const phase = process.argv[2] ?? 'compare'
-  const conn = process.env.TEST_PG as string
-  const ref = requireBenchConnection(conn)
-  const db = new Client({ connectionString: conn })
-  await db.connect()
-  try {
-    await requireBenchServer(db, ref)
+let pass = 0
+let fail = 0
+const say = (s = '') => console.log(s)
+const rule = (s: string) => { say(); say(s); say('-'.repeat(s.length)) }
+const ok = (name: string, cond: boolean, got = '') => {
+  if (cond) pass++; else fail++
+  say(`   ${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '   -- ' + got}`)
+}
+const eq = (name: string, got: unknown, want: unknown) =>
+  ok(name, String(got) === String(want), `got ${String(got)}, wanted ${String(want)}`)
+const md5 = (s: string) => createHash('md5').update(s, 'utf8').digest('hex')
 
-    /* ------------------------------------------------ who we are working on */
+type Row = Record<string, unknown>
 
-    let state: State
-    if (phase === 'new') {
-      const staged = JSON.parse(readFileSync(STAGED, 'utf8')) as
-        { clubId: string; matchId: string; email: string }
-      // the password is printed by the staging harness; it is also the only
-      // thing not recorded, so it is read back out of the recording folder
-      const password = process.env.BENCH_LIVE_PASSWORD ?? ''
-      if (!password) throw new Error('set BENCH_LIVE_PASSWORD to the password the staging harness printed')
-      const xi = (await db.query(
-        `select id, name, position, plays from players
-          where club_id = $1 and squad_role = 'Starting XI' order by position, id`,
-        [staged.clubId])).rows as Man[]
-      const mids = xi.filter((p) => MID.includes((p.plays ?? p.position)))
-      const defs = xi.filter((p) => DEF.includes((p.plays ?? p.position)))
-      if (mids.length < 2 || defs.length < 2) {
-        throw new Error(`that eleven has ${mids.length} midfielders and ${defs.length} defenders`)
-      }
-      state = {
-        matchId: staged.matchId, clubId: staged.clubId, email: staged.email, password,
-        savedPress: mids[0], livePress: mids[1],
-        savedBring: defs[0], liveBring: defs[1],
-        bystander: xi.find((p) => !['GK'].includes(p.position)
-          && ![mids[0].id, mids[1].id, defs[0].id, defs[1].id].includes(p.id))!,
-      }
-      writeFileSync(STATE, JSON.stringify(state, null, 1))
-    } else {
-      if (!existsSync(STATE)) throw new Error(`${STATE} is not here; run the "new" phase first`)
-      state = JSON.parse(readFileSync(STATE, 'utf8')) as State
+/* --------------------------------------------------------------- the CSV */
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let quoted = false
+  let i = text.charCodeAt(0) === 0xfeff ? 1 : 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { field += '"'; i += 2; continue }
+      if (ch === '"') { quoted = false; i++; continue }
+      field += ch; i++; continue
     }
-
-    const anon = createClient(
-      process.env.TEST_SUPABASE_URL as string,
-      process.env.TEST_SUPABASE_ANON_KEY as string,
-      { auth: { persistSession: false } },
-    )
-    const signed = await anon.auth.signInWithPassword({
-      email: state.email, password: state.password,
-    })
-    const token = signed.data.session?.access_token
-    if (!token) throw new Error(`could not sign in as ${state.email}: ${signed.error?.message}`)
-
-    const post = async (path: string, body: unknown) => {
-      const r = await fetch(`${BASE}${path}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify(body),
-      })
-      let json: { ok?: boolean; error?: string } = {}
-      try { json = (await r.json()) as typeof json } catch { /* html */ }
-      return { status: r.status, ok: json.ok === true, error: json.error ?? '' }
-    }
-    const get = async (path: string) => {
-      const r = await fetch(`${BASE}${path}`, { headers: { authorization: `Bearer ${token}` } })
-      const text = await r.text()
-      return { status: r.status, text }
-    }
-
-    const savedOf = async (id: string) =>
-      ((await db.query('select instruction from players where id = $1', [id]))
-        .rows[0] as { instruction: string | null } | undefined)?.instruction ?? null
-    const slotOf = async (id: string) => {
-      const r = (await db.query('select position, plays from players where id = $1', [id]))
-        .rows[0] as { position: string; plays: string | null }
-      return r.plays ?? r.position
-    }
-    const bagOf = async (id: string) => {
-      const r = (await db.query('select home_orders from matches where id = $1', [state.matchId]))
-        .rows[0] as { home_orders: Record<string, { plays?: string | null; push?: number; instruction?: string | null }> }
-      return (r.home_orders ?? {})[id]
-    }
-
-    /* =================================================== PHASE: NEW BUILD */
-
-    if (phase === 'new') {
-      console.log('THE NEW BUILD WRITES WHAT A MANAGER WOULD HAVE SAVED\n')
-
-      let r = await post('/api/squad', {
-        action: 'player', playerId: state.savedPress.id, instruction: 'press',
-      })
-      note(`saved press on ${state.savedPress.name} (${await slotOf(state.savedPress.id)})`,
-        r.ok && (await savedOf(state.savedPress.id)) === 'press', r.error || `${r.status}`)
-
-      r = await post('/api/squad', {
-        action: 'player', playerId: state.savedBring.id, instruction: 'bringout',
-      })
-      note(`saved bringout on ${state.savedBring.name} (${await slotOf(state.savedBring.id)})`,
-        r.ok && (await savedOf(state.savedBring.id)) === 'bringout', r.error || `${r.status}`)
-
-      r = await post('/api/match', {
-        id: state.matchId, action: 'orders', playerId: state.livePress.id, instruction: 'press',
-      })
-      note(`LIVE press on ${state.livePress.name} (${await slotOf(state.livePress.id)})`,
-        r.ok && (await bagOf(state.livePress.id))?.instruction === 'press', r.error || `${r.status}`)
-
-      r = await post('/api/match', {
-        id: state.matchId, action: 'orders', playerId: state.liveBring.id, instruction: 'bringout',
-      })
-      note(`LIVE bringout on ${state.liveBring.name} (${await slotOf(state.liveBring.id)})`,
-        r.ok && (await bagOf(state.liveBring.id))?.instruction === 'bringout', r.error || `${r.status}`)
-
-      console.log('\nTHE SNAPSHOT OF RELEASE.md SECTION 3b, run as written')
-      await db.query(`create table if not exists players_instruction_snapshot_107 as
-        select id, club_id, instruction, plays, squad_role, now() as taken_at
-          from players where instruction in ('press', 'bringout')`)
-      await db.query(`create table if not exists match_orders_snapshot_107 as
-        select id, status, home_orders, away_orders, now() as taken_at
-          from matches
-         where home_orders::text like '%instruction%' or away_orders::text like '%instruction%'`)
-      const counts = (await db.query(
-        `select (select count(*) from players_instruction_snapshot_107) as players,
-                (select count(*) from match_orders_snapshot_107) as matches`)).rows[0] as
-        { players: string; matches: string }
-      note(`snapshot: ${counts.players} player row(s), ${counts.matches} match row(s)`,
-        Number(counts.players) === 2 && Number(counts.matches) === 1)
-      console.log(`\nwritten to ${STATE}. Now put the OLD build on ${BASE} and run the "old" phase.`)
-    }
-
-    /* =================================================== PHASE: OLD BUILD */
-
-    if (phase === 'old') {
-      console.log('THE OLD BUILD, IN FRONT OF THAT STATE\n')
-      console.log('1. IT STILL WORKS')
-
-      let g = await get('/api/squad')
-      note('GET /api/squad answers', g.status === 200, `${g.status}`)
-      const squadSees = g.text.includes('"instruction"')
-      note(`the squad payload ${squadSees ? 'carries' : 'omits'} the instruction field`, null,
-        squadSees ? 'it is selected and sent, and the old UI draws no row for it' : 'not sent')
-
-      g = await get(`/api/match?id=${state.matchId}`)
-      note('GET /api/match answers', g.status === 200, `${g.status}`)
-
-      const minuteBefore = Number(((await db.query(
-        'select engine_state from matches where id = $1', [state.matchId]))
-        .rows[0] as { engine_state: { fromMinute: number } }).engine_state.fromMinute)
-      const tick = await fetch(`${BASE}/api/simulate-due`, {
-        method: 'POST', headers: { authorization: `Bearer ${CRON}` },
-      })
-      const tickBody = await tick.text()
-      const after = (await db.query(
-        'select status, engine_state from matches where id = $1', [state.matchId]))
-        .rows[0] as { status: string; engine_state: { fromMinute: number } | null }
-      const minuteAfter = Number(after.engine_state?.fromMinute ?? 999)
-      note(`the live match advances: minute ${minuteBefore} -> ${minuteAfter} (${after.status})`,
-        tick.status === 200 && minuteAfter > minuteBefore,
-        tick.status === 200 ? '' : tickBody.slice(0, 120))
-
-      console.log('\n2. ORDINARY ORDERS, WITH THE NEW VALUES SITTING THERE')
-
-      let r = await post('/api/match', {
-        id: state.matchId, action: 'orders', playerId: state.livePress.id, push: 1,
-      })
-      const afterPush = await bagOf(state.livePress.id)
-      note(`push on the man holding a LIVE press: ${r.ok ? 'saved' : 'REFUSED'}`, r.ok, r.error)
-      note(`   his live press afterwards: ${JSON.stringify(afterPush?.instruction ?? null)}`,
-        afterPush?.instruction === 'press')
-
-      r = await post('/api/match', {
-        id: state.matchId, action: 'orders', playerId: state.bystander.id, push: -1,
-      })
-      note(`push on an UNRELATED man: ${r.ok ? 'saved' : 'REFUSED'}`, r.ok, r.error)
-      note(`   the live press on the other man: ${JSON.stringify((await bagOf(state.livePress.id))?.instruction ?? null)}`,
-        (await bagOf(state.livePress.id))?.instruction === 'press')
-      note(`   the live bringout: ${JSON.stringify((await bagOf(state.liveBring.id))?.instruction ?? null)}`,
-        (await bagOf(state.liveBring.id))?.instruction === 'bringout')
-
-      r = await post('/api/squad', { action: 'player', playerId: state.savedPress.id, push: 1 })
-      note(`push on the SQUAD page for the man holding a saved press: ${r.ok ? 'saved' : 'REFUSED'}`,
-        r.ok, r.error)
-      note(`   his saved press afterwards: ${JSON.stringify(await savedOf(state.savedPress.id))}`,
-        (await savedOf(state.savedPress.id)) === 'press')
-
-      r = await post('/api/squad', { action: 'player', playerId: state.bystander.id, push: 1 })
-      note(`push on the squad page for an UNRELATED man: ${r.ok ? 'saved' : 'REFUSED'}`, r.ok, r.error)
-      note(`   the saved press: ${JSON.stringify(await savedOf(state.savedPress.id))}`,
-        (await savedOf(state.savedPress.id)) === 'press')
-      note(`   the saved bringout: ${JSON.stringify(await savedOf(state.savedBring.id))}`,
-        (await savedOf(state.savedBring.id)) === 'bringout')
-
-      console.log('\n3. IT WILL NOT WRITE A NEW VALUE ITSELF')
-      r = await post('/api/squad', {
-        action: 'player', playerId: state.bystander.id, instruction: 'press',
-      })
-      note(`squad route refuses "press": ${r.status}`, !r.ok && r.status === 400, r.error)
-      r = await post('/api/match', {
-        id: state.matchId, action: 'orders', playerId: state.bystander.id, instruction: 'press',
-      })
-      note(`match route refuses "press": ${r.status}`, !r.ok && r.status === 400, r.error)
-
-      console.log('\n4. A FORMATION CHANGE IN PLAY')
-      const bringSlotWas = (await bagOf(state.liveBring.id))?.plays ?? await slotOf(state.liveBring.id)
-      r = await post('/api/match', { id: state.matchId, action: 'formation', formation: '4-4-2' })
-      const bringAfter = await bagOf(state.liveBring.id)
-      note(`formation 4-4-2: ${r.ok ? 'saved' : 'REFUSED'}`, r.ok, r.error)
-      note(`   the live bringout afterwards: ${JSON.stringify(bringAfter?.instruction ?? null)}`
-        + `  (slot ${bringSlotWas} -> ${bringAfter?.plays ?? '(own)'})`,
-        bringAfter?.instruction === 'bringout')
-
-      console.log('\n5. THE TWO PATHS THAT DO CLEAR IT (deliberately, last)')
-      const slotNow = await slotOf(state.savedPress.id)
-      const line: Record<string, string[]> = {
-        CDM: ['CM', 'CAM'], CM: ['CDM', 'CAM'], CAM: ['CM', 'CDM'], LM: ['RM', 'CM'], RM: ['LM', 'CM'],
-      }
-      const moveTo = (line[slotNow] ?? ['CM'])[0]
-      r = await post('/api/squad', {
-        action: 'player', playerId: state.savedPress.id, plays: moveTo,
-      })
-      note(`squad page: moving him ${slotNow} -> ${moveTo}: ${r.ok ? 'saved' : 'REFUSED'}`, r.ok, r.error)
-      const clearedSaved = await savedOf(state.savedPress.id)
-      note(`   his saved press afterwards: ${JSON.stringify(clearedSaved)}`
-        + (clearedSaved === null ? '  CLEARED, and he is not told' : ''), null)
-
-      const liveSlot = (await bagOf(state.livePress.id))?.plays ?? await slotOf(state.livePress.id)
-      const liveTo = (line[liveSlot] ?? ['CM'])[0]
-      r = await post('/api/match', {
-        id: state.matchId, action: 'orders', playerId: state.livePress.id, plays: liveTo,
-      })
-      note(`live panel: moving him ${liveSlot} -> ${liveTo}: ${r.ok ? 'saved' : 'REFUSED'}`, r.ok, r.error)
-      const clearedLive = await bagOf(state.livePress.id)
-      note(`   his live press afterwards: ${JSON.stringify(clearedLive?.instruction ?? null)}`
-        + (clearedLive?.instruction == null ? '  CLEARED' : ''), null)
-
-      console.log('\n6. AND IT IS STILL PLAYING')
-      const t2 = await fetch(`${BASE}/api/simulate-due`, {
-        method: 'POST', headers: { authorization: `Bearer ${CRON}` },
-      })
-      const end = (await db.query('select status, engine_state from matches where id = $1',
-        [state.matchId])).rows[0] as { status: string; engine_state: { fromMinute: number } | null }
-      note(`another tick: minute ${minuteAfter} -> ${end.engine_state?.fromMinute ?? 'done'} (${end.status})`,
-        t2.status === 200)
-    }
-
-    /* ==================================================== PHASE: ADVANCE */
-
-    /**
-     * The first tick found the match stopped at 47 and left it there, which
-     * is not a stall: SECONDS_PER_MINUTE is 4, so it had already run from
-     * minute 1 to half time under this build, and half time waits for the
-     * manager. This resumes it the way he would and plays it out.
-     */
-    if (phase === 'advance') {
-      console.log('THE OLD BUILD PLAYS THE REST OF IT\n')
-      const before = (await db.query('select status, engine_state from matches where id = $1',
-        [state.matchId])).rows[0] as { status: string; engine_state: { fromMinute: number; halfTimeDone: boolean } }
-      console.log(`   at minute ${before.engine_state.fromMinute}, half time done: ${before.engine_state.halfTimeDone}`)
-
-      const r = await post('/api/match', { id: state.matchId, action: 'halftime' })
-      note(`resume from half time: ${r.ok ? 'ok' : 'REFUSED'}`, r.ok, r.error)
-
-      for (let i = 0; i < 4; i++) {
-        const t = await fetch(`${BASE}/api/simulate-due`, {
-          method: 'POST', headers: { authorization: `Bearer ${CRON}` },
-        })
-        if (t.status !== 200) { note(`tick ${i + 1}`, false, `${t.status}`); break }
-        const row = (await db.query('select status, engine_state, home_score, away_score from matches where id = $1',
-          [state.matchId])).rows[0] as
-          { status: string; engine_state: { fromMinute: number } | null; home_score: number | null; away_score: number | null }
-        console.log(`   tick ${i + 1}: minute ${row.engine_state?.fromMinute ?? '-'} status ${row.status}`
-          + (row.status === 'finished' ? `  ${row.home_score}-${row.away_score}` : ''))
-        if (row.status === 'finished') break
-      }
-      const end = (await db.query('select status, home_orders::text as t from matches where id = $1',
-        [state.matchId])).rows[0] as { status: string; t: string }
-      note(`the match got past minute ${before.engine_state.fromMinute}`,
-        Number(((await db.query('select engine_state from matches where id = $1', [state.matchId]))
-          .rows[0] as { engine_state: { fromMinute: number } | null }).engine_state?.fromMinute ?? 999)
-          > before.engine_state.fromMinute || end.status === 'finished')
-      note(`live orders at the end: ${end.t.length > 2 ? 'still there' : 'empty'}`, null, end.t.slice(0, 120))
-    }
-
-    /* ==================================================== PHASE: COMPARE */
-
-    if (phase === 'old' || phase === 'compare') {
-      console.log('\n7. AGAINST THE SNAPSHOT -- read only, no restore')
-      const rows = (await db.query(
-        `select s.id, p.name, s.plays as slot_then, p.plays as slot_now,
-                s.instruction as his_choice, p.instruction as now_holds, p.squad_role
-           from players_instruction_snapshot_107 s
-           join players p on p.id = s.id
-          order by p.name`)).rows as Record<string, string | null>[]
-      for (const r of rows) {
-        console.log(`   ${String(r.name).padEnd(22)} chose ${String(r.his_choice).padEnd(9)}`
-          + `now ${String(r.now_holds ?? 'null').padEnd(9)}`
-          + `slot ${String(r.slot_then ?? '(own)')} -> ${String(r.slot_now ?? '(own)')}`)
-      }
-      const snap = (await db.query(
-        `select home_orders::text as t from match_orders_snapshot_107 limit 1`)).rows[0] as
-        { t: string } | undefined
-      const now = (await db.query(
-        `select home_orders::text as t from matches where id = $1`, [state.matchId])).rows[0] as
-        { t: string }
-      console.log(`   live orders then: ${(snap?.t ?? '(none)').slice(0, 200)}`)
-      console.log(`   live orders now : ${now.t.slice(0, 200)}`)
-      console.log('   NOTHING WAS RESTORED. The snapshot is read, not applied.')
-    }
-
-    /* ======================================================= PHASE: TIDY */
-
-    if (phase === 'tidy') {
-      await db.query('drop table if exists players_instruction_snapshot_107')
-      await db.query('drop table if exists match_orders_snapshot_107')
-      note('snapshot tables dropped', true)
-    }
-
-    console.log(`\n${failures === 0 ? 'NOTHING UNEXPECTED' : `${failures} UNEXPECTED RESULT(S)`}`)
-    if (failures) process.exitCode = 1
-  } finally {
-    await db.end()
+    if (ch === '"') { quoted = true; i++; continue }
+    if (ch === ',') { row.push(field); field = ''; i++; continue }
+    if (ch === '\r') { i++; continue }
+    if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; i++; continue }
+    field += ch; i++
   }
+  if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row) }
+  return rows
 }
 
-main().catch((e) => { console.error('FAILED:', e.message ?? e); process.exit(1) })
+interface Captured {
+  name: string; signature: string; owner: string; acl: string
+  chars_lf: number; md5_lf: string; definition: string
+}
+
+function captured(): Map<string, Captured> {
+  const rows = parseCsv(readFileSync(CSV, 'utf8'))
+  const h = rows[0]
+  const at = (n: string) => h.indexOf(n)
+  const out = new Map<string, Captured>()
+  for (const r of rows.slice(1)) {
+    if (r.length !== h.length) continue
+    if (!String(r[at('section')]).startsWith('8.')) continue
+    out.set(r[at('item')], {
+      name: r[at('item')],
+      signature: r[at('signature')],
+      owner: r[at('owner')],
+      acl: r[at('acl')],
+      chars_lf: Number(r[at('chars_lf')]),
+      md5_lf: r[at('md5_lf')],
+      definition: r[at('definition')],
+    })
+  }
+  return out
+}
+
+async function main() {
+  env()
+  const cap = captured()
+  const conn = process.env.TEST_PG
+  const ref = requireBenchConnection(conn)
+  const c = new Client({ connectionString: conn })
+  await c.connect()
+  const one = async (sql: string, p: unknown[] = []) =>
+    ((await c.query(sql, p)).rows[0] ?? {}) as Row
+  const val = async (sql: string, p: unknown[] = []) =>
+    Object.values(await one(sql, p))[0]
+  const rows = async (sql: string, p: unknown[] = []) =>
+    (await c.query(sql, p)).rows as Row[]
+  /** a statement that MUST raise, proved without poisoning the transaction */
+  const refuses = async (name: string, code: string, sql: string, p: unknown[] = []) => {
+    await c.query('savepoint s')
+    try {
+      await c.query(sql, p)
+      await c.query('rollback to savepoint s')
+      ok(name, false, `it was allowed; expected ${code}`)
+    } catch (e) {
+      await c.query('rollback to savepoint s')
+      const m = String((e as Error).message ?? e).split('\n')[0]
+      ok(name, m.includes(code), `raised "${m}", expected ${code}`)
+    }
+  }
+  const allows = async (name: string, sql: string, p: unknown[] = []) => {
+    await c.query('savepoint s')
+    try {
+      await c.query(sql, p)
+      await c.query('release savepoint s')
+      ok(name, true)
+      return true
+    } catch (e) {
+      await c.query('rollback to savepoint s')
+      ok(name, false, String((e as Error).message ?? e).split('\n')[0])
+      return false
+    }
+  }
+
+  try {
+    await requireBenchServer(c, ref)
+    await c.query(`set statement_timeout = '300s'`)
+    eq('the capture holds all ten', cap.size, 10)
+
+    say('\nCOMPLETE ROLLBACK REHEARSAL -- one transaction, always rolled back')
+    await c.query('begin')
+
+    /* ============================================================== 1 */
+    rule('1. INSTALL PRODUCTION\'S CAPTURED BASELINE')
+    await c.query(readFileSync(PRODUCTION_BODIES, 'utf8'))
+    for (const name of SPLICED) {
+      const want = cap.get(name)!
+      const got = await one(
+        `select length(replace(prosrc, chr(13), '')) as chars_lf,
+                md5(replace(prosrc, chr(13), '')) as md5_lf,
+                pg_get_userbyid(proowner) as owner,
+                coalesce(array_to_string(proacl, ' '), 'DEFAULT') as acl,
+                oid::regprocedure::text as signature
+           from pg_proc
+          where proname=$1 and pronamespace='public'::regnamespace`, [name])
+      ok(`${name.padEnd(18)} installed and matches the capture`,
+        got.md5_lf === want.md5_lf && Number(got.chars_lf) === want.chars_lf,
+        `${got.chars_lf}/${String(got.md5_lf).slice(0, 12)} vs`
+        + ` ${want.chars_lf}/${want.md5_lf.slice(0, 12)}`)
+    }
+    /* the baseline is the thing to come back to */
+    const baseline = new Map<string, Row>()
+    for (const name of SPLICED) {
+      baseline.set(name, await one(
+        `select md5(replace(prosrc, chr(13), '')) as md5_lf,
+                pg_get_userbyid(proowner) as owner,
+                coalesce(array_to_string(proacl, ' '), 'DEFAULT') as acl,
+                oid::regprocedure::text as signature,
+                prosecdef as secdef
+           from pg_proc
+          where proname=$1 and pronamespace='public'::regnamespace`, [name]))
+    }
+    say('   baseline recorded: md5, owner, ACL, signature and security for ten')
+
+    /* ============================================================== 2 */
+    rule('2. APPLY 110 ON TOP OF IT')
+    await c.query(readFileSync(MIGRATION, 'utf8'))
+    const markers = statements(readFileSync(MIGRATION, 'utf8'))
+    void markers
+    const MARKS = ['110-1', '110-2', '110-3', '110-4', '110-5', '110-6', '110-7',
+      '110-8', '110-8b', '110-9', '110-10', '110-11', '110-12', '110-13',
+      '110-14', '110-15', '110-16', '110-17', '110-17a', '110-18', '110-19',
+      '110-20', '110-21', '110-21a']
+    const found = Number(await val(
+      `select count(*)::int from unnest($1::text[]) as m(mark)
+         join pg_proc p on p.pronamespace='public'::regnamespace
+          and position('/* ' || m.mark || ' */' in p.prosrc) > 0`, [MARKS]))
+    eq('all 24 splices landed on production\'s bodies', found, MARKS.length)
+    eq('the two columns exist', await val(
+      `select count(*)::int from information_schema.columns
+        where table_schema='public' and table_name='players'
+          and column_name in ('owner_club_id','loan_until')`), 2)
+    eq('the loans table exists', await val(
+      `select (to_regclass('public.loans') is not null)`), true)
+    eq('the guard is attached', await val(
+      `select count(*)::int from pg_trigger where tgname='players_on_loan_guard'`), 1)
+
+    /* ============================================================== 3 */
+    rule('3. AGREE A REAL LOAN, WITH A FEE, SO THERE IS SOMETHING TO LOSE')
+    await c.query(
+      `create or replace function public.transfer_window_open() returns boolean
+         language sql stable set search_path to 'public' as $f$ select true $f$`)
+    const cl = await rows(
+      `select c.id from clubs c
+        order by (select count(*) from players p where p.club_id=c.id) desc, c.id
+        limit 4`)
+    const mg = await rows('select id from managers order by id limit 4')
+    const [A, B, Cc, Dd] = cl.map((r) => String(r.id))
+    const [mA, mB, mC, mD] = mg.map((r) => String(r.id))
+    for (const [k, m] of [[A, mA], [B, mB], [Cc, mC], [Dd, mD]] as [string, string][]) {
+      await c.query(
+        `update clubs set claimed_by=$2, squad_selected_at=now() where id=$1`, [k, m])
+    }
+    await c.query('update managers set coins=500000 where id = any($1::uuid[])',
+      [[mA, mB, mC, mD]])
+    await c.query(
+      `update matches set status='completed' where status in ('live','in_progress')`)
+
+    const spoken: string[] = []
+    /**
+     * `loanAware` is not a nicety. After the rollback there IS no
+     * owner_club_id, so a picker that filters on it raises "column does not
+     * exist" -- which is how the first run of section 6 died. The whole
+     * point of section 6 is that the database is pre-110 again, so the
+     * queries in it have to be too.
+     */
+    const pick = async (club: string, loanAware = true) => {
+      const id = String(await val(
+        `select id from players
+          where club_id=$1 and academy_club_id is null and position <> 'GK'
+            ${loanAware ? 'and owner_club_id is null' : ''}
+            and coalesce(squad_role,'') <> 'Starting XI'
+            and coalesce(not_for_sale,false) = false
+            and id <> all($2::uuid[])
+          order by overall_rating desc limit 1`, [club, spoken]))
+      spoken.push(id)
+      return id
+    }
+    const lent = await pick(A)
+    const feeCap = Number(await val(
+      'select loan_fee_cap(overall_rating, age) from players where id=$1', [lent]))
+    const loanId = String(((await one(
+      'select propose_loan($1,$2,$3) as r', [mB, lent, feeCap])).r as Row).id)
+    const accepted = (await one(
+      'select answer_loan($1,$2,$3) as r', [mA, loanId, 'accept'])).r as Row
+    ok('a loan was agreed', accepted.ok === true, JSON.stringify(accepted))
+    eq('with the fee paid', accepted.fee, feeCap)
+
+    /* give him a history worth checking, as the match paths would */
+    await c.query(
+      `update players set apps=7, senior_apps_total=19, goals=3,
+              yellows_season=2, ban_matches=1, ban_since=now(),
+              ban_reason='rehearsal',
+              bans = jsonb_build_array(jsonb_build_object('matches',1,'why','rehearsal'))
+        where id=$1`, [lent])
+    const beforeRollback = await one(
+      `select club_id, owner_club_id, apps, senior_apps_total, goals,
+              yellows_season, ban_matches, bans::text as bans
+         from players where id=$1`, [lent])
+    eq('he is at the borrowing club', beforeRollback.club_id, B)
+    eq('and owned by his parent', beforeRollback.owner_club_id, A)
+    const loansBefore = Number(await val('select count(*)::int from loans'))
+    /**
+     * BY ID, NOT BY COUNT. The first version counted these here and then
+     * asserted the same count afterwards -- and failed, correctly: step A of
+     * the rollback runs return_loans_at_rollover, which WRITES a loan_return
+     * transfer and notifies both clubs. The count legitimately goes up.
+     *
+     * What "history preserved" means is that nothing already written is
+     * LOST, so the ids are what to check.
+     */
+    const xferIds = (await rows(
+      `select id from transfers where transfer_type in ('loan','loan_return')`))
+      .map((r) => String(r.id))
+    const noteIds = (await rows(
+      `select id from notifications where kind like 'loan%'`))
+      .map((r) => String(r.id))
+    say(`   ${loansBefore} loans row(s), ${xferIds.length} loan transfer(s),`
+      + ` ${noteIds.length} loan notice(s) -- recorded by id`)
+
+    /* ============================================================== 4 */
+    rule('4. THE COMPLETE ROLLBACK')
+    const rbStmts = statementsNoTx(readFileSync(ROLLBACK, 'utf8'))
+    const prodStmts = statements(readFileSync(PRODUCTION_BODIES, 'utf8'))
+    /* C1 is a comment in the file; this is where its content goes. The
+       paste-check in C2 is the next DO block after it, so inserting the
+       definitions immediately before that block is exactly the real order. */
+    const c2At = rbStmts.findIndex((s) => /still carry 110/.test(s))
+    ok('the C2 paste-check is in the file', c2At > 0, `index ${c2At}`)
+    const withPaste = [
+      ...rbStmts.slice(0, c2At),
+      ...prodStmts,
+      ...rbStmts.slice(c2At),
+    ]
+    say(`   ${rbStmts.length} rollback statements + ${prodStmts.length}`
+      + ' captured definitions pasted at C1')
+
+    let ran = 0
+    let stopped: string | null = null
+    for (const s of withPaste) {
+      try {
+        await c.query(s)
+        ran++
+      } catch (e) {
+        stopped = `${String((e as Error).message).split('\n')[0]}`
+        break
+      }
+    }
+    ok(`every statement ran (${ran} of ${withPaste.length})`,
+      stopped === null, stopped ?? '')
+    if (stopped !== null) {
+      say('   stopping here: the rest of the assertions would be meaningless')
+      await c.query('rollback')
+      say()
+      say(`${pass} passed, ${fail} failed`)
+      process.exit(1)
+    }
+
+    /* ============================================================== 5 */
+    rule('5a. THE TEN: DEFINITIONS, OWNERSHIP AND PERMISSIONS')
+    for (const name of SPLICED) {
+      const want = baseline.get(name)!
+      const got = await one(
+        `select md5(replace(prosrc, chr(13), '')) as md5_lf,
+                pg_get_userbyid(proowner) as owner,
+                coalesce(array_to_string(proacl, ' '), 'DEFAULT') as acl,
+                oid::regprocedure::text as signature,
+                prosecdef as secdef
+           from pg_proc
+          where proname=$1 and pronamespace='public'::regnamespace`, [name])
+      ok(`${name.padEnd(18)} body identical to the captured baseline`,
+        got.md5_lf === want.md5_lf,
+        `${String(got.md5_lf).slice(0, 12)} vs ${String(want.md5_lf).slice(0, 12)}`)
+      ok(`${name.padEnd(18)} owner, ACL, signature and security unchanged`,
+        got.owner === want.owner && got.acl === want.acl
+        && got.signature === want.signature && got.secdef === want.secdef,
+        `${got.owner}/${got.acl} vs ${want.owner}/${want.acl}`)
+      ok(`${name.padEnd(18)} mentions no loan object`,
+        !/110-|loan_lock|squad_load|owner_club_id|playable\(/.test(
+          String(await val('select prosrc from pg_proc where proname=$1'
+            + ` and pronamespace='public'::regnamespace`, [name]))))
+    }
+
+    rule('5b. NOTHING OF 110 IS LEFT')
+    eq('no loan columns on players', await val(
+      `select count(*)::int from information_schema.columns
+        where table_schema='public' and table_name='players'
+          and column_name in ('owner_club_id','loan_until')`), 0)
+    eq('no loans table', await val(`select (to_regclass('public.loans') is null)`), true)
+    eq('no guard trigger', await val(
+      `select count(*)::int from pg_trigger where tgname='players_on_loan_guard'`), 0)
+    const left = await rows(
+      `select proname from pg_proc
+        where pronamespace='public'::regnamespace and proname = any($1::text[])
+        order by proname`, [LOAN_FNS])
+    eq('none of the loan functions remains', left.length, 0)
+    if (left.length > 0) say(`      ${left.map((r) => r.proname).join(', ')}`)
+    eq('no loan index', await val(
+      `select count(*)::int from pg_indexes
+        where schemaname='public' and indexname='players_owner_club_id_idx'`), 0)
+
+    rule('5c. THE HISTORY IS KEPT')
+    eq('the loans table was renamed, not dropped', await val(
+      `select (to_regclass('public.loans_before_rollback_110') is not null)`), true)
+    eq('and holds every row', await val(
+      'select count(*)::int from public.loans_before_rollback_110'), loansBefore)
+    const kept = await one(
+      `select player_name, owner_club_name, borrow_club_name, fee, status
+         from public.loans_before_rollback_110 where id=$1`, [loanId])
+    ok('with the player and both club names on the row',
+      String(kept.player_name ?? '').length > 0
+      && String(kept.owner_club_name ?? '').length > 0
+      && String(kept.borrow_club_name ?? '').length > 0,
+      JSON.stringify(kept))
+    eq('and the fee that was paid', kept.fee, feeCap)
+    eq('every loan transfer written before the rollback survives', await val(
+      `select count(*)::int from transfers where id = any($1::uuid[])`,
+      [xferIds]), xferIds.length)
+    eq('every loan notice written before the rollback survives', await val(
+      `select count(*)::int from notifications where id = any($1::uuid[])`,
+      [noteIds]), noteIds.length)
+    /* and the return the rollback itself wrote is there too, which is the
+       record of him going home */
+    const nowXfers = Number(await val(
+      `select count(*)::int from transfers
+        where transfer_type in ('loan','loan_return')`))
+    ok('plus the loan_return step A wrote, so the trail is complete',
+      nowXfers > xferIds.length, `${nowXfers} vs ${xferIds.length} before`)
+    eq('and a loan_return names the right pair', await val(
+      `select count(*)::int from transfers
+        where transfer_type='loan_return' and player_id=$1
+          and from_club_id=$2 and to_club_id=$3`, [lent, B, A]), 1)
+
+    rule('5d. HIS APPEARANCES AND DISCIPLINE, UNTOUCHED')
+    const after = await one(
+      `select club_id, apps, senior_apps_total, goals, yellows_season,
+              ban_matches, bans::text as bans
+         from players where id=$1`, [lent])
+    eq('he is back at his own club', after.club_id, A)
+    eq('appearances', after.apps, beforeRollback.apps)
+    eq('senior appearances', after.senior_apps_total, beforeRollback.senior_apps_total)
+    eq('goals', after.goals, beforeRollback.goals)
+    eq('yellows this season', after.yellows_season, beforeRollback.yellows_season)
+    eq('ban matches', after.ban_matches, beforeRollback.ban_matches)
+    eq('and the bans themselves', after.bans, beforeRollback.bans)
+
+    /* ============================================================== 6 */
+    rule('6. THE EXISTING PATHS, WORKING AGAIN ON THE RESTORED BODIES')
+    /* room and money, and no loan machinery left to help */
+    const topUp = async (club: string, target: number) => {
+      let n = Number(await val(
+        'select count(*)::int from players where club_id=$1', [club]))
+      const donors = await rows(
+        `select id from players where club_id=$1 and academy_club_id is null
+            and position <> 'GK' and coalesce(squad_role,'') <> 'Starting XI'
+          order by overall_rating asc limit 30`, [Dd])
+      for (const d of donors) {
+        if (n >= target) break
+        await c.query('update players set club_id=$2 where id=$1', [d.id, club])
+        n++
+      }
+      while (n > target) {
+        const out = await val(
+          `select id from players where club_id=$1 and academy_club_id is null
+              and position <> 'GK' and coalesce(squad_role,'') <> 'Starting XI'
+            order by overall_rating asc limit 1`, [club])
+        if (!out) break
+        await c.query('update players set club_id=$2 where id=$1', [String(out), Dd])
+        n--
+      }
+      return n
+    }
+    await c.query('update managers set coins=500000 where id = any($1::uuid[])',
+      [[mA, mB, mC, mD]])
+    await topUp(B, 25)
+    await topUp(Cc, 24)
+
+    /* 6a. a straight purchase, through the door the app uses */
+    const target1 = await pick(Cc, false)
+    const o1 = String(((await one(
+      'select make_offer($1,$2,$3) as r', [mB, target1, 1500])).r as Row).id)
+    const coinsB0 = Number(await val('select coins from managers where id=$1', [mB]))
+    const coinsC0 = Number(await val('select coins from managers where id=$1', [mC]))
+    await allows('A PURCHASE completes through respond_offer',
+      'select respond_offer($1,$2,$3,$4)', [mC, o1, 'accept', null])
+    eq('the man changed clubs', await val(
+      'select club_id from players where id=$1', [target1]), B)
+    eq('the buyer paid once', await val(
+      'select coins from managers where id=$1', [mB]), coinsB0 - 1500)
+    eq('the seller was paid once', await val(
+      'select coins from managers where id=$1', [mC]), coinsC0 + 1500)
+
+    /* 6b. a counter, then the payment */
+    const target2 = await pick(Cc, false)
+    const o2 = String(((await one(
+      'select make_offer($1,$2,$3) as r', [mB, target2, 1000])).r as Row).id)
+    const countered = (await one('select respond_offer($1,$2,$3,$4) as r',
+      [mC, o2, 'counter', 2500])).r as Row
+    eq('the seller countered', countered.status, 'countered')
+    await allows('A COUNTER-PAYMENT completes',
+      'select respond_offer($1,$2,$3,$4)', [mB, o2, 'pay', null])
+    eq('and that man moved too', await val(
+      'select club_id from players where id=$1', [target2]), B)
+
+    /* 6c. a one-for-one swap */
+    const theirs = await pick(Cc, false)
+    const ours = await pick(B, false)
+    const o3 = String(await val(
+      `insert into offers (player_id, from_club_id, to_club_id, fee, swap_player_id)
+       values ($1,$2,$3,0,$4) returning id`, [theirs, B, Cc, ours]))
+    await allows('A SWAP completes', 'select complete_offer($1)', [o3])
+    eq('their man came', await val(
+      'select club_id from players where id=$1', [theirs]), B)
+    eq('and ours went', await val(
+      'select club_id from players where id=$1', [ours]), Cc)
+
+    /* 6d. a takeover */
+    const sq = JSON.stringify(Array.from({ length: 25 }, (_, i) => ({
+      name: `Rehearsal ${i}`, age: 24, position: i < 3 ? 'GK' : 'CM',
+      overall_rating: 60, potential_rating: 70, squad_role: 'Reserve',
+    })))
+    await c.query('update clubs set squad_selected_at = null where id=$1', [Dd])
+    await allows('A TAKEOVER completes', 'select replace_squad($1,$2::jsonb)', [Dd, sq])
+    eq('and the club has exactly the new 25', await val(
+      'select count(*)::int from players where club_id=$1', [Dd]), 25)
+
+    rule('6e. AND THE ONE BEHAVIOUR ONLY A PRE-110 BODY HAS')
+    /**
+     * 110 gave complete_offer a 28-player ceiling it had never had. If the
+     * right body went back, a purchase that takes a squad PAST 28 completes
+     * again -- and if the wrong body went back, it is refused with
+     * SQUAD_FULL. Nothing else in this rehearsal distinguishes the two as
+     * sharply: it is a behaviour the restored code must have and the
+     * migrated code cannot.
+     */
+    const at28 = await topUp(B, 28)
+    eq('the buyer is at 28', at28, 28)
+    const target4 = await pick(Cc, false)
+    const o4 = String(((await one(
+      'select make_offer($1,$2,$3) as r', [mB, target4, 500])).r as Row).id)
+    const went = await allows(
+      'a purchase taking the squad PAST 28 completes, as it did before 110',
+      'select respond_offer($1,$2,$3,$4)', [mC, o4, 'accept', null])
+    if (went) {
+      eq('and the squad really is 29', await val(
+        'select count(*)::int from players where club_id=$1', [B]), 29)
+    }
+    say('   (under 110 this is SQUAD_FULL. Completing is the proof that the')
+    say('   body which went back is production\'s, not the migrated one.)')
+
+    say()
+    say('   rolling the whole rehearsal back now')
+    await c.query('rollback')
+
+    /* ============================================================== 7 */
+    rule('7. AND THE BENCH IS AS IT WAS')
+    for (const [label, sql] of [
+      ['loans table', `select (to_regclass('public.loans') is not null) as x`],
+      ['renamed table gone',
+        `select (to_regclass('public.loans_before_rollback_110') is null) as x`],
+      ['owner_club_id', `select count(*)::int as x from information_schema.columns
+         where table_schema='public' and table_name='players'
+           and column_name='owner_club_id'`],
+      ['the guard', `select count(*)::int as x from pg_trigger
+         where tgname='players_on_loan_guard'`],
+      ['answer_loan', `select count(*)::int as x from pg_proc
+         where proname='answer_loan' and pronamespace='public'::regnamespace`],
+      ['110 markers', `select count(*)::int as x from pg_proc
+         where pronamespace='public'::regnamespace and prosrc like '%/* 110-%'`],
+    ] as [string, string][]) {
+      say(`   ${label.padEnd(22)} ${JSON.stringify(await val(sql))}`)
+    }
+    const win = String(await val(
+      `select pg_get_functiondef(oid) from pg_proc
+        where proname='transfer_window_open' and pronamespace='public'::regnamespace`))
+    ok('the transfer window rule is the real one again',
+      /transfer_window_open_at/.test(win) && !/select\s+true/i.test(win))
+
+    say()
+    say(`${pass} passed, ${fail} failed`)
+    process.exit(fail === 0 ? 0 : 1)
+  } finally {
+    try { await c.query('rollback') } catch { /* nothing open */ }
+    await c.end()
+  }
+}
+main().catch((e) => {
+  console.error('FAILED:', e.message ?? e, '\n', (e as Error).stack)
+  process.exit(1)
+})

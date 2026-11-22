@@ -713,6 +713,15 @@ export default function MarketScreen({
                   Offers
                   {(offers?.waiting ?? 0) > 0 && <i className="mk-count">{offers?.waiting}</i>}
                 </button>
+                {/*
+                  LOANS SIT BESIDE THE MARKET, NOT INSIDE IT (110).
+                  A link rather than a fourth tab: this screen is already
+                  built around one league's pool and one tier's prices, and
+                  loans are the opposite -- every league, every tier, no tier
+                  filter at all. Sharing the shell would mean teaching every
+                  branch above which of the two it is in.
+                */}
+                <a className="mk-tab" href="/loans">Loans</a>
               </div>
 
               {tab === 'buy' && (

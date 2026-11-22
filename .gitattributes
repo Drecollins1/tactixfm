@@ -1,0 +1,21 @@
+# Tactix FM — line endings for the files where they are evidence.
+#
+# core.autocrlf is on in this checkout, which is right for source: git stores
+# LF and hands Windows CRLF. For two kinds of file here it is wrong, because
+# the bytes ARE the point.
+#
+# THE PRODUCTION CAPTURE. 110_CAPTURE_PRODUCTION.csv is the untouched export
+# of the preflight run on production, and the rollback is generated from it.
+# Its `definition` column carries function bodies with the line endings
+# Postgres actually stored -- which on this project means CRLF, because those
+# bodies were pasted into the SQL editor from a Windows checkout. A capture
+# whose line endings git has "helpfully" normalised is no longer a capture:
+# its md5 stops matching the md5 recorded beside it, and the one comparison
+# that distinguishes "a different body" from "different newlines" is lost.
+#
+# This is the same trap recorded in the memory note on md5 and pasted bodies,
+# arriving from the other direction.
+#
+# -text tells git not to convert, in either direction, ever.
+supabase/migrations/110_CAPTURE_PRODUCTION.csv -text
+supabase/migrations/110_ROLLBACK_PRODUCTION.sql -text

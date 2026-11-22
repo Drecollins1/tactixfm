@@ -405,7 +405,14 @@ export async function GET(request: Request) {
     const { data: players, error: playerErr } = await supabaseAdmin
       .from('players')
       .select(
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, yellows_season, bans, plays, push, instruction, retiring, apps, training_focus, not_for_sale, pace, shooting, passing, defending',
+        /**
+         * owner_club_id SAYS HE IS SOMEBODY ELSE'S (110). He is in this
+         * squad and picked like anyone else -- club_id is what the eleven,
+         * the engine and the discipline all read, and it is truthful -- but
+         * the card has to say so, because he cannot be sold, swapped, marked
+         * not for sale or lent on, and he goes home at the season's end.
+         */
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, yellows_season, bans, plays, push, instruction, retiring, apps, training_focus, not_for_sale, owner_club_id, loan_until, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
@@ -614,13 +621,21 @@ export async function POST(request: Request) {
       })
       if (error) {
         const m = error.message
-        const text = m.includes('NOT_YOURS')
-          ? 'He is not in your squad any more.'
-          : m.includes('NO_PLAYER')
-            ? 'That player does not exist.'
-            : m.includes('NO_CLUB')
-              ? 'You have not claimed a club yet.'
-              : 'Could not change that just now.'
+        /* ON_LOAN is 110-14: a borrower marking someone else's man not for
+           sale would block his own return, because players_not_for_sale_guard
+           raises on any club-to-club move of a marked man. The squad screen
+           hides the button for a borrowed player, so this is the backstop --
+           and a backstop that says "could not change that just now" tells a
+           manager nothing about why. */
+        const text = m.includes('ON_LOAN')
+          ? 'He is on loan from another club, so you cannot mark him.'
+          : m.includes('NOT_YOURS')
+            ? 'He is not in your squad any more.'
+            : m.includes('NO_PLAYER')
+              ? 'That player does not exist.'
+              : m.includes('NO_CLUB')
+                ? 'You have not claimed a club yet.'
+                : 'Could not change that just now.'
         return NextResponse.json({ ok: false, error: text }, { status: 400 })
       }
       return NextResponse.json({ ok: true, result: data })

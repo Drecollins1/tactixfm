@@ -1,0 +1,92 @@
+'use client'
+
+/**
+ * Tactix FM — the Loans screen with invented data  (/dev/loans)
+ *
+ * The REAL component, not a copy of its markup: a hand-built lookalike is how
+ * a paint-order bug hid once before. Only the data is invented, and none of
+ * the buttons do anything -- no handlers are passed.
+ *
+ * It exists because the Loans screen cannot otherwise be looked at on a phone
+ * without two signed-in managers, two clubs with full squads and an open
+ * transfer window, and because the states that matter most are the awkward
+ * ones: a man who is already on loan, one in his club's eleven, one whose
+ * resale hold is still on, a fee at its ceiling, and the sheet itself.
+ */
+
+import LoanBoard, { loanCss } from '../../../components/LoanBoard'
+import type { LoanClub, LoanPlayer, LoanRow } from '../../../lib/useLoans'
+
+/** 22:00 WAT on the next Sunday, so the date on screen is a real one */
+function nextSunday(): string {
+  const d = new Date()
+  d.setUTCDate(d.getUTCDate() + ((7 - d.getUTCDay()) % 7))
+  d.setUTCHours(21, 0, 0, 0)
+  return d.toISOString()
+}
+
+const clubs: LoanClub[] = [
+  { id: 'c1', name: 'Lusaka Warriors', tier: 'Elite', badge: null, league: 'Elite League 1' },
+  { id: 'c2', name: 'Da Newbreed FC', tier: 'Bronze', badge: null, league: 'Bronze League 1' },
+  { id: 'c3', name: 'Flaming F/C', tier: 'Gold', badge: null, league: 'Gold League 1' },
+  { id: 'c4', name: 'Jesus is lord', tier: 'Bronze', badge: null, league: 'Bronze League 2' },
+]
+
+const row = (o: Partial<LoanRow>): LoanRow => ({
+  id: 'l0', player_id: 'p0', owner_club_id: 'c2', borrow_club_id: 'c1',
+  fee: 0, status: 'accepted', player_name: 'A Player',
+  owner_club_name: 'Da Newbreed FC', borrow_club_name: 'Lusaka Warriors',
+  expires_at: null, returned_at: null, ...o,
+})
+
+const man = (o: Partial<LoanPlayer>): LoanPlayer => ({
+  id: 'p0', name: 'A Player', age: 24, position: 'CM', overall_rating: 68,
+  squad_role: 'Reserve', injured_for: 0, no_fee: false, not_for_sale: false,
+  owner_club_id: null, cap: 12000, away: false, asked: null, ...o,
+})
+
+export default function DevLoans() {
+  return (
+    <main className="ln-page">
+      <style>{loanCss}</style>
+      <p className="ln-back"><a href="/market">&larr; Back to the market</a></p>
+      <h1 className="ln-title">Loans</h1>
+      <p className="ln-lede">
+        Invented data, for looking at the screen. None of these clubs, players
+        or deals are real and none of the buttons do anything.
+      </p>
+      <LoanBoard
+        coins={84500}
+        returnsAt={nextSunday()}
+        clubs={clubs}
+        received={[
+          row({ id: 'r1', player_name: 'K. Afolabi', fee: 12000,
+                owner_club_name: 'Da Newbreed FC', borrow_club_name: 'Flaming F/C',
+                status: 'pending' }),
+          row({ id: 'r2', player_name: 'O. Mensah', fee: 0,
+                borrow_club_name: 'Jesus is lord', status: 'pending' }),
+        ]}
+        here={[row({ id: 'h1', player_name: 'C. Toure', fee: 25000,
+                     owner_club_name: 'Lusaka Warriors' })]}
+        away={[row({ id: 'a1', player_name: 'I. Mokoena', fee: 7500,
+                     borrow_club_name: 'Flaming F/C' })]}
+        made={[row({ id: 'm1', player_name: 'R. Owusu', fee: 4000,
+                     owner_club_name: 'Jesus is lord', status: 'pending' })]}
+        openClub={clubs[0]}
+        squad={[
+          man({ id: 'p1', name: 'B. Taiwo', position: 'ST', overall_rating: 74, cap: 25000 }),
+          man({ id: 'p2', name: 'T. Khumalo', position: 'CB', overall_rating: 71,
+                cap: 20000, squad_role: 'Starting XI' }),
+          man({ id: 'p3', name: 'G. Afolabi', position: 'LW', overall_rating: 66,
+                cap: 12000, no_fee: true }),
+          man({ id: 'p4', name: 'C. Eze', position: 'CDM', overall_rating: 69,
+                cap: 12000, away: true, owner_club_id: 'c3' }),
+          man({ id: 'p5', name: 'O. Asante', position: 'RM', overall_rating: 64,
+                cap: 7500, not_for_sale: true }),
+          man({ id: 'p6', name: 'K. Dlamini', position: 'CAM', overall_rating: 70,
+                cap: 20000, asked: { id: 'x', fee: 2000 } }),
+        ]}
+      />
+    </main>
+  )
+}

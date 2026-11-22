@@ -1,94 +1,166 @@
 /**
- * READ ONLY. Does migration 070's VALUES list still describe the database?
+ * Tactix FM — is 110_PREFLIGHT.sql one read-only statement that returns
+ * everything in one grid?
  *
- * It re-reads the twelve rows now, re-derives the repair from the accepted
- * offers exactly as the generator did, and compares all three: the live rows,
- * the derivation, and the list already written into 070. Anything that has
- * shifted since the file was generated shows up here rather than in a
- * half-applied repair.
+ *   npx --yes tsx sim/preflight-check.ts
+ *
+ * Read-only, bench only. It asserts the three properties the file has to
+ * have before it is sent to production, because the first version failed
+ * the second one and nobody would have noticed until the CSV came back
+ * missing the rollback:
+ *
+ *   A. ONE statement. The Supabase SQL editor shows the LAST result set
+ *      only, so a file with eight statements offers eight grids and a
+ *      download button for one of them.
+ *   B. read-only: no insert, update, delete, create, alter, drop, grant,
+ *      revoke or truncate anywhere in it.
+ *   C. complete: the ten definitions are in it, whole, with their
+ *      signatures, fingerprints, owners and permissions.
  */
-import './env'
-import { supabaseAdmin as db } from '../lib/supabaseAdmin'
+import { Client } from 'pg'
 import { readFileSync } from 'node:fs'
+import { requireBenchConnection, requireBenchServer } from './benchOnly'
 
-let bad = 0
-const ok = (name: string, cond: boolean, got = '') => {
-  console.log(`  ${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  — ' + got}`)
-  if (!cond) bad++
-}
-
-;(async () => {
-  // what 070 says it will do
-  const file = readFileSync('supabase/migrations/070_the_six_swaps_say_what_was_paid.sql', 'utf8')
-  const want = [...file.matchAll(
-    /\('([0-9a-f-]{36})'::uuid,\s*(\d+),\s*'([0-9a-f-]{36})'::uuid,\s*(\d+)\)/g)]
-    .map((m) => ({ id: m[1], newPrice: Number(m[2]), newSwap: m[3], oldPrice: Number(m[4]) }))
-  ok('070 lists twelve rows', want.length === 12, String(want.length))
-
-  // the rows as they are right now
-  const { data: live } = await db.from('transfers')
-    .select('id, player_id, from_club_id, to_club_id, price, swap_with, transfer_type, created_at')
-    .in('id', want.map((w) => w.id))
-  const byId = new Map((live ?? []).map((r) => [r.id as string, r]))
-  ok('all twelve still exist', (live ?? []).length === 12, String((live ?? []).length))
-  ok('all twelve are still swaps', (live ?? []).every((r) => r.transfer_type === 'swap'))
-  ok('all twelve still have a null swap_with', (live ?? []).every((r) => r.swap_with === null),
-    `${(live ?? []).filter((r) => r.swap_with).length} already named`)
-
-  const priceDrift = want.filter((w) => Number(byId.get(w.id)?.price) !== w.oldPrice)
-  ok('every price is still the one 070 expects', priceDrift.length === 0,
-    priceDrift.map((w) => `${w.id.slice(0, 8)} ${byId.get(w.id)?.price} vs ${w.oldPrice}`).join(', '))
-
-  // each row's new swap_with must be the OTHER row of its pair
-  const pairOf = new Map<string, string[]>()
-  for (const r of live ?? []) {
-    const key = [r.from_club_id, r.to_club_id].sort().join('|') + '@' + (r.created_at as string).slice(0, 16)
-    pairOf.set(key, [...(pairOf.get(key) ?? []), r.id as string])
-  }
-  ok('they form six pairs', [...pairOf.values()].every((p) => p.length === 2) && pairOf.size === 6,
-    `${pairOf.size} group(s)`)
-
-  let crossOk = true
-  for (const [, [a, b]] of pairOf) {
-    const wa = want.find((w) => w.id === a)!
-    const wb = want.find((w) => w.id === b)!
-    if (wa.newSwap !== byId.get(b)!.player_id || wb.newSwap !== byId.get(a)!.player_id) crossOk = false
-  }
-  ok('each row will name the other man of its own pair', crossOk, 'a swap_with points at the wrong player')
-
-  // the fee must land on the row going TO the buyer named in the accepted offer
-  const ids = [...new Set((live ?? []).map((r) => r.player_id as string))]
-  const { data: offers } = await db.from('offers')
-    .select('player_id, swap_player_id, from_club_id, fee, counter_fee, status')
-    .in('player_id', ids).eq('status', 'accepted')
-  let feeOk = true
-  const detail: string[] = []
-  for (const [, [a, b]] of pairOf) {
-    const ra = byId.get(a)!, rb = byId.get(b)!
-    const o = (offers ?? []).find((x) =>
-      [ra.player_id, rb.player_id].includes(x.player_id as string) &&
-      [ra.player_id, rb.player_id].includes(x.swap_player_id as string))
-    if (!o) { feeOk = false; detail.push(`${a.slice(0, 8)} no offer`); continue }
-    const agreed = Number(o.counter_fee ?? o.fee)
-    const bought = [ra, rb].find((r) => r.player_id === o.player_id)!
-    const given = [ra, rb].find((r) => r.player_id === o.swap_player_id)!
-    const wB = want.find((w) => w.id === bought.id)!
-    const wG = want.find((w) => w.id === given.id)!
-    if (wB.newPrice !== Math.max(agreed, 0) || wG.newPrice !== Math.max(-agreed, 0) ||
-        bought.to_club_id !== o.from_club_id) {
-      feeOk = false
-      detail.push(`${bought.id.slice(0, 8)} agreed ${agreed} -> ${wB.newPrice}/${wG.newPrice}`)
+function env() {
+  for (const file of ['.env.test.local', '.env.local']) {
+    let t = ''
+    try { t = readFileSync(file, 'utf8') } catch { continue }
+    for (const line of t.split(/\r?\n/)) {
+      const m = /^([A-Z_]+)=(.*)$/.exec(line.trim())
+      if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^"|"$/g, '')
     }
   }
-  ok('the fee lands on the club the offer says paid it', feeOk, detail.join(', '))
+}
 
-  const kept = want.filter((w) => w.newPrice > 0).length
-  ok('six rows keep a fee, six go to zero', kept === 6 && want.filter((w) => w.newPrice === 0).length === 6,
-    `${kept} keep a fee`)
+const SPLICED = ['complete_offer', 'make_offer', 'respond_offer', 'sell_player',
+  'buy_player', 'offer_for_star', 'promote_prospect', 'set_not_for_sale',
+  'player_state', 'replace_squad']
 
-  console.log('')
-  console.log(bad === 0
-    ? 'The database still matches 070 exactly. Safe to run the block.'
-    : `${bad} check(s) failed — do not run the block.`)
-  process.exit(bad === 0 ? 0 : 1)
-})()
+let pass = 0
+let fail = 0
+const say = (s = '') => console.log(s)
+const rule = (s: string) => { say(); say(s); say('-'.repeat(s.length)) }
+const ok = (name: string, cond: boolean, got = '') => {
+  if (cond) pass++; else fail++
+  say(`   ${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '   -- ' + got}`)
+}
+const eq = (name: string, got: unknown, want: unknown) =>
+  ok(name, String(got) === String(want), `got ${String(got)}, wanted ${String(want)}`)
+
+type Row = Record<string, unknown>
+
+async function main() {
+  env()
+  const file = 'supabase/migrations/110_PREFLIGHT.sql'
+  const sql = readFileSync(file, 'utf8')
+
+  rule('A. ONE STATEMENT, AND IT IS A SELECT')
+  /* strip comments, then count statement terminators */
+  const bare = sql.split(/\r?\n/).filter((l) => !/^\s*--/.test(l)).join('\n')
+  const stmts = bare.split(/;\s*(?:\r?\n|$)/).map((s) => s.trim()).filter(Boolean)
+  eq('exactly one statement', stmts.length, 1)
+  ok('and it begins with `with` or `select`', /^(with|select)\b/i.test(stmts[0] ?? ''),
+    (stmts[0] ?? '').slice(0, 40))
+
+  rule('B. READ-ONLY')
+  /**
+   * SCAN THE CODE, NOT THE PROSE.
+   *
+   * The first version of this scan read the file with only whole-line `--`
+   * comments removed, and reported `create` and `drop` -- both of which were
+   * English, in a block comment and in a string literal respectively ("a
+   * whole CREATE OR REPLACE FUNCTION statement", "RESTORE this instead of
+   * dropping it"). A read-only check that cannot tell a verb from a word
+   * about a verb will cry wolf on every file worth commenting.
+   *
+   * So block comments and single-quoted literals come out first. What is
+   * left is the SQL.
+   */
+  const code = bare
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')   // block comments
+    .replace(/--[^\n]*/g, ' ')           // trailing line comments
+    .replace(/'(?:[^']|'')*'/g, "''")    // string literals
+  const verbs = ['insert into', 'update', 'delete from', 'create', 'alter',
+    'drop', 'truncate', 'grant', 'revoke', 'set_config', 'nextval',
+    'do ', 'call ', 'copy ']
+  for (const v of verbs) {
+    const re = new RegExp(`(^|[^a-z_])${v.trim().replace(/ /g, '\\s+')}\\b`, 'i')
+    const m = code.match(re)
+    ok(`no ${v.trim()}`, m === null, JSON.stringify(m?.[0] ?? ''))
+  }
+  ok('and what is left really is SQL (pg_get_functiondef survives the strip)',
+    /pg_get_functiondef/.test(code))
+
+  rule('C. IT RETURNS EVERYTHING, IN ONE GRID')
+  const conn = process.env.TEST_PG
+  const ref = requireBenchConnection(conn)
+  const c = new Client({ connectionString: conn })
+  await c.connect()
+  try {
+    await requireBenchServer(c, ref)
+    await c.query(`set statement_timeout = '120s'`)
+    const r = await c.query(stmts[0])
+    const rows = r.rows as Row[]
+    say(`   ${rows.length} rows, ${r.fields.length} columns`)
+    for (const f of ['seq', 'section', 'item', 'verdict', 'signature', 'owner',
+      'security', 'acl', 'chars', 'chars_lf', 'md5_full', 'md5_lf',
+      'definition']) {
+      ok(`column ${f}`, r.fields.some((x) => x.name === f))
+    }
+
+    /* the ten, whole */
+    const ten = rows.filter((x) => String(x.section).startsWith('8.'))
+    eq('all ten spliced functions are in section 8', ten.length, SPLICED.length)
+    const missing = SPLICED.filter((n) => !ten.some((x) => x.item === n))
+    ok('and none is missing', missing.length === 0, missing.join(', '))
+    for (const t of ten) {
+      const def = String(t.definition ?? '')
+      const name = String(t.item)
+      ok(`${name}: a complete CREATE OR REPLACE, ending in ;`,
+        /^CREATE OR REPLACE FUNCTION/i.test(def) && def.trimEnd().endsWith(';')
+        && def.includes(name) && def.length > 400,
+        `${def.length} chars, starts "${def.slice(0, 32)}"`)
+      ok(`${name}: signature, owner, acl and both fingerprints present`,
+        String(t.signature ?? '').includes(name)
+        && String(t.owner ?? '').length > 0
+        && String(t.acl ?? '').length > 0
+        && Number(t.chars) > 0 && Number(t.chars_lf) > 0
+        && String(t.md5_full ?? '').length === 32
+        && String(t.md5_lf ?? '').length === 32,
+        JSON.stringify({
+          sig: t.signature, owner: t.owner, acl: t.acl,
+          chars: t.chars, lf: t.chars_lf,
+        }).slice(0, 150))
+    }
+
+    /* every section is represented, so a short export is visibly short */
+    for (const s of ['1. run', '2. does it already exist', '3. the ten resolve',
+      '4. squads at 28 or over', '5. offers 110 would now refuse',
+      '6. what is live', '7. for the record', '8. ROLLBACK: the ten spliced',
+      '9b. ROLLBACK: names 110 creates that already exist']) {
+      const n = rows.filter((x) => x.section === s).length
+      ok(`section present: ${s}`, n > 0, `${n} rows`)
+    }
+
+    /* and a CSV of it round-trips: the definitions carry newlines */
+    const withNewlines = ten.filter((t) => String(t.definition).includes('\n'))
+    eq('every captured definition is multi-line (CSV must quote it)',
+      withNewlines.length, ten.length)
+
+    rule('WHAT THE EXPORT WILL LOOK LIKE')
+    for (const x of rows.filter((y) => Number(y.seq) <= 3).slice(0, 12)) {
+      say(`   ${String(x.section).padEnd(26)} ${String(x.item).padEnd(34)}`
+        + ` ${String(x.verdict).slice(0, 52)}`)
+    }
+    say('   ...')
+    for (const t of ten) {
+      say(`   ${String(t.section).padEnd(26)} ${String(t.item).padEnd(34)}`
+        + ` ${t.chars_lf} chars, md5_lf ${String(t.md5_lf).slice(0, 12)}…`)
+    }
+
+    say()
+    say(`${pass} passed, ${fail} failed`)
+    process.exit(fail === 0 ? 0 : 1)
+  } finally { await c.end() }
+}
+main().catch((e) => { console.error('FAILED:', e.message ?? e); process.exit(1) })
