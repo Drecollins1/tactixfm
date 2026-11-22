@@ -47,6 +47,14 @@ export interface OfferChoiceProps {
   mode: 'choose' | 'buy' | 'loan'
   fee: string
   said: string | null
+  /**
+   * Where to go and look when the answer is UNKNOWN. A rejected fetch does
+   * not mean the server did nothing -- the request may have been accepted
+   * and only the reply lost -- so the screen sends him to check rather than
+   * telling him it failed.
+   */
+  saidHref?: string | null
+  saidLabel?: string | null
   onMode: (m: 'choose' | 'buy' | 'loan') => void
   onFee: (v: string) => void
   onAsk: () => void
@@ -154,7 +162,14 @@ export default function OfferChoice(p: OfferChoiceProps) {
           </small>
         </>
       )}
-      {p.said && <small className="ce-said">{p.said}</small>}
+      {p.said && (
+        <small className="ce-said">
+          {p.said}
+          {p.saidHref && (
+            <> <a href={p.saidHref}>{p.saidLabel ?? 'Open Loans'}</a></>
+          )}
+        </small>
+      )}
     </div>
   )
 }

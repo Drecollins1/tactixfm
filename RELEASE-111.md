@@ -112,7 +112,28 @@ cycle. So for a computer club it reads the player **unlocked** to learn whose
 he is, takes `loan_lock`, then re-reads him `for update`. A request to a
 managed club takes no club locks at all, exactly as before.
 
-## 5. Release requirements
+## 5. The release package
+
+| step | file | what it is |
+|---|---|---|
+| 1 | `supabase/migrations/111_RELEASE_DAY.sql` | **read-only.** The settled window, and the baseline: `propose_loan` and `answer_loan` must still be 110's own bodies |
+| 2 | the migration, `begin; … rollback;` | the dry run |
+| 3 | the migration, `begin; … commit;` | the apply |
+| 4 | `supabase/migrations/111_VERIFY_APPLIED.sql` | **read-only, one grid.** Seven bodies by fingerprint, the column, the grants, the arithmetic, 110 still intact |
+| 5 | merge #29 | the app, **after** the migration |
+| — | `supabase/migrations/111_ROLLBACK.sql` | generated from 110's text; refuses while any request is waiting |
+
+**Both release files have been seen to refuse** — `sim/release-111-run.ts`,
+**28 / 0**: 111_RELEASE_DAY reads `unchanged since 110` when 110's bodies are
+put back, `ALREADY 111` on this bench, and `CHANGED SINCE 110 -- STOP` on a
+hand-edited one; 111_VERIFY_APPLIED catches a rewritten body, a dropped
+column, a function opened to `authenticated`, and a `propose_loan` without
+its locked-club check. A **dropped** function makes it refuse to run rather
+than print a verdict — it calls `line_need`, `loan_min_fee` and
+`loan_fee_cap`, and Postgres resolves every function when it parses the
+statement, so no `CASE` can decline to use one. Both shapes stop a release.
+
+## 6. Release requirements
 
 1. **110 must be applied first.** It is, since 22 November.
 2. **Fresh readings on the day**, the same three-condition settled window as
@@ -135,20 +156,25 @@ return date and his `transfers` row are 110's columns, and `loan_close`,
 has a manager. He still goes home on the Sunday. What stops is *new* requests.
 Rehearsed, not assumed.
 
-## 6. What is not settled
+## 7. What is not settled
 
 1. **Nothing is verified on production.** Bench only, as everything here
    always is until it ships.
-2. **The screens have not been seen rendered.** `tsc` and `npm run build` are
-   clean and the fixtures type-check, but the Buy/Loan choice on the club page
-   and the computer clubs in the loan list have not been looked at in a
-   browser. The dev fixture route `/dev/loans` renders `LoanBoard` without a
-   database; the club page needs a signed-in session against production data,
-   which is not mine to use.
-3. **The first natural rollover with active loans is still outstanding** —
+2. **The screens have been driven, with scripted answers, not with real
+   data.** The Market row, the chooser, both load failures, the submission and
+   the existing Buy/swap path were all clicked through at 375×812 on the real
+   pages, with `lib/devMock.ts` swapping the transport and failing closed on
+   anything unscripted. What that does not cover is the shape of production's
+   own answers: every payload in those runs was written by me.
+3. **The shortlist return link loses its half.** Coming back from a club
+   reached through the shortlist lands on plain `/market`, not
+   `/market?half=list`: 076's back link whitelists `half=clubs` and `pos` and
+   nothing else. Pre-existing, unrelated to loans, and deliberately left
+   alone — recorded so it is not rediscovered as new.
+4. **The first natural rollover with active loans is still outstanding** —
    Sunday 29 November, 22:00 WAT, recorded in `RELEASE-110-HANDOFF.md` §6.
    111 does not change that path, and now there is a second way for a loan to
    exist when it arrives.
-4. **The economy.** Fees paid to a computer club leave the game. Bounded —
+5. **The economy.** Fees paid to a computer club leave the game. Bounded —
    25,000 cap, two loans in at a time, one agreement per club per season — but
    it is a new sink and only use will show its size.

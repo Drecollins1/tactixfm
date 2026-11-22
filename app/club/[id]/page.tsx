@@ -137,6 +137,8 @@ export default function OtherClubPage() {
   const [mode, setMode] = useState<'choose' | 'buy' | 'loan'>('choose')
   const [loanFee, setLoanFee] = useState('0')
   const [loanSaid, setLoanSaid] = useState<string | null>(null)
+  /** where to look when the answer is unknown; null when there is nothing to check */
+  const [loanSaidHref, setLoanSaidHref] = useState<string | null>(null)
   const [loanInfo, setLoanInfo] = useState<Map<string, LoanMan> | null>(null)
   const [returnsAt, setReturnsAt] = useState<string | null>(null)
   const [loanLoad, setLoanLoad] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle')
@@ -200,7 +202,7 @@ export default function OtherClubPage() {
         if (him && !him.not_for_sale) {
           setPicked(him)
           setMode('choose')
-          setLoanSaid(null)
+          setLoanSaid(null); setLoanSaidHref(null)
           setFee(him.worth ? String(Math.round(him.worth * 1.1)) : '')
           void loadLoanInfo()
         }
@@ -249,7 +251,7 @@ export default function OtherClubPage() {
   async function askLoan() {
     if (!picked) return
     setBusy(true)
-    setLoanSaid(null)
+    setLoanSaid(null); setLoanSaidHref(null)
     try {
       const { data } = await supabase.auth.getSession()
       const t = data.session?.access_token
@@ -283,7 +285,22 @@ export default function OtherClubPage() {
        * dead connection looks like from in here, and the screen said
        * nothing at all.
        */
-      setLoanSaid('That did not reach them. Check your connection and try again.')
+      /**
+       * WE DO NOT KNOW WHAT HAPPENED, AND THE WORDS MUST NOT PRETEND WE DO.
+       *
+       * The first version of this said "That did not reach them", which is a
+       * claim nothing here can support: a rejected fetch covers a request
+       * that never arrived AND one the server accepted whose reply was lost
+       * on the way back. In the second case the loan is agreed, the fee is
+       * paid and the player has moved -- and a manager told it failed would
+       * ask again, which is how one pair-per-season gets used up on a loan
+       * he already has.
+       *
+       * So: say it is unknown, send him where the truth is, and resubmit
+       * NOTHING automatically. Ola's wording, 23 Nov.
+       */
+      setLoanSaid('We couldn’t confirm the result. Check your Loans before trying again.')
+      setLoanSaidHref('/loans')
     } finally {
       setBusy(false)
     }
@@ -423,7 +440,7 @@ export default function OtherClubPage() {
                               setFee(p.worth ? String(Math.round(p.worth * 1.1)) : '')
                               setNotice(null)
                               setMode('choose')
-                              setLoanSaid(null)
+                              setLoanSaid(null); setLoanSaidHref(null)
                               if (loanLoad !== 'ready') void loadLoanInfo()
                             }}
                           >
@@ -456,6 +473,7 @@ export default function OtherClubPage() {
                         mode={mode}
                         fee={loanFee}
                         said={loanSaid}
+                        saidHref={loanSaidHref}
                         onMode={setMode}
                         onFee={setLoanFee}
                         onAsk={() => void askLoan()}

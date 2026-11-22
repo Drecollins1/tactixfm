@@ -50,6 +50,14 @@ interface Scripted {
   body: unknown
   /** milliseconds before answering, so a loading state can be looked at */
   delay?: number
+  /**
+   * Send `body` as text/plain rather than JSON. This is how the OTHER
+   * failure is staged: the server acted, and the reply was lost or truncated
+   * on the way back, so `res.json()` throws on something that is not JSON.
+   * From inside the page that is a different throw site from a refused
+   * request and must still be reported as "we do not know".
+   */
+  raw?: boolean
 }
 
 interface MockWindow {
@@ -133,10 +141,13 @@ export function installDevMock(): void {
     const next = queue.length > 1 ? queue.shift()! : queue[0]
     if (next.delay) await new Promise((r) => setTimeout(r, next.delay))
 
-    return new Response(JSON.stringify(next.body), {
-      status: next.status,
-      headers: { 'content-type': 'application/json' },
-    })
+    return next.raw
+      ? new Response(String(next.body), {
+        status: next.status, headers: { 'content-type': 'text/plain' },
+      })
+      : new Response(JSON.stringify(next.body), {
+        status: next.status, headers: { 'content-type': 'application/json' },
+      })
   }
 
   console.info('[tactix] dev mock installed, failing closed. Scripted:',
