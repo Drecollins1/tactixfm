@@ -103,6 +103,8 @@ button.ln-card:disabled { cursor: default; opacity: 0.5; }
   font-variant-numeric: tabular-nums; }
 .ln-warn { margin: 10px 0 0; font-size: 0.82rem; opacity: 0.8; line-height: 1.45; }
 .ln-none { margin: 0 0 10px; font-size: 0.88rem; opacity: 0.55; }
+/* only /dev/loans uses this, to separate its two boards */
+.ln-rule { border: 0; border-top: 1px solid rgba(255,255,255,0.14); margin: 26px 0 14px; }
 @media (prefers-color-scheme: light) {
   .ln-card, .ln-badge, .ln-btn, .ln-said { background: rgba(0,0,0,0.06); }
   .ln-btn.go { background: #1f7a3f; color: #fff; }
@@ -119,6 +121,8 @@ export interface LoanBoardProps {
   away: LoanRow[]
   made: LoanRow[]
   received: LoanRow[]
+  /** 111: the last few that were answered, so the answer outlives the screen */
+  past?: LoanRow[]
   notice?: string | null
   busy?: boolean
   /** null while a club's squad is loading; omitted when no club is open */
@@ -208,19 +212,54 @@ export default function LoanBoard(p: LoanBoardProps) {
         </>
       )}
 
+      {/**
+        * 111: WHAT CAME OF THE LAST FEW, so an answer outlives the screen.
+        * A computer club answers while you wait: before this, closing the
+        * tab lost the reply and the row simply vanished from "you have
+        * asked for". decision_note is the club's own words, kept on the row
+        * by decide_loan_ai.
+        */}
+      {!p.openClub && (p.past ?? []).length > 0 && (
+        <>
+          <h2 className="ln-h2">Recently answered</h2>
+          {(p.past ?? []).slice(0, 5).map((l) => (
+            <div key={l.id} className="ln-card">
+              <span className="ln-nm">{l.player_name ?? 'A player'}</span>
+              <span className="ln-sub">
+                {l.owner_club_name ?? 'They'} ·{' '}
+                {l.status === 'refused' ? 'said no'
+                  : l.status === 'returned' ? 'came home'
+                  : l.status === 'withdrawn' ? 'you took it back'
+                  : 'expired'}
+                {l.decision_note ? ` — ${l.decision_note}` : ''}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+
       <h2 className="ln-h2">{p.openClub ? p.openClub.name : 'Every club, every league'}</h2>
 
       {!p.openClub && p.clubs.length === 0 && (
-        <p className="ln-none">No other managed clubs to ask.</p>
+        <p className="ln-none">No other clubs to ask.</p>
       )}
 
+      {/**
+        * 111: EVERY CLUB, WHICH IS WHAT THE LEDE ALWAYS PROMISED. The two
+        * kinds are a different thing to do -- a manager has 24 hours, a
+        * computer club answers while you wait -- so each card says which,
+        * and that is the only difference between them here.
+        */}
       {!p.openClub && p.clubs.map((c) => (
         <button key={c.id} type="button" className="ln-card"
           onClick={() => p.onOpenClub?.(c)}>
           <span className="ln-top">
             <span className="who">
               <span className="ln-nm">{c.name}</span>
-              <span className="ln-sub">{c.league ?? 'no league'}</span>
+              <span className="ln-sub">
+                {c.league ?? 'no league'}
+                {c.human ? ' · a manager answers' : ' · answers at once'}
+              </span>
             </span>
             <span className="ln-badge">{c.tier}</span>
           </span>
@@ -245,7 +284,13 @@ export default function LoanBoard(p: LoanBoardProps) {
             return (
               <button key={man.id} type="button" className="ln-card"
                 disabled={Boolean(why) || busy}
-                onClick={() => { setAsking(man); setFee('0') }}>
+                /* a computer club's floor is known, so start there rather
+                   than at a nothing it is certain to refuse (111) */
+                onClick={() => {
+                  setAsking(man)
+                  setFee(String(p.openClub && !p.openClub.human && !man.no_fee
+                    ? man.min : 0))
+                }}>
                 <span className="ln-top">
                   <span className="who">
                     <span className="ln-nm">{man.name}</span>
@@ -278,6 +323,20 @@ export default function LoanBoard(p: LoanBoardProps) {
                   ? <>No fee can be charged for him yet, so this is <b>free</b>.</>
                   : <>Most you may offer: <b>{fmt(asking.cap)}</b> coins</>}
               </li>
+              {/**
+                * 111: A COMPUTER CLUB'S PRICE, SAID BEFORE IT IS ASKED.
+                * It answers at once and will not haggle, so a manager who
+                * cannot see the floor would simply be refused and left to
+                * guess. loan_min_fee is the same function decide_loan_ai
+                * measures the offer against.
+                */}
+              {p.openClub && !p.openClub.human && !asking.no_fee && (
+                <li>They will not take less than <b>{fmt(asking.min)}</b> coins,
+                  and they answer at once.</li>
+              )}
+              {p.openClub && !p.openClub.human && asking.no_fee && (
+                <li>They will let him go for <b>nothing</b>, and answer at once.</li>
+              )}
               <li>You have {fmt(p.coins)} coins</li>
             </ul>
             {!asking.no_fee && (

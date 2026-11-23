@@ -187,13 +187,34 @@ async function main() {
      * update` on clubs or matches written out by hand somewhere else is
      * exactly how the order drifts back apart.
      */
-    for (const fn of ['answer_loan', 'loan_close', 'complete_offer', 'replace_squad',
-      'respond_offer']) {
+    /**
+     * 111 MOVED THE ACCEPT HALF OUT OF answer_loan INTO loan_accept, so the
+     * list is the list of functions that actually take the locks now. The
+     * invariant is unchanged and is checked twice below: every path that can
+     * move a player calls loan_lock, and answer_loan -- which no longer
+     * moves anybody itself -- is proved to move nobody rather than being
+     * quietly dropped from the list.
+     */
+    for (const fn of ['loan_accept', 'loan_close', 'complete_offer', 'replace_squad',
+      'respond_offer', 'decide_loan_ai', 'propose_loan']) {
       const n = await val(c,
         `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
           where n.nspname='public' and p.proname=$1
             and position('loan_lock' in p.prosrc) > 0`, [fn])
       ok(`${fn} takes its locks through loan_lock`, Number(n) === 1)
+    }
+    {
+      const moves = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='answer_loan'
+            and p.prosrc ~ 'update +players'`)
+      ok('answer_loan moves nobody itself, so it needs no lock of its own',
+        Number(moves) === 0, 'it still writes to players')
+      const hands = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='answer_loan'
+            and position('loan_accept' in p.prosrc) > 0`)
+      eq('and reaches the locks through loan_accept', hands, 1)
     }
     for (const fn of ['loan_lock', 'loan_match_in_play']) {
       const n = await val(c,
@@ -226,17 +247,25 @@ async function main() {
               and p.prosrc ~ $1`, [cond])
         ok(`complete_offer debits only on ${cond.replace(/\\/g, '')}`, Number(n) === 1)
       }
+      /* 111: the debit went with the accept half into loan_accept. The
+         property is the same one and is asserted where it now lives. */
       const loan = await val(c,
         `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-          where n.nspname='public' and p.proname='answer_loan'
+          where n.nspname='public' and p.proname='loan_accept'
             and p.prosrc ~ 'coalesce\\(coins, 0\\) >= v_l.fee'`)
-      eq('answer_loan debits the fee conditionally', loan, 1)
+      eq('loan_accept debits the fee conditionally', loan, 1)
       const read = await val(c,
         `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-          where n.nspname='public' and p.proname='answer_loan'
+          where n.nspname='public' and p.proname='loan_accept'
             and p.prosrc ~ 'into +v_coins +from +managers'`)
       ok('and reads no purse beforehand at all', Number(read) === 0,
         'the select-then-subtract is still there')
+      const spends = await val(c,
+        `select count(*)::int from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='answer_loan'
+            and p.prosrc ~ 'update +managers'`)
+      ok('and answer_loan moves no coins of its own any more',
+        Number(spends) === 0, 'a debit is still written there')
     }
     /* the one that always did it right, and is the precedent for both */
     {
@@ -726,8 +755,23 @@ async function main() {
         'select id from clubs where claimed_by is null limit 1'))
       const aiMan = String(await val(c,
         `select id from players where club_id=$1 and academy_club_id is null limit 1`, [unmanaged]))
-      await refuses(c, 'a computer club does not lend', 'NOT_MANAGED',
-        'select propose_loan($1,$2,0)', [mB, aiMan])
+      /**
+       * 111 TURNED THIS ONE ROUND. It used to assert NOT_MANAGED -- the
+       * blanket refusal 110 shipped. A computer club now answers, and what
+       * it answers is section AB's business; what matters here is that the
+       * blanket refusal is gone, whatever else the squad in front of it
+       * happens to allow.
+       */
+      {
+        let got = ''
+        await c.query('savepoint ai')
+        try {
+          await c.query('select propose_loan($1,$2,0) as r', [mB, aiMan])
+        } catch (e) { got = String((e as Error).message ?? e) }
+        await c.query('rollback to savepoint ai')
+        ok('a computer club no longer refuses out of hand', !/NOT_MANAGED/.test(got),
+          `raised ${got.split('\n')[0]}`)
+      }
       const boy = await val(c,
         'select id from players where academy_club_id is not null limit 1')
       if (boy) {
@@ -1572,6 +1616,197 @@ async function main() {
         'select club_id from players where id=$1', [pm2]), B)
       eq('and it is recorded as accepted', await val(c,
         'select status from offers where id=$1', [op2]), 'accepted')
+
+      rule('AB. TWO MANAGERS AND ONE COMPUTER CLUB (111)')
+      /**
+       * 111 lets propose_loan END IN AN ACCEPTANCE, which makes it a writer
+       * for the first time. Everything about it must therefore be staged
+       * THROUGH propose_loan: a race entered at decide_loan_ai or
+       * loan_accept starts past the lock propose_loan takes, which is
+       * exactly the mistake that hid the respond_offer cycle in section AA
+       * until it was reproduced through respond_offer itself.
+       *
+       * The clubs here are the untouched ones. `update clubs set claimed_by
+       * = null` at the top of this phase left every club but A, B, Cc and Dd
+       * unmanaged, which is what a computer club is.
+       */
+      await c.query('select return_loans_at_rollover()')
+      await purses(500000)
+      const aiClub = await val(c,
+        `select c.id from clubs c
+          where c.claimed_by is null and public.playable(c.id) - 1 >= 18
+            and exists (select 1 from players p
+                         where p.club_id = c.id and p.academy_club_id is null
+                           and p.owner_club_id is null and p.position <> 'GK'
+                           and coalesce(p.squad_role,'') <> 'Starting XI'
+                           and coalesce(p.injured_for,0) = 0
+                           and coalesce(p.not_for_sale,false) = false)
+          order by c.id limit 1`)
+      if (!aiClub) {
+        say('   (skipped: no computer club on the bench has a man to spare)')
+      } else {
+        const ai = String(aiClub)
+        await c.query(`update clubs set selected_formation='4-4-2' where id=$1`, [ai])
+        const wanted = String(await val(c,
+          `select p.id from players p
+            where p.club_id=$1 and p.academy_club_id is null and p.owner_club_id is null
+              and p.position <> 'GK' and coalesce(p.squad_role,'') <> 'Starting XI'
+              and coalesce(p.injured_for,0)=0 and coalesce(p.ban_matches,0)=0
+              and coalesce(p.not_for_sale,false)=false
+              and (select count(*) from players q
+                    where q.club_id=$1 and q.owner_club_id is null
+                      and coalesce(q.injured_for,0)=0 and coalesce(q.ban_matches,0)=0
+                      and public.position_line(q.position)
+                          = public.position_line(p.position)) >= 6
+            order by p.overall_rating asc limit 1`, [ai]))
+        const fee = Number(await val(c,
+          `select public.loan_min_fee(overall_rating, age)::int from players where id=$1`,
+          [wanted]))
+        /* both askers need room and neither may have used this pair */
+        for (const club of [B, Dd]) {
+          let load = await loadOf(club)
+          while (load > 26) {
+            const to = String(await val(c,
+              `select id from clubs where id = any($1::uuid[]) and id <> $2
+                order by squad_load(id) asc, id limit 1`, [clubIds, club]))
+            const spare = await val(c,
+              `select id from players where club_id=$1 and academy_club_id is null
+                  and owner_club_id is null and position <> 'GK'
+                  and coalesce(squad_role,'') <> 'Starting XI'
+                order by overall_rating asc limit 1`, [club])
+            if (!spare) break
+            await c.query('update players set club_id=$2 where id=$1', [String(spare), to])
+            load--
+          }
+        }
+
+        /**
+         * THE RACE. Two managers ask the same computer club for the same man
+         * at the same instant, both through propose_loan. One transaction
+         * reaches loan_lock first; the second waits on it, and when it is
+         * let through it must find him already gone rather than lending a
+         * man who has left.
+         */
+        await c.query('begin')
+        await c2.query('begin')
+        const firstAsk = await one(c, 'select propose_loan($1,$2,$3) as r', [mB, wanted, fee])
+        eq('the first manager is lent him', (firstAsk.r as Row).status, 'accepted')
+        const second = await blocks(
+          'the second manager waits on the clubs the first is holding', 'c2',
+          () => c2.query('select propose_loan($1,$2,$3) as r', [mD, wanted, fee]))
+        await c.query('commit')
+        const lost = await second.p
+        ok('and once let through it refuses: he is already gone',
+          !lost.ok && /ON_LOAN|ALREADY_GONE|NOT_AT_A_CLUB|ALREADY_YOURS/
+            .test(String(lost.err?.message ?? '')),
+          lost.ok ? 'it was allowed' : String(lost.err?.message ?? '').split('\n')[0])
+        try { await c2.query('rollback') } catch { /* nothing open */ }
+        eq('exactly one of them has him', await val(c,
+          `select count(*)::int from players where id=$1 and owner_club_id=$2`,
+          [wanted, ai]), 1)
+        eq('and one loan was written, not two', await val(c,
+          `select count(*)::int from loans
+            where player_id=$1 and status='accepted'`, [wanted]), 1)
+        eq('one loan transfer, not two', await val(c,
+          `select count(*)::int from transfers
+            where player_id=$1 and transfer_type='loan'`, [wanted]), 1)
+        await c.query('select return_loans_at_rollover()')
+
+        /**
+         * AND A KICKOFF. propose_loan now takes loan_lock on the match rows
+         * before it decides, so a fixture claimed in another connection
+         * either commits first -- and the loan is refused -- or waits.
+         * MATCH_IN_PLAY is the house answer either way.
+         */
+        const fx = await one(c,
+          `select id from matches
+            where (home_club_id=$1 or away_club_id=$1) and status='scheduled'
+            order by id limit 1`, [ai])
+        if (fx.id) {
+          await c.query(`update matches set status='live' where id=$1`, [String(fx.id)])
+          /* mD, not mB: mB has now used his one agreement with this club
+             this season, and PAIR_USED would refuse before the match ever
+             came into it -- which is what the first run of this reported */
+          const inPlay = await one(c, 'select propose_loan($1,$2,$3) as r',
+            [mD, wanted, fee]).catch((e) => ({ err: String((e as Error).message) }))
+          ok('a request while that club is playing is refused',
+            /MATCH_IN_PLAY/.test(JSON.stringify(inPlay)), JSON.stringify(inPlay))
+          await c.query(`update matches set status='scheduled' where id=$1`, [String(fx.id)])
+        } else {
+          say('   (skipped: that computer club has no scheduled fixture)')
+        }
+      }
+
+      rule('AC. HE MOVES CLUB BETWEEN THE READ AND THE LOCK (111)')
+      /**
+       * propose_loan reads the player UNLOCKED to learn whose he is, takes
+       * loan_lock on that pair, and only then re-reads him for update. The
+       * gap between those two is real: a sale completing in it leaves this
+       * transaction holding two clubs that have nothing to do with where he
+       * now is -- and every count below, the squad sizes, the match check,
+       * the pair rule, would be asked about the wrong club, unlocked.
+       *
+       * The first version of 111 only re-checked claimed_by, which does not
+       * catch it at all when the club he moved to is a computer club too.
+       *
+       * STAGED BY HOLDING THE LOCK, not by guessing at timing: c2 takes the
+       * very locks propose_loan will want, moves him while c is stuck on
+       * them, and commits. c then wakes inside propose_loan, past its first
+       * read, which is exactly the window being tested.
+       */
+      if (!aiClub) {
+        say('   (skipped: no computer club to stage it with)')
+      } else {
+        const ai = String(aiClub)
+        const mover = String(await val(c,
+          `select p.id from players p
+            where p.club_id=$1 and p.academy_club_id is null and p.owner_club_id is null
+              and p.position <> 'GK' and coalesce(p.squad_role,'') <> 'Starting XI'
+              and coalesce(p.injured_for,0)=0 and coalesce(p.not_for_sale,false)=false
+            order by p.overall_rating asc limit 1`, [ai]))
+        const elsewhere = String(await val(c,
+          `select id from clubs where id <> $1 and id <> $2 order by id limit 1`, [ai, B]))
+        const fee2 = Number(await val(c,
+          `select public.loan_min_fee(overall_rating, age)::int from players where id=$1`,
+          [mover]))
+        const purse = Number(await val(c, 'select coins from managers where id=$1', [mB]))
+        const loansBefore = Number(await val(c,
+          `select count(*)::int from loans where player_id=$1`, [mover]))
+        /* section AB may have used the same man -- both sections pick the
+           cheapest spare at this club -- so what is asserted is that THIS
+           attempt wrote nothing, not that nothing was ever written */
+        const movesBefore = Number(await val(c,
+          `select count(*)::int from transfers
+            where player_id=$1 and transfer_type='loan'`, [mover]))
+
+        await c2.query('begin')
+        await c2.query('select loan_lock($1::uuid[])',
+          [[ai, B].sort()])
+        await c.query('begin')
+        const stuck = await blocks(
+          'the request waits on the clubs it must lock', 'c',
+          () => c.query('select propose_loan($1,$2,$3) as r', [mB, mover, fee2]))
+        /* he is sold out from under it while it waits */
+        await c2.query('update players set club_id=$2 where id=$1', [mover, elsewhere])
+        await c2.query('commit')
+        const out = await stuck.p
+        ok('and when it wakes it refuses: he is not where it locked',
+          !out.ok && /LOAN_CHANGED/.test(String(out.err?.message ?? '')),
+          out.ok ? 'it was allowed' : String(out.err?.message ?? '').split('\n')[0])
+        try { await c.query('rollback') } catch { /* nothing open */ }
+
+        eq('no coins moved', await val(c,
+          'select coins from managers where id=$1', [mB]), purse)
+        eq('no loan was written', await val(c,
+          `select count(*)::int from loans where player_id=$1`, [mover]), loansBefore)
+        eq('and no loan transfer either', await val(c,
+          `select count(*)::int from transfers
+            where player_id=$1 and transfer_type='loan'`, [mover]), movesBefore)
+        eq('he is where the other transaction put him', await val(c,
+          'select club_id from players where id=$1', [mover]), elsewhere)
+        eq('and nobody is on loan because of it', await val(c,
+          'select count(*)::int from players where owner_club_id=$1', [ai]), 0)
+      }
 
       /* leave nothing open behind us; the journal puts the rest back */
       await c.query('select return_loans_at_rollover()')

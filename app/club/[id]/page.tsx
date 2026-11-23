@@ -21,6 +21,21 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
 import { useManager } from '../../../lib/useManager'
+import { whenBack } from '../../../components/LoanBoard'
+import OfferChoice from '../../../components/OfferChoice'
+import { installDevMock } from '../../../lib/devMock'
+
+/** one man as the loans route describes him (111) */
+interface LoanMan {
+  id: string
+  cap: number
+  min: number
+  away: boolean
+  no_fee: boolean | null
+  not_for_sale: boolean | null
+  squad_role: string | null
+  asked: unknown | null
+}
 
 interface Man {
   id: string
@@ -101,6 +116,56 @@ export default function OtherClubPage() {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
+  /**
+   * BUY OR LOAN (111, Ola). "Make an offer" used to mean one thing, and the
+   * only way to borrow was to find the man again on the Loans tab. Tapping
+   * it now asks which, and Buy is the flow that was always here, untouched.
+   *
+   * The loan side calls /api/loans -- the SAME route and therefore the same
+   * propose_loan the Loans tab uses. Nothing about a loan is decided on this
+   * page; it only asks, and shows what the database says.
+   */
+  /**
+   * Scripted answers, on localhost and only when a tab has asked for them --
+   * see lib/devMock.ts. In a useState initialiser because that runs during
+   * the FIRST RENDER, before any effect on this page or in useManager, which
+   * is the only moment early enough to be in front of their fetches.
+   * It returns on any other host, so there is nothing of it on the live site.
+   */
+  useState(() => { installDevMock(); return null })
+
+  const [mode, setMode] = useState<'choose' | 'buy' | 'loan'>('choose')
+  const [loanFee, setLoanFee] = useState('0')
+  const [loanSaid, setLoanSaid] = useState<string | null>(null)
+  /** where to look when the answer is unknown; null when there is nothing to check */
+  const [loanSaidHref, setLoanSaidHref] = useState<string | null>(null)
+  const [loanInfo, setLoanInfo] = useState<Map<string, LoanMan> | null>(null)
+  const [returnsAt, setReturnsAt] = useState<string | null>(null)
+  const [loanLoad, setLoanLoad] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle')
+  /** whether the club being looked at is managed, from the loans route */
+  const [loanClubHuman, setLoanClubHuman] = useState<boolean | null>(null)
+
+  const loadLoanInfo = useCallback(async () => {
+    setLoanLoad('loading')
+    try {
+      const { data } = await supabase.auth.getSession()
+      const t = data.session?.access_token
+      if (!t) { setLoanLoad('failed'); return }
+      const res = await fetch(`/api/loans?club=${clubId}`, {
+        headers: { authorization: `Bearer ${t}` },
+      })
+      const j = await res.json()
+      if (!j?.ok) { setLoanLoad('failed'); return }
+      const m = new Map<string, LoanMan>()
+      for (const x of (j.players ?? []) as LoanMan[]) m.set(String(x.id), x)
+      setLoanInfo(m)
+      setReturnsAt(j.returnsAt ?? null)
+      setLoanClubHuman(j.club?.human ?? null)
+      setLoanLoad('ready')
+    } catch {
+      setLoanLoad('failed')
+    }
+  }, [clubId])
   const load = useCallback(async () => {
     try {
       const { data } = await supabase.auth.getSession()
@@ -120,12 +185,26 @@ export default function OtherClubPage() {
       setPlayers(men)
       setOwnSquad((body.ownSquad ?? []) as Man[])
 
-      // open the composer for the man the market sent us to
+      /**
+       * Open the chooser for the man the market sent us to.
+       *
+       * 111: THE TERMS ARE FETCHED HERE TOO. They used to be fetched only
+       * when the button was tapped, so arriving from the market -- which is
+       * the whole point of `?player=` -- opened the panel with no cap, no
+       * floor and no return date, and the Loan side had nothing to show.
+       *
+       * And the gate is `not_for_sale` alone now. `no_fee` and an existing
+       * bid stop a PURCHASE, not a loan, and skipping the open for them left
+       * a borrowable man with no way in from this screen.
+       */
       if (wanted) {
         const him = men.find((m) => m.id === wanted)
-        if (him && !him.offer && !him.no_fee && !him.not_for_sale) {
+        if (him && !him.not_for_sale) {
           setPicked(him)
+          setMode('choose')
+          setLoanSaid(null); setLoanSaidHref(null)
           setFee(him.worth ? String(Math.round(him.worth * 1.1)) : '')
+          void loadLoanInfo()
         }
       }
     } catch {
@@ -133,11 +212,99 @@ export default function OtherClubPage() {
     } finally {
       setLoading(false)
     }
-  }, [clubId, wanted])
+  }, [clubId, wanted, loadLoanInfo])
 
   useEffect(() => {
     if (!authLoading && signedIn) void load()
   }, [authLoading, signedIn, load])
+
+  /**
+   * Why he cannot be borrowed, in the order propose_loan decides it.
+   *
+   * `undefined` means NOT KNOWN YET, which is a different thing from "he can
+   * be": until the terms are loaded nothing is offered and nothing is
+   * submitted. A page that guessed here would be guessing about a payment.
+   */
+  function loanBlock(id: string): string | null | undefined {
+    const info = loanInfo?.get(id)
+    if (!info) return undefined
+    if (info.away) return 'He is already out on loan.'
+    if (info.not_for_sale) return 'His club have marked him not for sale.'
+    if (info.squad_role === 'Starting XI') return 'He is in their starting eleven.'
+    if (info.asked) return 'You have already asked for him.'
+    return null
+  }
+
+  /**
+   * BUY AND LOAN ARE DIFFERENT QUESTIONS (111, Ola).
+   *
+   * A man under a resale hold (`no_fee`) has no price, so no purchase to make
+   * the market -- and a man you already have a bid in for cannot be bid for
+   * twice. Neither of those says anything about borrowing him, and the first
+   * version of this hid the whole chooser for both, so a graduate who could
+   * be borrowed for nothing had no way to be asked for from this screen at
+   * all. Each limit now applies to its own button.
+   */
+  const canBuy = (p: Man) => !p.not_for_sale && !p.no_fee && !p.offer
+  const canLoan = (p: Man) => !p.not_for_sale && loanBlock(p.id) === null
+
+  async function askLoan() {
+    if (!picked) return
+    setBusy(true)
+    setLoanSaid(null); setLoanSaidHref(null)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const t = data.session?.access_token
+      const res = await fetch('/api/loans', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          playerId: picked.id,
+          fee: Math.max(0, Math.round(Number(loanFee) || 0)),
+        }),
+      })
+      const j = await res.json()
+      if (!j?.ok) { setLoanSaid(String(j?.error ?? 'That did not work.')); return }
+      const r = (j.result ?? {}) as { status?: string; why?: string }
+      /* a computer club answers at once; a manager has 24 hours */
+      setLoanSaid(
+        r.status === 'accepted' ? 'Agreed. He is yours until the season ends.'
+          : r.status === 'refused' ? (r.why ?? 'They said no.')
+          : r.why ?? 'Asked. They have 24 hours to answer.')
+      await loadLoanInfo()
+    } catch {
+      /**
+       * A SUBMISSION THAT CANNOT LEAVE THE PHONE MUST STILL SAY SO. There
+       * was no catch here: a fetch that rejects -- no signal, the server
+       * gone -- threw out of this function, the button went back to "Ask for
+       * him" and NOTHING appeared. A manager would tap it again, and again,
+       * with no way to tell whether the first one had gone through.
+       *
+       * Found by the dev mock the moment it started failing closed on an
+       * unscripted write: the request was refused, which is exactly what a
+       * dead connection looks like from in here, and the screen said
+       * nothing at all.
+       */
+      /**
+       * WE DO NOT KNOW WHAT HAPPENED, AND THE WORDS MUST NOT PRETEND WE DO.
+       *
+       * The first version of this said "That did not reach them", which is a
+       * claim nothing here can support: a rejected fetch covers a request
+       * that never arrived AND one the server accepted whose reply was lost
+       * on the way back. In the second case the loan is agreed, the fee is
+       * paid and the player has moved -- and a manager told it failed would
+       * ask again, which is how one pair-per-season gets used up on a loan
+       * he already has.
+       *
+       * So: say it is unknown, send him where the truth is, and resubmit
+       * NOTHING automatically. Ola's wording, 23 Nov.
+       */
+      setLoanSaid('We couldn’t confirm the result. Check your Loans before trying again.')
+      setLoanSaidHref('/loans')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function offer() {
     if (!picked) return
@@ -251,21 +418,30 @@ export default function OtherClubPage() {
                           disabled control that might work on a second tap
                           would be a worse lie than no control at all.
                         */}
-                        {p.not_for_sale ? (
-                          <span className="ce-bid nfs">Not for sale</span>
-                        ) : p.offer ? (
+                        {/**
+                          * 111: a standing bid is still SHOWN, but it no
+                          * longer replaces the way in -- it stops another
+                          * bid, not a loan.
+                          */}
+                        {p.offer && (
                           <span className="ce-bid">
                             {p.offer.status === 'countered'
                               ? `They want ${fmt(Number(p.offer.counter_fee))}`
                               : `You bid ${fmt(p.offer.fee)}`}
                           </span>
-                        ) : p.no_fee ? null : (
+                        )}
+                        {p.not_for_sale ? (
+                          <span className="ce-bid nfs">Not for sale</span>
+                        ) : (
                           <button
                             className="ce-pill"
                             onClick={() => {
                               setPicked(open ? null : p)
                               setFee(p.worth ? String(Math.round(p.worth * 1.1)) : '')
                               setNotice(null)
+                              setMode('choose')
+                              setLoanSaid(null); setLoanSaidHref(null)
+                              if (loanLoad !== 'ready') void loadLoanInfo()
                             }}
                           >
                             {open ? 'Cancel' : 'Make an offer'}
@@ -274,7 +450,38 @@ export default function OtherClubPage() {
                       </div>
                     )}
 
+                    {/**
+                      * THE TWO CHOICES (111). Buy is the flow that was
+                      * always here. Loan asks the same propose_loan the
+                      * Loans tab asks, through the same route.
+                      *
+                      * The chooser and the loan panel live in
+                      * components/OfferChoice.tsx so that /dev/offer can
+                      * render the real thing rather than a copy of it.
+                      */}
                     {open && (
+                      <OfferChoice
+                        name={p.name}
+                        noFee={Boolean(p.no_fee)}
+                        hasBid={Boolean(p.offer)}
+                        terms={loanInfo?.get(p.id) ?? null}
+                        load={loanLoad}
+                        clubHuman={loanClubHuman}
+                        back={whenBack(returnsAt)}
+                        coins={Number(manager?.coins ?? 0)}
+                        busy={busy}
+                        mode={mode}
+                        fee={loanFee}
+                        said={loanSaid}
+                        saidHref={loanSaidHref}
+                        onMode={setMode}
+                        onFee={setLoanFee}
+                        onAsk={() => void askLoan()}
+                        onRetry={() => void loadLoanInfo()}
+                      />
+                    )}
+
+                    {open && mode === 'buy' && (
                       <div className="ce-form">
                         <label htmlFor="fee">{swap ? 'Balance in coins' : 'Your offer'}</label>
                         <input
@@ -457,4 +664,10 @@ const css = `
   font-family:'Barlow Semi Condensed', system-ui, sans-serif; font-weight:700; font-size:0.95rem; cursor:pointer;
 }
 .ce-go:disabled { opacity:0.5; }
+/* BUY OR LOAN (111). Two equal taps, side by side on a phone -- big enough
+   to hit and the same size as each other, because neither is the lesser
+   choice. The caption drops below them on its own line, as every other
+   caption in this form does. */
+.ce-two .ce-go { flex:1 1 0; min-height:44px; }
+.ce-form small.ce-said { flex-basis:100%; color:var(--cream); opacity:0.95; }
 `

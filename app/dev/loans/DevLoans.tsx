@@ -26,10 +26,10 @@ function nextSunday(): string {
 }
 
 const clubs: LoanClub[] = [
-  { id: 'c1', name: 'Lusaka Warriors', tier: 'Elite', badge: null, league: 'Elite League 1' },
-  { id: 'c2', name: 'Da Newbreed FC', tier: 'Bronze', badge: null, league: 'Bronze League 1' },
-  { id: 'c3', name: 'Flaming F/C', tier: 'Gold', badge: null, league: 'Gold League 1' },
-  { id: 'c4', name: 'Jesus is lord', tier: 'Bronze', badge: null, league: 'Bronze League 2' },
+  { id: 'c1', name: 'Lusaka Warriors', tier: 'Elite', badge: null, league: 'Elite League 1', human: true },
+  { id: 'c2', name: 'Da Newbreed FC', tier: 'Bronze', badge: null, league: 'Bronze League 1', human: true },
+  { id: 'c3', name: 'Flaming F/C', tier: 'Gold', badge: null, league: 'Gold League 1', human: false },
+  { id: 'c4', name: 'Jesus is lord', tier: 'Bronze', badge: null, league: 'Bronze League 2', human: false },
 ]
 
 const row = (o: Partial<LoanRow>): LoanRow => ({
@@ -42,7 +42,7 @@ const row = (o: Partial<LoanRow>): LoanRow => ({
 const man = (o: Partial<LoanPlayer>): LoanPlayer => ({
   id: 'p0', name: 'A Player', age: 24, position: 'CM', overall_rating: 68,
   squad_role: 'Reserve', injured_for: 0, no_fee: false, not_for_sale: false,
-  owner_club_id: null, cap: 12000, away: false, asked: null, ...o,
+  owner_club_id: null, cap: 12000, min: 6000, away: false, asked: null, ...o,
 })
 
 export default function DevLoans() {
@@ -85,6 +85,39 @@ export default function DevLoans() {
                 cap: 7500, not_for_sale: true }),
           man({ id: 'p6', name: 'K. Dlamini', position: 'CAM', overall_rating: 70,
                 cap: 20000, asked: { id: 'x', fee: 2000 } }),
+        ]}
+      />
+
+      {/**
+        * 111: THE LIST ITSELF, which the squad view above hides. This is
+        * where computer clubs appear -- the thing the lede has promised
+        * since 110 and the screen did not do -- and where an answer that
+        * arrived while the tab was shut is found again.
+        */}
+      <hr className="ln-rule" />
+      <p className="ln-lede">
+        Below: the same board with no club open, so the list and the answers
+        already given can be looked at.
+      </p>
+      <LoanBoard
+        coins={84500}
+        returnsAt={nextSunday()}
+        clubs={clubs}
+        received={[]}
+        here={[]}
+        away={[]}
+        made={[]}
+        past={[
+          row({ id: 'q1', player_name: 'D. Nkemelu', status: 'refused',
+                owner_club_name: 'Flaming F/C',
+                decision_note: 'Not for that. We would want 6,000 coins.' }),
+          row({ id: 'q2', player_name: 'S. Bello', status: 'refused',
+                owner_club_name: 'Jesus is lord',
+                decision_note: 'We would have nobody left to cover his position.' }),
+          row({ id: 'q3', player_name: 'A. Kone', status: 'returned',
+                owner_club_name: 'Lusaka Warriors' }),
+          row({ id: 'q4', player_name: 'P. Zulu', status: 'withdrawn',
+                owner_club_name: 'Flaming F/C' }),
         ]}
       />
     </main>
