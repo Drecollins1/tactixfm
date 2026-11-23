@@ -68,7 +68,12 @@ export default function LoansPage() {
       <p className="ln-lede">
         Borrow a player from any club, in any league or any tier, until the end
         of the season. You have {fmt(manager?.coins ?? 0)} coins. Two in and
-        two out at a time, and one agreement with each club a season.
+        two out at a time, and one agreement with each club a season.{' '}
+        {/* 112: and the other direction, which the screen could not say
+            before. Offering is done on your own squad screen, where the man
+            is, rather than here -- so the lede points at it. */}
+        To offer one of yours, open <a href="/squad">your squad</a> and tap{' '}
+        <b>Available for loan</b>.
       </p>
 
       {authLoading || loans.loading ? (
@@ -83,6 +88,12 @@ export default function LoansPage() {
           made={loans.made}
           received={loans.received}
           past={loans.past}
+          listed={loans.listed}
+          listedTotal={loans.listedTotal}
+          listedMore={loans.listedMore}
+          listedBusy={loans.listedBusy}
+          listedError={loans.listedError}
+          onMoreListed={() => void loans.moreListed()}
           notice={loans.notice}
           busy={loans.busy}
           openClub={openClub}

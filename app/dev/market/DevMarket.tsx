@@ -16,7 +16,7 @@
  */
 
 import MarketScreen from '../../../components/MarketScreen'
-import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer, ShortlistMan } from '../../../components/MarketScreen'
+import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer, OfferedPlayer, ShortlistMan } from '../../../components/MarketScreen'
 import type { Move } from '../../../lib/playerHistory'
 
 const CLUB = 'Da Newbreed FC'
@@ -101,6 +101,58 @@ const OTHERS: OtherPlayer[] = [
   // where the offer button is, because there is nothing to try
   other({ id: 'o8', name: 'K. Mokoena', position: 'ST', overall_rating: 87, age: 26, clubName: 'Harbour Rangers', managed: true, worth: 392000,
     notForSale: true }),
+  /**
+   * 112: AND THREE HIS MANAGER HAS OFFERED FOR LOAN. The row keeps the
+   * action it always had and gains a second one -- "Request loan", stacked
+   * under it in the same 112px column, so the name keeps its width on a
+   * phone.
+   *
+   *   o9   the plain case
+   *   o10  one already bid for, so the stack is "Bid in" over "Request
+   *        loan": a standing bid stops another BID and says nothing about
+   *        borrowing him, which is the 111 lesson said once more
+   *   o11  offered AND marked not for sale, which is the row that must NOT
+   *        show the loan button: a marked man cannot be loaned either, so
+   *        "Not for sale" still stands alone where the actions go
+   */
+  other({ id: 'o9', name: 'R. Owusu', position: 'LM', overall_rating: 81, age: 25, clubName: 'Kumasi Pillars', managed: true, worth: 212000,
+    loanListed: true }),
+  other({ id: 'o10', name: 'F. Ndlovu', position: 'CM', overall_rating: 79, age: 23, clubName: 'Durban Rovers', managed: true, worth: 198000,
+    loanListed: true,
+    bid: { fee: 150000, counterFee: null, status: 'pending', expiresAt: new Date(Date.now() + 9 * 3600_000).toISOString() } }),
+  other({ id: 'o11', name: 'P. Zulu', position: 'RB', overall_rating: 77, age: 28, clubName: 'Harbour Rangers', managed: true, worth: 141000,
+    loanListed: true, notForSale: true }),
+]
+
+/**
+ * 112: THE SHOP WINDOW — a different list from the one above, and that is
+ * the point.
+ *
+ * The Loan chip does not filter "At other clubs"; it replaces it with this,
+ * which crosses every league and tier. So these men are deliberately from
+ * divisions this manager is not in: a loan is not tier-bound, a purchase is.
+ *
+ * `listedMore` is set on the screen below with a total two higher than this
+ * list, so the "Show more" the real paging produces can be looked at.
+ */
+const LISTED: OfferedPlayer[] = [
+  { id: 'w1', name: 'E. Obeng', age: 27, position: 'CB', overall_rating: 72,
+    potential_rating: 74, squad_role: 'Bench', no_fee: false, cap: 20000,
+    clubId: 'c2', clubName: 'Da Newbreed FC', tier: 'Bronze',
+    league: 'Bronze League 1', human: true, asked: null },
+  { id: 'w2', name: 'M. Sowah', age: 21, position: 'RW', overall_rating: 66,
+    potential_rating: 80, squad_role: 'Reserve', no_fee: true, cap: 12000,
+    clubId: 'c1', clubName: 'Lusaka Warriors', tier: 'Elite',
+    league: 'Elite League 1', human: true, asked: null },
+  { id: 'w3', name: 'J. Banda', age: 30, position: 'GK', overall_rating: 69,
+    potential_rating: 69, squad_role: 'Bench', no_fee: false, cap: 15000,
+    clubId: 'c5', clubName: 'Harare Kings', tier: 'Platinum',
+    league: 'Platinum League 1', human: false, asked: null },
+  /* and one already asked for, so the row says so instead of asking twice */
+  { id: 'w4', name: 'T. Mwansa', age: 24, position: 'CM', overall_rating: 70,
+    potential_rating: 75, squad_role: 'Reserve', no_fee: false, cap: 17500,
+    clubId: 'c2', clubName: 'Da Newbreed FC', tier: 'Bronze',
+    league: 'Bronze League 1', human: true, asked: { id: 'x', fee: 5000 } },
 ]
 
 /**
@@ -185,6 +237,10 @@ export default function DevMarket() {
         stats={STATS}
         offers={null}
         others={OTHERS}
+        listed={LISTED}
+        listedTotal={LISTED.length + 2}
+        listedMore
+
         othersLoading={false}
         shortlisted={['o8', 'f1', 'o1', 'o6', 'f2', 'm1', 'g1']}
         shortlistCap={40}

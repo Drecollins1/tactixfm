@@ -84,7 +84,55 @@ export interface OtherPlayer {
   bid: { fee: number; counterFee: number | null; status: string; expiresAt: string } | null
   /** his owner says he cannot be bought at any price (108) */
   notForSale?: boolean
+  /**
+   * HIS MANAGER HAS OFFERED HIM FOR LOAN (112). A willingness to be asked,
+   * and that is all: he can still be bought, he is not reserved, and nothing
+   * has been agreed. Nor are the others closed -- every man on this list can
+   * be asked for on loan already, which is why this only ever adds a badge
+   * and a shortcut and never takes a button away.
+   *
+   * THE FLAG, NOT A VERDICT. This route reads one league and does not know
+   * about loan places or starting elevens, so a badge here is not a promise
+   * that he can be lent today. The chooser the row links to loads the real
+   * terms and refuses for itself.
+   */
+  loanListed?: boolean
   shortlisted?: boolean
+}
+
+/**
+ * A MAN IN THE SHOP WINDOW (112): advertised by his own manager, and
+ * askable right now.
+ *
+ * ACROSS EVERY LEAGUE AND TIER, which is why he is a different row from
+ * OtherPlayer and not a flag on one. The half above reads this manager's own
+ * league, on purpose and unchanged — a purchase is a tier-bound thing and
+ * `buy_player` keeps `market_tier = v_club.league_tier`. A LOAN IS NOT:
+ * 110's rule is "any club, in any league or any tier". Filtering the league
+ * list would have shown a manager the handful of advertised players who
+ * happen to share his division and quietly hidden the rest of the game.
+ *
+ * He carries his own club because there is no one open club to read it
+ * from, and he has ONE action: Request loan. Buying is the other half's job
+ * and is left exactly where it was.
+ */
+export interface OfferedPlayer {
+  id: string
+  name: string
+  age: number
+  position: string
+  overall_rating: number
+  potential_rating: number
+  squad_role: string | null
+  no_fee: boolean
+  cap: number
+  clubId: string
+  clubName: string
+  tier: string | null
+  league: string | null
+  human: boolean
+  /** a request of mine already in for him */
+  asked?: { id: string; fee: number } | null
 }
 
 /**
@@ -156,6 +204,20 @@ export interface MarketScreenProps {
   others?: OtherPlayer[] | null
   othersLoading?: boolean
   onLoadOthers?: () => void
+  /**
+   * 112: the shop window — every advertised player in the game, not this
+   * league's. null until the Loan chip is first turned on.
+   */
+  listed?: OfferedPlayer[] | null
+  listedLoading?: boolean
+  /** how many there are all told, counted over the same filter */
+  listedTotal?: number
+  listedMore?: boolean
+  listedBusy?: boolean
+  /** why it is not there, which is not the same as its being empty */
+  listedError?: string | null
+  onLoadListed?: () => void
+  onMoreListed?: () => void
   /** the men he has saved (108): ids for the stars, the list for its half */
   shortlisted?: string[]
   shortlistCap?: number
@@ -171,6 +233,8 @@ export default function MarketScreen({
   offers, loading, error, flash, reply, busy,
   onDeal, onOffer, onClearReply,
   others, othersLoading, onLoadOthers,
+  listed, listedLoading, listedTotal, listedMore, listedBusy, listedError,
+  onLoadListed, onMoreListed,
   shortlisted = [], shortlistCap = 40, shortlist, shortlistLoading, onLoadShortlist, onShortlist,
 }: MarketScreenProps) {
   /**
@@ -233,14 +297,26 @@ export default function MarketScreen({
     : 'pool'
   const fromUrl = String(params.get('pos') ?? 'ALL').toUpperCase()
   const group = GROUPS.some((g) => g.key === fromUrl) ? fromUrl : 'ALL'
+  /**
+   * 112: SHOW ONLY THE MEN WHO ARE OFFERED FOR LOAN.
+   *
+   * IN THE URL, like the other two filters and for the reason they are: the
+   * row a manager taps sends him to a club page with `from=<this query>`, and
+   * coming back has to put him in the same list he left. A piece of state
+   * held only in React would be lost on that trip, which is the bug the
+   * `half` and `pos` filters were moved into the query to fix.
+   */
+  const onlyOffered = params.get('loan') === '1'
 
   /** rewrite the query without touching history or jumping the page */
-  const setQuery = (next: { half?: 'pool' | 'clubs' | 'list'; pos?: string }) => {
+  const setQuery = (next: { half?: 'pool' | 'clubs' | 'list'; pos?: string; loan?: boolean }) => {
     const q = new URLSearchParams(search)
     const h = next.half ?? half
     const p = next.pos ?? group
+    const l = next.loan ?? onlyOffered
     if (h === 'clubs' || h === 'list') q.set('half', h); else q.delete('half')
     if (p !== 'ALL') q.set('pos', p); else q.delete('pos')
+    if (l) q.set('loan', '1'); else q.delete('loan')
     const s = q.toString()
     router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false })
   }
@@ -538,6 +614,41 @@ export default function MarketScreen({
    */
   function OtherRow({ p }: { p: OtherPlayer }) {
     const live = p.bid
+    /**
+     * 112: THE LOAN SHORTCUT, for a man his manager has offered.
+     *
+     * `&ask=loan` opens the chooser already on its Loan side, with the cap,
+     * the floor and the return date the club page loads for itself. It is a
+     * shortcut and not a different flow: the same page, the same component
+     * and the same propose_loan at the end of it.
+     *
+     * NOT SHOWN FOR A MAN HIS CLUB HAS MARKED NOT FOR SALE. A marked player
+     * cannot be loaned either -- players_not_for_sale_guard refuses any
+     * club-to-club move of him, and the loan path says NOT_FOR_SALE in front
+     * of it -- so the row keeps saying the one true thing and offers nothing
+     * that would be refused.
+     */
+    const loanHref = `/club/${p.clubId}?player=${p.id}&ask=loan${search ? `&from=${encodeURIComponent(search)}` : ''}`
+    const offered = Boolean(p.loanListed) && !p.notForSale
+    /**
+     * THE ACTION THAT WAS ALWAYS HERE, written once. It is the same link in
+     * both branches below -- on its own, or stacked above "Request loan" --
+     * and three copies of it would be three chances for one of them to lose
+     * the `from` that carries the search back.
+     */
+    const offerLink = live ? (
+      <a className="mk-do bid waiting" onClick={rememberWhereHeWas}
+        href={`/club/${p.clubId}?player=${p.id}${search ? `&from=${encodeURIComponent(search)}` : ''}`}>
+        Bid in
+        <small>{live.status === 'countered' ? 'they answered' : hoursLeft(live.expiresAt)}</small>
+      </a>
+    ) : (
+      <a className="mk-do bid" onClick={rememberWhereHeWas}
+        href={`/club/${p.clubId}?player=${p.id}${search ? `&from=${encodeURIComponent(search)}` : ''}`}>
+        Make an offer
+        <small>at {p.clubName}</small>
+      </a>
+    )
     return (
       <li>
         <span className="mk-who as-text">
@@ -546,40 +657,84 @@ export default function MarketScreen({
             <b>{p.name}</b>
             <small className="mk-at">{p.clubName} &middot; {p.squad_role}</small>
             <small>{p.worth === null ? `${p.age} yrs` : `Worth ${fmt(p.worth)} · ${p.age} yrs`}</small>
+            {/* 112: the badge. "Offered for loan" and not "available for
+                loan": every man on this list can be asked for already, and a
+                badge that implied otherwise would read as a closed sign on
+                all the rest. */}
+            {offered ? <small><span className="mk-lent">Offered for loan</span></small> : null}
           </span>
           <span className="mk-rate">{p.overall_rating}<small>{p.potential_rating}</small></span>
         </span>
         <Star id={p.id} name={p.name} />
-        {p.notForSale ? (
+        {offered ? (
+          <span className="mk-acts">
+            {offerLink}
+            <a className="mk-do loan" href={loanHref} onClick={rememberWhereHeWas}>
+              Request loan
+              <small>until the season ends</small>
+            </a>
+          </span>
+        ) : p.notForSale ? (
           <span className="mk-do waiting nfs">
             Not for sale
             <small>his club have said no</small>
           </span>
-        ) : live ? (
+        ) : (
           /**
-           * 111: A BID IN IS A STATUS, NOT A DEAD END. This was a span, so
-           * a man you had already bid for could not be reached from the
+           * 111: A BID IN IS A STATUS, NOT A DEAD END. "Bid in" was a span,
+           * so a man you had already bid for could not be reached from the
            * market at all -- and since a standing bid stops another BID and
            * says nothing about a loan, that shut the loan out too. Same
            * words, same place, now a way through to the chooser, which
-           * decides for itself what is still allowed.
+           * decides for itself what is still allowed. offerLink above is
+           * that branch.
            */
-          <a
-            className="mk-do bid waiting"
-            href={`/club/${p.clubId}?player=${p.id}${search ? `&from=${encodeURIComponent(search)}` : ''}`}
-            onClick={rememberWhereHeWas}
-          >
-            Bid in
-            <small>{live.status === 'countered' ? 'they answered' : hoursLeft(live.expiresAt)}</small>
-          </a>
+          offerLink
+        )}
+      </li>
+    )
+  }
+
+  /**
+   * A MAN IN THE SHOP WINDOW (112). His club, his league, his tier and one
+   * thing to do about him.
+   *
+   * ONE ACTION, AND IT IS THE LOAN ONE. He may be in another league
+   * entirely, where a purchase is a different question with its own tier
+   * rules; this view exists because a loan is not bound by them. The man who
+   * wants to buy from his own league has the other half, untouched.
+   *
+   * The link is the same `?ask=loan` the league rows carry, to the same
+   * chooser, which loads the real terms and refuses for itself.
+   */
+  function ListedRow({ p }: { p: OfferedPlayer }) {
+    const href = `/club/${p.clubId}?player=${p.id}&ask=loan${search ? `&from=${encodeURIComponent(search)}` : ''}`
+    return (
+      <li>
+        <span className="mk-who as-text">
+          <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
+          <span className="mk-name">
+            <b>{p.name}</b>
+            <small className="mk-at">
+              {p.clubName}{p.league ? ` · ${p.league}` : p.tier ? ` · ${p.tier}` : ''}
+            </small>
+            <small>
+              {p.no_fee ? 'Free only, his resale hold is still on'
+                : `Up to ${fmt(p.cap)} coins`} · {p.age} yrs
+            </small>
+          </span>
+          <span className="mk-rate">{p.overall_rating}</span>
+        </span>
+        <Star id={p.id} name={p.name} />
+        {p.asked ? (
+          <span className="mk-do waiting">
+            Asked for
+            <small>waiting on them</small>
+          </span>
         ) : (
-          <a
-            className="mk-do bid"
-            href={`/club/${p.clubId}?player=${p.id}${search ? `&from=${encodeURIComponent(search)}` : ''}`}
-            onClick={rememberWhereHeWas}
-          >
-            Make an offer
-            <small>at {p.clubName}</small>
+          <a className="mk-do loan" href={href} onClick={rememberWhereHeWas}>
+            Request loan
+            <small>{p.human ? 'their manager answers' : 'answers at once'}</small>
           </a>
         )}
       </li>
@@ -662,7 +817,21 @@ export default function MarketScreen({
     )
   }
 
+  /**
+   * 112: THE LOAN CHIP SWAPS THE LIST, IT DOES NOT FILTER IT.
+   *
+   * It used to filter `others`, which is this manager's own league -- so
+   * "offered for loan" meant "offered for loan by one of the nineteen clubs
+   * that happen to share your division", and the rest of the game was
+   * invisible. A loan is not tier-bound; a purchase is. So the chip shows a
+   * different list, fetched from the route that reads every league.
+   *
+   * The league list keeps its own position filter; the window is sorted by
+   * when each advert was placed and is filtered server-side, so `inGroup`
+   * is applied to it here and nowhere else.
+   */
   const otherShown = (others ?? []).filter((p) => inGroup(p.position))
+  const listedShown = (listed ?? []).filter((p) => inGroup(p.position))
   const listShown = (shortlist ?? []).filter((p) => inGroup(p.position))
 
   const shown = tab === 'buy'
@@ -765,6 +934,37 @@ export default function MarketScreen({
                       <span className="wide">{g.label}</span><span className="narrow">{g.short}</span>
                     </button>
                   ))}
+                  {/**
+                    * 112: and one more chip, only where it means anything --
+                    * the other clubs' squads. The free-agent pool has no
+                    * owner to offer anybody, and a shortlisted man's row
+                    * already says where he stands.
+                    *
+                    * It is a FILTER and not a mode: switching it off puts
+                    * every man back, because every man at these clubs can be
+                    * asked for on loan whether his manager has offered him
+                    * or not.
+                    */}
+                  {tab === 'buy' && half === 'clubs' && (
+                    <button type="button"
+                      className={onlyOffered ? 'mk-chip on' : 'mk-chip'}
+                      aria-pressed={onlyOffered}
+                      onClick={() => {
+                        /* it swaps the list for the all-leagues one, so the
+                           list has to be there before it can be shown */
+                        if (!onlyOffered && !listed) onLoadListed?.()
+                        setQuery({ loan: !onlyOffered })
+                        setConfirming(null)
+                      }}>
+                      {/* the count is the live total over the same filter
+                          the rows came through, shown where the half
+                          counts are shown and only once the list is in */}
+                      <span className="wide">
+                        Offered for loan{onlyOffered && listed ? ` ${listedTotal ?? 0}` : ''}
+                      </span>
+                      <span className="narrow">Loan</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -775,6 +975,11 @@ export default function MarketScreen({
                     ? 'The window opens again on Sunday at 09:15, after the morning round, and runs until Tuesday night.'
                     : tab === 'buy' && half === 'list'
                       ? `Your shortlist is private: saving a man tells nobody and holds nothing. Up to ${shortlistCap} of them.`
+                    : tab === 'buy' && half === 'clubs' && onlyOffered
+                      /* 112: a different list and a different rule set, so
+                         a different sentence. It says the scope, because
+                         that is the whole difference from the line below. */
+                      ? 'Every club in the game, in every league and tier, whose manager has offered a player for loan. It is not a promise — each one still answers for himself. Two in and two out at a time.'
                     : tab === 'buy' && half === 'clubs'
                       /* browsing other squads: selling is not what he is doing */
                       ? `Every club in your league is here. A bid goes to them and they decide — they can accept, ask for more, or say no. Your squad must stay between ${squadMin} and ${squadMax} players.`
@@ -846,6 +1051,70 @@ export default function MarketScreen({
                               {shortlist.length === 0
                                 ? 'Nobody saved yet. Tap the star beside a player to keep him here.'
                                 : 'Nobody of that kind on your shortlist.'}
+                            </p>
+                          )}
+                        </>
+                      )
+                    ) : tab === 'buy' && half === 'clubs' && onlyOffered ? (
+                      /* 112: the shop window — every league, every tier */
+                      listedLoading || listed === null || listed === undefined ? (
+                        listedError ? (
+                          /* the first page never arrived: say why, and let
+                             him ask again rather than leaving the screen
+                             on "Reading the loan list." for ever */
+                          <>
+                            <p className="mk-lede">{listedError}</p>
+                            <p className="mk-lede">
+                              <button type="button" className="mk-chip"
+                                disabled={listedBusy}
+                                onClick={() => onMoreListed?.()}>
+                                {listedBusy ? 'Trying' : 'Try again'}
+                              </button>
+                            </p>
+                          </>
+                        ) : <p className="mk-lede">Reading the loan list.</p>
+                      ) : (
+                        <>
+                          <ul className="mk-rows">
+                            {listedShown.map((p) => <ListedRow key={p.id} p={p} />)}
+                          </ul>
+                          {/**
+                            * A FAULT AND AN EMPTY LIST ARE DIFFERENT
+                            * SENTENCES. "Nobody in the game is offered for
+                            * loan" is a claim about the game; when the
+                            * query failed the truth is a claim about the
+                            * database, and the first one would send a
+                            * manager away believing something untrue.
+                            * The rows that did load stay on screen.
+                            */}
+                          {listedError && (
+                            <p className="mk-lede">
+                              {listedError}{' '}
+                              <button type="button" className="mk-chip"
+                                disabled={listedBusy}
+                                onClick={() => onMoreListed?.()}>
+                                {listedBusy ? 'Trying' : 'Try again'}
+                              </button>
+                            </p>
+                          )}
+                          {!listedError && listedShown.length === 0 && (
+                            <p className="mk-lede">
+                              {listed.length === 0
+                                ? 'Nobody in the game is offered for loan just now. You can still ask any club for any player — turn the filter off for your own league, or open Loans to browse every club.'
+                                : 'Nobody of that kind is offered for loan.'}
+                            </p>
+                          )}
+                          {/* NO "(n to go)": the window is walked by cursor
+                              and the total is a live count, so the two
+                              drift the moment somebody places or withdraws
+                              an advert while a manager is paging. */}
+                          {listedMore && !listedError && (
+                            <p className="mk-lede">
+                              <button type="button" className="mk-chip"
+                                disabled={listedBusy}
+                                onClick={() => onMoreListed?.()}>
+                                {listedBusy ? 'Loading' : 'Show more'}
+                              </button>
                             </p>
                           )}
                         </>
@@ -1028,6 +1297,20 @@ const css = `
   font-family: inherit; font-size: 15px; font-weight: 700; line-height: 1.2; cursor: pointer;
 }
 .mk-do small { display: block; font-size: 12.5px; font-weight: 500; }
+/* 112: TWO ACTIONS IN ONE COLUMN, stacked, when a man is offered for loan.
+   Side by side they would be 112px twice over and the name would have
+   nothing left on a 375px phone, so the column keeps its width and the row
+   grows instead -- and only for the rows that have two things to do. Both
+   stay 44px tall: one of them sends a loan request. */
+.mk-acts { flex: none; width: 112px; display: flex; flex-direction: column; gap: 5px; }
+.mk-acts > .mk-do, .mk-acts > .mk-do.bid { width: 100%; min-height: 44px; }
+.mk-do.loan { border-color: rgba(127,179,240,.45); background: rgba(127,179,240,.14);
+  color: #A8CEF7; }
+.mk-do.loan small { color: #8FB7E4; }
+/* and the badge on his name, on its own line under the club */
+.mk-lent { display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
+  background: rgba(127,179,240,.16); color: #A8CEF7; }
 .mk-do.go { border-color: #7BE39F; background: rgba(123,227,159,.26); color: #EAF2EC; }
 .mk-do[disabled] {
   border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.03); color: #93A89C;

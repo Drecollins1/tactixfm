@@ -84,6 +84,192 @@ const say = (message: string) => {
 }
 
 /**
+ * THE SHOP WINDOW, ONE PAGE OF IT.
+ *
+ * EXPORTED, BECAUSE THE MARKET SHOWS THE SAME LIST. /api/market's loan view
+ * is this list, not a second one built from the column -- that is the whole
+ * of the "both screens agree" requirement, and the way to keep it true is
+ * to have one function rather than two that are checked against each other.
+ *
+ * AND IT IS loan_window THAT DECIDES, not this. The filtering, the
+ * availability judgement, the fee ceiling, a computer club's floor and the
+ * paging are all in that one SQL statement. This maps its columns to the
+ * names the screens use and does no thinking of its own:
+ *
+ *   * the page comes off the FILTERED rows, so an eligible advert from last
+ *     week cannot be pushed off the end by dormant ones placed today;
+ *   * the fees come back with the row, so drawing thirty men is one round
+ *     trip rather than sixty-one.
+ */
+export const WINDOW_PAGE = 30
+
+export interface WindowRow extends Record<string, unknown> {
+  id: string
+  clubId: string
+  clubName: string
+}
+
+/**
+ * WHERE THE LAST PAGE STOPPED: the exact man, not a count of rows.
+ *
+ * `<when he was advertised>|<his id>`, which is the window's whole sort key.
+ * It travels in a query parameter and comes back from an untrusted place, so
+ * it is PARSED rather than trusted: anything that is not an instant and a
+ * uuid is no cursor at all and the window starts again at the top. There is
+ * nothing to exploit in it either way -- it only ever narrows a list of
+ * things every manager may already see -- but a malformed one must mean
+ * "the first page", not an error on a browse.
+ */
+export interface WindowCursor { at: string | null; id: string }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function readCursor(raw: string | null): WindowCursor | null {
+  if (!raw) return null
+  const cut = raw.lastIndexOf('|')
+  if (cut < 0) return null
+  const at = raw.slice(0, cut)
+  const id = raw.slice(cut + 1)
+  if (!UUID.test(id)) return null
+  if (at !== '' && Number.isNaN(Date.parse(at))) return null
+  return { at: at === '' ? null : at, id }
+}
+
+export const writeCursor = (c: WindowCursor): string => `${c.at ?? ''}|${c.id}`
+
+export class WindowFailed extends Error {}
+
+export async function loanWindow(
+  viewerClub: string | null, after: WindowCursor | null,
+): Promise<{
+  rows: WindowRow[]; total: number; more: boolean; cursor: string | null
+}> {
+  /**
+   * ONE MORE THAN A PAGE, and the extra one is thrown away.
+   *
+   * Whether there is another page is then a fact about the rows rather than
+   * arithmetic on a count -- and it has to be, because the count can move
+   * under a cursor: an advert placed while a manager is paging raises the
+   * total and sorts above him, so `loaded < total` would promise a page
+   * that is not below him.
+   */
+  const [rowsRes, totalRes, mineRes] = await Promise.all([
+    supabaseAdmin.rpc('loan_window', {
+      p_viewer_club: viewerClub,
+      p_limit: WINDOW_PAGE + 1,
+      p_after_at: after?.at ?? null,
+      p_after_id: after?.id ?? null,
+    }),
+    supabaseAdmin.rpc('loan_window_count', { p_viewer_club: viewerClub }),
+    /**
+     * WHO HE HAS ALREADY ASKED FOR, read here rather than by each caller.
+     *
+     * It was the Loans screen's job at first, and the market -- which shows
+     * the same rows -- then invited a manager to ask a second time for a man
+     * he was already waiting on, which propose_loan refuses as
+     * ALREADY_PROPOSED. One row of state belongs with the rows it describes.
+     */
+    viewerClub
+      ? supabaseAdmin.from('loans')
+        .select('id, player_id, fee')
+        .eq('borrow_club_id', viewerClub)
+        .eq('status', 'pending')
+        .gt('expires_at', new Date().toISOString())
+      : Promise.resolve({ data: [] as Record<string, unknown>[], error: null }),
+  ])
+
+  /**
+   * AND IF ANY OF THE THREE FAILED, SAY SO.
+   *
+   * All three used to be destructured as `{ data }` with the error thrown
+   * away, so a failed query became an empty array or a zero and the screen
+   * said "nobody is offered for loan just now" -- a sentence about the game
+   * when the truth was a sentence about the database. Worse for the count:
+   * a zero there also said "no more pages", so the rest of the window
+   * disappeared with no way to ask for it.
+   *
+   * A browse that cannot read its rows has FAILED, and the screens show
+   * that and offer the retry. Nothing here is partially useful: the count
+   * without the rows is a number with nothing under it.
+   */
+  const bad = [rowsRes.error, totalRes.error, mineRes.error].find(Boolean)
+  if (bad) {
+    /**
+     * THE DETAIL GOES TO THE LOG, THE SENTENCE GOES TO THE MANAGER.
+     *
+     * The first version handed the database's own words through to the
+     * screen, which read "Could not find the function
+     * public.loan_window(p_after_at, p_after_id, p_limit, p_viewer_club) in
+     * the schema cache" on a manager's phone -- seen on the bench. True,
+     * useless to him, and the shape of the schema is nobody's business but
+     * ours. He gets a sentence he can act on; we get the rest, where it is
+     * actually read.
+     */
+    console.error('loan_window failed:', bad)
+    throw new WindowFailed(
+      'The loan list would not load just now. Try again in a moment.')
+  }
+
+  const rows = rowsRes.data
+  const total = totalRes.data
+  const mine = mineRes.data
+  const asked = new Map(
+    ((mine ?? []) as Record<string, unknown>[]).map((l) =>
+      [String(l.player_id), { id: String(l.id), fee: Number(l.fee ?? 0) }]))
+  /**
+   * TRIMMED BEFORE IT IS MAPPED, and the cursor taken off the RAW row.
+   *
+   * The sort key is `listed_at` and the id, and `listed_at` is not a field
+   * any screen shows -- so it never goes on the wire at all, rather than
+   * being mapped in and picked back out.
+   */
+  const raw = (rows ?? []) as Record<string, unknown>[]
+  const more = raw.length > WINDOW_PAGE
+  const page = more ? raw.slice(0, WINDOW_PAGE) : raw
+  const last = page[page.length - 1]
+
+  const out = page.map((p) => ({
+    id: String(p.id),
+    name: p.name as string,
+    age: Number(p.age ?? 0),
+    position: p.position as string,
+    overall_rating: Number(p.overall_rating ?? 0),
+    potential_rating: Number(p.potential_rating ?? 0),
+    profile: (p.profile as string) ?? null,
+    squad_role: (p.squad_role as string) ?? null,
+    injured_for: Number(p.injured_for ?? 0),
+    no_fee: Boolean(p.no_fee),
+    /* every row here passed loan_listing_state, so none of them is away,
+       marked, or in anybody's eleven -- said once rather than per screen */
+    not_for_sale: false,
+    owner_club_id: null,
+    away: false,
+    loan_listed: true,
+    cap: Number(p.cap ?? 0),
+    min: Number(p.min ?? 0),
+    clubId: String(p.club_id),
+    clubName: (p.club_name as string) ?? '',
+    tier: (p.tier as string) ?? null,
+    league: (p.league as string) ?? null,
+    human: Boolean(p.human),
+    asked: asked.get(String(p.id)) ?? null,
+  }))
+
+  return {
+    rows: out,
+    total: Number(total ?? 0),
+    more,
+    /* where to carry on from, or null when this was the end */
+    cursor: more && last
+      ? writeCursor({
+        at: (last.listed_at as string | null) ?? null,
+        id: String(last.id),
+      })
+      : null,
+  }
+}
+
+/**
  * THE SELECT STRINGS ARE WRITTEN OUT IN FULL AT EVERY CALL, and not built
  * from a shared constant. supabase-js parses the column list at the TYPE
  * level; a string it cannot read as a literal falls back to
@@ -119,7 +305,12 @@ export async function GET(request: Request) {
      */
     const returnsAt = rolloverGateIso((season?.end_date as string | undefined) ?? null)
 
-    const clubId = new URL(request.url).searchParams.get('club')
+    const params = new URL(request.url).searchParams
+    const clubId = params.get('club')
+    /* 112: where the last page of the shop window stopped. A nonsense value
+       is the first page rather than an error -- it is a browse, not a
+       transaction. */
+    const after = readCursor(params.get('after'))
 
     if (clubId) {
       const { data: club } = await supabaseAdmin
@@ -133,7 +324,7 @@ export async function GET(request: Request) {
 
       const { data: players } = await supabaseAdmin
         .from('players')
-        .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, no_fee, not_for_sale, owner_club_id, loan_until, club_id')
+        .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, no_fee, not_for_sale, owner_club_id, loan_until, club_id, loan_listed')
         .eq('club_id', clubId)
         .is('academy_club_id', null)
         .order('overall_rating', { ascending: false })
@@ -173,6 +364,31 @@ export async function GET(request: Request) {
       const pending = new Map<string, unknown>()
       for (const l of asked ?? []) pending.set(String(l.player_id), l)
 
+      /**
+       * 112: AND WHETHER THE BADGE IS TRUE, from loan_listing_state and not
+       * from the column.
+       *
+       * The row beside it already says "in their eleven" or "not for sale"
+       * when the game would refuse; a badge reading "Available for loan" on
+       * the same card, taken straight off the flag, would contradict it.
+       * The state is what the shop window filters on, so the two screens say
+       * the same thing about the same man.
+       *
+       * ONE CALL for the whole squad, and only for the men who carry the
+       * flag at all -- usually nought to a handful.
+       */
+      const advertised = (players ?? [])
+        .filter((p) => p.loan_listed).map((p) => p.id as string)
+      const live = new Set<string>()
+      if (advertised.length > 0) {
+        const { data: states } = await supabaseAdmin.rpc('loan_listing_states', {
+          p_players: advertised,
+        })
+        for (const s of (states ?? []) as { player_id: string; state: string }[]) {
+          if (s.state === 'listed') live.add(String(s.player_id))
+        }
+      }
+
       return NextResponse.json({
         ok: true,
         returnsAt,
@@ -183,6 +399,8 @@ export async function GET(request: Request) {
         mine: club.id === mine?.id,
         players: (players ?? []).map((p) => ({
           ...p,
+          /* the badge is the STATE, not the flag (112) */
+          loan_listed: live.has(String(p.id)),
           cap: caps.get(String(p.id)) ?? 0,
           min: mins.get(String(p.id)) ?? 0,
           asked: pending.get(String(p.id)) ?? null,
@@ -192,7 +410,11 @@ export async function GET(request: Request) {
     }
 
     if (!mine) {
-      return NextResponse.json({ ok: true, returnsAt, clubs: [], out: [], in: [], made: [], received: [] })
+      return NextResponse.json({
+        ok: true, returnsAt, clubs: [], out: [], in: [], made: [], received: [],
+        listed: [], listedTotal: 0, listedMore: false,
+        listedCursor: null, listedError: null,
+      })
     }
 
     /**
@@ -229,6 +451,53 @@ export async function GET(request: Request) {
     const live = (loans ?? []).filter((l) => l.status === 'accepted' && !l.returned_at)
     const now = new Date().toISOString()
 
+    /**
+     * THE SHOP WINDOW (112): every man his own manager has advertised, across
+     * every club, league and tier.
+     *
+     * WHY IT LIVES HERE AND NOT IN /api/market. That route is scoped to the
+     * manager's own league on purpose -- the comment at the top of this file
+     * has said so since 110 -- and "across all tiers and divisions" is this
+     * screen's job. The market still shows the badge for the clubs it already
+     * reads; the all-leagues reading is here and nowhere else.
+     *
+     * EVERY ROW IS ASKABLE RIGHT NOW. The column alone is not enough: a
+     * listed man who has since been put in the eleven, marked not for sale,
+     * lent out, or whose club has filled its two loan places cannot be lent
+     * today, and an advert for him would be one a manager taps and is refused
+     * for. loan_listing_state is the single place that decides, and it is
+     * asked rather than reimplemented -- the same division of labour this
+     * route keeps with loan_fee_cap.
+     *
+     * The asker-side refusals are NOT pre-empted and must not be: whether
+     * this manager has a free loan place, room in his squad, the coins, or
+     * has already agreed a loan with that club this season depends on who is
+     * asking, and propose_loan says so in words when he asks.
+     *
+     * NEWEST FIRST, AND SIXTY AT MOST. The cap bounds the two fee calls per
+     * man below; a window with more than sixty men in it is a browse, not a
+     * list, and the club view is still there for that.
+     */
+    /**
+     * THE WINDOW IS PART OF THIS SCREEN, NOT THE WHOLE OF IT.
+     *
+     * Who is here on loan, who of mine is away and what I have been asked
+     * are all read above and are all still worth showing. So a window that
+     * cannot be read FAILS IN PLACE: `listedError` carries the reason, the
+     * screen prints it where the list would be, and the rest of the page is
+     * untouched. Returning ok:false for the whole route would blank four
+     * working lists to report a fault in a fifth.
+     */
+    let win: Awaited<ReturnType<typeof loanWindow>> | null = null
+    let listedError: string | null = null
+    try {
+      win = await loanWindow(mine.id, after)
+    } catch (e) {
+      listedError = e instanceof WindowFailed ? e.message
+        : 'Could not read the loan list.'
+      console.error('loan_window', e)
+    }
+
     return NextResponse.json({
       ok: true,
       returnsAt,
@@ -243,6 +512,26 @@ export async function GET(request: Request) {
              club answers while you wait */
           human: Boolean(c.claimed_by),
         })),
+      /**
+       * 112: THE MEN WHOSE MANAGERS HAVE SAID THEY WOULD LEND THEM, every
+       * club and every tier, newest advert first. Each one is askable at the
+       * moment this was read; the sheet that opens is the same sheet.
+       *
+       * ONE PAGE OF THEM, and `listedTotal` is how many there are in all --
+       * counted over the same filter, so the number on the chip is the
+       * number of men a manager can actually reach, not the number of rows
+       * that happened to fit.
+       *
+       * `listedCursor` is where to carry on from, and null means this was
+       * the end. `listedError` is set INSTEAD of all of it when the window
+       * could not be read -- an empty list and an error are different
+       * things and the screen says which.
+       */
+      listed: win?.rows ?? [],
+      listedTotal: win?.total ?? 0,
+      listedMore: win?.more ?? false,
+      listedCursor: win?.cursor ?? null,
+      listedError,
       /** men of mine who are away, and men of theirs who are here */
       out: live.filter((l) => l.owner_club_id === mine.id),
       in: live.filter((l) => l.borrow_club_id === mine.id),

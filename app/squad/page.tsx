@@ -97,6 +97,39 @@ interface Player {
   owner_club_id?: string | null
   /** when he goes back: 22:00 WAT on the season's last Sunday */
   loan_until?: string | null
+  /**
+   * HE IS ON THE LOAN LIST (112): his manager has advertised him as
+   * available for loan. A willingness to be asked and nothing more -- it
+   * reserves nothing, promises nothing, and does not stop him being sold,
+   * picked or bid for. Nor does it make him any MORE askable than the rest
+   * of the squad: every player can be asked for already.
+   */
+  loan_listed?: boolean
+}
+
+/**
+ * WHY AN ADVERT IS DORMANT (112), one sentence each.
+ *
+ * The keys are loan_listing_state's own words, and the database is what
+ * decides which one applies -- this is only the English for it. 'listed' is
+ * not here on purpose: it is the one state that needs no explaining, and a
+ * missing key is handled where the map is read.
+ *
+ * EVERY ONE OF THESE IS TEMPORARY AND UNDOES ITSELF. Take him out of the
+ * eleven, make him available again, send a borrowed man home, and the advert
+ * is live once more with nothing to re-tap. That is why none of them clears
+ * the listing.
+ */
+const LISTING_WHY: Record<string, string> = {
+  not_for_sale: 'you have also marked him not for sale, and the game will not'
+    + ' let a marked player move between clubs at all',
+  in_xi: 'he is in your starting eleven — take him out and he appears',
+  away: 'he is already out on loan',
+  lend_full: 'you already have two players out on loan',
+  squad_too_small: 'lending him would leave you fewer than 18 players of your own',
+  keepers_needed: 'he is your second goalkeeper, and you must keep two',
+  prospect: 'he is an academy boy, not a senior player',
+  gone: 'he is no longer in your squad',
 }
 
 /**
@@ -171,6 +204,14 @@ export default function SquadPage() {
   const [trainingSlots, setTrainingSlots] = useState(1)
   /** live bids against each man, so marking him can name what it costs (108) */
   const [bids, setBids] = useState<Record<string, number>>({})
+  /**
+   * WHAT EACH ADVERT IS WORTH TODAY (112), keyed by player id and present
+   * only for the men who are on the list. 'listed' means other managers can
+   * see him; any other word is the reason they cannot, and it comes from
+   * loan_listing_state in the database so this screen and the Loans screen
+   * cannot tell two stories about the same man.
+   */
+  const [listings, setListings] = useState<Record<string, string>>({})
   /** the man whose "not for sale" is waiting on a second tap */
   const [marking, setMarking] = useState<string | null>(null)
   const [formations, setFormations] = useState<string[]>([])
@@ -290,6 +331,7 @@ export default function SquadPage() {
       setSquadPicked(Boolean(body.club?.squadPicked))
       setTrainingSlots(Number(body.club?.trainingSlots ?? 1))
       setBids((body.bids ?? {}) as Record<string, number>)
+      setListings((body.listings ?? {}) as Record<string, string>)
       setFormations((body.formations ?? []) as string[])
       setShapes((body.shapes ?? {}) as Record<string, Shape>)
       setTactics((body.tactics ?? []) as string[])
@@ -821,6 +863,37 @@ export default function SquadPage() {
     )
   }
 
+  /**
+   * THE LOAN LIST (112), and off it again.
+   *
+   * One tap, saved at once, like training focus and unlike "not for sale" --
+   * because this one costs nothing and turns nothing down. It ends no bid, it
+   * cancels no loan request, and it moves no player: it says the manager is
+   * willing to be asked, and other managers can then find him.
+   *
+   * THE REPLY SAYS WHETHER ANYONE CAN ACTUALLY SEE HIM. set_loan_listed
+   * returns loan_listing_state, so a listing that is dormant today -- he is
+   * in the eleven, or marked not for sale, or the club's two loan places are
+   * full -- says so at the moment it is placed. Otherwise the advert would
+   * look placed and appear nowhere, with nothing on screen to explain it.
+   */
+  async function loanList(pl: Player, on: boolean) {
+    await post(
+      { action: 'loanlist', playerId: pl.id, listed: on },
+      (body) => {
+        const state = String(
+          ((body.result ?? {}) as Record<string, unknown>).state ?? '',
+        )
+        if (!on) {
+          return `${pl.name} is off the loan list. Any request already in still stands.`
+        }
+        return state === 'listed'
+          ? `${pl.name} is on the loan list. Other managers can find him now.`
+          : `${pl.name} is on the loan list, but nobody can see him yet: ${LISTING_WHY[state] ?? 'he cannot be lent at the moment'}.`
+      },
+    )
+  }
+
   /** Put a man on training focus, or take him off it (chat 41). */
   const focus = (p: Player, on: boolean) =>
     post(
@@ -1234,6 +1307,24 @@ export default function SquadPage() {
                   {chosen.training_focus ? <span className="goodish">On focus</span> : null}
                   {chosen.not_for_sale ? <span className="warnish">Not for sale</span> : null}
                   {chosen.owner_club_id ? <span className="goodish">On loan</span> : null}
+                  {/*
+                    112: and the one fact the facts row could not state --
+                    that his manager has offered him. "Offered" rather than
+                    "available": he is available to be asked for whether he
+                    is listed or not, and the row must not suggest the
+                    others are closed.
+
+                    AND IT SAYS WHEN NOBODY CAN SEE HIM. A green "Offered for
+                    loan" beside an amber "Not for sale" would be two chips
+                    disagreeing, with the truth only in the paragraph below.
+                    The dormant form is amber and says "not showing", and the
+                    paragraph then says why.
+                  */}
+                  {chosen.loan_listed && !chosen.owner_club_id ? (
+                    listings[chosen.id] && listings[chosen.id] !== 'listed'
+                      ? <span className="warnish">Offered &mdash; not showing</span>
+                      : <span className="goodish">Offered for loan</span>
+                  ) : null}
                 </div>
                 <span className={`sq-legs ${legsClass(legs(chosen))}`}>
                   <i style={{ width: `${legs(chosen)}%` }} />
@@ -1476,6 +1567,35 @@ export default function SquadPage() {
                               : 'Not for sale'}
                         </button>
                       )}
+                      {/*
+                        THE LOAN LIST (112). Beside "Not for sale" because
+                        both are about the club rather than about the side,
+                        and INDEPENDENT of it: the two say different things
+                        and neither is refused because of the other.
+
+                        AND NOT ON A BORROWED MAN, for the same reason the
+                        button above is hidden for him: set_loan_listed
+                        raises ON_LOAN, because the advert is the owning
+                        club's to place and he is somebody else's. A borrower
+                        cannot advertise him.
+
+                        ONE TAP, no confirmation. Nothing is turned down and
+                        nothing is cancelled -- including, when it is turned
+                        off, any request already in. The sentence under the
+                        row says so.
+                      */}
+                      {!chosen.owner_club_id && (
+                        <button
+                          type="button"
+                          className="sq-btn ghost sm"
+                          disabled={busy}
+                          onClick={() => void loanList(chosen, !chosen.loan_listed)}
+                        >
+                          {chosen.loan_listed
+                            ? 'Off the loan list'
+                            : 'Available for loan'}
+                        </button>
+                      )}
                     </div>
                     {chosen.owner_club_id ? (
                       <p className="hint">
@@ -1495,6 +1615,36 @@ export default function SquadPage() {
                         {bids[chosen.id] === 1 ? 'the bid that is in for him' : `the ${bids[chosen.id]} bids that are in for him`}.
                         Tap again to do it.
                       </p>
+                    ) : null}
+                    {/*
+                      WHAT THE ADVERT IS DOING (112), and it is its OWN
+                      paragraph rather than another branch of the chain
+                      above. A listed man can also be marked not for sale,
+                      and that is precisely the case a manager needs both
+                      sentences for: one says he is advertised, the other
+                      says why nobody can see him.
+
+                      The reason comes from the server. `listings` is keyed
+                      by loan_listing_state, so this screen cannot claim he
+                      is on show while the Loans screen leaves him out.
+                    */}
+                    {chosen.loan_listed && !chosen.owner_club_id ? (
+                      listings[chosen.id] === 'listed' || !listings[chosen.id] ? (
+                        <p className="hint">
+                          He is <b>available for loan</b>. Other managers can find
+                          him on their <a href="/loans">Loans</a> screen and ask to
+                          borrow him until the end of the season — you answer each
+                          request yourself, and you can still sell him, pick him or
+                          take him off the list.
+                        </p>
+                      ) : (
+                        <p className="hint">
+                          He is on the <b>loan list</b>, but nobody can see him at
+                          the moment: {LISTING_WHY[listings[chosen.id]]
+                            ?? 'he cannot be lent just now'}. He appears again by
+                          himself once that changes.
+                        </p>
+                      )
                     ) : null}
                   </>
                 )}

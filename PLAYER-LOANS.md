@@ -294,6 +294,13 @@ With both, a loaned player's `not_for_sale` is always false, which also makes
 club_id = new.id"* — harmless, even though it keys on where he plays rather
 than on who owns him.
 
+**112 did not change any of this.** The loan list is a separate flag that
+does not read `not_for_sale`, does not clear it and is not refused by it: a
+marked man may be advertised, and his advert is simply dormant until the mark
+comes off. The product question that follows — *"I will lend him but I will
+not sell him"*, which the rule above makes unsayable — is written up as a
+decision in `LOAN-LISTINGS.md` §3 and is deliberately not taken.
+
 ### 5.2 Academy graduates, and the resale hold
 
 A graduate may be loaned. The hold is `players.no_fee = true`, and the

@@ -641,6 +641,50 @@ export async function restoreFromCapture(
       bad.push(`${waiting.length} captured rows could not be written back: `
         + waiting.map((r) => `${r.tbl}/${r.row_id}`).join(', '))
     }
+
+    /**
+     * AND THE TWO FLAGS A CLUB CHANGE CLEARS ON ITS WAY PAST (112).
+     *
+     * PUT_BACK writes every column of the captured row in ONE update, and
+     * that update moves the player back to the club he started at. Two
+     * BEFORE UPDATE triggers on `players` fire on exactly that --
+     * players_not_for_sale_guard (108) and players_loan_listing_clears
+     * (112) -- and both set their flag to false in `new`. So the restore's
+     * own write is partly undone by the game's own rules, and the column
+     * comparison below then reports, correctly, that the bench was not put
+     * back.
+     *
+     * THE TRIGGERS ARE RIGHT AND ARE NOT TOUCHED. A club change really
+     * should clear an advert; the restore is simply a club change the
+     * database cannot tell from a transfer. So the flags are re-asserted in
+     * a SECOND write that leaves club_id alone, which is a write neither
+     * trigger's WHEN clause matches.
+     *
+     * ONLY THE ROWS THAT NEED IT, and only these two columns: a blanket
+     * second pass of PUT_BACK would re-fire shortlist_news for every man it
+     * touched and leave notifications nobody sent.
+     *
+     * not_for_sale IS LEFT ALONE, deliberately. It has the same problem and
+     * has had since 108, but re-asserting it fires shortlist_news and
+     * writes a "he is open to offers" notice to every watcher. No harness
+     * reaches it today -- every player picker in sim/loans.ts requires
+     * `not_for_sale = false` -- so it is recorded here rather than fixed
+     * blind. If a run ever does trip it, the comparison below will say so.
+     */
+    let reflagged = 0
+    for (const r of changed) {
+      if (r.tbl !== 'players') continue
+      const old = (r.old_row ?? {}) as Record<string, unknown>
+      if (!old.loan_listed) continue
+      await c.query(
+        'update players set loan_listed = $2, loan_listed_at = $3 where id = $1',
+        [r.row_id, true, old.loan_listed_at ?? null])
+      reflagged++
+    }
+    if (reflagged > 0) {
+      out.push(`loan list: ${reflagged} advert(s) re-asserted after the club`
+        + ' change that cleared them -- see the note in restoreFromCapture')
+    }
     for (const r of changed) {
       const d = await val(`select ${DIFF}($1, $2, $3::jsonb)`,
         [r.tbl, r.row_id, JSON.stringify(r.old_row)]) as Record<string, unknown>

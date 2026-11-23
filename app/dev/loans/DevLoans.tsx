@@ -15,7 +15,7 @@
  */
 
 import LoanBoard, { loanCss } from '../../../components/LoanBoard'
-import type { LoanClub, LoanPlayer, LoanRow } from '../../../lib/useLoans'
+import type { LoanClub, ListedPlayer, LoanPlayer, LoanRow } from '../../../lib/useLoans'
 
 /** 22:00 WAT on the next Sunday, so the date on screen is a real one */
 function nextSunday(): string {
@@ -43,6 +43,22 @@ const man = (o: Partial<LoanPlayer>): LoanPlayer => ({
   id: 'p0', name: 'A Player', age: 24, position: 'CM', overall_rating: 68,
   squad_role: 'Reserve', injured_for: 0, no_fee: false, not_for_sale: false,
   owner_club_id: null, cap: 12000, min: 6000, away: false, asked: null, ...o,
+})
+
+/**
+ * 112: A MAN IN THE SHOP WINDOW. He carries his own club, because the window
+ * crosses every league and there is no open club to read it from.
+ *
+ * Every row here is one the route would have let through -- it asks
+ * loan_listing_state and keeps only 'listed' -- so the dormant cases
+ * (in the eleven, marked not for sale, two already out) are deliberately
+ * NOT in this list. Where those are seen is the owner's own squad screen,
+ * which says why nobody can see him.
+ */
+const up = (o: Partial<ListedPlayer>): ListedPlayer => ({
+  ...man({}), loan_listed: true,
+  clubId: 'c2', clubName: 'Da Newbreed FC', tier: 'Bronze',
+  league: 'Bronze League 1', human: true, ...o,
 })
 
 export default function DevLoans() {
@@ -74,7 +90,10 @@ export default function DevLoans() {
                      owner_club_name: 'Jesus is lord', status: 'pending' })]}
         openClub={clubs[0]}
         squad={[
-          man({ id: 'p1', name: 'B. Taiwo', position: 'ST', overall_rating: 74, cap: 25000 }),
+          /* 112: and one his manager has offered, so the badge can be seen
+             inside a club's squad as well as in the window */
+          man({ id: 'p1', name: 'B. Taiwo', position: 'ST', overall_rating: 74,
+                cap: 25000, loan_listed: true }),
           man({ id: 'p2', name: 'T. Khumalo', position: 'CB', overall_rating: 71,
                 cap: 20000, squad_role: 'Starting XI' }),
           man({ id: 'p3', name: 'G. Afolabi', position: 'LW', overall_rating: 66,
@@ -119,6 +138,45 @@ export default function DevLoans() {
           row({ id: 'q4', player_name: 'P. Zulu', status: 'withdrawn',
                 owner_club_name: 'Flaming F/C' }),
         ]}
+        listed={[
+          up({ id: 'w1', name: 'E. Obeng', position: 'CB', age: 27,
+               overall_rating: 72, cap: 20000 }),
+          up({ id: 'w2', name: 'M. Sowah', position: 'RW', age: 21,
+               overall_rating: 66, cap: 12000, no_fee: true,
+               clubId: 'c1', clubName: 'Lusaka Warriors', tier: 'Elite',
+               league: 'Elite League 1' }),
+          up({ id: 'w3', name: 'J. Banda', position: 'GK', age: 30,
+               overall_rating: 69, cap: 15000,
+               clubId: 'c5', clubName: 'Harare Kings', tier: 'Platinum',
+               league: 'Platinum League 1' }),
+          /* and one this manager has already asked for, so the card is
+             disabled and says so rather than opening the sheet again */
+          up({ id: 'w4', name: 'T. Mwansa', position: 'CM', age: 24,
+               overall_rating: 70, cap: 17500,
+               asked: { id: 'x', fee: 5000 } }),
+        ]}
+      />
+
+      {/**
+        * 112: AND THE SAME BOARD WITH NOTHING ADVERTISED, which is what
+        * every manager sees on the first day. The empty window must not read
+        * as "nobody can be borrowed" -- every club is still one tap away --
+        * so it says so, and that sentence is what this third board is here
+        * to show.
+        */}
+      <hr className="ln-rule" />
+      <p className="ln-lede">
+        Below: the window with nobody in it, which is the first day.
+      </p>
+      <LoanBoard
+        coins={84500}
+        returnsAt={nextSunday()}
+        clubs={clubs}
+        received={[]}
+        here={[]}
+        away={[]}
+        made={[]}
+        listed={[]}
       />
     </main>
   )

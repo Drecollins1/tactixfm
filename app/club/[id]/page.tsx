@@ -35,6 +35,8 @@ interface LoanMan {
   not_for_sale: boolean | null
   squad_role: string | null
   asked: unknown | null
+  /** 112: his own manager has offered him for loan */
+  loan_listed?: boolean | null
 }
 
 interface Man {
@@ -72,6 +74,20 @@ export default function OtherClubPage() {
    */
   const query = useSearchParams()
   const wanted = query.get('player')
+  /**
+   * ?ask=loan OPENS THE LOAN SIDE STRAIGHT AWAY (112).
+   *
+   * The market's "Request loan" link sets it, for a man whose own manager has
+   * offered him: he has already said which of the two he wants, so asking
+   * him again is a tap for nothing.
+   *
+   * IT IS A SHORTCUT AND NOT A SECOND FLOW. Same page, same OfferChoice, same
+   * terms loaded from /api/loans and the same propose_loan at the end -- the
+   * only difference is which side of the chooser is showing when it opens.
+   * And it decides nothing: if the loan is not allowed, the panel says why,
+   * exactly as it does when the Loan button is tapped by hand.
+   */
+  const askLoanFirst = query.get('ask') === 'loan'
 
   /**
    * WHERE HE CAME FROM (chat 76).
@@ -96,6 +112,11 @@ export default function OtherClubPage() {
       if (given.get('half') === 'clubs') q.set('half', 'clubs')
       const pos = String(given.get('pos') ?? '').toUpperCase()
       if (/^[A-Z]{2,3}$/.test(pos) && pos !== 'ALL') q.set('pos', pos)
+      /* 112: and the offered-for-loan filter, which is the third one the
+         market keeps in its query. Taken the same way as the other two --
+         one exact value and nothing else, never copied through -- because
+         this parameter must not be a way to point the back link anywhere. */
+      if (given.get('loan') === '1') q.set('loan', '1')
     } catch { /* a malformed from is simply ignored */ }
     const s = q.toString()
     return s ? `/market?${s}` : '/market'
@@ -162,10 +183,24 @@ export default function OtherClubPage() {
       setReturnsAt(j.returnsAt ?? null)
       setLoanClubHuman(j.club?.human ?? null)
       setLoanLoad('ready')
+      /**
+       * 112: AND FILL THE FEE BOX, when the market sent us straight to the
+       * loan side. Tapping Loan by hand does this in the chooser, from the
+       * terms it already has; arriving with ?ask=loan there were none yet,
+       * so it is done here, at the one moment they exist.
+       *
+       * A computer club's floor rather than nothing, because it answers at
+       * once and will not haggle -- the same decision the chooser makes, and
+       * loan_min_fee is the figure decide_loan_ai measures against.
+       */
+      if (askLoanFirst && wanted) {
+        const him = m.get(String(wanted))
+        setLoanFee(String(him && j.club?.human === false && !him.no_fee ? him.min : 0))
+      }
     } catch {
       setLoanLoad('failed')
     }
-  }, [clubId])
+  }, [clubId, askLoanFirst, wanted])
   const load = useCallback(async () => {
     try {
       const { data } = await supabase.auth.getSession()
@@ -201,7 +236,10 @@ export default function OtherClubPage() {
         const him = men.find((m) => m.id === wanted)
         if (him && !him.not_for_sale) {
           setPicked(him)
-          setMode('choose')
+          /* 112: and on the Loan side at once when the link said so. The
+             fee box is filled in by loadLoanInfo, which is the only thing
+             that knows a computer club's floor. */
+          setMode(askLoanFirst ? 'loan' : 'choose')
           setLoanSaid(null); setLoanSaidHref(null)
           setFee(him.worth ? String(Math.round(him.worth * 1.1)) : '')
           void loadLoanInfo()
@@ -212,7 +250,7 @@ export default function OtherClubPage() {
     } finally {
       setLoading(false)
     }
-  }, [clubId, wanted, loadLoanInfo])
+  }, [clubId, wanted, askLoanFirst, loadLoanInfo])
 
   useEffect(() => {
     if (!authLoading && signedIn) void load()

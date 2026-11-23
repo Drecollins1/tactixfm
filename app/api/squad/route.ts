@@ -412,7 +412,14 @@ export async function GET(request: Request) {
          * the card has to say so, because he cannot be sold, swapped, marked
          * not for sale or lent on, and he goes home at the season's end.
          */
-        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, yellows_season, bans, plays, push, instruction, retiring, apps, training_focus, not_for_sale, owner_club_id, loan_until, pace, shooting, passing, defending',
+        /**
+         * loan_listed SAYS HE IS ADVERTISED (112). The owner's own screen is
+         * the only place the flag can be changed, so it is the only place
+         * that has to read it. A WILLINGNESS TO BE ASKED and nothing more:
+         * it reserves nothing, promises nothing and is not consulted by
+         * propose_loan, so an unlisted man is exactly as requestable.
+         */
+        'id, name, age, position, squad_role, overall_rating, potential_rating, profile, freshness, injured_for, ban_matches, ban_reason, yellows_season, bans, plays, push, instruction, retiring, apps, training_focus, not_for_sale, owner_club_id, loan_until, loan_listed, pace, shooting, passing, defending',
       )
       .eq('club_id', club.id)
       .order('overall_rating', { ascending: false })
@@ -478,6 +485,40 @@ export async function GET(request: Request) {
       // a missing number is not a reason to fail the screen
     }
 
+    /**
+     * WHAT EACH ADVERT IS WORTH TODAY (112), asked of loan_listing_state and
+     * not worked out here.
+     *
+     * A listing is a willingness, and a willingness can be DORMANT: a man who
+     * is in the eleven, marked not for sale, already out on loan, or whose
+     * club has its two loan places full cannot be lent today, so the shop
+     * window does not show him. His own manager is the one person who has to
+     * be told that, or his advert simply appears nowhere and he never learns
+     * why.
+     *
+     * ONE PLACE DECIDES. A second copy of that order of reasons on this side
+     * is a second chance to tell him something the Loans screen disagrees
+     * with -- the same division of labour /api/loans keeps with
+     * loan_fee_cap. Only the men who are actually listed are asked about,
+     * which is nought to a handful of calls.
+     *
+     * A failure here is a squad screen with no explanation, never a squad
+     * screen that will not load: the words are a courtesy and
+     * set_loan_listed returns the real state the moment it is tapped.
+     */
+    const listings: Record<string, string> = {}
+    try {
+      for (const p of players ?? []) {
+        if (!p.loan_listed) continue
+        const { data: state } = await supabaseAdmin.rpc('loan_listing_state', {
+          p_player: p.id as string,
+        })
+        if (state) listings[p.id as string] = String(state)
+      }
+    } catch {
+      // a missing word is not a reason to fail the screen
+    }
+
     return NextResponse.json({
       ok: true,
       coins: Number((manager as { coins?: number } | null)?.coins ?? 0),
@@ -502,6 +543,12 @@ export async function GET(request: Request) {
        * query for the whole squad; a man nobody wants is simply absent.
        */
       bids: bidsFor,
+      /**
+       * WHY AN ADVERT IS DORMANT (112), keyed by player id and present only
+       * for the men who are on the loan list. 'listed' means the shop window
+       * is showing him; anything else is the reason it is not.
+       */
+      listings,
       /**
        * WHETHER A SWAP CAN BE KEPT AT ALL, so the page can say so before a
        * manager rearranges his side and loses it. `why` is the reason,
@@ -636,6 +683,49 @@ export async function POST(request: Request) {
               : m.includes('NO_CLUB')
                 ? 'You have not claimed a club yet.'
                 : 'Could not change that just now.'
+        return NextResponse.json({ ok: false, error: text }, { status: 400 })
+      }
+      return NextResponse.json({ ok: true, result: data })
+    }
+
+    /**
+     * THE LOAN LIST (112): body { action: 'loanlist', playerId, listed }.
+     *
+     * Its own action beside 'forsale' and for the same reason: it is about
+     * any man in the squad rather than about the eleven. The two are
+     * independent -- this one does not read `not_for_sale`, does not clear
+     * it, and is not refused by it.
+     *
+     * ONLY THE OWNING MANAGER, AND set_loan_listed IS WHAT ENFORCES IT: it
+     * locks the player, checks he is still at this manager's club AFTER
+     * taking the lock, and refuses a borrowed man (ON_LOAN) and an academy
+     * boy (NOT_A_SENIOR). The button on the screen is manners; this is the
+     * rule, and a hand-rolled fetch gets the same answer.
+     *
+     * TAKING AN ADVERT DOWN CANCELS NOTHING. Requests already made stand
+     * until they are answered, withdrawn or expire -- and loan_accept
+     * re-checks every rule at the moment of the answer, so no acceptance
+     * has ever depended on a listing.
+     */
+    if (body?.action === 'loanlist') {
+      const { data, error } = await supabaseAdmin.rpc('set_loan_listed', {
+        p_manager: who.managerId,
+        p_player: String(body?.playerId ?? ''),
+        p_on: Boolean(body?.listed),
+      })
+      if (error) {
+        const m = error.message
+        const text = m.includes('ON_LOAN')
+          ? 'He is here on loan from another club, so he is not yours to offer.'
+          : m.includes('NOT_A_SENIOR')
+            ? 'He is an academy boy, not a senior player.'
+            : m.includes('NOT_YOURS')
+              ? 'He is not in your squad any more.'
+              : m.includes('NO_PLAYER')
+                ? 'That player does not exist.'
+                : m.includes('NO_CLUB')
+                  ? 'You have not claimed a club yet.'
+                  : 'Could not change that just now.'
         return NextResponse.json({ ok: false, error: text }, { status: 400 })
       }
       return NextResponse.json({ ok: true, result: data })

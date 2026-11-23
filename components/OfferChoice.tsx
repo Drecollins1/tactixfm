@@ -24,6 +24,13 @@ export interface LoanTerms {
   not_for_sale: boolean | null
   squad_role: string | null
   asked: unknown | null
+  /**
+   * 112: his own manager has offered him for loan. It changes nothing about
+   * what is allowed -- every player can be asked for -- so it only ever adds
+   * a sentence, and the sentence says the limit too: offering him is not
+   * agreeing to anything.
+   */
+  loan_listed?: boolean | null
 }
 
 export type LoanLoad = 'idle' | 'loading' | 'ready' | 'failed'
@@ -151,6 +158,13 @@ export default function OfferChoice(p: OfferChoiceProps) {
             * price, not about a page that has not loaded yet.
             */}
           <small>
+            {/* 112: say it before the fee box, and say what it is worth --
+                a manager who followed "Request loan" from the market needs
+                to know the club offered him AND that they still decide */}
+            {p.terms!.loan_listed && p.clubHuman === true
+              ? <>His manager has <b>offered him for loan</b>, but he answers
+                  each request himself.{' '}</>
+              : null}
             He goes back on <b>{p.back}</b>.{' '}
             {p.terms!.no_fee
               ? 'He can only be borrowed for nothing.'

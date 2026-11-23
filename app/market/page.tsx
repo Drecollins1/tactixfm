@@ -39,7 +39,7 @@ import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { useOffers } from '../../lib/useOffers'
 import MarketScreen from '../../components/MarketScreen'
-import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer, ShortlistMan } from '../../components/MarketScreen'
+import type { PoolPlayer, SquadPlayer, Stat, OtherPlayer, OfferedPlayer, ShortlistMan } from '../../components/MarketScreen'
 import type { Move } from '../../lib/playerHistory'
 
 const fmt = (n: number) => n.toLocaleString('en-GB')
@@ -76,6 +76,20 @@ function Market() {
   /** his shortlist (108): the ids come with the market, the list on demand */
   const [shortlist, setShortlist] = useState<ShortlistMan[] | null>(null)
   const [shortlistLoading, setShortlistLoading] = useState(false)
+  /**
+   * 112: the shop window — every advertised player in the GAME, not in this
+   * league. Its own state and its own fetch because it is its own list: the
+   * half above reads one league by design and stays that way.
+   */
+  const [listed, setListed] = useState<OfferedPlayer[] | null>(null)
+  const [listedLoading, setListedLoading] = useState(false)
+  const [listedTotal, setListedTotal] = useState(0)
+  const [listedMore, setListedMore] = useState(false)
+  const [listedBusy, setListedBusy] = useState(false)
+  /** where the last page stopped -- the man, not a count. Null is the end. */
+  const [listedCursor, setListedCursor] = useState<string | null>(null)
+  /** and why it is not there, which is not the same as its being empty */
+  const [listedError, setListedError] = useState<string | null>(null)
 
   const [data, setData] = useState({
     clubName: '', tier: '', squadPicked: true, windowOpen: false,
@@ -98,6 +112,10 @@ function Market() {
   const wantsOthers = useSearchParams().get('half') === 'clubs'
   /** and the same for a link straight to the shortlist */
   const wantsList = useSearchParams().get('half') === 'list'
+  /** 112: and straight to the loan view, which has its own list */
+  const listedParams = useSearchParams()
+  const wantsListed = listedParams.get('half') === 'clubs'
+    && listedParams.get('loan') === '1'
 
   const load = useCallback(async () => {
     const { data: session } = await supabase.auth.getSession()
@@ -172,6 +190,67 @@ function Market() {
    * THE SHORTLIST, loaded on its own (108). The ordinary market GET runs the
    * pool top-ups, which generate players; opening a saved list must not.
    */
+  /**
+   * 112: THE SHOP WINDOW, one page at a time.
+   *
+   * `/api/market?listed=1` hands straight to the same loan_window the Loans
+   * screen reads, so the two cannot disagree about who is available — and
+   * the paging is over the ELIGIBLE rows, so nobody is lost behind a batch
+   * of dormant adverts placed this morning.
+   */
+  const loadListed = useCallback(async (after: string | null = null) => {
+    if (after === null) setListedLoading(true); else setListedBusy(true)
+    setListedError(null)
+    try {
+      const { data: session } = await supabase.auth.getSession()
+      const token = session.session?.access_token
+      if (!token) { setListedError('You are not signed in.'); return }
+      const res = await fetch(
+        `/api/market?listed=1${after ? `&after=${encodeURIComponent(after)}` : ''}`,
+        { headers: { Authorization: `Bearer ${token}` } })
+      const body = await res.json().catch(() => null)
+      /**
+       * EVERY FAILURE KEEPS THE ROWS AND THE CURSOR.
+       *
+       * A rejected fetch, a body that is not JSON, ok:false, a `listed`
+       * that is not an array: each one leaves `listed` and `listedCursor`
+       * exactly as they were and sets a sentence instead, so the retry
+       * asks for the SAME page rather than stepping over it -- and the
+       * rows a manager was already reading do not vanish to report a
+       * fault in the next lot.
+       *
+       * It is `setListedError` and not the page-wide `setError`, which
+       * replaces the whole screen with "Something is wrong".
+       */
+      if (!body || typeof body !== 'object') {
+        setListedError('The loan list would not load. Try again.'); return
+      }
+      if (!body.ok) {
+        setListedError(String(body.error ?? 'Could not read the loan list.')); return
+      }
+      if (!Array.isArray(body.listed)) {
+        setListedError('The loan list came back in a shape we did not expect.')
+        return
+      }
+      const rows = body.listed as OfferedPlayer[]
+      setListed((was) => {
+        if (after === null || was === null) return rows
+        /* by id: a reload racing a "show more" can repeat one, and a
+           duplicate key is a broken list */
+        const seen = new Set(was.map((p) => p.id))
+        return [...was, ...rows.filter((p) => !seen.has(p.id))]
+      })
+      setListedTotal(Number(body.listedTotal ?? 0))
+      setListedMore(Boolean(body.listedMore))
+      setListedCursor((body.listedCursor as string | null) ?? null)
+    } catch {
+      setListedError('Could not reach the server. Try again.')
+    } finally {
+      setListedLoading(false)
+      setListedBusy(false)
+    }
+  }, [])
+
   const loadShortlist = useCallback(async () => {
     setShortlistLoading(true)
     try {
@@ -201,8 +280,13 @@ function Market() {
     if (authLoading || !signedIn) return
     if (wantsOthers && others === null) void loadOthers()
     if (wantsList && shortlist === null) void loadShortlist()
+    /* 112: and straight back to the loan view, which is the one a manager
+       returns to most -- "Request loan" sends him to a club page and the
+       back link brings him here with loan=1 still on */
+    if (wantsListed && listed === null) void loadListed(null)
   }, [authLoading, signedIn, wantsOthers, others, loadOthers,
-      wantsList, shortlist, loadShortlist])
+      wantsList, shortlist, loadShortlist,
+      wantsListed, listed, loadListed])
 
 
 
@@ -340,6 +424,15 @@ function Market() {
       others={others}
       othersLoading={othersLoading}
       onLoadOthers={() => void loadOthers()}
+      listed={listed}
+      listedLoading={listedLoading}
+      listedTotal={listedTotal}
+      listedMore={listedMore}
+      listedBusy={listedBusy}
+      listedError={listedError}
+      onLoadListed={() => void loadListed(null)}
+      /* no cursor means the first page never arrived, so this is its retry */
+      onMoreListed={() => void loadListed(listedCursor)}
       shortlist={shortlist}
       shortlistLoading={shortlistLoading}
       onLoadShortlist={() => void loadShortlist()}

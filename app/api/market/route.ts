@@ -36,6 +36,10 @@ import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { generateAtPositions, generateSelectionPool, generateStar, generateVeteran, type Position, type Tier } from '../../../lib/playerGenerator'
 import { keeperFloor } from '../../../lib/keeperFloor'
 import { moveFromRow } from '../../../lib/playerHistory'
+/* 112: the shop window, from the route that owns it. Imported rather than
+   rebuilt, so the market and the Loans screen cannot disagree about who is
+   available -- see the `listed=1` branch below. */
+import { loanWindow, readCursor, WindowFailed } from '../loans/route'
 
 export const maxDuration = 30
 
@@ -386,6 +390,52 @@ export async function GET(request: Request) {
         ok: true,
         others: await othersInLeague(club.id as string, who.managerId),
       })
+    }
+
+    /**
+     * OFFERED FOR LOAN (112) — AND THIS HALF IS NOT SCOPED TO HIS LEAGUE.
+     *
+     * The half above reads one league on purpose, and stays that way: a
+     * purchase is a tier-bound thing and buy_player keeps
+     * `market_tier = v_club.league_tier`. A LOAN IS NOT. 110's rule is "any
+     * club, in any league or any tier", so a loan list that showed only his
+     * own league would be a shop window with most of the shop missing --
+     * which is exactly what the first version of this did, because it
+     * filtered the league list rather than replacing it.
+     *
+     * IT IS THE SAME LIST THE LOANS SCREEN SHOWS. loanWindow is imported
+     * from /api/loans rather than copied: one query, one availability
+     * judgement, one place to be wrong. A second query here is how the two
+     * screens came to disagree about a man who had just walked into his
+     * club's starting eleven.
+     *
+     * It is a browse and it generates nothing: no pool top-up, no star
+     * refresh, no transaction.
+     */
+    if (new URL(request.url).searchParams.get('listed') === '1') {
+      const after = readCursor(new URL(request.url).searchParams.get('after'))
+      /**
+       * THIS BRANCH IS NOTHING BUT THE WINDOW, so a window that cannot be
+       * read is a request that failed, and it says so rather than handing
+       * back an empty list. The screen keeps the rows it already has.
+       */
+      try {
+        const win = await loanWindow(club.id as string, after)
+        return NextResponse.json({
+          ok: true,
+          listed: win.rows,
+          listedTotal: win.total,
+          listedMore: win.more,
+          listedCursor: win.cursor,
+        })
+      } catch (e) {
+        console.error('loan_window', e)
+        return NextResponse.json({
+          ok: false,
+          error: e instanceof WindowFailed ? e.message
+            : 'Could not read the loan list.',
+        }, { status: 400 })
+      }
     }
 
     /**
@@ -893,7 +943,7 @@ async function othersInLeague(myClubId: string, managerId: string) {
     supabaseAdmin.from('clubs').select('id, name, claimed_by').in('id', clubIds),
     supabaseAdmin
       .from('players')
-      .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, club_id, not_for_sale')
+      .select('id, name, age, position, overall_rating, potential_rating, profile, squad_role, injured_for, club_id, not_for_sale, loan_listed')
       .in('club_id', clubIds),
     supabaseAdmin
       .from('offers')
@@ -906,6 +956,28 @@ async function othersInLeague(myClubId: string, managerId: string) {
   ])
 
   const saved = await shortlistIds(managerId)
+
+  /**
+   * 112: WHETHER THE BADGE IS TRUE, and not merely whether the flag is set.
+   *
+   * This was `Boolean(p.loan_listed)`, and the flag alone is not the same
+   * question: a man his manager advertised a week ago and has since put in
+   * the starting eleven still carries it, while the Loans screen -- which
+   * filters on loan_listing_state -- has already stopped showing him. Two
+   * screens, two answers, about the same player on the same afternoon.
+   *
+   * ONE CALL for every advertised man in the league, not one per player.
+   */
+  const flagged = (men ?? []).filter((p) => p.loan_listed).map((p) => p.id as string)
+  const offered = new Set<string>()
+  if (flagged.length > 0) {
+    const { data: states } = await supabaseAdmin.rpc('loan_listing_states', {
+      p_players: flagged,
+    })
+    for (const s of (states ?? []) as { player_id: string; state: string }[]) {
+      if (s.state === 'listed') offered.add(String(s.player_id))
+    }
+  }
 
   const club = new Map((clubs ?? []).map((c) => [c.id as string, c]))
   const worth = new Map<string, number>()
@@ -950,6 +1022,13 @@ async function othersInLeague(myClubId: string, managerId: string) {
          * refusal is in the database, where make_offer meets it.
          */
         notForSale: Boolean(p.not_for_sale),
+        /**
+         * HIS MANAGER HAS OFFERED HIM AND HE CAN BE ASKED FOR TODAY (112) --
+         * loan_listing_state, the same judgement the Loans screen filters
+         * on, batched above. Not the bare flag, which says only that
+         * somebody tapped a button at some point.
+         */
+        loanListed: offered.has(p.id as string),
         shortlisted: saved.includes(p.id as string),
       }
     })
