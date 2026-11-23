@@ -136,9 +136,16 @@ statement, so no `CASE` can decline to use one. Both shapes stop a release.
 ## 6. Release requirements
 
 1. **110 must be applied first.** It is, since 22 November.
-2. **Fresh readings on the day**, the same three-condition settled window as
-   110: zero live or in-progress, zero overdue unplayed, 25+ minutes to the
-   next kickoff. `110_RELEASE_DAY.sql` still reads it.
+2. **Fresh readings on the day: `111_RELEASE_DAY.sql`, not 110's.** The window
+   rule is the same three conditions — zero live or in-progress, zero overdue
+   unplayed, 25+ minutes to the next kickoff — but the baseline is not.
+   110_RELEASE_DAY checks the ten spliced bodies against the November capture,
+   which says nothing about the two functions 111 replaces, and its
+   `already_applied` rows would read 10 markers and a present `owner_club_id`
+   and look like a refusal when they are the opposite. Use **111**'s.
+   If `window: next kickoff` reads `NO FUTURE FIXTURE SCHEDULED`, settle the
+   rollover question before anything else — a rollover running or about to
+   run is not clear air.
 3. **Check the baseline first.** Production's `propose_loan` and `answer_loan`
    must still be 110's own text before 111 replaces them — if a body has been
    hand-edited in the SQL editor, the rollback would put back something that
@@ -146,15 +153,43 @@ statement, so no `CASE` can decline to use one. Both shapes stop a release.
 4. **Dry run, then apply**, `begin … rollback;` then `begin … commit;`.
 5. **The application after the migration**, as with 110: `/api/loans` asks for
    `loan_min_fee`, which does not exist until 111 lands.
-6. **Rollback**: `111_ROLLBACK.sql`, one transaction, every precondition a
-   `raise`. It **refuses while any request is still waiting for an answer**.
+6. **Rollback — the order, which is the reverse of the release.**
 
-**What a rollback does not undo, and this is deliberate.** A loan already
-agreed with a computer club **keeps running** — the player's owner, his
-return date and his `transfers` row are 110's columns, and `loan_close`,
+### Rollback order
+
+**The application first, the database second.** This is the same reversal 110
+needed and for the same reason: the deployed app is the thing that would
+break, not the database.
+
+1. **Put the 110 application back and let it deploy.** Revert #29's
+   application files on `main` and wait for Vercel to finish. While the 111
+   app is live, `/api/loans?club=` asks for **`loan_min_fee`** on every man in
+   a squad and `app/club/[id]` asks for the same payload — drop those
+   functions underneath it and the Loans screen and the whole Buy-or-Loan
+   chooser answer errors for every manager. The 110 app never calls them, so
+   once it is live the database is free to lose them.
+2. **Check nothing is waiting.** `111_ROLLBACK.sql` **refuses outright while
+   any loan request is still pending and unexpired** — a request made under
+   one set of rules and answered under another is the kind of thing nobody
+   can explain afterwards. Let them settle or have them withdrawn; do not
+   work around the refusal.
+3. **Then the database**, `111_ROLLBACK.sql`, one transaction, every
+   precondition a `raise`. It restores `propose_loan` and `answer_loan` to
+   110's own bodies, drops the five functions 111 added and the
+   `decision_note` column, and asserts afterwards that none of 111 is left.
+4. **Do not touch 110.** Nothing in that file drops anything 110 installed.
+   `create or replace` keeps each owner and ACL; a drop-and-recreate would
+   reset them to `EXECUTE TO PUBLIC`.
+
+**Already-agreed loans keep running, and that is the point.** A player
+borrowed from a computer club stays where he is, keeps his `owner_club_id`,
+his `loan_until` and his `transfers` row — all of them 110's — and goes home
+on the Sunday by the same path as any other: `loan_close`,
 `return_loan_early` and `return_loans_at_rollover` never ask whether an owner
-has a manager. He still goes home on the Sunday. What stops is *new* requests.
-Rehearsed, not assumed.
+has a manager. **Rehearsed, not assumed** (`sim/rollback-111-rehearsal.ts`,
+17/0, including `return_loans_at_rollover` bringing one home after the
+rollback). What stops is *new* requests to a computer club: `propose_loan`
+goes back to raising `NOT_MANAGED`.
 
 ## 7. What is not settled
 
