@@ -13,7 +13,7 @@
 
 export const metadata = { title: 'How Tactix FM works' }
 
-const SECTIONS: { title: string; lines: string[] }[] = [
+const SECTIONS: { id?: string; title: string; lines: string[] }[] = [
   {
     title: 'The season',
     lines: [
@@ -68,6 +68,38 @@ const SECTIONS: { title: string; lines: string[] }[] = [
       'In Bronze, 3,000 coins for a win and 1,000 for a draw. Every division up pays more: Silver 7,500 and 2,500, Gold 16,500 and 5,500, and so on.',
       'The top three in each Bronze league win 40,000, 25,000 and 15,000.',
       'Higher divisions pay more: Silver 100,000, 62,500 and 37,500; Gold 220,000, 137,500 and 82,500. Each division up is worth more again.',
+    ],
+  },
+  {
+    /*
+      PLAYERS' WAGES (113). Written in full before a coin is taken, because
+      the approved rule is a season in which every bill is SHOWN and nothing
+      is charged -- and a manager cannot plan for a rule he has not been told.
+      Every figure here is the rule, not an example: when one changes, change
+      it here in the same commit.
+
+      The id is on the section so the pop-up, the wages card and the inbox
+      message can all link straight to it.
+    */
+    id: 'wages',
+    title: 'Players\' wages',
+    lines: [
+      'Your players are paid every league match. Friendlies are free.',
+      'What a player costs depends on how good he is and how old he is — the same two things that set his price in the market. A better player costs more; a man over 29 costs less each year, and a young one costs a little more than his rating alone suggests.',
+      'The bill is the whole senior squad, not the eleven who played. Men in your academy are not paid until you promote them.',
+      'A player you have borrowed is paid by YOU, at your division\'s rates, for as long as he is in your squad. A player you have lent out is paid by the club that borrowed him.',
+      'Every division pays its players more, in the same proportion as it pays for a win, so wages and earnings stay in step as you climb. For a squad of twenty men at your division\'s average rating, one win covers between six and seven and a half matchdays of wages, so five or six wins across the 38 would pay for the season. That is a worked example and not a promise: your own squad sets your own figure, and a stronger or younger squad costs more every match.',
+      'The amount is fixed when the match kicks off. Selling a player at half-time does not change that match\'s bill, and buying one does not raise it.',
+      'It comes out of your coins when the match finishes, after the match earnings are paid in. You will see a statement for every match: what you had, what you earned, what the wages were, and what you have left.',
+      'A fixture awarded against you still costs the wages. The men were on your books that day.',
+      'If your coins will not cover the bill, you pay what you have and the rest is owed. Coins that come in afterwards — a sale, a loan fee, a transfer, prize money, or what is left of a match fee — go against what you owe before they reach your coins.',
+      'While you owe wages you cannot buy, borrow or promote a player. You can still sell, lend a player out, send a borrowed player back, and swap a player for a cheaper one. Your ground and your training are not affected.',
+      'You can always swap a man for a boy from your academy in one move, even at 18 players: he goes to the market for his value and the boy takes his place, so your squad stays the same size. While you owe wages the boy must cost less than the man he replaces.',
+      'If your coins fall below your next bill and you already owe wages, your club is helped: your own players\' wages are covered up to whatever that match earns, so a defeat adds nothing to what you owe. What you already owe is still owed. No coins are created.',
+      'While you are being helped your ground and your training are closed too, until you owe nothing and have three matches\' wages in hand.',
+      'The help ends when you owe nothing and have three matches\' wages in hand. It can start again as often as you need it, and nobody else is told about it.',
+      'The help is for a club\'s own players. While a borrowed player is in your squad it is not open to you — you took his wages on. Sending him back early makes it available, though it does not refund the fee.',
+      'What you owe carries over to the next season. If you leave and somebody else takes the club on, he starts with nothing owed.',
     ],
   },
   {
@@ -138,7 +170,7 @@ export default function GuidePage() {
         <p className="ce-lede">The rules every manager plays by. All times WAT.</p>
 
         {SECTIONS.map((s) => (
-          <section key={s.title} className="ce-sec">
+          <section key={s.title} id={s.id} className="ce-sec">
             <h2 className="ce-h2">{s.title}</h2>
             {s.lines.map((l) => (
               <p key={l} className="ce-line">

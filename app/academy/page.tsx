@@ -34,6 +34,13 @@ import { useManager } from '../../lib/useManager'
 import AcademyScreen from '../../components/AcademyScreen'
 import type { Prospect } from '../../components/AcademyScreen'
 
+interface Outgoing {
+  id: string
+  name: string
+  position: string
+  overall_rating: number
+}
+
 interface Data {
   clubName: string
   slots: number
@@ -42,6 +49,8 @@ interface Data {
   squadCap: number
   nextIntakeAt: string | null
   prospects: Prospect[]
+  /** who could make way for a prospect, for the atomic swap (113) */
+  outgoing: Outgoing[]
 }
 
 const EMPTY: Data = {
@@ -52,6 +61,7 @@ const EMPTY: Data = {
   squadCap: 28,
   nextIntakeAt: null,
   prospects: [],
+  outgoing: [],
 }
 
 type Loaded =
@@ -97,6 +107,7 @@ export default function AcademyPage() {
           squadCap: Number(body.squadCap ?? 28),
           nextIntakeAt: (body.nextIntakeAt as string | null) ?? null,
           prospects: (body.prospects ?? []) as Prospect[],
+          outgoing: (body.outgoing ?? []) as Outgoing[],
         },
       }
     } catch {
@@ -170,6 +181,7 @@ export default function AcademyPage() {
       squadCap={data.squadCap}
       nextIntakeAt={data.nextIntakeAt}
       prospects={data.prospects}
+      outgoing={data.outgoing}
       loading={loading || authLoading}
       error={error}
       flash={flash}
@@ -177,6 +189,15 @@ export default function AcademyPage() {
       onPromote={(id) => {
         const who = nameOf(id)
         void post(id, { action: 'promote' }, `${who} has joined your senior squad as a reserve.`)
+      }}
+      onReplace={(prospectId, outgoingId) => {
+        const who = nameOf(prospectId)
+        const gone = data.outgoing.find((o) => o.id === outgoingId)?.name ?? 'He'
+        void post(
+          prospectId,
+          { action: 'replace', outgoingId },
+          `${gone} has gone to the market and ${who} has taken his place.`,
+        )
       }}
       onRelease={(id) => {
         const who = nameOf(id)

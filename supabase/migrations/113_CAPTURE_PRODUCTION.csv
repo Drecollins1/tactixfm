@@ -1,0 +1,979 @@
+grp,item,detail,md5_lf,body
+0,read at (UTC),2026-11-23 23:34:39.214041+00,,
+0,read at (WAT),Tue 24 Nov 00:34:39,,
+1,BODY apply_ageing,"apply_ageing(p_plan jsonb) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 140 lines, 8763 chars",28888dfdb9efebdccd7e17e5b0eebb5a,"
+declare
+  v_season  uuid := (p_plan->>'season_id')::uuid;
+  v_new     uuid := nullif(p_plan->>'new_season_id', '')::uuid;
+  v_aged    integer := 0;
+  v_retired integer := 0;
+  v_youth   integer := 0;
+  v_roles   integer := 0;
+  v_paid    integer := 0;
+begin
+  update seasons set aged_at = now() where id = v_season and aged_at is null;
+  if not found then raise exception 'ALREADY_AGED'; end if;
+
+  update players p set
+         age = u.age,
+         overall_rating = u.overall_rating,
+         retiring = u.retiring,
+         apps = 0,
+         senior_apps_total = coalesce(p.senior_apps_total, 0)
+           + case when p.club_id is not null then coalesce(p.apps, 0) else 0 end,
+         no_fee = case
+           when coalesce(p.from_academy, false)
+            and coalesce(p.no_fee, false)
+            and p.club_id is not null
+            and p.academy_promoted_season_id is distinct from v_season
+            and (coalesce(p.senior_apps_total, 0) + coalesce(p.apps, 0)) > 0
+           then false
+           else p.no_fee
+         end, goals = 0, assists = 0, clean_sheets = 0,
+         pace = coalesce(u.pace, p.pace),
+         shooting = coalesce(u.shooting, p.shooting),
+         passing = coalesce(u.passing, p.passing),
+         defending = coalesce(u.defending, p.defending),
+         dribbling = coalesce(u.dribbling, p.dribbling),
+         physical = coalesce(u.physical, p.physical),
+         finishing = coalesce(u.finishing, p.finishing),
+         crossing = coalesce(u.crossing, p.crossing),
+         tackling = coalesce(u.tackling, p.tackling),
+         composure = coalesce(u.composure, p.composure),
+         decisions = coalesce(u.decisions, p.decisions),
+         leadership = coalesce(u.leadership, p.leadership),
+         work_rate = coalesce(u.work_rate, p.work_rate),
+         positioning = coalesce(u.positioning, p.positioning),
+         agility = coalesce(u.agility, p.agility),
+         stamina = coalesce(u.stamina, p.stamina),
+         strength = coalesce(u.strength, p.strength),
+         jumping = coalesce(u.jumping, p.jumping),
+         handling = coalesce(u.handling, p.handling),
+         reflexes = coalesce(u.reflexes, p.reflexes),
+         kicking = coalesce(u.kicking, p.kicking)
+    from jsonb_to_recordset(coalesce(p_plan->'updates', '[]'::jsonb)) as u(
+         id uuid, age integer, overall_rating integer, retiring boolean, pace integer, shooting integer, passing integer, defending integer, dribbling integer, physical integer, finishing integer, crossing integer, tackling integer, composure integer, decisions integer, leadership integer, work_rate integer, positioning integer, agility integer, stamina integer, strength integer, jumping integer, handling integer, reflexes integer, kicking integer)
+   where p.id = u.id;
+  get diagnostics v_aged = row_count;
+
+  insert into transfers (player_id, from_club_id, to_club_id, price, transfer_type, status, season_id, created_at)
+  select r.id, r.club_id, null, 0, 'retired', 'completed', v_new, now()
+    from jsonb_to_recordset(coalesce(p_plan->'retire', '[]'::jsonb)) as r(id uuid, club_id uuid)
+   where r.club_id is not null;
+
+  update players p set
+         club_id = null, market_tier = null, squad_role = 'Retired', retired_at = now(),
+         retiring = false, plays = null, push = 0
+    from jsonb_to_recordset(coalesce(p_plan->'retire', '[]'::jsonb)) as r(id uuid, club_id uuid)
+   where p.id = r.id;
+  get diagnostics v_retired = row_count;
+
+  insert into players (id, club_id, name, age, position, overall_rating, potential_rating, profile,
+                       is_youth_player, squad_role, freshness, injured_for, apps, push, retiring,
+                       pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking)
+  select y.id, y.club_id, y.name, y.age, y.position, y.overall_rating, y.potential_rating, y.profile,
+         y.is_youth_player, y.squad_role, y.freshness, y.injured_for, y.apps, y.push, y.retiring,
+         y.pace, y.shooting, y.passing, y.defending, y.dribbling, y.physical, y.finishing, y.crossing, y.tackling, y.composure, y.decisions, y.leadership, y.work_rate, y.positioning, y.agility, y.stamina, y.strength, y.jumping, y.handling, y.reflexes, y.kicking
+    from jsonb_to_recordset(coalesce(p_plan->'youth', '[]'::jsonb)) as y(
+         id uuid, club_id uuid, name text, age integer, position text, overall_rating integer,
+         potential_rating integer, profile text, is_youth_player boolean, squad_role text,
+         freshness integer, injured_for integer, apps integer, push integer, retiring boolean,
+         pace integer, shooting integer, passing integer, defending integer, dribbling integer, physical integer, finishing integer, crossing integer, tackling integer, composure integer, decisions integer, leadership integer, work_rate integer, positioning integer, agility integer, stamina integer, strength integer, jumping integer, handling integer, reflexes integer, kicking integer);
+  get diagnostics v_youth = row_count;
+
+  -- 103 THE ACADEMY ------------------------------------------------------
+  -- Out first: a boy who has aged past the academy leaves, which frees his
+  -- place for the intake arriving in the same breath.
+  delete from players p
+   using jsonb_array_elements_text(coalesce(p_plan->'academy_out', '[]'::jsonb)) as x
+   where p.id = x::uuid
+     and p.academy_club_id is not null;
+
+  insert into players (id, academy_club_id, name, age, position, overall_rating,
+                       potential_rating, profile, is_youth_player, squad_role,
+                       freshness, injured_for, apps, push, retiring,
+                       pace, shooting, passing, defending, dribbling, physical,
+                       finishing, crossing, tackling, composure, decisions,
+                       leadership, work_rate, positioning, agility, stamina,
+                       strength, jumping, handling, reflexes, kicking)
+  select a.id, a.academy_club_id, a.name, a.age, a.position, a.overall_rating,
+         a.potential_rating, a.profile, a.is_youth_player, a.squad_role,
+         a.freshness, a.injured_for, a.apps, a.push, a.retiring,
+         a.pace, a.shooting, a.passing, a.defending, a.dribbling, a.physical,
+         a.finishing, a.crossing, a.tackling, a.composure, a.decisions,
+         a.leadership, a.work_rate, a.positioning, a.agility, a.stamina,
+         a.strength, a.jumping, a.handling, a.reflexes, a.kicking
+    from jsonb_to_recordset(coalesce(p_plan->'academy', '[]'::jsonb)) as a(
+         id uuid, academy_club_id uuid, name text, age integer, position text,
+         overall_rating integer, potential_rating integer, profile text,
+         is_youth_player boolean, squad_role text, freshness integer,
+         injured_for integer, apps integer, push integer, retiring boolean,
+         pace integer, shooting integer, passing integer, defending integer,
+         dribbling integer, physical integer, finishing integer, crossing integer,
+         tackling integer, composure integer, decisions integer, leadership integer,
+         work_rate integer, positioning integer, agility integer, stamina integer,
+         strength integer, jumping integer, handling integer, reflexes integer,
+         kicking integer);
+
+  insert into notifications (club_id, kind, title, body, href, subject_id)
+  select t.club_id, t.kind, t.title, t.body, t.href, t.subject_id
+    from jsonb_to_recordset(coalesce(p_plan->'notices', '[]'::jsonb)) as t(
+         club_id uuid, kind text, title text, body text, href text, subject_id uuid);
+  -- end 103 --------------------------------------------------------------
+
+  update players p set squad_role = r.squad_role
+    from jsonb_to_recordset(coalesce(p_plan->'roles', '[]'::jsonb)) as r(id uuid, squad_role text)
+   where p.id = r.id;
+  get diagnostics v_roles = row_count;
+
+  update managers m set coins = m.coins + x.amount
+    from (select manager_id, sum(amount)::integer as amount
+            from jsonb_to_recordset(coalesce(p_plan->'prizes', '[]'::jsonb)) as z(manager_id uuid, amount integer)
+           group by manager_id) x
+   where m.id = x.manager_id;
+  get diagnostics v_paid = row_count;
+
+  update players set freshness = 100, injured_for = 0
+   where (club_id is not null or market_tier is not null)
+     and (freshness is distinct from 100 or coalesce(injured_for, 0) <> 0);
+
+  return jsonb_build_object('aged', v_aged, 'retired', v_retired, 'youth', v_youth,
+                            'roles', v_roles, 'paid', v_paid);
+end;
+"
+1,BODY buy_player,"buy_player(p_manager uuid, p_player uuid, p_expected integer) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 50 lines, 1879 chars",d7dd86e0e52786cb483759adc9be6a23,"
+declare
+  v_club    clubs%rowtype;
+  v_player  players%rowtype;
+  v_price   integer;
+  v_size    integer;
+  v_coins   integer;
+begin
+  if not transfer_window_open() then raise exception 'WINDOW_CLOSED'; end if;
+
+  select * into v_club from clubs where claimed_by = p_manager for update;
+  if not found then raise exception 'NO_CLUB'; end if;
+  if v_club.squad_selected_at is null then raise exception 'SQUAD_NOT_PICKED'; end if;
+
+  select * into v_player from players
+   where id = p_player and club_id is null and market_tier = v_club.league_tier
+   for update;
+  if not found then raise exception 'NOT_AVAILABLE'; end if;
+
+  v_size := squad_load(v_club.id); /* 110-11 */
+  if v_size >= 28 then raise exception 'SQUAD_FULL'; end if;
+
+  v_price := case when v_player.no_fee then 0
+                  else player_price(v_player.overall_rating, v_player.age) end;
+  if v_price <> p_expected then raise exception 'PRICE_CHANGED'; end if;
+
+  if v_player.no_fee then
+    begin
+      insert into free_signings (manager_id, season_id, player_id)
+      values (p_manager, (select id from seasons where is_active limit 1), v_player.id);
+    exception when unique_violation then
+      raise exception 'ONE_FREE_A_SEASON';
+    end;
+  end if;
+
+  update managers set coins = coins - v_price
+   where id = p_manager and coins >= v_price
+  returning coins into v_coins;
+  if not found then raise exception 'NOT_ENOUGH_COINS'; end if;
+
+  update players
+     set club_id = v_club.id, market_tier = null, squad_role = 'Reserve'
+   where id = v_player.id;
+
+  insert into market_log (manager_id, club_id, player_id, player_name, rating, action, coins)
+  values (p_manager, v_club.id, v_player.id, v_player.name, v_player.overall_rating, 'buy', v_price);
+
+  return jsonb_build_object('price', v_price, 'coins', v_coins, 'player', v_player.name);
+end;
+"
+1,BODY complete_offer,"complete_offer(p_offer uuid) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 195 lines, 8469 chars",f8c7e90d9683d6808cb952a8517a3033,"
+declare
+  v_o       offers%rowtype;
+  v_buyer   clubs%rowtype;
+  v_seller  clubs%rowtype;
+  v_p       players%rowtype;
+  v_swap    players%rowtype;
+  v_fee     integer;
+  v_coins   integer;
+  v_left    integer;
+  v_keeps   integer;
+  v_p_role  text;
+  v_s_role  text;
+  v_season  uuid;
+  v_lock_a  uuid; /* 110-17a */
+  v_lock_b  uuid;
+begin
+  /* 110-17 */
+  select from_club_id, to_club_id into v_lock_a, v_lock_b
+    from offers where id = p_offer;
+  if not found then raise exception 'NO_OFFER'; end if;
+  perform loan_lock(array[v_lock_a, v_lock_b]);
+
+  select * into v_o from offers where id = p_offer for update;
+  if v_o.from_club_id is distinct from v_lock_a
+     or v_o.to_club_id is distinct from v_lock_b then
+    raise exception 'OFFER_CHANGED';
+  end if;
+  if not found then raise exception 'NO_OFFER'; end if;
+
+  v_fee := coalesce(v_o.counter_fee, v_o.fee);
+
+  select * into v_buyer from clubs where id = v_o.from_club_id;
+  select * into v_seller from clubs where id = v_o.to_club_id;
+  select * into v_p from players where id = v_o.player_id for update;
+
+  if v_p.club_id is distinct from v_seller.id then raise exception 'ALREADY_GONE'; end if;
+  /* 110-1 */ if v_p.owner_club_id is not null then raise exception 'ON_LOAN'; end if;
+
+  /**
+   * NOBODY LEAVES THE PITCH MID-MATCH (050).
+   *
+   * Every route into a completed deal -- a human accepting, a computer club
+   * answering at once, a counter being paid -- comes through this function,
+   * so the guard lives here and cannot be walked round. The engine reads the
+   * eleven out of the players table every time it advances a match, so a
+   * player who changes clubs at minute 60 simply vanishes from the side he
+   * was playing for.
+   *
+   * Deliberately NOT a check on the Starting XI. Bidding for a club's best
+   * player is what a transfer market IS, and he is in their eleven by
+   * definition.
+   */
+  if exists (
+    select 1 from matches
+     where status = 'live'
+       and (home_club_id in (v_buyer.id, v_seller.id)
+            or away_club_id in (v_buyer.id, v_seller.id))
+  ) then
+    raise exception 'MATCH_IN_PLAY';
+  end if;
+
+  if v_o.swap_player_id is not null then
+    select * into v_swap from players where id = v_o.swap_player_id for update;
+    if not found then raise exception 'NO_SWAP_PLAYER'; end if;
+    if v_swap.club_id is distinct from v_buyer.id then raise exception 'SWAP_ALREADY_GONE'; end if;
+    /* 110-2 */ if v_swap.owner_club_id is not null then raise exception 'ON_LOAN'; end if;
+  else
+    -- only a straight sale can shrink a squad
+    /* 110-3 */ v_left := playable(v_seller.id);
+    if squad_load(v_buyer.id) >= 28 then raise exception 'SQUAD_FULL'; end if;
+    if v_left <= 18 then raise exception 'SQUAD_TOO_SMALL'; end if;
+
+    select count(1) into v_keeps from players
+     where club_id = v_seller.id and owner_club_id is null /* 110-4 */
+       and position = 'GK' and id <> v_p.id;
+    if v_p.position = 'GK' and v_keeps < 2 then raise exception 'KEEPERS_NEEDED'; end if;
+  end if;
+
+  -- the balance, either way. It changes hands ONCE.
+  if v_fee > 0 then
+    if v_buyer.claimed_by is not null then
+      select coalesce(coins, 0) into v_coins from managers where id = v_buyer.claimed_by;
+      if v_coins < v_fee then raise exception 'NOT_ENOUGH_COINS'; end if;
+      /* 110-18 */ update managers set coins = coalesce(coins, 0) - v_fee
+       where id = v_buyer.claimed_by and coalesce(coins, 0) >= v_fee;
+      if not found then raise exception 'NOT_ENOUGH_COINS'; end if;
+    end if;
+    if v_seller.claimed_by is not null then
+      update managers set coins = coalesce(coins, 0) + v_fee where id = v_seller.claimed_by;
+    end if;
+  elsif v_fee < 0 then
+    if v_seller.claimed_by is not null then
+      select coalesce(coins, 0) into v_coins from managers where id = v_seller.claimed_by;
+      if v_coins < -v_fee then raise exception 'THEY_CANNOT_AFFORD_IT'; end if;
+      /* 110-19 */ update managers set coins = coalesce(coins, 0) + v_fee
+       where id = v_seller.claimed_by and coalesce(coins, 0) >= -v_fee;
+      if not found then raise exception 'THEY_CANNOT_AFFORD_IT'; end if;
+    end if;
+    if v_buyer.claimed_by is not null then
+      update managers set coins = coalesce(coins, 0) - v_fee where id = v_buyer.claimed_by;
+    end if;
+  end if;
+
+  select id into v_season from seasons where is_active limit 1;
+
+  if v_o.swap_player_id is not null then
+    /**
+     * THE INCOMING MAN TAKES THE OUTGOING MAN'S PLACE (066).
+     *
+     * In a swap each club loses someone, and if he was in the eleven the side
+     * would go out with ten -- which is exactly how Lusaka Warriors ended up
+     * unable to kick off. So the roles are exchanged with the players.
+     */
+    v_p_role := coalesce(v_p.squad_role, 'Reserve');
+    v_s_role := coalesce(v_swap.squad_role, 'Reserve');
+
+    update players
+       set club_id = v_buyer.id, squad_role = v_s_role, plays = null, push = 0,
+           training_focus = false
+     where id = v_o.player_id;
+
+    update players
+       set club_id = v_seller.id, squad_role = v_p_role, plays = null, push = 0,
+           training_focus = false
+     where id = v_o.swap_player_id;
+
+    /**
+     * AND THE DEAL IS WRITTEN DOWN ONCE (043).
+     *
+     * swap_with names the man going the other way, so one row carries the
+     * whole deal and the news can say what happened instead of guessing
+     * which two rows belong together.
+     *
+     * The balance falls on ONE side. Whoever did not pay it has 0 against his
+     * row; if the balance runs the other way, so does the figure. It changes
+     * hands once, so it is recorded once.
+     */
+    insert into transfers (player_id, from_club_id, to_club_id, price, transfer_type, status, season_id, created_at, swap_with)
+    values (v_o.player_id, v_seller.id, v_buyer.id, greatest(v_fee, 0), 'swap', 'completed',
+            v_season, now(), v_o.swap_player_id);
+
+    insert into transfers (player_id, from_club_id, to_club_id, price, transfer_type, status, season_id, created_at, swap_with)
+    values (v_o.swap_player_id, v_buyer.id, v_seller.id, greatest(-v_fee, 0), 'swap', 'completed',
+            v_season, now(), v_o.player_id);
+  else
+    update players
+       set club_id = v_buyer.id, squad_role = 'Reserve', plays = null, push = 0,
+           training_focus = false
+     where id = v_o.player_id;
+
+    /**
+     * AND THE SELLER DOES NOT GO DOWN TO TEN (066, chat 45).
+     *
+     * The place is filled from the bench, preferring a man of the same line
+     * -- a midfielder for a midfielder -- and falling back to the best fit
+     * substitute if that line has nobody left. The bench may drop to six and
+     * that is allowed. If the bench is empty or everyone on it is hurt,
+     * nothing is promoted and the side stays short, which is why the squad
+     * page also lets a manager add a man to a short eleven.
+     */
+    if coalesce(v_p.squad_role, 'Reserve') = 'Starting XI' then
+      update players set squad_role = 'Starting XI'
+       where id = (
+         select id from players
+          where club_id = v_seller.id
+            and squad_role = 'Bench'
+            and coalesce(injured_for, 0) = 0
+          order by case when position_line(position) = position_line(v_p.position)
+                        then 0 else 1 end,
+                   overall_rating desc
+          limit 1
+       );
+    end if;
+
+    insert into transfers (player_id, from_club_id, to_club_id, price, transfer_type, status, season_id, created_at)
+    values (v_o.player_id, v_seller.id, v_buyer.id, v_fee, 'buy', 'completed',
+            v_season, now());
+  end if;
+
+  update offers set status = 'accepted', decided_at = now() where id = p_offer;
+
+  update offers set status = 'expired', decided_at = now()
+   where player_id = v_o.player_id and id <> p_offer and status in ('pending', 'countered');
+
+  -- any other deal involving the man who has just moved the other way is off
+  if v_o.swap_player_id is not null then
+    update offers set status = 'expired', decided_at = now()
+     where (player_id = v_o.swap_player_id or swap_player_id = v_o.swap_player_id)
+       and id <> p_offer and status in ('pending', 'countered');
+  end if;
+
+  return jsonb_build_object('ok', true, 'fee', v_fee, 'swapped', v_o.swap_player_id is not null);
+end;
+"
+1,BODY finish_matches,"finish_matches() | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 73 lines, 3064 chars",8494827a974c85108907afe04f19e3db,"
+declare
+  v_n integer;
+begin
+  with done as (
+    update matches
+       set status = 'completed', stats_applied = true
+     where status = 'live'
+       and stats_applied = false
+       and fatigue_applied = true
+       and (full_time_at is null or full_time_at <= now())
+    returning league_id, home_club_id, away_club_id,
+              home_score, away_score, forfeit, awarded_home, awarded_away
+  ),
+  sides as (
+    -- THE TABLE READS THE AWARDED SCORE where there is one. coalesce, not a
+    -- branch: awarded_home is null on every ordinary match, so this is the
+    -- played score for all of them and the arithmetic below is untouched.
+    select league_id, home_club_id as club_id,
+           coalesce(awarded_home, home_score) as gf,
+           coalesce(awarded_away, away_score) as ga,
+           forfeit
+      from done
+    union all
+    select league_id, away_club_id,
+           coalesce(awarded_away, away_score),
+           coalesce(awarded_home, home_score),
+           forfeit
+      from done
+  ),
+  totals as (
+    select league_id, club_id,
+           (count(*))::int as p,
+           (count(*) filter (where forfeit is distinct from 'both' and gf > ga))::int as w,
+           (count(*) filter (where forfeit is distinct from 'both' and gf = ga))::int as d,
+           (count(*) filter (where forfeit is distinct from 'both' and gf < ga))::int as l,
+           (count(*) filter (where forfeit = 'both'))::int as ff,
+           (coalesce(sum(gf) filter (where forfeit is distinct from 'both'), 0))::int as gf_total,
+           (coalesce(sum(ga) filter (where forfeit is distinct from 'both'), 0))::int as ga_total,
+           -- coins follow football, not an awarded result
+           (count(*) filter (where forfeit is null and gf > ga))::int as cw,
+           (count(*) filter (where forfeit is null and gf = ga))::int as cd
+      from sides
+     group by league_id, club_id
+  ),
+  applied as (
+    update league_clubs lc
+       set played        = coalesce(lc.played, 0) + t.p,
+           won           = coalesce(lc.won, 0) + t.w,
+           drawn         = coalesce(lc.drawn, 0) + t.d,
+           lost          = coalesce(lc.lost, 0) + t.l,
+           forfeited     = coalesce(lc.forfeited, 0) + t.ff,
+           goals_for     = coalesce(lc.goals_for, 0) + t.gf_total,
+           goals_against = coalesce(lc.goals_against, 0) + t.ga_total,
+           points        = coalesce(lc.points, 0) + 3 * t.w + t.d
+      from totals t
+     where lc.league_id = t.league_id
+       and lc.club_id = t.club_id
+    returning 1
+  ),
+  coins as (
+    update managers mg
+       set coins = coalesce(mg.coins, 0) + round((3000 * t.cw + 1000 * t.cd) * case lg.tier when 'Silver' then 2.5 when 'Gold' then 5.5 when 'Platinum' then 11.25 when 'Elite' then 22.5 else 1 end)::int
+      from totals t
+      join clubs c on c.id = t.club_id join leagues lg on lg.id = t.league_id
+     where c.claimed_by = mg.id
+    returning 1
+  )
+  select count(*) into v_n from done;
+
+  return v_n;
+end;
+"
+1,BODY loan_accept,"loan_accept(p_loan uuid, p_expect_owner uuid) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 144 lines, 6377 chars",9a8ca8d33d8ed129dccc179e07e249e9,"
+declare
+  v_l      loans%rowtype;
+  v_owner  clubs%rowtype;
+  v_borrow clubs%rowtype;
+  v_p      players%rowtype;
+  v_season uuid;
+  v_coins  integer;
+  v_cap    integer;
+  v_until  timestamptz;
+  v_first  uuid;
+  v_second uuid;
+begin
+  -- read first, WITHOUT a lock, only to find out which clubs are involved
+  select * into v_l from loans where id = p_loan;
+  if not found then raise exception 'NO_LOAN'; end if;
+  if v_l.status <> 'pending' then raise exception 'ALREADY_DECIDED'; end if;
+
+  v_first  := least(v_l.owner_club_id, v_l.borrow_club_id);
+  v_second := greatest(v_l.owner_club_id, v_l.borrow_club_id);
+  perform loan_lock(array[v_first, v_second]);
+
+  -- now the row itself, and everything decided again from what it really says
+  select * into v_l from loans where id = p_loan for update;
+  if not found then raise exception 'NO_LOAN'; end if;
+  if v_l.status <> 'pending' then raise exception 'ALREADY_DECIDED'; end if;
+  if v_l.expires_at <= now() then raise exception 'LOAN_EXPIRED'; end if;
+
+  if v_first is distinct from least(v_l.owner_club_id, v_l.borrow_club_id)
+     or v_second is distinct from greatest(v_l.owner_club_id, v_l.borrow_club_id) then
+    raise exception 'LOAN_CHANGED';
+  end if;
+
+  if p_expect_owner is distinct from v_l.owner_club_id then
+    raise exception 'NOT_YOURS';
+  end if;
+
+  select * into v_owner  from clubs where id = v_l.owner_club_id;
+  select * into v_borrow from clubs where id = v_l.borrow_club_id;
+  -- the BORROWER is always a manager; the owner may be a computer club (111)
+  if v_borrow.claimed_by is null then raise exception 'NOT_MANAGED'; end if;
+
+  select * into v_p from players where id = v_l.player_id for update;
+  if not found then raise exception 'NO_PLAYER'; end if;
+  if v_p.club_id is distinct from v_owner.id then raise exception 'ALREADY_GONE'; end if;
+  if v_p.owner_club_id is not null then raise exception 'ON_LOAN'; end if;
+  if coalesce(v_p.not_for_sale, false) then raise exception 'NOT_FOR_SALE'; end if;
+  if coalesce(v_p.squad_role, '') = 'Starting XI' then raise exception 'IN_XI'; end if;
+
+  -- read AFTER loan_lock, so a kickoff that was in flight has committed and
+  -- this statement's snapshot can see it
+  if loan_match_in_play(array[v_owner.id, v_borrow.id]) then
+    raise exception 'MATCH_IN_PLAY';
+  end if;
+
+  if (select count(*) from players where club_id = v_borrow.id
+       and owner_club_id is not null) >= 2 then raise exception 'BORROW_FULL'; end if;
+  if (select count(*) from players
+       where owner_club_id = v_owner.id) >= 2 then raise exception 'LEND_FULL'; end if;
+
+  if squad_load(v_borrow.id) >= 28 then raise exception 'SQUAD_FULL'; end if;
+  if playable(v_owner.id) - 1 < 18 then raise exception 'SQUAD_TOO_SMALL'; end if;
+  if v_p.position = 'GK' and (
+       select count(*) from players
+        where club_id = v_owner.id and owner_club_id is null
+          and position = 'GK' and id <> v_p.id) < 2
+  then raise exception 'KEEPERS_NEEDED'; end if;
+
+  select id into v_season from seasons where is_active limit 1;
+  if v_l.season_id is distinct from v_season then raise exception 'SEASON_OVER'; end if;
+  if exists (
+    select 1 from loans
+     where season_id = v_season and id <> p_loan
+       and status in ('accepted','returned')
+       and least(owner_club_id, borrow_club_id) = v_first
+       and greatest(owner_club_id, borrow_club_id) = v_second
+  ) then raise exception 'PAIR_USED'; end if;
+
+  /**
+   * THE FEE, REVALIDATED, and the debit IS the condition -- buy_player's
+   * long-standing shape. Postgres takes the row lock, re-evaluates
+   * `coins >= fee` against the committed value, and matches nothing if the
+   * money has gone, so whatever order two spenders interleave in, the second
+   * finds the balance it is actually spending.
+   *
+   * THE CREDIT IS GUARDED BY claimed_by (111). A computer club has no
+   * manager to pay, so the coins leave the game -- which is exactly what
+   * complete_offer has always done when a manager buys from one.
+   */
+  if coalesce(v_p.no_fee, false) and v_l.fee <> 0 then raise exception 'NO_FEE_PLAYER'; end if;
+  v_cap := loan_fee_cap(v_p.overall_rating, v_p.age);
+  if v_l.fee > v_cap then raise exception 'FEE_TOO_HIGH'; end if;
+  if v_l.fee > 0 then
+    update managers set coins = coalesce(coins, 0) - v_l.fee
+     where id = v_borrow.claimed_by and coalesce(coins, 0) >= v_l.fee
+    returning coins into v_coins;
+    if not found then raise exception 'NOT_ENOUGH_COINS'; end if;
+    if v_owner.claimed_by is not null then
+      update managers set coins = coalesce(coins, 0) + v_l.fee where id = v_owner.claimed_by;
+    end if;
+  end if;
+
+  v_until := loan_returns_at();
+
+  perform set_config('tactix.loan_move', 'on', true);
+  update players
+     set club_id = v_borrow.id,
+         owner_club_id = v_owner.id,
+         loan_until = v_until,
+         squad_role = 'Reserve',
+         plays = null,
+         push = 0,
+         training_focus = false
+   where id = v_p.id;
+  perform set_config('tactix.loan_move', 'off', true);
+
+  insert into transfers (player_id, from_club_id, to_club_id, price,
+                         transfer_type, status, season_id, created_at)
+  values (v_p.id, v_owner.id, v_borrow.id, v_l.fee, 'loan', 'completed',
+          v_season, now());
+
+  update loans set status = 'accepted', decided_at = now() where id = p_loan;
+
+  update offers set status = 'expired', decided_at = now()
+   where (player_id = v_p.id or swap_player_id = v_p.id)
+     and status in ('pending','countered');
+
+  update loans set status = 'expired', decided_at = now()
+   where player_id = v_p.id and id <> p_loan and status = 'pending';
+
+  insert into notifications (club_id, kind, title, body, href, subject_id)
+  values (v_borrow.id, 'loan_accepted', 'Loan agreed',
+          coalesce(v_p.name, 'He') || ' is yours until the season ends' ||
+            case when v_l.fee > 0
+                 then ', for ' || to_char(v_l.fee, 'FM999G999G999') || ' coins'
+                 else '' end ||
+            '. No refund if he goes back early.',
+          '/squad', p_loan)
+  on conflict do nothing;
+
+  return jsonb_build_object('ok', true, 'status', 'accepted', 'fee', v_l.fee,
+                            'player', v_p.name, 'returnsAt', v_until);
+end;
+"
+1,BODY offer_for_star,"offer_for_star(p_manager uuid, p_player uuid, p_offer integer) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 71 lines, 2789 chars",e3a96fd493ec7fcad8c99b12f4acce89,"
+declare
+  v_club   clubs%rowtype;
+  v_player players%rowtype;
+  v_size   integer;
+  v_coins  integer;
+  v_guide  integer;
+  v_gap    numeric;
+  v_today  date := (now() at time zone 'Africa/Lagos')::date;
+  v_made   integer;
+begin
+  if not transfer_window_open() then raise exception 'WINDOW_CLOSED'; end if;
+  if p_offer is null or p_offer <= 0 then raise exception 'BAD_OFFER'; end if;
+
+  select * into v_club from clubs where claimed_by = p_manager for update;
+  if v_club is null then raise exception 'NO_CLUB'; end if;
+  if v_club.squad_selected_at is null then raise exception 'SQUAD_NOT_PICKED'; end if;
+
+  select * into v_player from players
+   where id = p_player and club_id is null and is_star
+     and market_tier = v_club.league_tier
+   for update;
+  if not found then raise exception 'NOT_AVAILABLE'; end if;
+
+  select count(*) into v_made from star_offers
+   where manager_id = p_manager and player_id = p_player and made_on = v_today;
+  if v_made >= 3 then raise exception 'NO_OFFERS_LEFT'; end if;
+
+  v_size := squad_load(v_club.id); /* 110-12 */
+  if v_size >= 28 then raise exception 'SQUAD_FULL'; end if;
+
+  select coins into v_coins from managers where id = p_manager for update;
+  if coalesce(v_coins, 0) < p_offer then raise exception 'NOT_ENOUGH_COINS'; end if;
+
+  v_guide := player_price(v_player.overall_rating, v_player.age);
+
+  if p_offer < coalesce(v_player.asking_price, v_guide) then
+    insert into star_offers (manager_id, player_id, offered, accepted)
+    values (p_manager, p_player, p_offer, false);
+
+    v_gap := p_offer::numeric / coalesce(v_player.asking_price, v_guide);
+    return jsonb_build_object(
+      'signed', false,
+      'hint', case when v_gap >= 0.93 then 'so close'
+                   when v_gap >= 0.80 then 'not far off'
+                   else 'well short' end,
+      'left', 3 - (v_made + 1),
+      'guide', v_guide);
+  end if;
+
+  update managers set coins = coins - p_offer
+   where id = p_manager and coins >= p_offer
+  returning coins into v_coins;
+  if not found then raise exception 'NOT_ENOUGH_COINS'; end if;
+
+  update players
+     set club_id = v_club.id, market_tier = null, squad_role = 'Reserve',
+         is_star = false, asking_price = null
+   where id = v_player.id;
+
+  insert into star_offers (manager_id, player_id, offered, accepted)
+  values (p_manager, p_player, p_offer, true);
+
+  insert into market_log (manager_id, club_id, player_id, player_name, rating, action, coins)
+  values (p_manager, v_club.id, v_player.id, v_player.name,
+          v_player.overall_rating, 'buy', p_offer);
+
+  return jsonb_build_object('signed', true, 'paid', p_offer, 'coins', v_coins,
+                            'player', v_player.name, 'guide', v_guide);
+end;
+"
+1,BODY promote_prospect,"promote_prospect(p_manager uuid, p_player uuid) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 34 lines, 1209 chars",f1ab26c49f18985f01b46c5608669260,"
+declare
+  v_club   clubs%rowtype;
+  v_p      players%rowtype;
+  v_n      integer;
+  v_season uuid;
+begin
+  select * into v_club from clubs where claimed_by = p_manager for update;
+  if not found then raise exception 'NO_CLUB'; end if;
+
+  select * into v_p from players where id = p_player for update;
+  if not found then raise exception 'NOT_YOURS'; end if;
+  if v_p.academy_club_id is distinct from v_club.id then raise exception 'NOT_YOURS'; end if;
+
+  v_n := squad_load(v_club.id); /* 110-13 */
+  if v_n >= 28 then raise exception 'SQUAD_FULL'; end if;
+
+  select id into v_season from seasons where is_active order by start_date desc limit 1;
+
+  update players
+     set club_id                    = v_club.id,
+         academy_club_id            = null,
+         from_academy               = true,
+         academy_promoted_season_id = v_season,
+         squad_role                 = 'Reserve',
+         no_fee                     = true,
+         freshness                  = 100,
+         injured_for                = 0,
+         apps                       = 0
+   where id = p_player;
+
+  return jsonb_build_object('ok', true, 'squad', v_n + 1, 'season', v_season);
+end;
+"
+1,BODY resolve_forfeit,"resolve_forfeit(p_match uuid, p_side text) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 56 lines, 1732 chars",e989fd1b473e9c2bdabfae410bfc3908,"
+declare
+  v_match   matches%rowtype;
+  v_home    integer;
+  v_away    integer;
+begin
+  if p_side is null or p_side not in ('home', 'away', 'both') then
+    raise exception 'BAD_SIDE: expected home, away or both';
+  end if;
+
+  v_home := case p_side when 'away' then 3 else 0 end;
+  v_away := case p_side when 'home' then 3 else 0 end;
+
+  update matches
+     set status     = 'completed',
+         forfeit    = p_side,
+         home_score = v_home,
+         away_score = v_away,
+         stats_applied   = true,
+         fatigue_applied = true
+   where id = p_match
+     and status in ('scheduled', 'pending')
+  returning * into v_match;
+
+  if not found then
+    return jsonb_build_object('claimed', false);
+  end if;
+
+  if p_side = 'both' then
+    update league_clubs
+       set played = played + 1, forfeited = forfeited + 1
+     where league_id = v_match.league_id
+       and club_id in (v_match.home_club_id, v_match.away_club_id);
+  else
+    update league_clubs
+       set played = played + 1, lost = lost + 1, goals_against = goals_against + 3
+     where league_id = v_match.league_id
+       and club_id = case p_side when 'home'
+                       then v_match.home_club_id else v_match.away_club_id end;
+    update league_clubs
+       set played = played + 1, won = won + 1,
+           goals_for = goals_for + 3, points = points + 3
+     where league_id = v_match.league_id
+       and club_id = case p_side when 'home'
+                       then v_match.away_club_id else v_match.home_club_id end;
+  end if;
+
+  return jsonb_build_object(
+    'claimed', true,
+    'match', v_match.id,
+    'side', p_side,
+    'home_score', v_home,
+    'away_score', v_away
+  );
+end;
+"
+1,BODY respond_offer,"respond_offer(p_manager uuid, p_offer uuid, p_action text, p_counter integer) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 114 lines, 4432 chars",d7b1b4e31bf8b557012a646e8c598b01,"
+declare
+  v_o      offers%rowtype;
+  v_club   clubs%rowtype;
+  v_p      players%rowtype;
+  v_value  integer;
+  v_swapped boolean;
+  v_lock_a  uuid; /* 110-21a */
+  v_lock_b  uuid;
+begin
+
+  /* 110-21 */
+  select from_club_id, to_club_id into v_lock_a, v_lock_b
+    from offers where id = p_offer;
+  if not found then raise exception 'NO_OFFER'; end if;
+  perform loan_lock(array[v_lock_a, v_lock_b]);
+
+  select * into v_o from offers where id = p_offer for update;
+  if found and (v_o.from_club_id is distinct from v_lock_a
+     or v_o.to_club_id is distinct from v_lock_b) then
+    raise exception 'OFFER_CHANGED';
+  end if;
+  if not found then raise exception 'NO_OFFER'; end if;
+
+  v_swapped := v_o.swap_player_id is not null;
+
+  select * into v_club from clubs where claimed_by = p_manager;
+  if not found then raise exception 'NO_CLUB'; end if;
+
+  if p_action in ('accept', 'reject', 'counter') then
+    if v_o.to_club_id <> v_club.id then raise exception 'NOT_YOUR_OFFER'; end if;
+    if v_o.status <> 'pending' then raise exception 'ALREADY_DECIDED'; end if;
+  elsif p_action in ('pay', 'withdraw', 'raise') then
+    if v_o.from_club_id <> v_club.id then raise exception 'NOT_YOUR_OFFER'; end if;
+  else
+    raise exception 'BAD_ACTION';
+  end if;
+
+  if p_action = 'reject' then
+    update offers set status = 'rejected', decided_at = now() where id = p_offer;
+    return jsonb_build_object('ok', true, 'status', 'rejected');
+  end if;
+
+  if p_action = 'withdraw' then
+    update offers set status = 'withdrawn', decided_at = now() where id = p_offer;
+    return jsonb_build_object('ok', true, 'status', 'withdrawn');
+  end if;
+
+  /**
+   * EVERYTHING PAST HERE MOVES A PLAYER OR MONEY, so everything past here
+   * needs an open window and an offer that is still alive. Turning one down
+   * and taking one back are above these two lines on purpose.
+   */
+  if not transfer_window_open() then raise exception 'WINDOW_SHUT'; end if;
+  if v_o.expires_at <= now() then raise exception 'OFFER_EXPIRED'; end if;
+
+  if p_action = 'counter' then
+    if p_counter is null then raise exception 'BAD_FEE'; end if;
+    if not v_swapped and p_counter < 1 then raise exception 'BAD_FEE'; end if;
+    if v_o.rounds >= 3 then raise exception 'HAGGLED_OUT'; end if;
+
+    update offers
+       set status = 'countered', counter_fee = p_counter,
+           rounds = v_o.rounds + 1, decided_at = now()
+     where id = p_offer;
+
+    if (select claimed_by from clubs where id = v_o.from_club_id) is null then
+      select * into v_p from players where id = v_o.player_id;
+      v_value := player_price(v_p.overall_rating, v_p.age);
+
+      if p_counter <= round(v_value * 1.25) then
+        update offers set message = 'Agreed. He is ours.' where id = p_offer;
+        perform complete_offer(p_offer);
+        return jsonb_build_object('ok', true, 'status', 'accepted', 'fee', p_counter);
+      end if;
+
+      update offers set status = 'rejected', decided_at = now(),
+             message = 'Too rich for us. We will look elsewhere.'
+       where id = p_offer;
+      return jsonb_build_object('ok', true, 'status', 'rejected');
+    end if;
+
+    return jsonb_build_object('ok', true, 'status', 'countered', 'counter', p_counter,
+                              'rounds', v_o.rounds + 1);
+  end if;
+
+  if p_action = 'raise' then
+    if v_o.status <> 'countered' then raise exception 'NOT_COUNTERED'; end if;
+    if p_counter is null then raise exception 'BAD_FEE'; end if;
+    if not v_swapped and p_counter < 1 then raise exception 'BAD_FEE'; end if;
+    if v_o.rounds >= 3 then raise exception 'HAGGLED_OUT'; end if;
+
+    update offers
+       set fee = p_counter, counter_fee = null, status = 'pending',
+           rounds = v_o.rounds + 1, decided_at = null, message = null
+     where id = p_offer;
+
+    if (select claimed_by from clubs where id = v_o.to_club_id) is null then
+      if v_swapped then return judge_swap_offer(p_offer); end if;
+      return decide_offer_ai(p_offer);
+    end if;
+
+    return jsonb_build_object('ok', true, 'status', 'pending', 'fee', p_counter,
+                              'rounds', v_o.rounds + 1);
+  end if;
+
+  if p_action = 'pay' then
+    if v_o.status <> 'countered' then raise exception 'NOT_COUNTERED'; end if;
+    return complete_offer(p_offer);
+  end if;
+
+  return complete_offer(p_offer);
+end;
+"
+1,BODY sell_player,"sell_player(p_manager uuid, p_player uuid, p_expected integer) | owner postgres | volatile | config search_path=public | acl postgres=X/postgres service_role=X/postgres | 47 lines, 1866 chars",7f8db34ae853df72d708b7fe144f5c1f,"
+declare
+  v_club    clubs%rowtype;
+  v_player  players%rowtype;
+  v_value   integer;
+  v_size    integer;
+  v_keepers integer;
+  v_coins   integer;
+begin
+  if not transfer_window_open() then raise exception 'WINDOW_CLOSED'; end if;
+
+  select * into v_club from clubs where claimed_by = p_manager for update;
+  if not found then raise exception 'NO_CLUB'; end if;
+
+  select * into v_player from players
+   where id = p_player and club_id = v_club.id
+   for update;
+  if not found then raise exception 'NOT_YOURS'; end if;
+  /* 110-9 */ if v_player.owner_club_id is not null then raise exception 'ON_LOAN'; end if;
+
+  if v_player.squad_role = 'Starting XI' then raise exception 'IN_XI'; end if;
+
+  select count(*), count(*) filter (where position = 'GK')
+    into v_size, v_keepers
+    from players where club_id = v_club.id and owner_club_id is null; /* 110-10 */
+  if v_size <= 18 then raise exception 'SQUAD_TOO_SMALL'; end if;
+  if v_player.position = 'GK' and v_keepers <= 2 then raise exception 'NEED_TWO_KEEPERS'; end if;
+
+  v_value := case when v_player.no_fee then 0
+                  else sell_value(v_player.overall_rating, v_player.age) end;
+  if v_value <> p_expected then raise exception 'PRICE_CHANGED'; end if;
+
+  update managers set coins = coalesce(coins, 0) + v_value
+   where id = p_manager
+  returning coins into v_coins;
+
+  update players
+     set club_id = null, market_tier = v_club.league_tier, squad_role = 'Reserve',
+         plays = null, push = 0, training_focus = false
+   where id = v_player.id;
+
+  insert into market_log (manager_id, club_id, player_id, player_name, rating, action, coins)
+  values (p_manager, v_club.id, v_player.id, v_player.name, v_player.overall_rating, 'sell', v_value);
+
+  return jsonb_build_object('value', v_value, 'coins', v_coins, 'player', v_player.name);
+end;
+"
+2,DEPENDS answer_loan,"answer_loan(p_manager uuid, p_loan uuid, p_action text) | volatile | acl postgres=X/postgres service_role=X/postgres | 46 lines",b1c972a28095ce79ac9adb8498b45d8a,
+2,DEPENDS loan_close,"loan_close(p_loan uuid, p_reason text) | volatile | acl postgres=X/postgres service_role=X/postgres | 96 lines",90537fcc352d0a737c3aa079cdd8c829,
+2,DEPENDS loan_fee_cap,"loan_fee_cap(p_rating integer, p_age integer) | immutable | acl postgres=X/postgres service_role=X/postgres | 5 lines",a3330ae36c0022091e66acd07c76dbf0,
+2,DEPENDS loan_listing_state,loan_listing_state(p_player uuid) | stable | acl postgres=X/postgres service_role=X/postgres | 24 lines,d769b858daa2f8c919aa986d4f345f22,
+2,DEPENDS loan_lock,loan_lock(p_clubs uuid[]) | volatile | acl postgres=X/postgres service_role=X/postgres | 19 lines,9d3a5604dc869de10f83b4625623ac48,
+2,DEPENDS loan_min_fee,"loan_min_fee(p_rating integer, p_age integer) | immutable | acl postgres=X/postgres service_role=X/postgres | 5 lines",c2470abbe1ffbe48559c3ca9528ee561,
+2,DEPENDS loan_window,"loan_window(p_viewer_club uuid, p_limit integer, p_after_at timestamp with time zone, p_after_id uuid) | stable | acl postgres=X/postgres service_role=X/postgres | 35 lines",23bbf75639561b5ce8da8d760b489c7f,
+2,DEPENDS playable,playable(p_club uuid) | stable | acl postgres=X/postgres service_role=X/postgres | 4 lines,c76fe580633f5936951b25b52f84f5b9,
+2,DEPENDS player_price,player_price(p_rating integer) | immutable | acl =X/postgres postgres=X/postgres anon=X/postgres authenticated=X/postgres service_role=X/postgres | 9 lines,89ecbc9f07aaa1c68496b37043ad8f65,
+2,DEPENDS player_price,"player_price(p_rating integer, p_age integer) | immutable | acl =X/postgres postgres=X/postgres anon=X/postgres authenticated=X/postgres service_role=X/postgres | 3 lines",bb6bb5ee4fa20b25a891d4601f53f785,
+2,DEPENDS position_line,position_line(p_position text) | immutable | acl postgres=X/postgres service_role=X/postgres | 8 lines,20ae25b78f55f0fc687d3f4c3d70ed1b,
+2,DEPENDS propose_loan,"propose_loan(p_manager uuid, p_player uuid, p_fee integer) | volatile | acl postgres=X/postgres service_role=X/postgres | 145 lines",084c017443edb8216f4b12fa62530874,
+2,DEPENDS sell_value,"sell_value(p_rating integer, p_age integer) | immutable | acl =X/postgres postgres=X/postgres anon=X/postgres authenticated=X/postgres service_role=X/postgres | 3 lines",b338e22446f64b301b0b87f01ead031b,
+2,DEPENDS sell_value,sell_value(p_rating integer) | immutable | acl =X/postgres postgres=X/postgres anon=X/postgres authenticated=X/postgres service_role=X/postgres | 3 lines,d5d548cb509e66502eacbe7eb7332cd1,
+2,DEPENDS squad_load,squad_load(p_club uuid) | stable | acl postgres=X/postgres service_role=X/postgres | 4 lines,068a801af25c4a36910b1c534448b0bc,
+2,DEPENDS transfer_window_open,transfer_window_open() | stable | acl postgres=X/postgres service_role=X/postgres | 3 lines,04d3298f55c7dadd61c4860638376897,
+3,marker 110-10,LIVE,,
+3,marker 110-11,LIVE,,
+3,marker 110-12,LIVE,,
+3,marker 110-13,LIVE,,
+3,marker 110-14,LIVE,,
+3,marker 110-17,LIVE,,
+3,marker 110-18,LIVE,,
+3,marker 110-19,LIVE,,
+3,marker 110-21,LIVE,,
+3,marker 110-21a,LIVE,,
+3,marker 110-8b,LIVE,,
+3,marker 110-9,LIVE,,
+3,splice marker census,functions carrying a /* 110- */ marker,,10
+4,free? column relief_applied,free,,0
+4,free? function activate_wages,free,,0
+4,free? function match_finances_immutable,free,,0
+4,free? function wage_bill_of,free,,0
+4,free? function wage_charge_match,free,,0
+4,free? function wage_debt_of,free,,0
+4,free? function wage_fix_at_kickoff,free,,0
+4,free? function wage_of,free,,0
+4,free? function wage_protection_state,free,,0
+4,free? function wage_settle_credit,free,,0
+4,free? function wage_write_off_regime,free,,0
+4,free? table match_finances,free,,0
+4,free? table wage_activation,free,,0
+4,free? table wage_credits,free,,0
+4,free? table wage_grants,free,,0
+4,free? table wage_ledger,free,,0
+4,free? table wage_protection,free,,0
+4,free? trigger match_finances_immutable,free,,0
+4,names taken in all (must be 0),0,,clear
+5,loans running,5,,
+5,managed clubs,36,,
+5,matches this season,1900,,
+5,paid players at managed clubs,809,,

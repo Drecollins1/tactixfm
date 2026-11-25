@@ -1,0 +1,74 @@
+grp,item,detail,md5_lf,body
+0,read at (UTC),2026-11-24 12:12:45.367266+00,null,null
+0,read at (WAT),Tue 24 Nov 13:12:45,null,null
+1,BODY upgrade_stadium,upgrade_stadium(p_manager uuid),b679e90879a16827300e5f0e2bec07ea,"
+declare
+  v_club   clubs%rowtype;
+  v_cap    integer;
+  v_next   integer;
+  v_cost   integer;
+  v_coins  integer;
+begin
+  select * into v_club from clubs where claimed_by = p_manager for update;
+  if not found then raise exception 'NO_CLUB'; end if;
+
+  v_cap  := stadium_cap(v_club.league_tier);
+  v_next := coalesce(v_club.stadium_level, 1) + 1;
+
+  if v_next > v_cap then raise exception 'CAPPED'; end if;
+
+  v_cost := stadium_cost(v_next);
+  if v_cost is null then raise exception 'CAPPED'; end if;
+
+  update managers
+     set coins = coins - v_cost
+   where id = p_manager and coins >= v_cost
+  returning coins into v_coins;
+
+  if v_coins is null then raise exception 'NOT_ENOUGH'; end if;
+
+  update clubs
+     set stadium_level = v_next
+   where id = v_club.id and coalesce(stadium_level, 1) = v_next - 1;
+
+  if not found then raise exception 'RACED'; end if;
+
+  return jsonb_build_object('ok', true, 'level', v_next, 'paid', v_cost, 'coins', v_coins);
+end;
+"
+1,BODY upgrade_training,upgrade_training(p_manager uuid),29d383b0ff591b89e71b26ae7738d418,"
+declare
+  v_club  clubs%rowtype;
+  v_next  integer;
+  v_cost  integer;
+  v_coins integer;
+begin
+  select * into v_club from clubs where claimed_by = p_manager for update;
+  if not found then raise exception 'NO_CLUB'; end if;
+
+  v_next := coalesce(v_club.training_facilities_level, 1) + 1;
+  v_cost := training_cost(v_next);
+  if v_cost is null then raise exception 'CAPPED'; end if;
+
+  update managers set coins = coins - v_cost
+   where id = p_manager and coins >= v_cost
+  returning coins into v_coins;
+  if v_coins is null then raise exception 'NOT_ENOUGH'; end if;
+
+  update clubs set training_facilities_level = v_next
+   where id = v_club.id and coalesce(training_facilities_level, 1) = v_next - 1;
+  if not found then raise exception 'RACED'; end if;
+
+  return jsonb_build_object('ok', true, 'level', v_next, 'paid', v_cost, 'coins', v_coins);
+end;
+"
+2,SHAPE upgrade_stadium,"upgrade_stadium(p_manager uuid) | owner postgres | volatile | security invoker | config search_path=public | acl {postgres=X/postgres,service_role=X/postgres} | returns jsonb | 35 lines, 997 chars",b679e90879a16827300e5f0e2bec07ea,null
+2,SHAPE upgrade_training,"upgrade_training(p_manager uuid) | owner postgres | volatile | security invoker | config search_path=public | acl {postgres=X/postgres,service_role=X/postgres} | returns jsonb | 26 lines, 883 chars",29d383b0ff591b89e71b26ae7738d418,null
+3,COUNT upgrade_stadium,1,null,null
+3,COUNT upgrade_training,1,null,null
+4,ANCHOR LINE 1 upgrade_stadium,1 occurrence(s),null,null
+4,ANCHOR LINE 1 upgrade_training,1 occurrence(s),null,null
+5,ANCHOR LINE 2 upgrade_stadium,1 mention(s) of NO_CLUB,null,null
+5,ANCHOR LINE 2 upgrade_training,1 mention(s) of NO_CLUB,null,null
+6,ALREADY SPLICED upgrade_stadium,no,null,null
+6,ALREADY SPLICED upgrade_training,no,null,null

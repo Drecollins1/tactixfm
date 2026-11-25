@@ -57,6 +57,9 @@ import { useManager } from '../../lib/useManager'
 import TeamTalk from '../../components/TeamTalk'
 import EnableAlerts from '../../components/EnableAlerts'
 import TransferWindowBar from '../../components/TransferWindow'
+import MatchFinances from '../../components/MatchFinances'
+import WagesCard from '../../components/WagesCard'
+import type { Finances } from '../api/finances/route'
 import type { Tally } from '../../lib/formSplit'
 import { kickoffText, clocksFor } from '../../lib/matchClock'
 import { readinessNote, type Readiness } from '../../lib/readiness'
@@ -339,12 +342,110 @@ export default function DashboardPage() {
     }
   }, [])
 
+  /**
+   * THE WAGE FIGURES, AND THE STATEMENT THAT HAS NOT BEEN SEEN (113).
+   *
+   * A second request rather than more of /api/dashboard: the wage screens
+   * read eight database functions and two tables that nothing else on this
+   * page wants, and a dashboard that is already the slowest request in the
+   * game should not wait on them. If it fails, the page is exactly as it was
+   * -- finances are information, never a reason the club will not load.
+   *
+   * The pop-up opens by itself, which is approved, and only once: `shown`
+   * remembers the batch it has already offered, so the sixty-second poll
+   * does not reopen a dialog the manager has just closed.
+   */
+  const [fin, setFin] = useState<Finances | null>(null)
+  const [seenFin, setSeenFin] = useState<string[]>([])
+  const loadFin = useCallback(async () => {
+    const { data: session } = await supabase.auth.getSession()
+    const token = session.session?.access_token
+    if (!token) return
+    try {
+      const res = await fetch('/api/finances', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const body = await res.json()
+      if (body.ok) setFin(body as Finances)
+    } catch { /* finances never stop the club page loading */ }
+  }, [])
+
+  /**
+   * CLOSING IT MARKS IT SEEN, AND THE SERVER IS ASKED WHETHER IT AGREED.
+   *
+   * The first version added the ids to `seenFin` and fired the request
+   * without reading the reply, so a dismissal that failed -- a dropped
+   * connection, an expired token, a 400 -- left the statement hidden for the
+   * rest of the session and waiting again tomorrow. Now: one retry, and if
+   * the row still has not been marked the ids come back OUT of `seenFin`, so
+   * the next poll offers them again. A statement that could not be recorded
+   * as read is a statement the manager has not read.
+   */
+  const [finNote, setFinNote] = useState<string | null>(null)
+  const dismiss = useCallback(async (ids: string[]) => {
+    setSeenFin((s) => [...s, ...ids])
+    setFinNote(null)
+    const { data: session } = await supabase.auth.getSession()
+    const token = session.session?.access_token
+    if (!token) { setSeenFin((s) => s.filter((x) => !ids.includes(x))); return }
+
+    const send = async () => {
+      const res = await fetch('/api/finances', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ action: 'dismiss', ids }),
+      })
+      const body = await res.json().catch(() => ({}))
+      return Boolean(res.ok && body?.ok)
+    }
+
+    let done = false
+    try { done = await send() } catch { done = false }
+    if (!done) { try { done = await send() } catch { done = false } }
+
+    if (!done) {
+      setSeenFin((s) => s.filter((x) => !ids.includes(x)))
+      setFinNote('Could not record that you had seen your match finances. '
+        + 'They will be shown again.')
+    }
+    loadFin()
+  }, [loadFin])
+
+  const pending = useMemo(
+    () => (fin?.pending ?? []).filter((s) => !seenFin.includes(s.id)),
+    [fin, seenFin],
+  )
+
+  /**
+   * A LATER BATCH IS A NEW DIALOG. MatchFinances freezes its batch when it
+   * mounts, which is what stops a statement settling mid-read from being
+   * marked seen -- but it also means the component must be REMOUNTED for the
+   * next batch to be offered, or a match that settles while the manager
+   * stays on the dashboard would never appear. Keying it on the first
+   * pending id does exactly that and nothing else.
+   */
+  const pendingKey = pending.length > 0 ? pending[0].id : 'none'
+
+  /** a statement the manager reopened himself, from Recent match finances */
+  const [history, setHistory] = useState<string | null>(null)
+  const historical = useMemo(
+    () => (fin?.recent ?? []).find((s) => s.id === history) ?? null,
+    [fin, history],
+  )
+
   useEffect(() => { if (!authLoading && signedIn) load() }, [authLoading, signedIn, load])
+  useEffect(() => { if (!authLoading && signedIn) loadFin() }, [authLoading, signedIn, loadFin])
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30000)
-    const p = setInterval(() => load(), 60000)
+    /* 113: the finances refresh with everything else. Without this a
+       match that settled while the manager stayed on the dashboard would
+       never open its statement -- he would have to leave and come back. */
+    const p = setInterval(() => { load(); loadFin() }, 60000)
     return () => { clearInterval(t); clearInterval(p) }
-  }, [load])
+  }, [load, loadFin])
   useEffect(() => {
     const mq = window.matchMedia('(min-width:1024px)')
     const sync = () => setWide(mq.matches)
@@ -528,6 +629,18 @@ export default function DashboardPage() {
           {/* The transfer window and the league's news, scrolling (chat 42).
               Unchanged, now in a component of its own. */}
           <div className="tx-ticker"><TransferWindowBar news={data?.news ?? []} /></div>
+
+          {/* 113: THE STATEMENT, BY ITSELF, ONCE. It is above everything
+              because it is about the match he has just played, and it is a
+              statement rather than a decision, so it closes with one x. */}
+          {pending.length > 0 && (
+            <MatchFinances key={pendingKey} statements={pending} onClose={dismiss} />
+          )}
+          {pending.length === 0 && historical && (
+            <MatchFinances key={`hist-${historical.id}`} historical
+              statements={[historical]} onClose={() => setHistory(null)} />
+          )}
+          {finNote && <p className="tx-finnote">{finNote}</p>}
 
           {/* -------------------------------------------------- who I am */}
           <header className="tx-hero">
@@ -887,6 +1000,34 @@ export default function DashboardPage() {
                 <p className="tx-dim tx-pad">Nothing yet. Signings, results and retirements show up here.</p>
               )}
             </section>
+
+            {/* ------------------------------------------------ wages (113)
+                NEXT TO THE GROUND AND THE TRAINING, because those are the
+                other two things a manager spends on and this is the one he
+                will be spending on every match. It is here from the day 113
+                is applied, a full season before a coin is taken, which is
+                what "shown everywhere" means. */}
+            {fin?.club && (
+              <div className="tx-admin">
+                <Fold title="Wages" open={wide}
+                  note={fin.bill > 0 ? `${coins(fin.bill)} a match` : undefined}>
+                  <WagesCard
+                    charging={fin.charging}
+                    coins={fin.coins}
+                    bill={fin.bill}
+                    squadCount={fin.squadCount}
+                    ownBill={fin.ownBill}
+                    thresholdBill={fin.thresholdBill}
+                    debt={fin.debt}
+                    protectedNow={fin.protectedNow}
+                    entryBlock={fin.entryBlock}
+                    borrowed={fin.borrowed}
+                    recent={fin.recent}
+                    onOpen={(id) => setHistory(id)}
+                  />
+                </Fold>
+              </div>
+            )}
 
             {/* ------------------------------------------- ground and money */}
             <div className="tx-admin">
@@ -1496,6 +1637,7 @@ const css = `
 
 /* ---------- the parts carried over from the old club page ---------- */
 .tx-ticker{margin:-2px 0 2px}
+.tx-finnote{margin:4px 0 8px;padding:8px 10px;border-radius:9px;font-size:13px;line-height:1.35;background:rgba(224,113,79,.14);color:var(--red,#e0714f)}
 .tx-callout{margin:0;padding:13px 15px;border-radius:14px;font-size:14px;
   background:rgba(233,180,76,.1);border:1px solid rgba(233,180,76,.3);color:#F2CB85}
 .tx-callout a{color:var(--gold);font-weight:600}

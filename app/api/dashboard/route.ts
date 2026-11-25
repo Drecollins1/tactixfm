@@ -535,6 +535,58 @@ export async function GET(request: Request) {
       ? await leagueNews(membership.league_id, club.id)
       : []
 
+    /**
+     * 113: THE WAGE ANNOUNCEMENT, in the ticker, where the game speaks.
+     *
+     * The approved rule is a full season in which every bill is shown and
+     * nothing is taken, and a manager who has not been told that is a manager
+     * who finds out when his coins drop. So the ticker carries it for the
+     * whole of that season -- a notice, which leads the ticker, following the
+     * academy announcement's precedent (chat 42).
+     *
+     * IT READS THE DATABASE FOR WHICH SENTENCE TO SAY rather than carrying a
+     * hard-coded date, because the day wages begin is the day somebody runs
+     * activate_wages and not a day written down in a deploy weeks earlier.
+     *
+     * As with every other kind here, a failure costs a line of the ticker and
+     * never the club page: it is wrapped, and nothing below depends on it.
+     */
+    try {
+      const { data: wageOn } = await supabaseAdmin
+        .from('wage_activation').select('activated_at').maybeSingle()
+      const { data: bill } = await supabaseAdmin
+        .rpc('wage_bill_of', { p_club: club.id, p_tier: club.league_tier })
+      const amount = Number(bill ?? 0).toLocaleString('en-GB')
+
+      if (!wageOn?.activated_at && amount !== '0') {
+        news.unshift({
+          id: 'notice-wages-coming',
+          kind: 'notice',
+          at: null,
+          text: `Players' wages are coming. Your squad would cost ${amount} `
+            + 'coins a league match — nothing is being taken yet, and every '
+            + 'match now shows you the bill.',
+          clubId: club.id,
+          mine: true,
+        })
+      } else if (wageOn?.activated_at) {
+        /* for a fortnight after the switch, then it is simply how the game
+           works and the ticker goes back to football */
+        const since = Date.now() - Date.parse(String(wageOn.activated_at))
+        if (since < 14 * 24 * 3600 * 1000)
+          news.unshift({
+            id: 'notice-wages-begun',
+            kind: 'notice',
+            at: String(wageOn.activated_at),
+            text: `Players' wages are now being paid. Your squad costs `
+              + `${amount} coins every league match, out of your coins on the `
+              + 'day of the match.',
+            clubId: club.id,
+            mine: true,
+          })
+      }
+    } catch { /* the ticker is decoration: it must never stop the page */ }
+
     // ---- the ground ------------------------------------------------------
     const level = Number(club.stadium_level ?? 1)
     const [{ data: cap }, { data: nextCost }] = await Promise.all([

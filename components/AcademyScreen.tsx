@@ -80,7 +80,11 @@ export interface AcademyScreenProps {
   flash: string | null
   /** the one boy whose row has something in flight */
   busyId: string | null
+  /** the club's own senior players who could make way for a prospect (113) */
+  outgoing?: { id: string; name: string; position: string; overall_rating: number }[]
   onPromote: (id: string) => void
+  /** one out, one in, one transaction — the approved atomic replacement */
+  onReplace?: (prospectId: string, outgoingId: string) => void
   onRelease: (id: string) => void
   onFocus: (id: string, on: boolean) => void
 }
@@ -98,11 +102,15 @@ export default function AcademyScreen({
   error,
   flash,
   busyId,
+  outgoing = [],
   onPromote,
+  onReplace,
   onRelease,
   onFocus,
 }: AcademyScreenProps) {
   const [armedRelease, setArmedRelease] = useState<string | null>(null)
+  /** which senior player each prospect would replace, kept per row (113) */
+  const [swapFor, setSwapFor] = useState<Record<string, string>>({})
 
   const squadFull = squad >= squadCap
   const focusFull = focusUsed >= slots
@@ -230,6 +238,58 @@ export default function AcademyScreen({
                     {armed ? 'Release him?' : 'Release'}
                   </button>
                 </div>
+
+                {/**
+                  * SWAP HIM IN FOR SOMEBODY (113).
+                  *
+                  * One out, one in, one transaction. It is here rather than
+                  * beside Promote because it is the answer to a different
+                  * question: Promote asks "is there room?", and at 18
+                  * players or at 28 there is not — but a SWAP keeps the
+                  * number exactly where it is, which is why a club at the
+                  * floor can do this and cannot sell first and promote
+                  * after.
+                  */}
+                {outgoing.length > 0 && (
+                  <div className="ac-swap">
+                    <label htmlFor={`swap-${p.id}`}>Or swap him in for</label>
+                    <div className="ac-swaprow">
+                      <select
+                        id={`swap-${p.id}`}
+                        className="ac-sel"
+                        disabled={busy}
+                        value={swapFor[p.id] ?? ''}
+                        onChange={(e) =>
+                          setSwapFor({ ...swapFor, [p.id]: e.target.value })}
+                      >
+                        <option value="">choose a player…</option>
+                        {outgoing.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.name} · {o.position} · {o.overall_rating}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="ac-btn swap"
+                        disabled={busy || !swapFor[p.id]}
+                        onClick={() => {
+                          const out = swapFor[p.id]
+                          if (!out) return
+                          setArmedRelease(null)
+                          onReplace?.(p.id, out)
+                        }}
+                      >
+                        Swap
+                      </button>
+                    </div>
+                    <p className="ac-swapnote">
+                      The player you choose goes to the market for his value,
+                      and {p.name} takes his place. Your squad stays the same
+                      size.
+                    </p>
+                  </div>
+                )}
               </li>
             )
           })}
@@ -323,6 +383,13 @@ const css = `
 .ac-btn.out{color:var(--dim)}
 .ac-btn.out.armed{border-color:rgba(224,113,79,.65);color:var(--red);background:rgba(224,113,79,.12)}
 .ac-btn:disabled{opacity:.45;cursor:default}
+.ac-swap{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+.ac-swap label{display:block;font-size:12px;color:var(--dim);margin-bottom:5px}
+.ac-swaprow{display:flex;gap:7px;align-items:stretch}
+.ac-sel{flex:1;min-width:0;min-height:40px;padding:0 8px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);color:inherit;font-size:14px}
+.ac-btn.swap{flex:0 0 auto;padding:0 16px;min-height:40px}
+.ac-swapnote{margin:6px 0 0;font-size:11.5px;line-height:1.35;color:var(--dim)}
 
 .ac-next{margin:14px 0 0;font-size:13px;line-height:1.5;color:var(--lime)}
 
