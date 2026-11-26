@@ -14,15 +14,26 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 
 /**
- * A TEMPORARY WORD ABOUT THE ACADEMY (Ola, 13 November 2026, the night it
- * went live).
+ * A TEMPORARY WORD FROM THE GAME -- ONE SLOT, ONE ANNOUNCEMENT.
  *
  * It takes a turn in the rotation like the others and then stops existing.
+ * There is exactly one of these in the whole bar, which is what makes a
+ * duplicate ticker item impossible: to say something new, these lines are
+ * REPLACED, never added to.
+ *
+ * It began as a word about the academy (Ola, 13 November 2026, the night it
+ * went live), which ran to Monday 16 November and is long gone.
+ *
+ * NOW: EVERY PLACE PAYS (114, deployed 26 November 2026; Ola's words,
+ * verbatim). The prize table changed under managers who had been told only
+ * that the top three were paid, so the game says so itself, once, in the
+ * ticker -- and the bar links to the prize section of the guide for the
+ * figures. The guide carries the table; the ticker carries the news.
  *
  * IT GOES AT THE CUTOFF, not at the next convenient moment. There are two
  * clocks on it and they do different jobs:
  *
- *   a one-shot timer armed for exactly ACADEMY_UNTIL - now. This is what
+ *   a one-shot timer armed for exactly ANNOUNCE_UNTIL - now. This is what
  *   makes the line disappear ON the cutoff rather than up to thirty seconds
  *   after it, on a page nobody has touched.
  *
@@ -33,20 +44,31 @@ import Link from 'next/link'
  * Neither is a reload. That is the whole reason the cutoff lives here rather
  * than in a build-time constant.
  *
- * WHEN IT HAS PASSED these three lines can go, at whatever pace ordinary
+ * THE CUTOFF IS SET TO OUTLAST THE FIRST ROLLOVER UNDER THE NEW TABLE, and
+ * the week after it, so the line is still there on the day the coins actually
+ * land. Ola set no duration; this is the choice, and it is one line to change.
+ *
+ * WHEN IT HAS PASSED these lines can go, at whatever pace ordinary
  * maintenance takes them. An expired announcement costs nothing while it sits
  * here: the component has already stopped rendering it.
+ *
+ * Exported because /dev/ticker drives the cutoff with a clock of its own and
+ * must read the SAME moment the bar reads -- a second copy of the date in the
+ * fixture would be a test of the copy.
  */
-const ACADEMY_UNTIL = Date.parse('2026-11-16T08:00:00Z') // Monday 09:00 WAT
-const ACADEMY_TEXT =
-  'NEW: Your Youth Academy is here! Develop young talent and promote prospects to your squad.'
-const ACADEMY_HREF = '/academy'
+export const ANNOUNCE_UNTIL = Date.parse('2026-12-14T08:00:00Z') // Monday 09:00 WAT
+const ANNOUNCE_TEXT =
+  'Every place pays! Managed clubs now earn season prizes from 1st to 20th. '
+  + 'Part-season managers receive a proportional share.'
+const ANNOUNCE_HREF = '/guide#prizes'
+/* the words crawl and are upper-cased; a screen reader is given this instead */
+const ANNOUNCE_LABEL = `${ANNOUNCE_TEXT} Read how prizes work.`
 
 /**
  * THE BAR HAS NEVER BEEN CLICKABLE, so there was no "existing interaction
- * pattern" to follow and this invents the smallest one: on the academy's turn
- * the whole bar becomes a link, and on every other turn it is the `div` it
- * has always been. Nothing else gains a click.
+ * pattern" to follow and this invents the smallest one: on the
+ * announcement's turn the whole bar becomes a link, and on every other turn
+ * it is the `div` it has always been. Nothing else gains a click.
  *
  * THE WORDS MOVE; THE TARGET DOES NOT. The anchor is the bar itself -- full
  * width, 38px tall, stationary -- and only the text crawls inside it. Asking
@@ -153,9 +175,9 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
    * then round again. Each turn lasts exactly as long as its words take to
    * cross, so the two can never drift apart.
    */
-  const [turn, setTurn] = useState<'window' | 'academy' | 'champions' | 'notice' | 'news'>(
-    'window',
-  )
+  const [turn, setTurn] = useState<
+    'window' | 'announce' | 'champions' | 'notice' | 'news'
+  >('window')
 
   useEffect(() => {
     const tick = setInterval(() => setNow(clock()), 30_000)
@@ -175,10 +197,10 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
    * disappearing line. Past that, the thirty-second tick is the whole answer
    * and the one-shot simply does not arm.
    */
-  const armed = now < ACADEMY_UNTIL
+  const armed = now < ANNOUNCE_UNTIL
   useEffect(() => {
     if (!armed) return
-    const left = ACADEMY_UNTIL - clock()
+    const left = ANNOUNCE_UNTIL - clock()
     if (left <= 0 || left > 2_000_000_000) return
     const at = setTimeout(() => setNow(clock()), left)
     return () => clearTimeout(at)
@@ -228,11 +250,11 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
 
   /**
    * `now` is the 30-second tick, so this goes false on its own. The line is
-   * then empty, `showAcademy` is false, and the rotation below steps straight
+   * then empty, `showAnnounce` is false, and the rotation below steps straight
    * over it -- no reload, no stuck turn, and nothing else in the bar moves.
    */
-  const academyLine = now < ACADEMY_UNTIL ? ACADEMY_TEXT.toUpperCase() : ''
-  const showAcademy = turn === 'academy' && academyLine.length > 0
+  const announceLine = now < ANNOUNCE_UNTIL ? ANNOUNCE_TEXT.toUpperCase() : ''
+  const showAnnounce = turn === 'announce' && announceLine.length > 0
 
   const ticker = (line: string) => {
     const seconds = Math.max(12, Math.round(line.length / 7))
@@ -245,11 +267,11 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
           onAnimationIteration={() => {
             // hand over at the end of a pass, never in the middle of a word
             setTurn((t) => {
-              // the academy's turn is inserted after the window's and drops
-              // out of the chain by itself when academyLine goes empty
+              // the announcement's turn is inserted after the window's and
+              // drops out of the chain by itself when announceLine goes empty
               if (t === 'window')
-                return academyLine
-                  ? 'academy'
+                return announceLine
+                  ? 'announce'
                   : titleLine
                     ? 'champions'
                     : noticeLine
@@ -257,7 +279,7 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
                       : newsLine
                         ? 'news'
                         : 'window'
-              if (t === 'academy')
+              if (t === 'announce')
                 return titleLine ? 'champions' : noticeLine ? 'notice' : newsLine ? 'news' : 'window'
               if (t === 'champions') return noticeLine ? 'notice' : newsLine ? 'news' : 'window'
               if (t === 'notice') return newsLine ? 'news' : 'window'
@@ -278,11 +300,11 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
     const closing = left <= 30
     return (
       <Bar
-        link={showAcademy ? ACADEMY_HREF : null}
-        label={`${ACADEMY_TEXT} Open your academy.`}
+        link={showAnnounce ? ANNOUNCE_HREF : null}
+        label={ANNOUNCE_LABEL}
         className={
-          showAcademy
-            ? 'ce-window academy'
+          showAnnounce
+            ? 'ce-window announce'
             : showTitle
             ? 'ce-window champions'
             : showNotice
@@ -295,7 +317,7 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
         }
       >
         <span className="ce-wtag">
-          {showAcademy
+          {showAnnounce
             ? 'NEW'
             : showTitle
             ? 'CHAMPIONS'
@@ -308,8 +330,8 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
                   : 'OPEN NOW'}
         </span>
         {ticker(
-          showAcademy
-            ? academyLine
+          showAnnounce
+            ? announceLine
             : showTitle
             ? titleLine
             : showNotice
@@ -339,11 +361,11 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
 
   return (
     <Bar
-      link={showAcademy ? ACADEMY_HREF : null}
-      label={`${ACADEMY_TEXT} Open your academy.`}
+      link={showAnnounce ? ANNOUNCE_HREF : null}
+      label={ANNOUNCE_LABEL}
       className={
-        showAcademy
-          ? 'ce-window academy'
+        showAnnounce
+          ? 'ce-window announce'
           : showTitle
           ? 'ce-window champions'
           : showNotice
@@ -354,7 +376,7 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
       }
     >
       <span className="ce-wtag">
-        {showAcademy
+        {showAnnounce
           ? 'NEW'
           : showTitle
             ? 'CHAMPIONS'
@@ -365,8 +387,8 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
                 : 'BREAKING'}
       </span>
       {ticker(
-        showAcademy
-          ? academyLine
+        showAnnounce
+          ? announceLine
           : showTitle
           ? titleLine
           : showNotice
@@ -385,8 +407,8 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
 }
 
 /**
- * `clock` is a seam, and it exists for one reason: the academy line has a
- * cutoff, and "it disappears by itself on a page nobody reloaded" is a claim
+ * `clock` is a seam, and it exists for one reason: the announcement line has
+ * a cutoff, and "it disappears by itself on a page nobody reloaded" is a claim
  * that cannot be tested by waiting until Monday. /dev/ticker hands in a clock
  * it can move. Production passes nothing and gets Date.now, which is what the
  * bar has always used.
@@ -455,8 +477,8 @@ const tickerCss = `
 /* the game speaking for itself: a new rule, or an apology */
 .ce-window.notice { background: linear-gradient(90deg, #3B1D6B, #7B3FBF); }
 
-/* the academy, while it is new: teal, and the whole bar is a link */
-.ce-window.academy { background: linear-gradient(90deg, #0E3B3A, #1C8F86); }
+/* an announcement, while it is new: teal, and the whole bar is a link */
+.ce-window.announce { background: linear-gradient(90deg, #0E3B3A, #1C8F86); }
 
 .ce-window.ce-wlink { text-decoration: none; cursor: pointer; }
 /* a link has to show where it goes on a keyboard as well as under a thumb */

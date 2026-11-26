@@ -3,7 +3,7 @@
 /**
  * Tactix FM — the ticker fixtures page, closed on the live site.
  *
- * WHY IT EXISTS. The academy line has a cutoff, and the claim being made is
+ * WHY IT EXISTS. The announcement has a cutoff, and the claim being made is
  * "it disappears by itself on a page nobody reloaded". That cannot be tested
  * by waiting until Monday morning, and it cannot be tested by reloading --
  * reloading is the thing it is supposed to not need. So the bar takes a
@@ -33,11 +33,18 @@
 
 import { useEffect } from 'react'
 import { useSearchParams } from 'next/navigation'
-import TransferWindowBar from '../../../components/TransferWindow'
+import TransferWindowBar, { ANNOUNCE_UNTIL } from '../../../components/TransferWindow'
 import type { NewsItem } from '../../../components/TransferWindow'
 
-/** the cutoff the bar itself uses: Monday 16 November 2026, 09:00 WAT */
-const CUTOFF = Date.parse('2026-11-16T08:00:00Z')
+/**
+ * THE BAR'S OWN CUTOFF, imported rather than copied.
+ *
+ * It used to be a second copy of the date written out here, which made this
+ * fixture a test of the copy: change the announcement in the component and
+ * every case below would go on measuring the old moment and still pass. Now
+ * the only date in the release is the one in the component.
+ */
+const CUTOFF = ANNOUNCE_UNTIL
 
 const NEWS: NewsItem[] = [
   { id: 'signing-1', kind: 'signing', at: null, mine: false, text: 'Abidjan Sharks sign W. Diallo for 41,000' },
@@ -128,7 +135,7 @@ export default function DevTicker() {
         >
           FIXTURE, not the live bar. case=<b style={{ color: '#EAF2EC' }}>{which}</b>. The cutoff is{' '}
           {new Date(CUTOFF).toISOString()}. The bar re-reads its clock every 30 seconds, so in the
-          crossing case the academy line goes within 30 seconds of real time without a reload.
+          crossing case the announcement goes within 30 seconds of real time without a reload.
         </p>
       </div>
     </main>

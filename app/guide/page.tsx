@@ -63,6 +63,12 @@ const SECTIONS: { id?: string; title: string; lines: string[] }[] = [
     ],
   },
   {
+    /*
+      The id is on the section so the ticker announcement can link straight to
+      the prize figures rather than to the top of the guide, the same way the
+      wages pop-up and the wages card link to 'wages' below.
+    */
+    id: 'prizes',
     title: 'Coins and prizes',
     lines: [
       'In Bronze, 3,000 coins for a win and 1,000 for a draw. Every division up pays more: Silver 7,500 and 2,500, Gold 16,500 and 5,500, and so on.',
