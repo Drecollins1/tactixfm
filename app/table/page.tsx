@@ -21,6 +21,7 @@ import { useManager } from '../../lib/useManager'
 import {
   formByClub, formLabel, FORM_COLOUR, type Result, type PlayedMatch,
 } from '../../lib/leagueForm'
+import { PRIZE_BRONZE, fullPrize, tierScale } from '../../lib/prizes'
 
 /** One player on a leaders' list: goals, assists or clean sheets (chat 41). */
 interface Leader {
@@ -219,8 +220,10 @@ export default function TablePage() {
        * season started, before its own division kicked off. So this page
        * called it eligible and showed no badge, while the rollover, which
        * compares against the first fixture of the SEASON
-       * (lib/rollover.ts, `firstKickoff`), has it ineligible and will
-       * neither promote it nor pay it a prize.
+       * (lib/rollover.ts, `firstKickoff`), has it ineligible and will not
+       * promote it. (Since 114 it is paid a prize: the place it finishes in,
+       * in proportion to the fixtures its own squad played. The badge still
+       * means what it meant for promotion, which is why it is still shown.)
        *
        * The page was wrong, not the rule. This asks the same question the
        * rollover asks, so the badge now tells a manager what is actually
@@ -386,13 +389,24 @@ export default function TablePage() {
    */
   const anyIneligible = rows.some((r) => r.human && !r.eligible)
 
-  /** What a division is worth: the same scale the game pays by (chat 42). */
-  const SCALE: Record<string, number> = {
-    Bronze: 1, Silver: 2.5, Gold: 5.5, Platinum: 11.25, Elite: 22.5,
-  }
-  const scale = SCALE[tier] ?? 1
-  const prize = [40000, 25000, 15000].map((p) => Math.round(p * scale))
+  /**
+   * What a division is worth, and what each place in it pays. BOTH COME FROM
+   * lib/prizes.ts (114), which is the same table apply_ageing pays from.
+   *
+   * They used to be written out here as well -- `SCALE` and
+   * `[40000, 25000, 15000]` -- so this page promised figures from its own
+   * copy of them. One table, read by the payer and by the promise.
+   */
+  const scale = tierScale(tier)
+  const prize = PRIZE_BRONZE.map((_, i) => fullPrize(i + 1, tier))
   const fmt = (n: number) => n.toLocaleString('en-GB')
+  /** 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th ... 21st. */
+  const ordinal = (n: number) => {
+    const last = n % 100
+    const suffix = last >= 11 && last <= 13 ? 'th'
+      : n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'
+    return `${n}${suffix}`
+  }
 
   const rule = !canGoDown
     ? `Managed clubs in the top ${PROMOTED} go up on Sunday. Nobody goes down from Bronze.`
@@ -629,7 +643,8 @@ export default function TablePage() {
             */}
             <p className="ce-worth">
               <b>{tier || 'This division'}</b> pays {fmt(prize[0])} to the champions,{' '}
-              {fmt(prize[1])} for second and {fmt(prize[2])} for third. A win is worth{' '}
+              {fmt(prize[1])} for second and {fmt(prize[2])} for third. Every place
+              pays something, down to {fmt(prize[19])} for 20th. A win is worth{' '}
               {fmt(Math.round(3000 * scale))} coins, a draw {fmt(Math.round(1000 * scale))}.
             </p>
 
@@ -673,14 +688,26 @@ export default function TablePage() {
 
               It says what is kept as well as what is lost. "Prizes" on its
               own reads as though the coins had stopped, and they have not:
-              match earnings are paid per win and per draw exactly as usual.
+              match earnings are paid per win and per draw exactly as usual,
+              and since 114 the prize itself is reduced, not withheld.
+            */}
+            {/*
+              AND WHAT A NEW MANAGER IS NOW PAID (114). This paragraph used to
+              say such a club could not "receive end-of-season league prizes
+              this season", which was true and was a cliff: a squad registered
+              four hours and fifty-two minutes after the first kickoff cost a
+              whole prize. The prize is now paid in proportion to the fixtures
+              the manager's own squad played. Promotion is unchanged -- that
+              still waits for a full season -- so the two are no longer the
+              same sentence.
             */}
             {anyIneligible && (
               <p className="tb-newmgr">
                 Clubs marked &lsquo;New Manager&rsquo; joined after this season
-                began. They can play and earn match coins as usual, but cannot
-                be promoted or receive end-of-season league prizes this season.
-                They become eligible next season.
+                began. They play and earn match coins as usual, and their
+                end-of-season prize is paid in proportion to the fixtures their
+                own squad played. Promotion still waits for their first full
+                season.
               </p>
             )}
 
@@ -867,17 +894,36 @@ export default function TablePage() {
                       )}
                     </div>
 
+                    {/*
+                      WHAT THE SEASON PAYS, INCLUDING WHAT HIS OWN PLACE PAYS
+                      (114). Every place from 1st to 20th is paid now, so the
+                      card's job has changed: the top three are no longer the
+                      only figures on it that can ever apply to the reader.
+                      His own place is shown where it is not already in the
+                      three above, which is the one line that makes the rest
+                      of the table mean anything to him.
+
+                      No new query: `at` is the index this rail is already
+                      built from, and the amount is the same table the game
+                      pays by.
+                    */}
                     <div className="tb-card">
                       <p className="tb-cardh">WHAT THE SEASON PAYS</p>
                       <ul className="tb-pays">
                         <li><span>Champions</span><b className="gold">{fmt(prize[0])}</b></li>
                         <li><span>Second</span><b>{fmt(prize[1])}</b></li>
                         <li><span>Third</span><b>{fmt(prize[2])}</b></li>
+                        {at >= 3 && at < prize.length && (
+                          <li><span>{ordinal(at + 1)}, where you are</span><b>{fmt(prize[at])}</b></li>
+                        )}
                         <li className="rule"><span>A win</span><b>{fmt(Math.round(3000 * scale))}</b></li>
                         <li><span>A draw</span><b>{fmt(Math.round(1000 * scale))}</b></li>
                       </ul>
                       <p className="tb-sub">
-                        The top three in every division are paid at the end of each season.
+                        Every place from 1st to 20th is paid at the end of each
+                        season, to managed clubs.
+                        {!me.eligible && ' Yours is paid in proportion to the'
+                          + ' fixtures your own squad has played.'}
                       </p>
                     </div>
                   </>

@@ -68,6 +68,14 @@ const SECTIONS: { id?: string; title: string; lines: string[] }[] = [
       'In Bronze, 3,000 coins for a win and 1,000 for a draw. Every division up pays more: Silver 7,500 and 2,500, Gold 16,500 and 5,500, and so on.',
       'The top three in each Bronze league win 40,000, 25,000 and 15,000.',
       'Higher divisions pay more: Silver 100,000, 62,500 and 37,500; Gold 220,000, 137,500 and 82,500. Each division up is worth more again.',
+      /*
+        EVERY PLACE PAYS (114). The figures below are the Bronze table in
+        lib/prizes.ts, which is what apply_ageing pays from; higher divisions
+        multiply by the same scale as a win does. When the table changes,
+        change this line in the same commit.
+      */
+      'Every place pays something, not only the top three. In Bronze: 4th 10,000, 5th 8,500, 6th 7,000, 7th 6,000, 8th 5,250, 9th 4,750, 10th 4,250, 11th 3,750, 12th 3,250, 13th 3,000, 14th 2,750, 15th 2,500, 16th 2,250, 17th 2,000, 18th 1,750, 19th 1,500, 20th 1,250. Every division up multiplies all of it by the same amount as a win.',
+      'Only managed clubs are paid. Computer clubs take no prize money, however they finish.',
     ],
   },
   {
@@ -107,16 +115,27 @@ const SECTIONS: { id?: string; title: string; lines: string[] }[] = [
     lines: [
       'Finish in the top three to go up. 18th to 20th go down. There is no relegation from Bronze.',
       "Your squad must be picked before the season's first kickoff to move up.",
-      /* WHAT THIS LINE USED TO SAY: "Join mid-season and manage at least 19
-         matches, and a top-three finish still pays half the prize." Nothing
-         in the game pays that. The end-of-season prize is gated on the same
-         eligibility as promotion -- lib/ageing.ts pays only `if (r.eligible)`,
-         with no match-count threshold and no halved amount anywhere -- so a
-         club that joined late and finished top three was paid nothing while
-         being told it would be paid half. In a league created mid-season the
+      /* THE HISTORY OF THIS LINE, because it has now said three things.
+
+         FIRST it said: "Join mid-season and manage at least 19 matches, and a
+         top-three finish still pays half the prize." Nothing in the game paid
+         that -- the prize was gated on the same eligibility as promotion, with
+         no match-count threshold and no halved amount anywhere -- so a club
+         that joined late and finished top three was paid nothing while being
+         told it would be paid half. In a league created mid-season the
          nineteen matches may not even exist to be managed: Bronze League 2,
-         created on 13 November 2026, has twelve fixtures in total. */
-      'Join after the season has started and you play the remaining fixtures as normal, but promotion and the end-of-season league prize both wait for your first full season. Match earnings are not affected: wins and draws pay as usual.',
+         created on 13 November 2026, had twelve fixtures in total.
+
+         THEN it said the prize waited for a full season, which was true and
+         was a cliff: SIM registered his squad four hours and fifty-two
+         minutes after his division kicked off and lost the whole thing.
+
+         NOW it says what 114 actually does. Not a half, not a threshold, and
+         not a cliff: the place he finishes in, times the fixtures his own
+         squad played over the fixtures his club played. Promotion is
+         unchanged and still waits for a full season. */
+      'Join after the season has started and you play the remaining fixtures as normal. Promotion waits for your first full season, but the end-of-season prize does not: you are paid for the place your club finishes in, in proportion to the fixtures your own squad played. Nineteen of your club\'s thirty-eight, and a 10th place worth 4,250, pays 2,125. Match earnings are not affected: wins and draws pay as usual.',
+      'That proportion counts the fixtures themselves, not the days. A fixture awarded against you counts: the squad was yours that week. A fixture played before your squad went in does not, because your side did not play it. If you take a club on after its last fixture, there is nothing to be paid for.',
     ],
   },
   {

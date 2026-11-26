@@ -110,6 +110,22 @@ export interface SeasonResult {
   points: number
   outcome: Outcome
   eligible: boolean
+  /**
+   * 114: how many of this club's completed league fixtures were played at or
+   * after the present manager's squad setup. The numerator of the prize
+   * share; `played` above is the denominator.
+   *
+   * COUNTED HERE BECAUSE IT CANNOT BE COUNTED LATER. apply_rollover deletes
+   * the season's matches (004:145) and the prize is not worked out until
+   * ageIfDue runs afterwards, so by then there is nothing left to count. It
+   * travels in the frozen plan beside `manager_id`, which is the other half
+   * of the same decision: who is paid, and for how much of the season.
+   *
+   * Never null when a plan is built by this code. Null means a row written
+   * before 114, or a plan frozen by older code and resumed -- see
+   * prizeShare(), which falls back to `eligible` rather than guess.
+   */
+  played_under_manager: number | null
 }
 
 export interface RolloverPlan {
@@ -159,6 +175,11 @@ export interface RolloverSummary {
     squadSelectedAt: string | null
     firstKickoff: string
     eligible: boolean
+    /** 114: the prize share's numerator, counted from the fixtures */
+    playedUnderManager: number
+    /** 114: fixtures counted here, and what the league table recorded */
+    fixturesCounted: number
+    standingsPlayed: number
   }[]
   closingSeason: number
   openingSeason: number
@@ -213,6 +234,65 @@ function formatWAT(d: Date): string {
       minute: '2-digit',
     }).format(d) + ' WAT'
   )
+}
+
+/** one completed league fixture, as the prize share needs to see it */
+export interface FixtureRow {
+  home_club_id: string | null
+  away_club_id: string | null
+  match_date: string
+  started_at: string | null
+}
+
+/** a club's own completed fixtures, and how many its present manager's squad played */
+export interface Tenure {
+  played: number
+  under: number
+}
+
+/**
+ * 114: COUNT THE PRIZE SHARE'S NUMERATOR.
+ *
+ * Exported, and separate from the paging around it, so the harness can put
+ * the awkward fixtures through the very code the rollover runs rather than
+ * through a second copy of its arithmetic. `into` is accumulated across
+ * pages, which is why it is a parameter and not a return value.
+ *
+ * WHICH INSTANT A FIXTURE IS JUDGED ON: coalesce(started_at, match_date).
+ * `started_at` (010) is when the engine actually kicked off, recorded by
+ * playMatch -- a fixture can start later than it was scheduled, and the real
+ * instant is the one that says whose squad played it. It is null on exactly
+ * one route, forfeit_fixture (085:130), which takes a fixture from scheduled
+ * straight to completed without the engine; for a fixture nobody played, the
+ * date it was due is the only fact there is.
+ *
+ * A FORFEIT COUNTS IN BOTH HALVES, because 085:153-168 has already done
+ * `played = played + 1` for it. Counting it in the denominator only would
+ * dock a manager for a fixture the league table charged him with.
+ *
+ * COMPUTER CLUBS ARE SKIPPED ENTIRELY: they are paid nothing, and they have
+ * no season_results row to carry a share on.
+ */
+export function countFixturesUnderManager(
+  rows: FixtureRow[],
+  clubs: Map<string, { claimed_by: string | null; squad_selected_at: string | null }>,
+  into: Map<string, Tenure> = new Map(),
+): Map<string, Tenure> {
+  for (const m of rows) {
+    const at = new Date(m.started_at ?? m.match_date).getTime()
+    for (const id of [m.home_club_id, m.away_club_id]) {
+      if (!id) continue
+      const club = clubs.get(id)
+      if (!club || club.claimed_by === null) continue
+      const t = into.get(id) ?? { played: 0, under: 0 }
+      t.played += 1
+      if (club.squad_selected_at !== null && at >= new Date(club.squad_selected_at).getTime()) {
+        t.under += 1
+      }
+      into.set(id, t)
+    }
+  }
+  return into
 }
 
 /** A club name not already used ANYWHERE. Skips the English placeholder. */
@@ -404,6 +484,59 @@ export async function buildRolloverPlan(
     for (const c of (data ?? []) as ClubRow[]) clubMap.set(c.id, c)
   }
 
+  /**
+   * ---- 114: HOW MUCH OF THE SEASON EACH MANAGER'S OWN SQUAD PLAYED -------
+   *
+   * Counted now, because apply_rollover deletes these fixtures at step 4 and
+   * the prize is not worked out until ageIfDue runs after that.
+   *
+   * WHICH INSTANT EACH FIXTURE IS JUDGED ON: coalesce(started_at,
+   * match_date). `started_at` (010) is when the engine actually kicked the
+   * fixture off, recorded by playMatch; a fixture can start later than it was
+   * scheduled, and the real instant is the one that decides whose squad
+   * played it. It is null on exactly one route -- forfeit_fixture (085:130)
+   * takes a fixture straight from scheduled to completed without the engine
+   * -- and for a fixture nobody played, the date it was due is the only fact
+   * there is.
+   *
+   * FORFEITS COUNT IN BOTH HALVES. They must: 085:153-168 does
+   * `played = played + 1` for a walkover and for a double forfeit alike, so
+   * the league table has already charged the club with them. Leaving them out
+   * of the numerator only would dock a manager for a fixture he was counted
+   * for; leaving them out of both would put this count at odds with
+   * `played`, which is the denominator.
+   *
+   * squad_selected_at IS NOT A TAKEOVER TIME -- nothing in the schema records
+   * one. It is when THIS manager's squad was registered: a one-time slot,
+   * claimed by replace_squad (003), refused a second time by the squad-select
+   * route, and set back to null by claimClub for the next manager. So no
+   * earlier manager's setup can survive it, and the measure is deliberately
+   * conservative: a fixture played between a claim and the squad going in was
+   * played with the setup the club was handed, and is not credited.
+   *
+   * Ordered by id, not match_date: paging a range over a non-unique sort key
+   * can drop or repeat a row where the dates tie.
+   */
+  const tenure = new Map<string, Tenure>()
+  if (standings.length > 0) {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db
+        .from('matches')
+        .select('home_club_id, away_club_id, match_date, started_at')
+        .eq('season_id', season.id)
+        .eq('status', 'completed')
+        .not('league_id', 'is', null)
+        .order('id')
+        .range(from, from + 999)
+
+      if (error) throw new Error(`Could not read fixtures for the prize share: ${error.message}`)
+
+      countFixturesUnderManager((data ?? []) as FixtureRow[], clubMap, tenure)
+
+      if (!data || data.length < 1000) break
+    }
+  }
+
   // ---- rank every league and decide each human's outcome ---------------
   const results: SeasonResult[] = []
   const nextLeagues: NextLeague[] = []
@@ -475,11 +608,16 @@ export async function buildRolloverPlan(
       // squad date three days before the season's first kickoff, and nobody
       // could say why: the rollover deletes the old fixtures, so the evidence
       // went with them. Now every decision is kept with what it compared.
+      const part = tenure.get(club.id) ?? { played: 0, under: 0 }
+
       evidence.push({
         club: club.name,
         squadSelectedAt: club.squad_selected_at,
         firstKickoff: firstKickoff.toISOString(),
         eligible,
+        playedUnderManager: part.under,
+        fixturesCounted: part.played,
+        standingsPlayed: s.played ?? 0,
       })
 
       let outcome: Outcome = 'stayed'
@@ -502,6 +640,7 @@ export async function buildRolloverPlan(
         points: s.points ?? 0,
         outcome,
         eligible,
+        played_under_manager: part.under,
       })
 
       if (outcome === 'stayed') {

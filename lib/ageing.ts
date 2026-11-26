@@ -41,13 +41,14 @@
  * see the growth rules below.
  *
  * Also here, because they belong to the same moment and the same single step:
- * the top three are paid (chat 41), and every player's legs and injuries reset
- * for the new season.
+ * every place is paid (chat 41 for the top three, 114 for the rest and for a
+ * part season), and every player's legs and injuries reset for the new season.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ATTRIBUTE_NAMES } from './engine/attributes'
 import { rolesForShape } from './aiStyle'
+import { PAID_PLACES, prizeAmount, prizeShare } from './prizes'
 import {
   generateYouth,
   generateProspect,
@@ -73,16 +74,14 @@ const RETIRE_CHANCE: Record<number, number> = { 33: 0.1, 34: 0.25, 35: 0.45, 36:
 const retireChance = (age: number) => (age >= 38 ? 1 : RETIRE_CHANCE[age] ?? 0)
 
 /**
- * The top three of each league, paid on the tier's scale (chat 41). Bronze is
- * Ola's 40,000 / 25,000 / 15,000. Higher tiers scale with what a stadium level
- * costs there, since that is what the money is for.
+ * EVERY PLACE PAYS, and the table lives in lib/prizes.ts (114).
  *
- * CONFIRMED by Ola, chat 42: Silver 100,000 / 62,500 / 37,500, Gold 220,000 /
- * 137,500 / 82,500, and so on up. No human club is above Bronze yet, but
- * eleven managers are playing Bronze League 1 and somebody goes up on Sunday.
+ * It used to be three lines here -- `PRIZE_BRONZE = [40000, 25000, 15000]`
+ * and the tier scale beside it -- with the same two figures written out again
+ * in app/table/page.tsx, which is what PROMISES them to a manager. One table,
+ * read by the payer and by the promise, is the point of the move; the top
+ * three are the same amounts on the same tier scale they always were.
  */
-const PRIZE_BRONZE = [40000, 25000, 15000]
-const TIER_SCALE: Record<string, number> = { Bronze: 1, Silver: 2.5, Gold: 5.5, Platinum: 11.25, Elite: 22.5 }
 
 /**
  * 103: the positions an academy intake is drawn from. One goalkeeper in
@@ -153,7 +152,18 @@ export interface AgeingSummary {
   academyIntake: number
   academyOut: number
   academyFull: number
-  prizes: { club: string; position: number; amount: number }[]
+  /**
+   * 114: `playedUnderManager` and `played` are the share this amount was cut
+   * by, kept so the rollover log says WHY a manager was paid less than his
+   * place. null means the row predates 114 and the old gate decided.
+   */
+  prizes: {
+    club: string
+    position: number
+    amount: number
+    playedUnderManager: number | null
+    played: number
+  }[]
 }
 
 /** The season that has closed and not yet been aged, if there is one. */
@@ -430,18 +440,46 @@ export async function buildAgeingPlan(
     })
   }
 
-  // ---- prizes: the top three of each league, if they took part properly
-  const { data: results } = await db
+  /**
+   * ---- prizes: EVERY PLACE, for the part of the season each manager
+   * managed  (114)
+   *
+   * WHAT CHANGED. It paid `.lte('position', 3)` and skipped anybody whose
+   * `eligible` was false. It now reads every paid place and pays each
+   * manager his place times his share of the season. A manager who was
+   * there throughout has a share of 1 and is paid the same figure to the
+   * coin as before.
+   *
+   * THE SHARE IS READ, NOT COMPUTED. Its numerator was counted at rollover
+   * time by buildRolloverPlan, while the fixtures still existed, and kept on
+   * this row beside `manager_id`. By the time this function runs
+   * apply_rollover has deleted them (004:145), so nothing here could count
+   * them again -- which is also why a row written before 114 falls back to
+   * the old gate instead of having a share invented for it. See prizeShare().
+   *
+   * ONE ROUNDING, at the end, inside prizeAmount(). A share of 0 is not
+   * pushed at all, so nobody is sent a notice about nothing and `v_paid`
+   * counts only managers who were actually paid.
+   */
+  const { data: results, error: resErr } = await db
     .from('season_results')
-    .select('club_id, club_name, manager_id, position, tier, eligible')
+    .select('club_id, club_name, manager_id, position, tier, eligible, played, played_under_manager')
     .eq('season_id', season.id)
-    .lte('position', 3)
+    .lte('position', PAID_PLACES)
+  if (resErr) throw new Error(`Could not read the season's results: ${resErr.message}`)
   for (const r of results ?? []) {
-    if (!r.eligible || !r.manager_id) continue
-    const amount = Math.round((PRIZE_BRONZE[r.position - 1] ?? 0) * (TIER_SCALE[r.tier] ?? 1))
+    if (!r.manager_id) continue
+    const share = prizeShare(r.played ?? 0, r.played_under_manager, r.eligible)
+    const amount = prizeAmount(r.position, r.tier, share)
     if (amount <= 0) continue
     plan.prizes.push({ manager_id: r.manager_id, amount })
-    summary.prizes.push({ club: r.club_name, position: r.position, amount })
+    summary.prizes.push({
+      club: r.club_name,
+      position: r.position,
+      amount,
+      playedUnderManager: r.played_under_manager,
+      played: r.played ?? 0,
+    })
   }
 
   return { plan, summary }
