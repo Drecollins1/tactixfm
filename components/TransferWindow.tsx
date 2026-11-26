@@ -12,23 +12,36 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
+import {
+  ANNOUNCE_HREF,
+  ANNOUNCE_ID,
+  ANNOUNCE_LABEL,
+  ANNOUNCE_TEXT,
+  ANNOUNCE_UNTIL,
+} from '../lib/announcement'
 
 /**
  * A TEMPORARY WORD FROM THE GAME -- ONE SLOT, ONE ANNOUNCEMENT.
  *
  * It takes a turn in the rotation like the others and then stops existing.
- * There is exactly one of these in the whole bar, which is what makes a
- * duplicate ticker item impossible: to say something new, these lines are
- * REPLACED, never added to.
+ * There is exactly one of these, and the words, the link and the date now
+ * live in lib/announcement.ts rather than here, because the club page says
+ * the same sentence in Club updates (Ola, 26 November 2026) and two copies
+ * of a sentence are two announcements waiting to drift apart.
  *
  * It began as a word about the academy (Ola, 13 November 2026, the night it
- * went live), which ran to Monday 16 November and is long gone.
+ * went live), which ran to Monday 16 November and is long gone. NOW: EVERY
+ * PLACE PAYS, linked to the prize section of the guide.
  *
- * NOW: EVERY PLACE PAYS (114, deployed 26 November 2026; Ola's words,
- * verbatim). The prize table changed under managers who had been told only
- * that the top three were paid, so the game says so itself, once, in the
- * ticker -- and the bar links to the prize section of the guide for the
- * figures. The guide carries the table; the ticker carries the news.
+ * ONCE PER ROTATION, NOT TWICE. The server sends the same announcement down
+ * as a `notice-` news item so the club page can show it, and this bar's
+ * purple NOTICE turn carries every `notice-` item there is. Left alone, the
+ * announcement would therefore cross the bar twice -- once as this teal
+ * linked line and once as an unlinked notice -- which is exactly the
+ * duplicate ticker item Ola ruled out. So ANNOUNCE_ID is filtered out of
+ * both the notice turn and the LATEST line below. The id is a constant
+ * rather than a string typed in two files so that the filter cannot drift
+ * from the thing it filters.
  *
  * IT GOES AT THE CUTOFF, not at the next convenient moment. There are two
  * clocks on it and they do different jobs:
@@ -41,28 +54,9 @@ import Link from 'next/link'
  *   is the fallback: a laptop that was asleep across the cutoff comes back
  *   with its timer long overdue, and the tick re-reads the clock anyway.
  *
- * Neither is a reload. That is the whole reason the cutoff lives here rather
- * than in a build-time constant.
- *
- * THE CUTOFF IS SET TO OUTLAST THE FIRST ROLLOVER UNDER THE NEW TABLE, and
- * the week after it, so the line is still there on the day the coins actually
- * land. Ola set no duration; this is the choice, and it is one line to change.
- *
- * WHEN IT HAS PASSED these lines can go, at whatever pace ordinary
- * maintenance takes them. An expired announcement costs nothing while it sits
- * here: the component has already stopped rendering it.
- *
- * Exported because /dev/ticker drives the cutoff with a clock of its own and
- * must read the SAME moment the bar reads -- a second copy of the date in the
- * fixture would be a test of the copy.
+ * Neither is a reload. That is the whole reason the cutoff is read at render
+ * time rather than baked into the build.
  */
-export const ANNOUNCE_UNTIL = Date.parse('2026-12-14T08:00:00Z') // Monday 09:00 WAT
-const ANNOUNCE_TEXT =
-  'Every place pays! Managed clubs now earn season prizes from 1st to 20th. '
-  + 'Part-season managers receive a proportional share.'
-const ANNOUNCE_HREF = '/guide#prizes'
-/* the words crawl and are upper-cased; a screen reader is given this instead */
-const ANNOUNCE_LABEL = `${ANNOUNCE_TEXT} Read how prizes work.`
 
 /**
  * THE BAR HAS NEVER BEEN CLICKABLE, so there was no "existing interaction
@@ -216,9 +210,12 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
   // the league to it? So we don't have to scroll down to read the news"). The
   // longer the line, the slower it must crawl, or it would fly past.
   // A notice from the game leads the ticker while it lasts (chat 42).
+  // the announcement has its own turn above; it is kept out of LATEST and
+  // out of NOTICE so the bar says it once per rotation, not three times
+  const spoken = news.filter((n) => n.id !== ANNOUNCE_ID)
   const headlines = [
-    ...news.filter((n) => n.kind === 'notice'),
-    ...news.filter((n) => n.kind !== 'notice'),
+    ...spoken.filter((n) => n.kind === 'notice'),
+    ...spoken.filter((n) => n.kind !== 'notice'),
   ]
     .slice(0, 8)
     .map((n) => n.text.toUpperCase())
@@ -241,7 +238,7 @@ function TransferWindow({ news, clock = Date.now }: { news: NewsItem[]; clock?: 
    * A word from the game itself (chat 42): a new rule, or an apology. Purple,
    * under NOTICE, so it is plainly the game talking rather than the league.
    */
-  const noticeNews = news.filter((n) => n.id.startsWith('notice-'))
+  const noticeNews = spoken.filter((n) => n.id.startsWith('notice-'))
   const noticeLine = noticeNews.map((n) => n.text.toUpperCase()).join('  \u2502  ')
   const titleLine = titleNews.map((n) => n.text.toUpperCase()).join('  \u2502  ')
   const showTitle = turn === 'champions' && titleLine.length > 0

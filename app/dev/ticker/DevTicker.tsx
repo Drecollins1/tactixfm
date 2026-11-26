@@ -33,16 +33,17 @@
 
 import { useEffect } from 'react'
 import { useSearchParams } from 'next/navigation'
-import TransferWindowBar, { ANNOUNCE_UNTIL } from '../../../components/TransferWindow'
+import TransferWindowBar from '../../../components/TransferWindow'
 import type { NewsItem } from '../../../components/TransferWindow'
+import { ANNOUNCE_ID, ANNOUNCE_TEXT, ANNOUNCE_UNTIL } from '../../../lib/announcement'
 
 /**
  * THE BAR'S OWN CUTOFF, imported rather than copied.
  *
  * It used to be a second copy of the date written out here, which made this
- * fixture a test of the copy: change the announcement in the component and
- * every case below would go on measuring the old moment and still pass. Now
- * the only date in the release is the one in the component.
+ * fixture a test of the copy: change the announcement and every case below
+ * would go on measuring the old moment and still pass. Now the only date in
+ * the release is the one in lib/announcement.ts.
  */
 const CUTOFF = ANNOUNCE_UNTIL
 
@@ -60,6 +61,19 @@ const CHAMPIONS: NewsItem[] = [
 
 const NOTICE: NewsItem[] = [
   { id: 'notice-1', kind: 'notice', at: null, mine: false, text: 'Matches now finish only once their minutes are counted' },
+]
+
+/**
+ * THE ANNOUNCEMENT AS THE SERVER SENDS IT, so the `busy` case can prove the
+ * bar does NOT say it twice.
+ *
+ * This is the real id and the real words. The bar has its own teal turn for
+ * them; if the filter in TransferWindow ever came off, this item would also
+ * ride the purple NOTICE turn and the LATEST line, and `busy` would show it
+ * three times in one rotation.
+ */
+const ANNOUNCEMENT: NewsItem[] = [
+  { id: ANNOUNCE_ID, kind: 'notice', at: null, mine: true, text: ANNOUNCE_TEXT },
 ]
 
 /**
@@ -117,7 +131,7 @@ export default function DevTicker() {
     which === 'plain'
       ? []
       : which === 'busy'
-        ? [...CHAMPIONS, ...NOTICE, ...NEWS]
+        ? [...ANNOUNCEMENT, ...CHAMPIONS, ...NOTICE, ...NEWS]
         : NEWS
 
   return (

@@ -24,6 +24,11 @@ import { NextResponse } from 'next/server'
 import { reunionsIn, beforeTheMatch, afterTheMatch } from '../../../lib/formerClub'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
 import { formSplit, worthSaying, type Tally } from '../../../lib/formSplit'
+import {
+  ANNOUNCE_ID,
+  ANNOUNCE_TEXT,
+  announcementLive,
+} from '../../../lib/announcement'
 
 export async function GET(request: Request) {
   try {
@@ -586,6 +591,38 @@ export async function GET(request: Request) {
           })
       }
     } catch { /* the ticker is decoration: it must never stop the page */ }
+
+    /**
+     * 114: EVERY PLACE PAYS, IN CLUB UPDATES TOO (Ola, 26 November 2026:
+     * "why is it not in the club update as well?").
+     *
+     * The ticker already says it, from the same constants in
+     * lib/announcement.ts. This puts the same sentence at the head of the
+     * club page's news, where a manager who never watches the bar crawl
+     * past will still meet it.
+     *
+     * IT IS UNSHIFTED LAST, so it sits above the wages notice: the wages
+     * line runs for a whole season and this one has a fortnight. The card
+     * shows two, so this does push the third item down to the inbox while
+     * it lasts -- which is the cost of asking for it there, and it ends by
+     * itself at the cutoff.
+     *
+     * THE BAR FILTERS IT OUT of its NOTICE turn and its LATEST line by this
+     * same id, so sending it here does NOT make the ticker say it twice.
+     * See the header of components/TransferWindow.tsx.
+     *
+     * No database read, so nothing to wrap: it is a constant and a clock.
+     */
+    if (announcementLive()) {
+      news.unshift({
+        id: ANNOUNCE_ID,
+        kind: 'notice',
+        at: null,
+        text: ANNOUNCE_TEXT,
+        clubId: club.id,
+        mine: true,
+      })
+    }
 
     // ---- the ground ------------------------------------------------------
     const level = Number(club.stadium_level ?? 1)
