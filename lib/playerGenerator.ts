@@ -12,6 +12,12 @@
  * Sweeper Keeper and so on) that swings his attributes 10-18 points around his
  * rating.
  *
+ * NAMES ARE NOT HERE ANY MORE. The pool is lib/namePool.ts and is drawn once
+ * the whole batch of players exists, so a squad can be named as a squad --
+ * no repeated surnames, no two men who look the same in a list. Nothing about
+ * a name reads a rating, a position or a profile, and nothing about an
+ * ability reads a name.
+ *
  * It stays ZERO-SUM: after the swing, every player is corrected so his group
  * strength lands exactly on his overall rating. A profile moves ability from
  * one quality to another and never adds any, so a 66 is a 66 whatever he is --
@@ -28,6 +34,7 @@ import {
   type Attributes,
   type Profile,
 } from './engine/attributes'
+import { SquadNamer } from './namePool'
 import {
   INTAKE_AGE_MIN,
   INTAKE_AGE_MAX,
@@ -86,32 +93,35 @@ const SIGNUP_POOL_SHAPE: Position[] = [
 
 // ---------------------------------------------------------------- names
 
-const FIRST_NAMES = [
-  // Nigerian
-  'Chukwuemeka', 'Oluwaseun', 'Adewale', 'Babatunde', 'Chijioke', 'Emeka',
-  'Femi', 'Gbenga', 'Ibrahim', 'Jide', 'Kelechi', 'Lanre', 'Musa', 'Nduka',
-  'Obinna', 'Rotimi', 'Segun', 'Tunde', 'Uche', 'Victor', 'Wale', 'Yusuf',
-  'Zuberu',
-  // Ghanaian
-  'Kwame', 'Kofi', 'Kweku',
-  // Senegalese
-  'Sadio', 'Cheikh', 'Mamadou', 'Ousmane', 'Ibrahima', 'Modou',
-  // South African
-  'Thabo', 'Sipho', 'Bongani', 'Lungelo', 'Siphiwe',
-]
-
-const SURNAMES = [
-  'Okafor', 'Adeyemi', 'Nwachukwu', 'Okonkwo', 'Babatunde', 'Eze', 'Chukwu',
-  'Afolabi', 'Taiwo', 'Musa', 'Ibrahim', 'Diallo', 'Mensah', 'Asante',
-  'Owusu', 'Adjei', 'Dembele', 'Toure', 'Keita', 'Ndlovu', 'Dlamini',
-  'Khumalo', 'Mokoena',
-]
+/**
+ * NAMES ARE GIVEN IN A PASS OF THEIR OWN, after every attribute of every
+ * player in the batch has been rolled. Two reasons, and the second is the
+ * important one:
+ *
+ *   1. A namer that can see the whole squad can promise things a namer called
+ *      one player at a time cannot -- no repeated surname across the 25, no
+ *      two men who merely LOOK the same in a list.
+ *
+ *   2. IT KEEPS NAMING OUT OF THE ABILITY DRAWS. Names used to be rolled in
+ *      the middle of building each player, so every change to the name pool
+ *      moved every later attribute draw along with it. Nothing in the game is
+ *      seeded here -- lib/replayMatch.ts seeds the MATCH and not generation --
+ *      so no output was ever reproducible, but the two had no business being
+ *      interleaved. They are now in separate passes: ability first, names
+ *      after, and a name can never shift an attribute again.
+ *
+ * The pool itself is lib/namePool.ts. This file no longer knows a single name.
+ */
+function nameThem(
+  players: GeneratedPlayer[],
+  taken: Iterable<string> = [],
+): GeneratedPlayer[] {
+  const namer = new SquadNamer(taken)
+  for (const p of players) p.name = namer.next()
+  return players
+}
 
 // ---------------------------------------------------------------- helpers
-
-function pick<T>(arr: T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)]
-}
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
@@ -144,23 +154,6 @@ function rollPotential(rating: number, age: number): number {
   return Math.min(99, rating + bump)
 }
 
-function rollName(used: Set<string>): string {
-  // "C. Okafor" style, retried until unique within this batch
-  for (let i = 0; i < 50; i++) {
-    const first = pick(FIRST_NAMES)
-    const last = pick(SURNAMES)
-    const name = `${first[0]}. ${last}`
-    if (!used.has(name)) {
-      used.add(name)
-      return name
-    }
-  }
-  // fall back to the full first name if initials keep colliding
-  const name = `${pick(FIRST_NAMES)} ${pick(SURNAMES)}`
-  used.add(name)
-  return name
-}
-
 /** One of the profiles this position can have, by how common each should be. */
 function rollProfile(position: Position): Profile {
   const options = profilesFor(position)
@@ -179,7 +172,6 @@ function rollProfile(position: Position): Profile {
 function buildPlayer(
   tier: Tier,
   position: Position,
-  usedNames: Set<string>,
   forcedRating?: number,
   forcedProfile?: string,
 ): GeneratedPlayer {
@@ -219,7 +211,10 @@ function buildPlayer(
   }
 
   return {
-    name: rollName(usedNames),
+    // nameThem fills this in once the whole batch exists; a player who
+    // reaches the database with an empty name is a bug, and sim/player-names.ts
+    // checks every path for it.
+    name: '',
     age,
     position,
     overall_rating: rating,
@@ -234,21 +229,20 @@ function buildPlayer(
 
 /** 25-man squad for an AI club in the given tier. */
 export function generateSquad(tier: Tier): GeneratedPlayer[] {
-  const used = new Set<string>()
-  return AI_SQUAD_SHAPE.map((pos) => buildPlayer(tier, pos, used))
+  return nameThem(AI_SQUAD_SHAPE.map((pos) => buildPlayer(tier, pos)))
 }
 
 /** 18-player pool a new manager picks their starting squad from. */
 export function generatePool(tier: Tier): GeneratedPlayer[] {
-  const used = new Set<string>()
-  return SIGNUP_POOL_SHAPE.map((pos) => buildPlayer(tier, pos, used))
+  return nameThem(SIGNUP_POOL_SHAPE.map((pos) => buildPlayer(tier, pos)))
 }
 
 /** Escape hatch for custom counts — fills positions cyclically from the AI shape. */
 export function generatePlayers(tier: Tier, count: number): GeneratedPlayer[] {
-  const used = new Set<string>()
-  return Array.from({ length: count }, (_, i) =>
-    buildPlayer(tier, AI_SQUAD_SHAPE[i % AI_SQUAD_SHAPE.length], used),
+  return nameThem(
+    Array.from({ length: count }, (_, i) =>
+      buildPlayer(tier, AI_SQUAD_SHAPE[i % AI_SQUAD_SHAPE.length]),
+    ),
   )
 }
 
@@ -266,9 +260,14 @@ const SELECTION_POOL_SHAPE: Position[] = [
 export function generateAtPositions(
   tier: Tier,
   positions: Position[],
+  /**
+   * The names already in the squad these men are joining, so a top-up does
+   * not hand a club a second Okafor. The caller knows the squad; this file
+   * does not, and must not guess.
+   */
+  taken: Iterable<string> = [],
 ): GeneratedPlayer[] {
-  const used = new Set<string>()
-  return positions.map((pos) => buildPlayer(tier, pos, used))
+  return nameThem(positions.map((pos) => buildPlayer(tier, pos)), taken)
 }
 
 /** The pool shown on the squad selection screen. */
@@ -283,7 +282,11 @@ export function generateAtPositions(
  * then bumped, so he obeys the same zero-sum rule as everyone else: a star is
  * a better player, not a player who is better at everything.
  */
-export function generateStar(tier: Tier, position: Position): GeneratedPlayer {
+export function generateStar(
+  tier: Tier,
+  position: Position,
+  taken: Iterable<string> = [],
+): GeneratedPlayer {
   const band = TIER_RATINGS[tier]
   const reach = tier === 'Elite' ? 5 : 8
   const rating = clamp(
@@ -292,7 +295,7 @@ export function generateStar(tier: Tier, position: Position): GeneratedPlayer {
     97,
   )
 
-  const player = buildPlayer(tier, position, new Set<string>(), rating)
+  const [player] = nameThem([buildPlayer(tier, position, rating)], taken)
   return {
     ...player,
     potential_rating: clamp(Math.max(player.potential_rating, rating + 2), rating, 99),
@@ -308,12 +311,16 @@ export function generateFor(
   position: Position,
   opts: { rating?: number; profile?: string } = {},
 ): GeneratedPlayer {
-  return buildPlayer(tier, position, new Set<string>(), opts.rating, opts.profile)
+  const [p] = nameThem([buildPlayer(tier, position, opts.rating, opts.profile)])
+  return p
 }
 
-export function generateSelectionPool(tier: Tier): GeneratedPlayer[] {
-  const used = new Set<string>()
-  return SELECTION_POOL_SHAPE.map((pos) => buildPlayer(tier, pos, used))
+export function generateSelectionPool(
+  tier: Tier,
+  /** names already on show wherever this pool is going -- see the market */
+  taken: Iterable<string> = [],
+): GeneratedPlayer[] {
+  return nameThem(SELECTION_POOL_SHAPE.map((pos) => buildPlayer(tier, pos)), taken)
 }
 
 // ---------------------------------------------------------------- ageing (chat 41)
@@ -325,10 +332,14 @@ export function generateSelectionPool(tier: Tier): GeneratedPlayer[] {
  * grow: potential 4 to 10 above his rating. Whether he gets there is up to his
  * manager -- young players only grow properly when they play.
  */
-export function generateYouth(tier: Tier, position: Position): GeneratedPlayer {
+export function generateYouth(
+  tier: Tier,
+  position: Position,
+  taken: Iterable<string> = [],
+): GeneratedPlayer {
   const band = TIER_RATINGS[tier]
   const rating = band.min + Math.floor(Math.random() * 6)
-  const player = buildPlayer(tier, position, new Set<string>(), rating)
+  const [player] = nameThem([buildPlayer(tier, position, rating)], taken)
   const age = 17 + Math.floor(Math.random() * 3)
   return {
     ...player,
@@ -365,13 +376,17 @@ export function generateYouth(tier: Tier, position: Position): GeneratedPlayer {
  * ordinary rule in lib/ageing.ts, which pays for appearances he will not get
  * while he is in there, so a training-focus place is most of what he has.
  */
-export function generateProspect(tier: Tier, position: Position): GeneratedPlayer {
+export function generateProspect(
+  tier: Tier,
+  position: Position,
+  taken: Iterable<string> = [],
+): GeneratedPlayer {
   const band = TIER_RATINGS[tier]
   const rating = Math.max(
     40,
     band.min + PROSPECT_RATING_OFFSET + Math.floor(Math.random() * PROSPECT_RATING_SPREAD),
   )
-  const player = buildPlayer(tier, position, new Set<string>(), rating)
+  const [player] = nameThem([buildPlayer(tier, position, rating)], taken)
   const age = INTAKE_AGE_MIN + Math.floor(Math.random() * (INTAKE_AGE_MAX - INTAKE_AGE_MIN + 1))
   return {
     ...player,
@@ -382,10 +397,14 @@ export function generateProspect(tier: Tier, position: Position): GeneratedPlaye
   }
 }
 
-export function generateVeteran(tier: Tier, position: Position): GeneratedPlayer {
+export function generateVeteran(
+  tier: Tier,
+  position: Position,
+  taken: Iterable<string> = [],
+): GeneratedPlayer {
   const band = TIER_RATINGS[tier]
   const rating = clamp(band.avg + Math.floor(Math.random() * (band.max + 5 - band.avg + 1)), band.min, 97)
-  const player = buildPlayer(tier, position, new Set<string>(), rating)
+  const [player] = nameThem([buildPlayer(tier, position, rating)], taken)
   return {
     ...player,
     age: 32 + Math.floor(Math.random() * 4),

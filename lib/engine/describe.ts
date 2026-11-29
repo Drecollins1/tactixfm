@@ -31,6 +31,7 @@
 
 import type { MatchEvent } from './types'
 import type { Sequence } from './narrative'
+import { matchName } from '../playerName'
 
 function last<T>(xs: T[], test: (x: T) => boolean): T | undefined {
   for (let i = xs.length - 1; i >= 0; i--) if (test(xs[i])) return xs[i]
@@ -183,9 +184,37 @@ export function describe(event: MatchEvent, seq: Sequence, teamName: string): st
     return s % n
   }
 
-  const open = opening(seq, pick)
-  const ball = keyBall(seq, pick)
-  const end = finish(seq, event, pick)
+  /**
+   * NAMES ARE SHORTENED HERE AND NOWHERE EARLIER.
+   *
+   * The sequence and the event both carry a man's FULL name, because that is
+   * what narrative.ts matches on (`named(men, event.player)`) and what the
+   * goal-crediting migrations fall back to. A sentence wants the surname:
+   * "Okafor strikes it over the bar", not all three words of him.
+   *
+   * It happens AFTER the seed is taken, deliberately. The seed includes
+   * `event.player?.length`, so shortening the name before it would choose a
+   * different line -- and because a paused match is replayed from its stored
+   * events, that line would change under the manager mid-match. Seed from
+   * what is stored; shorten only what is read out.
+   */
+  const spoken: Sequence = {
+    ...seq,
+    actions: seq.actions.map((a) => ({
+      ...a,
+      actor: matchName(a.actor),
+      target: a.target ? matchName(a.target) : a.target,
+    })),
+  }
+  const said: MatchEvent = {
+    ...event,
+    player: event.player ? matchName(event.player) : event.player,
+    assist: event.assist ? matchName(event.assist) : event.assist,
+  }
+
+  const open = opening(spoken, pick)
+  const ball = keyBall(spoken, pick)
+  const end = finish(spoken, said, pick)
 
   if (event.type === 'attack') {
     const bits = [open, ball].filter(Boolean) as Clause[]

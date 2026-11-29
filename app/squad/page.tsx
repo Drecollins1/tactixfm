@@ -53,6 +53,7 @@ import {
   cardChip, cardLines, cardSpoken, readCards, sanctionWords,
 } from '../../lib/discipline'
 import type { BanEntry } from '../../lib/discipline'
+import { shortName, surnameOf } from '../../lib/playerName'
 
 interface Player {
   id: string
@@ -168,11 +169,14 @@ const who = (pos: string) => MAN[pos] ?? role(pos)
 const a = (s: string) => (/^[aeiou]/i.test(s) ? `an ${s}` : `a ${s}`)
 const sentence = (s: string) => s[0].toUpperCase() + s.slice(1)
 
-/** Only the surname goes on the pitch: five across 375px is tight. */
-function surname(full: string): string {
-  const bits = full.trim().split(/\s+/)
-  return bits.length > 1 ? bits[bits.length - 1] : full
-}
+/**
+ * Only the surname goes on the pitch: five across 375px is tight.
+ *
+ * This used to be its own four lines here, taking the last word -- which was
+ * right while every name was "C. Okafor" and became wrong the moment the pool
+ * gained "Lars van Dijk". It is lib/playerName.ts's now, particles and all.
+ */
+const surname = surnameOf
 
 function band(r: number): string {
   if (r >= 85) return 'b1'
@@ -1688,7 +1692,15 @@ export default function SquadPage() {
                         was the one place that did not say so. */}
                     {banned(p) ? <span className="sq-ban" aria-hidden>|</span> : null}
                   </span>
-                  <span className="sq-nm">{p.name}</span>
+                  {/* A 78px card. MEASURED on the bench at 375px before this
+                      was changed: full names wrapped to two lines as a matter
+                      of course, and the longest the pool can make --
+                      "Chukwuemeka Letsholonyane" -- took four, pushing this
+                      card from 126px to 154px while its neighbours stayed
+                      short. Nothing was ever clipped; the strip simply went
+                      uneven with the names in it. The aria-label above keeps
+                      the whole of him. */}
+                  <span className="sq-nm">{shortName(p.name)}</span>
                   <span className="sq-sl">{p.position}</span>
                   <span className={`sq-legs tiny ${legsClass(legs(p))}`} aria-hidden>
                     <i style={{ width: `${legs(p)}%` }} />

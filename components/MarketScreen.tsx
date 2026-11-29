@@ -22,6 +22,7 @@ import { profileByName } from '../lib/engine/attributes'
 import { arrivalLine, spells, longDate } from '../lib/playerHistory'
 import type { Move } from '../lib/playerHistory'
 import type { Offers } from '../lib/useOffers'
+import { shortName } from '../lib/playerName'
 
 export interface PoolPlayer {
   id: string
@@ -539,8 +540,13 @@ export default function MarketScreen({
       <li className={p.is_star ? 'star' : undefined}>
         <button type="button" className="mk-who" onClick={() => setPicked(p.id)}>
           <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
+          {/* MEASURED at 375px: this slot is 67px wide with an ellipsis,
+              and "K. Okafor" fills it exactly. A full name truncates to
+              "Chukwuemeka Okafo...", so the market shows the short form --
+              which is what it has always shown. The 67px is pre-existing and
+              already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{p.name}{p.is_star && <i className="mk-star">STAR</i>}</b>
+            <b>{shortName(p.name)}{p.is_star && <i className="mk-star">STAR</i>}</b>
             <small>{p.profile ?? 'no set style'} &middot; {p.age}</small>
             {line && <small className="mk-past">{line}</small>}
           </span>
@@ -580,8 +586,13 @@ export default function MarketScreen({
       <li>
         <button type="button" className="mk-who" onClick={() => setPicked(p.id)}>
           <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
+          {/* MEASURED at 375px: this slot is 67px wide with an ellipsis,
+              and "K. Okafor" fills it exactly. A full name truncates to
+              "Chukwuemeka Okafo...", so the market shows the short form --
+              which is what it has always shown. The 67px is pre-existing and
+              already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{p.name}</b>
+            <b>{shortName(p.name)}</b>
             <small>{p.age} &middot; {p.squad_role ?? 'Reserve'}</small>
             {line && <small className="mk-past">{line}</small>}
           </span>
@@ -653,8 +664,13 @@ export default function MarketScreen({
       <li>
         <span className="mk-who as-text">
           <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
+          {/* MEASURED at 375px: this slot is 67px wide with an ellipsis,
+              and "K. Okafor" fills it exactly. A full name truncates to
+              "Chukwuemeka Okafo...", so the market shows the short form --
+              which is what it has always shown. The 67px is pre-existing and
+              already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{p.name}</b>
+            <b>{shortName(p.name)}</b>
             <small className="mk-at">{p.clubName} &middot; {p.squad_role}</small>
             <small>{p.worth === null ? `${p.age} yrs` : `Worth ${fmt(p.worth)} · ${p.age} yrs`}</small>
             {/* 112: the badge. "Offered for loan" and not "available for
@@ -713,8 +729,13 @@ export default function MarketScreen({
       <li>
         <span className="mk-who as-text">
           <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
+          {/* MEASURED at 375px: this slot is 67px wide with an ellipsis,
+              and "K. Okafor" fills it exactly. A full name truncates to
+              "Chukwuemeka Okafo...", so the market shows the short form --
+              which is what it has always shown. The 67px is pre-existing and
+              already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{p.name}</b>
+            <b>{shortName(p.name)}</b>
             <small className="mk-at">
               {p.clubName}{p.league ? ` · ${p.league}` : p.tier ? ` · ${p.tier}` : ''}
             </small>
@@ -764,8 +785,13 @@ export default function MarketScreen({
       <li>
         <span className="mk-who as-text">
           <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
+          {/* MEASURED at 375px: this slot is 67px wide with an ellipsis,
+              and "K. Okafor" fills it exactly. A full name truncates to
+              "Chukwuemeka Okafo...", so the market shows the short form --
+              which is what it has always shown. The 67px is pre-existing and
+              already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{p.name}</b>
+            <b>{shortName(p.name)}</b>
             <small className="mk-at">{where}</small>
             <small>{money ? `${money} · ` : ''}{p.age} yrs</small>
           </span>

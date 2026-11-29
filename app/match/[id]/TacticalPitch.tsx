@@ -35,6 +35,7 @@
 import { slotsFor, type Slot } from '../../../lib/squadShape'
 import { FORMATIONS } from '../../../lib/engine/match-engine'
 import { CardMark } from './CardMark'
+import { shortName } from '../../../lib/playerName'
 
 /** The three bands the squad page uses, so a bar means the same thing. */
 export function legsClass(freshness: number): string {
@@ -417,7 +418,9 @@ export default function TacticalPitch(props: TacticalPitchProps) {
                       {p.position === p.to ? p.to : `${p.position}→${p.to}`}
                     </span>
                     <span className="ce-tpname">
-                      {p.name}
+                      {/* the shirt label: the tightest slot on the screen.
+                          The aria-label above keeps his full name. */}
+                      {shortName(p.name)}
                       {/* the words as well as the colour: "Sent off" is the
                           one marker a manager must not have to infer */}
                       <CardMark
@@ -483,7 +486,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
             <ul className="ce-tpnotes">
               {proposal.placings.filter((p) => p.note).map((p) => (
                 <li key={p.id} className={p.lineGap > 0 ? 'hard' : ''}>
-                  <strong>{p.name}</strong> {p.note}
+                  <strong>{shortName(p.name)}</strong> {p.note}
                 </li>
               ))}
             </ul>
@@ -529,7 +532,7 @@ export default function TacticalPitch(props: TacticalPitchProps) {
                     <>
                       <span className="ce-tpslot">{p.plays ?? p.position}</span>
                       <span className="ce-tpname">
-                        {p.name}
+                        {shortName(p.name)}
                         <CardMark yellows={cards.yellows} sentOff={cards.sentOff} withWords={cards.sentOff} />
                       </span>
                       <span className="ce-tpnums">{p.overall_rating}</span>
