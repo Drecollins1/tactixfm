@@ -540,8 +540,11 @@ export default function MarketScreen({
         <button type="button" className="mk-who" onClick={() => setPicked(p.id)}>
           <span className={`mk-pos ${lineOf(p.position)}`}>{p.position}</span>
           <span className="mk-name">
-            <b>{p.name}{p.is_star && <i className="mk-star">STAR</i>}</b>
-            <small>{p.profile ?? 'no set style'} &middot; {p.age}</small>
+            <b>{p.name}</b>
+            <small>
+              {p.is_star && <i className="mk-star">STAR</i>}
+              {p.profile ?? 'no set style'} &middot; {p.age}
+            </small>
             {line && <small className="mk-past">{line}</small>}
           </span>
           <span className="mk-rate">{p.overall_rating}<small>{p.potential_rating}</small></span>
@@ -1259,19 +1262,31 @@ const css = `
 .mk-rules { margin: 0; font-size: 13.5px; line-height: 1.5; color: #A7BCB0; }
 
 .mk-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+/* THE NAME COLUMN IS WHAT IS LEFT OVER, so everything else in the row is
+   spending its width. MEASURED at 375px on 29 November 2026, before this:
+   the row is 346px, of which the position chip took 36, the rating 32, the
+   shortlist star 38 and the action button 112, leaving the name SIXTY-SIX --
+   and "K. Okafor" is exactly 66px wide. Fifteen of the thirty-six free
+   agents were clipped: "C. Nwachukwu" by 28px, "C. MokoenaSTAR" by 37.
+
+   None of that is new and none of it is about long names; those are the OLD
+   initial-and-surname names. The gaps, the chip and the action button each
+   give back a few pixels below, and the name wraps to a second line rather
+   than losing its end. The shortlist star keeps its size: it is a tap
+   target and is already under 44px. */
 .mk-rows > li {
-  display: flex; align-items: stretch; gap: 9px; padding: 9px 10px; border-radius: 13px;
+  display: flex; align-items: stretch; gap: 7px; padding: 9px 10px; border-radius: 13px;
   background: #0B1411; border: 1px solid rgba(255,255,255,.075);
 }
 .mk-rows > li.star { border-color: rgba(233,180,76,.32); }
 
 .mk-who {
-  flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 9px;
+  flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px;
   background: none; border: 0; padding: 2px 0; margin: 0; text-align: left;
   color: inherit; font: inherit; cursor: pointer;
 }
 .mk-pos {
-  flex: none; width: 36px; height: 36px; border-radius: 9px; font-size: 13px; font-weight: 700;
+  flex: none; width: 32px; height: 32px; border-radius: 9px; font-size: 13px; font-weight: 700;
   display: flex; align-items: center; justify-content: center;
 }
 .mk-pos.gk { background: rgba(233,180,76,.18); color: #F0C572; }
@@ -1281,18 +1296,27 @@ const css = `
 
 .mk-name { flex: 1 1 0; min-width: 0; }
 .mk-name b {
-  display: block; font-size: 16px; font-weight: 600; line-height: 1.15;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  /* TWO LINES, THEN AN ELLIPSIS. One line with nowrap meant any name wider
+     than the column lost its end, and a surname is the half that matters:
+     "C. Nwachukwu" read as "C. Nwachuk...". Two lines hold every name the
+     generator can produce; anywhere is the backstop for a single word
+     longer than the column, which would otherwise overflow rather than
+     break. The row is already 48px tall because of the action button, so a
+     second line usually costs nothing at all. */
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: 16px; font-weight: 600; line-height: 1.15;
+  overflow: hidden; overflow-wrap: anywhere;
 }
 .mk-name small { display: block; margin-top: 1px; font-size: 13.5px; line-height: 1.3; color: #A7BCB0; }
 .mk-name small.mk-past { font-size: 13px; line-height: 1.35; color: #93A89C; }
-.mk-star { font-style: normal; margin-left: 5px; font-size: 11px; font-weight: 700; color: #E9B44C; letter-spacing: .5px; }
+/* on the line UNDER the name now, where it costs the name nothing */
+.mk-star { font-style: normal; margin-right: 5px; font-size: 11px; font-weight: 700; color: #E9B44C; letter-spacing: .5px; }
 
 .mk-rate { flex: none; min-width: 32px; text-align: right; font-size: 20px; font-weight: 700; line-height: 1.1; }
 .mk-rate small { display: block; font-size: 12.5px; font-weight: 500; color: #A7BCB0; }
 
 .mk-do {
-  flex: none; width: 112px; min-height: 48px; padding: 5px 4px; border-radius: 11px;
+  flex: none; width: 100px; min-height: 48px; padding: 5px 3px; border-radius: 11px;
   border: 1px solid rgba(75,208,122,.45); background: rgba(75,208,122,.14); color: #8EE8AC;
   font-family: inherit; font-size: 15px; font-weight: 700; line-height: 1.2; cursor: pointer;
 }
@@ -1302,7 +1326,7 @@ const css = `
    nothing left on a 375px phone, so the column keeps its width and the row
    grows instead -- and only for the rows that have two things to do. Both
    stay 44px tall: one of them sends a loan request. */
-.mk-acts { flex: none; width: 112px; display: flex; flex-direction: column; gap: 5px; }
+.mk-acts { flex: none; width: 100px; display: flex; flex-direction: column; gap: 5px; }
 .mk-acts > .mk-do, .mk-acts > .mk-do.bid { width: 100%; min-height: 44px; }
 .mk-do.loan { border-color: rgba(127,179,240,.45); background: rgba(127,179,240,.14);
   color: #A8CEF7; }
