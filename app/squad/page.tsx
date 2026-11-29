@@ -1700,7 +1700,7 @@ export default function SquadPage() {
                       short. Nothing was ever clipped; the strip simply went
                       uneven with the names in it. The aria-label above keeps
                       the whole of him. */}
-                  <span className="sq-nm">{shortName(p.name)}</span>
+                  <span className="sq-nm" title={p.name}>{shortName(p.name)}</span>
                   <span className="sq-sl">{p.position}</span>
                   <span className={`sq-legs tiny ${legsClass(legs(p))}`} aria-hidden>
                     <i style={{ width: `${legs(p)}%` }} />

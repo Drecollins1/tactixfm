@@ -1,0 +1,114 @@
+/*
+  NAME_REFERENCES.sql  --  READ ONLY. Nothing is written, created, altered or
+  deleted. One SELECT, one exportable result.
+
+  WHO RUNS IT: Ola, in the Supabase SQL editor.
+  WHICH PROJECT: PRODUCTION, wsqkmdopnqsipteswngx. (It is also run on the
+    bench first, by sim/read-sql-on-bench.ts, inside a read-only transaction.)
+  WHAT IT DOES: reads only, and answers one question --
+
+      IF A PLAYER'S NAME CHANGES, WHAT ELSE IN THE DATABASE NOTICES?
+
+  There are three kinds of answer and they want different things.
+
+  1. HISTORY -- a name copied into a row when it was written, so that the row
+     still reads correctly after the player is gone: loans.player_name,
+     market_log.player_name, transfers.swap_with_name, the `player` field
+     inside matches.commentary, and the wording of notifications. All of it
+     MUST be left exactly as it is. A rename does not rewrite the past.
+
+  2. AN ACTIVE ACTION -- something in flight that has to go on meaning the
+     same man tomorrow: a pending offer, a shortlist entry, a live loan, the
+     lineup of a match being played. Every one of these must identify him by
+     ID rather than by name, or a rename would break it.
+
+  3. A TRIGGER -- anything the database itself runs when players is updated.
+     A rename is the first UPDATE to players.name this game has ever done, so
+     what fires on it has never been exercised.
+
+  The counts below are the evidence for 1 and 2. The last section lists every
+  trigger on players, which is the evidence for 3, and it is read from the
+  catalogue rather than from the migrations -- some database objects here were
+  made by hand and have no migration file.
+*/
+
+with
+active as (
+  select 1 as ord, 'ACTIVE' as sect, 'pending offers' as item,
+         (select count(*)::text from public.offers where status = 'pending') as value,
+         'offers.player_id is a uuid and there is no name column: a rename '
+         'cannot touch them' as note
+  union all
+  select 2, 'ACTIVE', 'shortlist entries',
+         (select count(*)::text from public.shortlists),
+         'shortlists.player_id, a uuid. No name stored.'
+  union all
+  select 3, 'ACTIVE', 'loans not yet finished',
+         (select count(*)::text from public.loans
+           where status in ('pending', 'accepted')),
+         'the LOAN is followed by loans.player_id. loans.player_name beside '
+         'it is the history copy and is left alone.'
+  union all
+  select 4, 'ACTIVE', 'players out on loan right now',
+         (select count(*)::text from public.players
+           where club_id is not null and owner_club_id is not null
+             and owner_club_id <> club_id),
+         'NEVER RENAMED. Counted in the squad he is at AND the squad he goes '
+         'back to, so neither gets a new name that clashes with his.'
+  union all
+  select 5, 'ACTIVE', 'matches in play',
+         (select count(*)::text from public.matches
+           where status in ('live', 'in_progress')),
+         'lineup_before holds uuids (jsonb_array_elements_text -> took_part'
+         '(jsonb, text, uuid)), so a lineup is by id'
+  union all
+  select 6, 'ACTIVE', 'matches with a lineup stored at all',
+         (select count(*)::text from public.matches where lineup_before is not null),
+         'same answer, for the ones already played'
+
+  union all
+  select 10, 'HISTORY -- LEAVE ALONE', 'loans.player_name',
+         (select count(*)::text from public.loans where player_name is not null),
+         'the name as it was on the day'
+  union all
+  select 11, 'HISTORY -- LEAVE ALONE', 'market_log.player_name',
+         (select count(*)::text from public.market_log), ''
+  union all
+  select 12, 'HISTORY -- LEAVE ALONE', 'transfers.swap_with_name',
+         (select count(*)::text from public.transfers where swap_with_name is not null),
+         'added by 071 for exactly this reason'
+  union all
+  select 13, 'HISTORY -- LEAVE ALONE', 'notifications',
+         (select count(*)::text from public.notifications),
+         'title and body are sentences written on the day'
+  union all
+  select 14, 'HISTORY -- LEAVE ALONE', 'matches carrying commentary',
+         (select count(*)::text from public.matches where commentary is not null),
+         'each event has playerId AND player (the name then). 083/100 credit '
+         'by id and fall back to the name only where no id was recorded.'
+  union all
+  select 15, 'HISTORY -- LEAVE ALONE', 'commentary events with NO playerId',
+         (select coalesce(sum(n), 0)::text from (
+            select count(*) as n
+              from public.matches m,
+                   lateral jsonb_array_elements(coalesce(m.commentary, '[]'::jsonb)) e
+             where m.commentary is not null
+               and e ? 'player'
+               and coalesce(nullif(e->>'playerId', ''), '') = ''
+          ) x),
+         'THE ONE PLACE A RENAME COULD MOVE A STATISTIC. These are credited '
+         'by name. They are only read when a match FINISHES, and every match '
+         'that finishes from now on carries ids -- but the count is here so '
+         'it is a number and not an assumption.'
+)
+select ord, sect, item, value, note from active
+union all
+select 100 + row_number() over (order by t.tgname),
+       'TRIGGERS ON players',
+       t.tgname,
+       case when t.tgenabled = 'D' then 'DISABLED' else 'enabled' end,
+       pg_get_triggerdef(t.oid)
+  from pg_trigger t
+ where t.tgrelid = 'public.players'::regclass
+   and not t.tgisinternal
+ order by 1;

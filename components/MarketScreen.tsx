@@ -546,7 +546,7 @@ export default function MarketScreen({
               which is what it has always shown. The 67px is pre-existing and
               already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{shortName(p.name)}{p.is_star && <i className="mk-star">STAR</i>}</b>
+            <b title={p.name}>{shortName(p.name)}{p.is_star && <i className="mk-star">STAR</i>}</b>
             <small>{p.profile ?? 'no set style'} &middot; {p.age}</small>
             {line && <small className="mk-past">{line}</small>}
           </span>
@@ -592,7 +592,7 @@ export default function MarketScreen({
               which is what it has always shown. The 67px is pre-existing and
               already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{shortName(p.name)}</b>
+            <b title={p.name}>{shortName(p.name)}</b>
             <small>{p.age} &middot; {p.squad_role ?? 'Reserve'}</small>
             {line && <small className="mk-past">{line}</small>}
           </span>
@@ -670,7 +670,7 @@ export default function MarketScreen({
               which is what it has always shown. The 67px is pre-existing and
               already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{shortName(p.name)}</b>
+            <b title={p.name}>{shortName(p.name)}</b>
             <small className="mk-at">{p.clubName} &middot; {p.squad_role}</small>
             <small>{p.worth === null ? `${p.age} yrs` : `Worth ${fmt(p.worth)} · ${p.age} yrs`}</small>
             {/* 112: the badge. "Offered for loan" and not "available for
@@ -735,7 +735,7 @@ export default function MarketScreen({
               which is what it has always shown. The 67px is pre-existing and
               already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{shortName(p.name)}</b>
+            <b title={p.name}>{shortName(p.name)}</b>
             <small className="mk-at">
               {p.clubName}{p.league ? ` · ${p.league}` : p.tier ? ` · ${p.tier}` : ''}
             </small>
@@ -791,7 +791,7 @@ export default function MarketScreen({
               which is what it has always shown. The 67px is pre-existing and
               already clips the longer OLD names; see the release note. */}
           <span className="mk-name">
-            <b>{shortName(p.name)}</b>
+            <b title={p.name}>{shortName(p.name)}</b>
             <small className="mk-at">{where}</small>
             <small>{money ? `${money} · ` : ''}{p.age} yrs</small>
           </span>
