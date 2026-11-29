@@ -208,7 +208,9 @@ export const GROUPS: NameGroup[] = [
     fore: [
       'Abiy', 'Baraka', 'Bekele', 'Daniel', 'Dawit', 'Elias', 'Getachew',
       'Hassan', 'Juma', 'Kamau', 'Kiprono', 'Mwangi', 'Njoroge', 'Omondi',
-      'Onyango', 'Otieno', 'Rashid', 'Said', 'Salim', 'Tadesse', 'Wanyama',
+      /* 'Wanyama' was here and is a surname, not a forename -- it only read
+         as one because the list was never said out loud. */
+      'Onyango', 'Otieno', 'Rashid', 'Said', 'Salim', 'Tadesse',
       'Yohannes', 'Zerihun', 'Mulugeta', 'Kibet',
     ],
     sur: [
@@ -461,6 +463,16 @@ export const GROUPS: NameGroup[] = [
  * is shipping somebody's likeness. A refused pair is simply redrawn.
  */
 const AVOID_FULL = new Set<string>([
+  /* Not footballers. A game that hands a Bronze full-back the name of
+     Ghana's first president, or of a Secretary-General of the UN, is not
+     making a cultural reference -- it is making a mistake. Both were
+     drawable from the Ghanaian lists, and "Kwadwo Asamoah" turned up in the
+     first rename sample that was read by eye. */
+  'Kwame Nkrumah', 'Kofi Annan', 'Nana Nkrumah', 'Kwame Appiah',
+
+  /* Footballers well enough known that the name would read as a likeness. */
+  'Kwadwo Asamoah', 'Yaw Yeboah', 'Kwame Yeboah', 'Siphiwe Tshabalala',
+  'Mamadou Sakho', 'Ibrahima Konate', 'Pape Diop', 'Demba Diop',
   'Riyad Mahrez', 'Hakim Ziyech', 'Achraf Hakimi', 'Mohamed Elneny',
   'Sadio Mane', 'Kalidou Koulibaly', 'Idrissa Gueye', 'Edouard Mendy',
   'Thomas Partey', 'Mohamed Salah', 'Ismail Sarr', 'Yassine Bounou',

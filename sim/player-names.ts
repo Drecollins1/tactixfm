@@ -104,6 +104,25 @@ function main() {
   ok('no group repeats a forename inside itself',
     dupFore.length === 0, dupFore.map((g) => g.key).join(','))
 
+  /**
+   * THE NAMES THE POOL MUST NOT PRODUCE. The lists hold real forenames and
+   * real surnames on purpose, so a draw can land on a living person --
+   * "Kwame Nkrumah" and "Kofi Annan" were both drawable from the Ghanaian
+   * lists until this was written. AVOID_FULL is not exhaustive and cannot be;
+   * this holds it to the ones that are known about, and a draw that lands on
+   * one is redrawn rather than shipped.
+   */
+  {
+    const forbidden = ['Kwame Nkrumah', 'Kofi Annan', 'Kwadwo Asamoah', 'Riyad Mahrez']
+    const namer = new SquadNamer()
+    const seen = new Set<string>()
+    for (let i = 0; i < 40000; i++) seen.add(new SquadNamer().next())
+    const hit = forbidden.filter((f) => seen.has(f))
+    ok('40,000 draws produce none of the names that are somebody',
+      hit.length === 0, hit.join(', '))
+    void namer
+  }
+
   // ----------------------------------------------------------------- 1
   rule('1. SHOWING A NAME -- and the old shape still works')
   ok('a full name shortens', shortName('Chukwuemeka Okafor') === 'C. Okafor',
