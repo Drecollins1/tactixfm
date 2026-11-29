@@ -109,7 +109,7 @@ export const GROUPS: NameGroup[] = [
       'Usman', 'Yakubu', 'Yusuf', 'Zubairu', 'Mustapha', 'Auwal',
     ],
     sur: [
-      'Abdulkadir', 'Adamu', 'Ahmadu', 'Bakori', 'Bature', 'Dangote',
+      'Abdulkadir', 'Adamu', 'Ahmadu', 'Bakori', 'Bature',
       'Dantata', 'Danladi', 'Gidado', 'Gumel', 'Hadejia', 'Jibrin', 'Kaita',
       'Katsina', 'Lamido', 'Maiwada', 'Makarfi', 'Mohammed', 'Namadi',
       'Rabiu', 'Sambo', 'Sarki', 'Shagari', 'Tukur', 'Wushishi', 'Yaro',
@@ -469,10 +469,17 @@ const AVOID_FULL = new Set<string>([
      drawable from the Ghanaian lists, and "Kwadwo Asamoah" turned up in the
      first rename sample that was read by eye. */
   'Kwame Nkrumah', 'Kofi Annan', 'Nana Nkrumah', 'Kwame Appiah',
+  'Thabo Mbeki', 'Shehu Shagari', 'Babatunde Fashola', 'Seyi Makinde',
 
-  /* Footballers well enough known that the name would read as a likeness. */
+  /* Footballers well enough known that the name would read as a likeness.
+     These were found by going through the lists group by group and asking
+     which pairs the draw can actually make -- not by waiting to notice one,
+     which is how the first four were found. */
   'Kwadwo Asamoah', 'Yaw Yeboah', 'Kwame Yeboah', 'Siphiwe Tshabalala',
   'Mamadou Sakho', 'Ibrahima Konate', 'Pape Diop', 'Demba Diop',
+  'Serge Gnabry', 'Emmanuel Eboue', 'Franck Kessie', 'Vincent Aboubakar',
+  'Nicolas Nkoulou', 'Thulani Hlatshwayo', 'Carlos Valderrama',
+  'Ismail Bennacer',
   'Riyad Mahrez', 'Hakim Ziyech', 'Achraf Hakimi', 'Mohamed Elneny',
   'Sadio Mane', 'Kalidou Koulibaly', 'Idrissa Gueye', 'Edouard Mendy',
   'Thomas Partey', 'Mohamed Salah', 'Ismail Sarr', 'Yassine Bounou',

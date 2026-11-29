@@ -113,7 +113,11 @@ function main() {
    * one is redrawn rather than shipped.
    */
   {
-    const forbidden = ['Kwame Nkrumah', 'Kofi Annan', 'Kwadwo Asamoah', 'Riyad Mahrez']
+    const forbidden = [
+      'Kwame Nkrumah', 'Kofi Annan', 'Thabo Mbeki', 'Shehu Shagari',
+      'Babatunde Fashola', 'Kwadwo Asamoah', 'Riyad Mahrez', 'Serge Gnabry',
+      'Franck Kessie', 'Vincent Aboubakar', 'Carlos Valderrama',
+    ]
     const namer = new SquadNamer()
     const seen = new Set<string>()
     for (let i = 0; i < 40000; i++) seen.add(new SquadNamer().next())
