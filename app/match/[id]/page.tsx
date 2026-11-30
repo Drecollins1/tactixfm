@@ -63,6 +63,9 @@ import { kickoffText } from '../../../lib/matchClock'
 import { useDeviceZone } from '../../../lib/useDeviceZone'
 import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
+import BoardLinks from './BoardLinks'
+import { type Advert } from '../../../lib/pitchAds'
+import { weatherFor, type Weather } from '../../../lib/pitchWeather'
 import EnableAlerts from '../../../components/EnableAlerts'
 import type { Sequence } from '../../../lib/engine/narrative'
 import {
@@ -400,9 +403,27 @@ export default function MatchPage() {
    * not with the two-second match poll -- otherwise one person watching one
    * half would count a sponsor forty-five impressions.
    */
-  const [adverts, setAdverts] = useState<
-    { id: string; sponsor: string; body: string; bg: string; fg: string }[]
-  >([])
+  /**
+   * THE WEATHER OVER THIS FIXTURE — presentation only.
+   *
+   * Derived from the fixture's own id and its round, so it is the same every
+   * time this match is opened: a refresh mid-game, a replay next week, two
+   * managers on different phones. Nothing stores it and nothing reads it
+   * except the drawing, so it cannot touch the simulation or the result.
+   *
+   * `?weather=sunny|rain` overrides it for review. It is a URL parameter and
+   * nothing else -- it changes what this one browser draws and is never sent
+   * anywhere.
+   */
+  const weather: Weather = useMemo(() => {
+    if (typeof window !== 'undefined') {
+      const want = new URLSearchParams(window.location.search).get('weather')
+      if (want === 'sunny' || want === 'rain') return want
+    }
+    return weatherFor(matchId, round)
+  }, [matchId, round])
+
+  const [adverts, setAdverts] = useState<Advert[]>([])
   useEffect(() => {
     let gone = false
     fetch('/api/adverts?count=6')
@@ -1961,7 +1982,10 @@ export default function MatchPage() {
                   awayLineup={awayLineup}
                   homeTactic={homeTactic}
                   awayTactic={awayTactic}
+                  weather={weather}
+                  sceneSeed={matchId}
                 />
+                <BoardLinks adverts={adverts} />
                 </div>
                 </div>
 
@@ -2680,6 +2704,7 @@ export default function MatchPage() {
 
                 {replaying && (
                   <>
+                    <div className="ce-stage">
                     <PitchStage
                       prev={latest}
                       next={nextEvent}
@@ -2704,7 +2729,11 @@ export default function MatchPage() {
                   awayLineup={awayLineup}
                   homeTactic={homeTactic}
                       awayTactic={awayTactic}
+                      weather={weather}
+                      sceneSeed={matchId}
                     />
+                    <BoardLinks adverts={adverts} />
+                    </div>
                     {recent.length > 0 && (
                       <div className="ce-latest">
                         <p className="ce-latestlab">Latest event</p>
