@@ -65,8 +65,6 @@ async function main() {
   const player = (await db.query(
     `select id, name, club_id, market_tier from players
       where club_id is not null order by id limit 1`)).rows[0]
-  const otherClub = (await db.query(
-    'select id from clubs where id <> $1 order by id limit 1', [player.club_id])).rows[0]
 
   say(`manager  ${manager.claimed_by}`)
   say(`player   ${player.name}`)
