@@ -99,21 +99,41 @@ const box = (quad: [number, number][]) => {
  */
 export function slots(): { slot: SlotId; quad: [number, number][] }[] {
   return [
+    /*
+      THE FAR BOARD, the full length of the far touchline and a little wider,
+      sitting on the line rather than up in the sky: the strip above it is
+      where the city shows.
+    */
     {
       slot: 'far',
-      quad: [[104, 8], [716, 8], [724, 52], [96, 52]],
+      quad: [[112, 22], [708, 22], [716, 56], [104, 56]],
     },
+    /* THE NEAR BOARD, the full width of the near edge */
     {
       slot: 'near',
       quad: [[16, 458], [804, 458], [816, 502], [4, 502]],
     },
+    /*
+      THE TWO HOARDINGS, which Ola wants as the main feature.
+
+      Each is a large face on its own posts, standing on the landscaped
+      ground OUTSIDE the precinct -- the top half of each side, which is the
+      only part wide enough to hold one. The inner edge is raised slightly so
+      the face turns towards the camera the way the rest of the picture does.
+
+      The numbers are checked against lib/pitchCity.ts's `edgeAt`, which is
+      what decides where the playing surface ends: the inner edge of each
+      face, and both posts beneath it, stay outside it at every depth they
+      occupy. drawBoard clips to this quad, the clickable layer measures from
+      it, and the frame is drawn round it, so the three can never disagree.
+    */
     {
       slot: 'city-left',
-      quad: [[16, 62], [140, 62], [140, 106], [16, 106]],
+      quad: [[6, 50], [102, 46], [102, 140], [6, 144]],
     },
     {
       slot: 'city-right',
-      quad: [[STAGE_W - 140, 62], [STAGE_W - 16, 62], [STAGE_W - 16, 106], [STAGE_W - 140, 106]],
+      quad: [[STAGE_W - 102, 46], [STAGE_W - 6, 50], [STAGE_W - 6, 144], [STAGE_W - 102, 140]],
     },
   ]
 }

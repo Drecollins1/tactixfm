@@ -54,27 +54,77 @@ const BOARDS = [
 ]
 
 /**
- * A sample advertiser, so the clickable layer can actually be reviewed.
+ * THE SAMPLE ADVERTS, for judging the hoardings.
  *
- * It lives HERE and only here. lib/pitchAds.ts ships with no destinations in
- * it, because putting a real advertiser on the live boards is a production
- * advertising change and is not part of this work. This one exists so the
- * link, the focus ring, the new tab and the screen-reader label can be seen
- * working before any of that is decided.
+ * They live HERE and only here. lib/pitchAds.ts ships with no destinations
+ * and no artwork in it, because putting a real advertiser on the live boards
+ * is a production advertising change and is not part of this work.
+ *
+ * The artwork is drawn below, in a few lines of SVG, and is ORIGINAL: made up
+ * names, made up shapes, each face labelled SAMPLE ADVERT so nobody looking
+ * at a preview can mistake one for a client. Nothing is copied from the
+ * reference recording.
  */
-const SAMPLE_LINKED = {
-  id: 'sample',
-  sponsor: 'Example Sponsor',
-  body: 'EXAMPLE SPONSOR · TAP ME',
-  bg: '#14263A',
-  fg: '#9FD4FF',
+const art = (w: number, h: number, body: string) =>
+  'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${body}</svg>`,
+  )
+
+const SAMPLE_LEFT = {
+  id: 'sample-left',
+  sponsor: 'Sample Advertiser One',
+  body: 'SAMPLE ADVERT · ZOBO & CHILL',
+  bg: '#0F6B4F',
+  fg: '#FFFFFF',
   href: 'https://example.com',
+  /* 240x295 is the shape of the hoarding face, so nothing is cropped */
+  image: art(240, 255, `
+    <rect width="240" height="255" fill="#0F6B4F"/>
+    <circle cx="198" cy="92" r="52" fill="#F2C14E"/>
+    <rect x="0" y="14" width="240" height="34" fill="#083F30"/>
+    <path d="M0 184 L240 162 L240 255 L0 255 Z" fill="#0B5540"/>
+    <text x="13" y="40" font-family="system-ui, sans-serif" font-size="21"
+      font-weight="700" letter-spacing="2" fill="#9FE0C2">SAMPLE ADVERT</text>
+    <text x="16" y="150" font-family="system-ui, sans-serif" font-size="62"
+      font-weight="800" fill="#FFFFFF">ZOBO</text>
+    <text x="14" y="226" font-family="system-ui, sans-serif" font-size="42"
+      font-weight="700" fill="#F2C14E">&amp; CHILL</text>
+  `),
+}
+
+const SAMPLE_RIGHT = {
+  id: 'sample-right',
+  sponsor: 'Sample Advertiser Two',
+  body: 'SAMPLE ADVERT · ALAKE FABRICS',
+  bg: '#5B2A7A',
+  fg: '#FFFFFF',
+  href: 'https://example.com',
+  image: art(240, 255, `
+    <rect width="240" height="255" fill="#5B2A7A"/>
+    <path d="M118 0 L170 0 L74 255 L22 255 Z" fill="#7E3FA3"/>
+    <path d="M196 0 L248 0 L152 255 L100 255 Z" fill="#7E3FA3"/>
+    <circle cx="196" cy="206" r="40" fill="#F2A1C4"/>
+    <rect x="0" y="14" width="240" height="34" fill="#3F1C55"/>
+    <text x="13" y="40" font-family="system-ui, sans-serif" font-size="21"
+      font-weight="700" letter-spacing="2" fill="#E6C2F5">SAMPLE ADVERT</text>
+    <text x="16" y="150" font-family="system-ui, sans-serif" font-size="54"
+      font-weight="800" fill="#FFFFFF">ALAKE</text>
+    <text x="14" y="200" font-family="system-ui, sans-serif" font-size="40"
+      font-weight="700" fill="#F2A1C4">FABRICS</text>
+  `),
 }
 
 export default function DevPitch() {
   const [weather, setWeather] = useState<Weather>('sunny')
   const [linked, setLinked] = useState(true)
-  const boards = linked ? [SAMPLE_LINKED, ...BOARDS] : BOARDS
+  /*
+    boardsFor fills the slots in order -- far, near, city-left, city-right --
+    so the two house boards keep the long edges and the samples go on the two
+    hoardings, which is the arrangement being judged.
+  */
+  const boards = linked
+    ? [BOARDS[0], BOARDS[1], SAMPLE_LEFT, SAMPLE_RIGHT, ...BOARDS.slice(2)]
+    : BOARDS
   const [i, setI] = useState(0)
   const [now, setNow] = useState(Date.now())
   const startedAt = useRef(Date.now())
@@ -168,9 +218,10 @@ export default function DevPitch() {
           </button>
         </div>
         <p style={{ color: '#869A8D', fontSize: 13, margin: '0 0 0.5rem' }}>
-          SIM — blue v white, the kits from Ola’s recording. Attacking v defensive.
+          SIM — 480px wide, which is exactly what the match page gives the pitch
+          on a 540px phone. Judge the scenery at this size.
         </p>
-        <div className="ce-stage" style={{ position: 'relative' }}>
+        <div className="ce-stage" style={{ position: 'relative', width: 480, maxWidth: '100%' }}>
         <PitchStage
           mode="sim"
           homeTactic="attacking"

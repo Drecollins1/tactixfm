@@ -35,7 +35,10 @@ import {
 import {
   type Weather, LOOK, drawRain, drawWet, prefersReducedMotion,
 } from '../../../lib/pitchWeather'
-import { drawSky, drawSkyline, drawWedges, seedOf } from '../../../lib/pitchCity'
+import {
+  drawSky, drawSkyline, drawGroundAndPrecinct, drawCity,
+  drawHoardingLegs, drawHoardingFrame, seedOf,
+} from '../../../lib/pitchCity'
 /**
  * The account player (chat 44). It owns the ball and the twenty-two when
  * the engine has written an account for the minute.
@@ -265,15 +268,29 @@ function drawGround(
   ctx.fillStyle = '#0B1712'
   ctx.fillRect(0, 0, STAGE_W, STAGE_H)
 
-  drawSky(ctx, weather, c.farLeft.y + 2)
-  drawSkyline(ctx, weather, seed, c.farLeft.y + 2)
-  drawWedges(ctx, weather, seed, c.farLeft, c.nearLeft, c.farRight, c.nearRight)
+  /*
+    THE PLACE THE GROUND STANDS IN, back to front: sky, a distant skyline,
+    the landscaped ground, the concourse round the pitch, the city either
+    side, and the posts the two hoardings stand on. Then the hoarding faces
+    and the far board, and the frames round the hoardings last so the faces
+    sit inside them.
+
+    All of it is above this line in the function and the turf is below it,
+    which is the guarantee that none of it can end up over a player.
+  */
+  const horizon = c.farLeft.y - 6
+  drawSky(ctx, weather, horizon)
+  drawSkyline(ctx, weather, seed, horizon)
+  drawGroundAndPrecinct(ctx, weather, seed, c)
+  drawCity(ctx, weather, seed, c)
+  drawHoardingLegs(ctx, weather, boards)
 
   for (const b of boards) {
     if (b.slot === 'far' || b.slot === 'city-left' || b.slot === 'city-right') {
       drawBoard(ctx, b, now)
     }
   }
+  drawHoardingFrame(ctx, weather, boards)
 
   /**
    * THE BOARDS, behind the far touchline.
