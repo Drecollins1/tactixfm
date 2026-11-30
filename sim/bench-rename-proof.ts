@@ -18,9 +18,19 @@
  *                     appear. Nothing else in players moves; history is
  *                     byte-for-byte what it was.
  *   2  RERUN          the same file again changes nothing at all.
- *   3  STALE          a player who has MOVED since the export stops the whole
- *                     run. Nothing is written -- not even the rows that were
- *                     still fine.
+ *   3  STALE          a player who has MOVED since the export is SKIPPED and
+ *                     said so. He keeps the name he has, every other planned
+ *                     man is renamed, and no record is written for him. The
+ *                     same file picks him up on a later run.
+ *
+ *                     This is the lesson of the two production attempts that
+ *                     died on it: fifteen managers are signing and selling
+ *                     while the file is being pasted, so a handful of rows
+ *                     always go stale, and refusing the whole run for that
+ *                     is a race an export-then-apply operation cannot win.
+ *                     Only ONE thing still refuses: a collision this run
+ *                     would CREATE (3b, 3c) -- and not one that is already
+ *                     there (3g).
  *   4  LATER CHANGE   a name changed by something else after the rename is
  *                     NOT overwritten by the rollback.
  *   5  ROLLBACK       every other renamed player is put back to the exact
@@ -108,6 +118,30 @@ async function runFile(db: Client, sql: string): Promise<{ ok: boolean; error?: 
     try { await db.query('rollback') } catch { /* already rolled back */ }
     return { ok: false, error: (e as Error).message }
   }
+}
+
+/**
+ * How many of the planned men are now carrying their new name, and is this
+ * one particular man still on his old one. A SKIP is only worth anything if
+ * the rest of the run went through, so every skip scenario asserts both.
+ */
+async function tally(
+  db: Client,
+  planned: Map<string, { oldName: string; newName: string }>,
+  skippedId: string,
+): Promise<{ renamed: number; skippedKeptOldName: boolean }> {
+  const ids = [...planned.keys()]
+  const rows = (await db.query(
+    'select id, name from players where id = any($1::uuid[])', [ids])).rows as
+    { id: string; name: string }[]
+  let renamed = 0
+  let skippedKeptOldName = false
+  for (const r of rows) {
+    const plan = planned.get(r.id)!
+    if (r.name === plan.newName) renamed++
+    if (r.id === skippedId && r.name === plan.oldName) skippedKeptOldName = true
+  }
+  return { renamed, skippedKeptOldName }
 }
 
 async function main() {
@@ -215,21 +249,30 @@ async function main() {
     say(`   moving ${victim.name} to another club after the plan was made`)
     await db.query('update players set club_id = $2 where id = $1', [victimId, other.id])
 
-    const was = await snapshot(db)
     const r = await runFile(db, renameSql)
-    ok('the run is REFUSED', !r.ok, 'it ran anyway')
-    if (!r.ok) say(`   ${r.error?.split('\n')[0].slice(0, 150)}`)
-    const now = await snapshot(db)
-    ok('and NOTHING was written -- not even the rows that were still fine',
-      diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
+    ok('the run GOES AHEAD -- one man who moved is not a reason to stop', r.ok, r.error ?? '')
+
+    const t = await tally(db, planned, victimId)
+    ok('the man who moved keeps the name he has', t.skippedKeptOldName,
+      'he was renamed anyway')
+    ok('every other planned man was renamed', t.renamed === planned.size - 1,
+      `${t.renamed} of ${planned.size - 1}`)
     const rec = (await db.query(
       'select count(*)::int as n from player_name_changes where batch = $1', [BATCH])).rows[0].n
-    ok('no audit record was written either', rec === 0, `${rec}`)
+    ok('and the record holds exactly the renames that happened',
+      rec === planned.size - 1, `${rec} records for ${t.renamed} renames`)
+    const vrec = (await db.query(
+      'select count(*)::int as n from player_name_changes where batch = $1 and player_id = $2',
+      [BATCH, victimId])).rows[0].n
+    ok('with no record for the man who was skipped', vrec === 0, `${vrec}`)
 
-    /* put him back and apply properly */
+    /* put him back: the SAME file picks him up on the next run */
     await db.query('update players set club_id = $2 where id = $1', [victimId, victim.club_id])
     const r2 = await runFile(db, renameSql)
-    ok('with him back where he was, the same file runs', r2.ok, r2.error ?? '')
+    ok('with him back where he was, the same file runs again', r2.ok, r2.error ?? '')
+    const t2 = await tally(db, planned, victimId)
+    ok('and it picks up the man it skipped', t2.renamed === planned.size,
+      `${t2.renamed} of ${planned.size}`)
   }
 
   // ------------------------------------------------------------------ 3b
@@ -262,7 +305,7 @@ async function main() {
     ok('the run is REFUSED on the collision', !r.ok, 'it ran anyway')
     if (!r.ok) say(`   ${r.error?.split('\n')[0].slice(0, 160)}`)
     ok('and the refusal is the collision check, not something else',
-      Boolean(r.error && r.error.includes('3/4')), r.error?.slice(0, 60) ?? '')
+      Boolean(r.error && r.error.includes('would CREATE')), r.error?.slice(0, 80) ?? '')
     const now = await snapshot(db)
     ok('nothing was written', diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
 
@@ -287,7 +330,7 @@ async function main() {
     const was = await snapshot(db)
     const r = await runFile(db, renameSql)
     ok('the run is REFUSED', !r.ok, 'it ran anyway')
-    ok('on the collision check', Boolean(r.error && r.error.includes('3/4')),
+    ok('on the collision check', Boolean(r.error && r.error.includes('would CREATE')),
       r.error?.split('\n')[0].slice(0, 90) ?? '')
     const now = await snapshot(db)
     ok('nothing was written', diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
@@ -322,16 +365,30 @@ async function main() {
       await db.query('update players set name = $2 where id = $1',
         [holderId, 'Renamed By Something Else'])
 
-      const was = await snapshot(db)
+      /* ONE HOLDER CAN BE THE REASON FOR SEVERAL RENAMES -- a group of three
+         men of a surname keeps one and renames two, and both of those were
+         making room for the same man. All of them are deselected, so the
+         count to expect is however many rows name this holder. */
+      const theirs = csv.map(cells).filter((c) => c[hid] === holderId).map((c) => c[0])
+      say(`   ${theirs.length} rename(s) in the plan were made for him`)
       const r = await runFile(db, renameSql)
-      ok('the run is REFUSED', !r.ok, 'it ran anyway')
-      ok('because the reason for the rename has gone (2/4)',
-        Boolean(r.error && r.error.includes('2/4')),
-        r.error?.split('\n')[0].slice(0, 90) ?? '')
-      const now = await snapshot(db)
-      ok('nothing was written', diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
+      ok('the run GOES AHEAD', r.ok, r.error ?? '')
+      const kept = (await db.query(
+        'select id, name from players where id = any($1::uuid[])', [theirs])).rows as
+        { id: string; name: string }[]
+      ok('but every man whose reason has gone keeps his name',
+        kept.every((k) => k.name === planned.get(k.id)!.oldName),
+        kept.map((k) => k.name).join(', '))
+      const t = await tally(db, planned, theirs[0])
+      ok('and everyone else was renamed', t.renamed === planned.size - theirs.length,
+        `${t.renamed} of ${planned.size - theirs.length}`)
 
       await db.query('update players set name = $2 where id = $1', [holderId, holderWas])
+      await db.query(
+        `update players p set name = c.old_name
+           from player_name_changes c
+          where c.player_id = p.id and c.batch = $1 and p.name = c.new_name`, [BATCH])
+      await db.query('delete from player_name_changes where batch = $1', [BATCH])
     }
   }
 
@@ -352,17 +409,65 @@ async function main() {
           { minute: 12, type: 'goal', team: 'home', player: who, commentary: 'He scores.' },
         ])])
 
-      const was = await snapshot(db)
+      const waitingId = [...planned.keys()].find((k) => planned.get(k)!.oldName === who)!
       const r = await runFile(db, renameSql)
-      ok('the run is REFUSED', !r.ok, 'it ran anyway')
-      ok('because a credit is pending on that name (4/4)',
-        Boolean(r.error && r.error.includes('4/4')),
-        r.error?.split('\n')[0].slice(0, 90) ?? '')
-      const now = await snapshot(db)
-      ok('nothing was written', diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
+      ok('the run GOES AHEAD', r.ok, r.error ?? '')
+      const t = await tally(db, planned, waitingId)
+      ok('but the man the goal is waiting for keeps his name', t.skippedKeptOldName,
+        'he was renamed while a goal was in the air')
+      const others = (await db.query(
+        `select count(*)::int as n from players p
+           join player_name_changes c on c.player_id = p.id and c.batch = $1
+          where p.name = c.new_name`, [BATCH])).rows[0].n
+      ok('and the rest of the run went through', others > 0, `${others} renamed`)
 
       await db.query('update matches set status = $2, commentary = null where id = $1',
         [m.id, m.status])
+      await db.query(
+        `update players p set name = c.old_name
+           from player_name_changes c
+          where c.player_id = p.id and c.batch = $1 and p.name = c.new_name`, [BATCH])
+      await db.query('delete from player_name_changes where batch = $1', [BATCH])
+    }
+  }
+
+  // ------------------------------------------------------------------ 3g
+  rule('3g. A REPEAT THAT IS ALREADY THERE IS NOT CHARGED TO THIS RUN')
+  {
+    /* Skipping a man can leave a surname repeat the plan meant to break.
+       That is the squad standing STILL, not getting worse, and it must not
+       cost the other renames. Two men who are not in the plan at all are
+       made to share a surname; the run should go ahead regardless. */
+    const victim = [...planned.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))[0]
+    const row = (await db.query('select club_id from players where id = $1', [victim[0]])).rows[0]
+    const pair = (await db.query(
+      `select id, name from players
+        where club_id = $1 and not (id = any($2::uuid[]))
+        order by id limit 2`, [row.club_id, [...planned.keys()]])).rows as
+      { id: string; name: string }[]
+    if (pair.length < 2) {
+      say('   (that squad has fewer than two men outside the plan -- skipped)')
+    } else {
+      const surname = pair[0].name.split(/\s+/).slice(-1)[0]
+      const was1 = pair[1].name
+      const made = `Olusegun ${surname}`
+      say(`   ${pair[1].name} is renamed by hand to "${made}",`)
+      say(`   repeating ${pair[0].name}'s surname. Neither man is in the plan.`)
+      await db.query('update players set name = $2 where id = $1', [pair[1].id, made])
+
+      const r = await runFile(db, renameSql)
+      ok('the run GOES AHEAD -- it did not create that repeat', r.ok,
+        r.error?.split('\n')[0].slice(0, 120) ?? '')
+      const t = await tally(db, planned, pair[1].id)
+      ok('and every planned man was renamed', t.renamed === planned.size,
+        `${t.renamed} of ${planned.size}`)
+
+      await db.query('update players set name = $2 where id = $1', [pair[1].id, was1])
+      await db.query(
+        `update players p set name = c.old_name
+           from player_name_changes c
+          where c.player_id = p.id and c.batch = $1 and p.name = c.new_name`, [BATCH])
+      await db.query('delete from player_name_changes where batch = $1', [BATCH])
     }
   }
 

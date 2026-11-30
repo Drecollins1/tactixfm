@@ -82,6 +82,14 @@ const CSV_IN = (() => {
  * topped up when short, not cleared out.
  */
 const WITH_MARKET = process.argv.includes('--with-market')
+/**
+ * --packed reads the export from NAME_EXPORT_PACKED.sql instead: the same
+ * twelve fields, a hundred players to a CSV row, because the editor's result
+ * limit resets itself to 100 rows and a 4,605-row export arrives with 99
+ * players in it. Different shape, identical data; everything after this
+ * function is unchanged.
+ */
+const PACKED = process.argv.includes('--packed')
 
 interface P {
   id: string
@@ -175,6 +183,56 @@ function splitCsvLine(line: string): string[] {
   return out
 }
 
+/** the packed export: chunk, players, packed -- a hundred men to a row */
+function fromPackedCsv(file: string): { players: P[]; clubs: Map<string, string>; managed: Set<string> } {
+  const text = fs.readFileSync(file, 'utf8')
+  const lines = text.split(/\r?\n/).filter((l: string) => l.trim().length > 0)
+  const head = splitCsvLine(lines[0]).map((h: string) => h.trim().toLowerCase())
+  const at = head.indexOf('packed')
+  const atN = head.indexOf('players')
+  if (at < 0) throw new Error('that is not a packed export: no "packed" column')
+
+  const players: P[] = []
+  const clubs = new Map<string, string>()
+  const managed = new Set<string>()
+  let claimedRows = 0
+
+  for (const line of lines.slice(1)) {
+    const cells = splitCsvLine(line)
+    const packed = cells[at]
+    if (!packed) continue
+    const men = packed.split(';').filter(Boolean)
+    if (atN >= 0 && Number(cells[atN]) !== men.length) {
+      throw new Error(`a chunk says ${cells[atN]} players and carries ${men.length}`)
+    }
+    claimedRows += men.length
+    for (const man of men) {
+      const f = man.split('|')
+      if (f.length !== 12) throw new Error(`a packed player has ${f.length} fields, not 12`)
+      const [id, name, clubId, clubName, claimed, academy, owner, tier, age, rating, apps, goals] = f
+      if (clubId) {
+        clubs.set(clubId, clubName || clubId)
+        if (claimed === 'T') managed.add(clubId)
+      }
+      players.push({
+        id,
+        name,
+        club_id: clubId || null,
+        academy_club_id: academy || null,
+        owner_club_id: owner || null,
+        market_tier: tier || null,
+        age: Number(age || 0),
+        overall_rating: Number(rating || 0),
+        apps: Number(apps || 0),
+        goals: Number(goals || 0),
+      })
+    }
+  }
+  if (players.length !== claimedRows) throw new Error('lost a player while unpacking')
+  console.log(`   unpacked ${players.length} players from ${lines.length - 1} row(s)`)
+  return { players, clubs, managed }
+}
+
 async function fromBench(): Promise<{ players: P[]; clubs: Map<string, string>; managed: Set<string> }> {
   const URL_ = process.env.TEST_SUPABASE_URL
   const SECRET = process.env.TEST_SUPABASE_SECRET_KEY
@@ -258,7 +316,9 @@ interface Collision {
 
 async function main() {
   env()
-  const source = CSV_IN ? fromCsv(CSV_IN) : await fromBench()
+  const source = CSV_IN
+    ? (PACKED ? fromPackedCsv(CSV_IN) : fromCsv(CSV_IN))
+    : await fromBench()
   const { players, clubs, managed } = source
   fs.mkdirSync(OUT, { recursive: true })
 
@@ -752,15 +812,27 @@ function renameSql(
     '  115_a_player_can_be_renamed.sql must have been run first.',
     precheckOnly ? '' : '  115_ROLLBACK.sql puts every one of these back, from the record alone.',
     '',
-    '  IT CHECKS FOUR THINGS AND REFUSES ON ANY OF THEM:',
-    '    1  each planned man unchanged: old name, club, academy, owner, tier',
-    '    2  the man he was making room for is still there, still so called',
-    '    3  no NEW collision in any affected squad -- team-mates who were not',
-    '       being renamed, new arrivals, academy members and borrowed players',
-    '       at both their clubs are all counted -- except ' + String(collisions.length),
-    '       collision(s) reviewed and approved, listed in the file',
-    '    4  no unsettled match is waiting to credit a goal to one of these',
-    '       men BY NAME',
+    '  THREE THINGS DESELECT A MAN. He keeps the name he has, the rest of',
+    '  the run goes through, and he is named at the end so a later batch can',
+    '  pick him up:',
+    '    1  he no longer matches the plan: name, club, academy, owner or tier',
+    '    2  the man he was making room for has gone or is called something else',
+    '    3  an unsettled match is waiting to credit a goal to him BY NAME',
+    '',
+    '  ONE THING REFUSES THE WHOLE RUN, and writes nothing:',
+    '    4  a collision this run would CREATE in an affected squad --',
+    '       team-mates who were not being renamed, new arrivals, academy',
+    '       members and borrowed players at both their clubs are all',
+    '       counted. Not counted: ' + String(collisions.length) + ' collision(s) reviewed and',
+    '       approved, listed in this file, and any repeat that is ALREADY',
+    '       THERE, which this run did not cause and must not be blamed for.',
+    '',
+    '  WHY SKIP RATHER THAN REFUSE. Managers are playing while this runs.',
+    '  Between the export and the paste somebody signs, sells or promotes,',
+    '  and a few of the planned men stop matching. Two production attempts',
+    '  died exactly there, on 7 rows of 2,570 and 7 of 2,576. The paste alone',
+    '  takes longer than the gap, so no export-then-apply run can win that',
+    '  race; the answer is to let those few go, not to abandon the rest.',
     '',
     '  REPEATABLE READ, and every affected row is locked FOR UPDATE before',
     '  the checks run, so a transfer landing while this runs either waits for',
@@ -920,13 +992,69 @@ function renameSql(
     '  from _rename r',
     '  left join public.players h on h.id = r.holder_id;',
     '',
+    '/* ------------------------------------------------------------- check 4',
+    '   a credit still to be awarded BY NAME to a man this file renames.',
+    '',
+    '   Taken from apply_match_fatigue itself. It claims a match with',
+    '     update matches set fatigue_applied = true where fatigue_applied = false',
+    '   and returns early if that found nothing -- so fatigue_applied, not',
+    '   status, is what says the goals have been awarded. A completed match',
+    '   whose tick has not run yet is still pending, and a status filter',
+    '   would have missed it.',
+    '',
+    '   It credits goals on type in (goal, penalty_goal) by playerId or else',
+    '   by player, and assists on type = goal with a non-empty assist, by',
+    '   assistId or else by assist. Each NAME is therefore at risk against',
+    '   ITS OWN id: a named scorer with no playerId is at risk even when the',
+    '   event carries an assistId, and the other way round. The two rows of',
+    '   the VALUES list below are that OR. No other event type credits',
+    '   anybody, so none is counted. */',
+    'create temporary table _pending_credit on commit drop as',
+    'select m.id as match_id, m.status, m.fatigue_applied, x.who',
+    '  from public.matches m,',
+    '       lateral jsonb_array_elements(coalesce(m.commentary, \'[]\'::jsonb)) e,',
+    '       lateral (values',
+    "         (case when e->>'type' in ('goal', 'penalty_goal')",
+    "                and coalesce(nullif(e->>'playerId', ''), '') = ''",
+    "               then nullif(e->>'player', '') end),",
+    "         (case when e->>'type' = 'goal'",
+    "                and coalesce(e->>'assist', '') <> ''",
+    "                and coalesce(nullif(e->>'assistId', ''), '') = ''",
+    "               then nullif(e->>'assist', '') end)",
+    '       ) x(who)',
+    ' where coalesce(m.fatigue_applied, false) = false',
+    '   and m.commentary is not null',
+    '   and x.who is not null',
+    '   and exists (select 1 from _rename r where r.old_name = x.who);',
+    '',
+    '/* --------------------------------------------- what this run writes',
+    '',
+    '   A PLAYER WHO HAS MOVED IS SKIPPED. HE IS NOT A REASON TO ABANDON THE',
+    '   RUN. Managers are playing while this runs: between the export and this',
+    '   statement somebody signs, sells or promotes, and a handful of the',
+    '   planned men stop matching the plan. Refusing the whole file for that',
+    '   is how the first two attempts died -- the paste alone takes longer',
+    '   than the gap, so an export-then-apply run cannot win that race.',
+    '',
+    '   So the three freshness checks above DESELECT a man and say so. He',
+    '   keeps the name he has and a later batch picks him up. One thing still',
+    '   refuses outright, below: a collision this run would CREATE. */',
+    'create temporary table _doing on commit drop as',
+    'select r.*',
+    '  from _rename r',
+    '  join _state s on s.player_id = r.player_id',
+    "   and s.state = 'ready'",
+    '  join _holder h on h.player_id = r.player_id',
+    "   and h.state in ('holds', 'n/a -- market, no squad')",
+    ' where not exists (select 1 from _pending_credit pc where pc.who = r.old_name);',
+    '',
     '/* ------------------------------------------------------------- check 3',
     '   the squads AS THEY WOULD READ afterwards, every man in them */',
     'create temporary table _after on commit drop as',
     'select s.squad_id, s.squad_kind, s.id, s.borrowed,',
     '       coalesce(r.new_name, s.name) as final_name',
     '  from _shown s',
-    '  left join _rename r on r.player_id = s.id',
+    '  left join _doing r on r.player_id = s.id',
     ' where s.squad_id in (select id from _squad_ids);',
     '',
     'create temporary table _after_named on commit drop as',
@@ -970,48 +1098,32 @@ function renameSql(
     "       count(*), string_agg(final_name, ', ' order by final_name)",
     '  from _after_named group by 1, 2, 3, 4 having count(*) > 1;',
     '',
+    '/* the squads AS THEY READ NOW, so a repeat that is already there',
+    '   cannot be charged to this run. Skipping a man can leave a surname',
+    '   repeat the plan meant to break; that is the squad standing still,',
+    '   not getting worse, and it must not cost the other 2,500 renames. */',
+    'create temporary table _now_clash on commit drop as',
+    "select s.squad_id, s.squad_kind, 'surname' as kind, s.surname as value",
+    '  from _shown s where s.squad_id in (select id from _squad_ids)',
+    ' group by 1, 2, 3, 4 having count(*) > 1',
+    'union all',
+    "select s.squad_id, s.squad_kind, 'displayed name', s.shown",
+    '  from _shown s where s.squad_id in (select id from _squad_ids)',
+    ' group by 1, 2, 3, 4 having count(*) > 1;',
+    '',
     'create temporary table _new_clash on commit drop as',
     'select c.* from _clash c',
     ' where not exists (',
     '   select 1 from _approved a',
     '    where a.squad_id = c.squad_id',
     '      and a.squad_kind = c.squad_kind',
-    "      and a.what = c.kind || '|' || c.value);",
-    '',
-    '/* ------------------------------------------------------------- check 4',
-    '   a credit still to be awarded BY NAME to a man this file renames.',
-    '',
-    '   Taken from apply_match_fatigue itself. It claims a match with',
-    '     update matches set fatigue_applied = true where fatigue_applied = false',
-    '   and returns early if that found nothing -- so fatigue_applied, not',
-    '   status, is what says the goals have been awarded. A completed match',
-    '   whose tick has not run yet is still pending, and a status filter',
-    '   would have missed it.',
-    '',
-    '   It credits goals on type in (goal, penalty_goal) by playerId or else',
-    '   by player, and assists on type = goal with a non-empty assist, by',
-    '   assistId or else by assist. Each NAME is therefore at risk against',
-    '   ITS OWN id: a named scorer with no playerId is at risk even when the',
-    '   event carries an assistId, and the other way round. The two rows of',
-    '   the VALUES list below are that OR. No other event type credits',
-    '   anybody, so none is counted. */',
-    'create temporary table _pending_credit on commit drop as',
-    'select m.id as match_id, m.status, m.fatigue_applied, x.who',
-    '  from public.matches m,',
-    '       lateral jsonb_array_elements(coalesce(m.commentary, \'[]\'::jsonb)) e,',
-    '       lateral (values',
-    "         (case when e->>'type' in ('goal', 'penalty_goal')",
-    "                and coalesce(nullif(e->>'playerId', ''), '') = ''",
-    "               then nullif(e->>'player', '') end),",
-    "         (case when e->>'type' = 'goal'",
-    "                and coalesce(e->>'assist', '') <> ''",
-    "                and coalesce(nullif(e->>'assistId', ''), '') = ''",
-    "               then nullif(e->>'assist', '') end)",
-    '       ) x(who)',
-    ' where coalesce(m.fatigue_applied, false) = false',
-    '   and m.commentary is not null',
-    '   and x.who is not null',
-    '   and exists (select 1 from _rename r where r.old_name = x.who);',
+    "      and a.what = c.kind || '|' || c.value)",
+    '   and not exists (',
+    '   select 1 from _now_clash w',
+    '    where w.squad_id = c.squad_id',
+    '      and w.squad_kind = c.squad_kind',
+    '      and w.kind = c.kind',
+    '      and w.value = c.value);',
     '',
     '/* ------------------------------------------------- what the checks say */',
     'select state, count(*) as players from _state group by state order by 1;',
@@ -1035,47 +1147,59 @@ function renameSql(
 
   const tail = precheckOnly
     ? [
+      '/* ------------------------------------------------------------ verdict',
+      '',
+      '   ONE RESULT SET, DELIBERATELY. The editor shows the last statement,',
+      '   so a verdict in any earlier one is a verdict nobody sees. */',
+      'select line from (',
+      "  select 0 as ord, '' as sub, 'BATCH ' || " + lit(batch) + ' as line',
+      "  union all select 1, '', 'planned ...................... ' || " + lit(String(n)),
+      "  union all select 2, '', 'WOULD RENAME .... ......... ' || (select count(*) from _doing)::text",
+      "  union all select 3, '', 'already on the new name ...... ' ||",
+      "    (select count(*) from _state where state = 'done -- already renamed')::text",
+      "  union all select 4, '', 'skipped, he has moved ........ ' ||",
+      "    (select count(*) from _state where state not in ('ready', 'done -- already renamed'))::text",
+      "  union all select 5, '', 'skipped, the holder has gone . ' ||",
+      "    (select count(*) from _holder where state not in ('holds', 'n/a -- market, no squad'))::text",
+      "  union all select 6, '', 'skipped, a credit is pending . ' ||",
+      '    (select count(*) from _rename r where exists',
+      '      (select 1 from _pending_credit pc where pc.who = r.old_name))::text',
+      "  union all select 7, '', 'recorded under this batch .... ' ||",
+      '    (select count(*) from public.player_name_changes where batch = ' + lit(batch) + ')::text',
+      "  union all select 8, '', ''",
+      "  union all select 9, '', 'SKIPPED -- these keep the name they have. A later batch'",
+      "  union all select 10, '', 'built from a fresh export picks them up:'",
+      "  union all select 11, s.old_name, '   ' || s.old_name || '  --  ' || s.state",
+      '    from _state s',
+      "   where s.state not in ('ready', 'done -- already renamed')",
+      "  union all select 12, h.old_name, '   ' || h.old_name || '  --  the holder ' || h.state",
+      '    from _holder h',
+      "   where h.state not in ('holds', 'n/a -- market, no squad')",
+      "  union all select 13, r.old_name, '   ' || r.old_name ||",
+      "         '  --  a goal is still waiting to be credited to this name'",
+      '    from _rename r',
+      '   where exists (select 1 from _pending_credit pc where pc.who = r.old_name)',
+      ') z order by ord, sub;',
+      '',
       '/* nothing is written: rolled back */',
       'rollback;',
       '',
     ].join('\n')
     : [
-      '/* --------------------------------------------------------- the guard */',
+      '/* --------------------------------------------------------- the guard',
+      '',
+      '   ONE THING REFUSES: a collision this run would CREATE. Everything',
+      '   else that has changed since the export has already deselected the',
+      '   man it affects, above, and is reported at the end. */',
       'do $guard$',
-      'declare',
-      '  v_stale integer; v_states text;',
-      '  v_holder integer;',
-      '  v_clash integer;',
-      '  v_credit integer;',
+      'declare v_clash integer;',
       'begin',
-      "  select count(*), string_agg(distinct state, '; ') into v_stale, v_states",
-      "    from _state where state not in ('ready', 'done -- already renamed');",
-      '  if v_stale > 0 then',
-      '    raise exception',
-      "      'REFUSING (1/4): % of " + n + " planned players no longer match the plan (%). '",
-      "      'Nothing written.', v_stale, v_states;",
-      '  end if;',
-      '',
-      '  select count(*) into v_holder',
-      "    from _holder where state not in ('holds', 'n/a -- market, no squad');",
-      '  if v_holder > 0 then',
-      '    raise exception',
-      "      'REFUSING (2/4): for % rename(s) the man being made room for has gone or '",
-      "      'been renamed, so the decision no longer stands. Nothing written.', v_holder;",
-      '  end if;',
-      '',
       '  select count(*) into v_clash from _new_clash;',
       '  if v_clash > 0 then',
       '    raise exception',
-      "      'REFUSING (3/4): % squad collision(s) that were not in the reviewed plan. '",
-      "      'Somebody has arrived, left or been renamed since the export. Nothing written.', v_clash;",
-      '  end if;',
-      '',
-      '  select count(*) into v_credit from _pending_credit;',
-      '  if v_credit > 0 then',
-      '    raise exception',
-      "      'REFUSING (4/4): % unsettled match event(s) would credit a goal BY NAME to '",
-      "      'a player this file renames. Let those matches finish first. Nothing written.', v_credit;",
+      "      'REFUSING: % squad collision(s) this run would CREATE that the '",
+      "      'reviewed plan did not foresee, and that are not there already. '",
+      "      'Nothing written. Regenerate the plan from a fresh export.', v_clash;",
       '  end if;',
       'end',
       '$guard$;',
@@ -1099,25 +1223,52 @@ function renameSql(
       '',
       '/* the record first, so a name can never change without one */',
       'insert into public.player_name_changes (player_id, old_name, new_name, reason, batch)',
-      'select s.player_id, s.old_name, s.new_name, s.reason, ' + lit(batch),
-      "  from _state s where s.state = 'ready'",
+      'select d.player_id, d.old_name, d.new_name, d.reason, ' + lit(batch),
+      '  from _doing d',
       'on conflict (player_id, batch) do nothing;',
       '',
       '/* the name, and ONLY the name */',
       'update public.players p',
-      '   set name = s.new_name',
-      '  from _state s',
-      ' where p.id = s.player_id',
-      "   and s.state = 'ready'",
-      '   and p.name = s.old_name;',
+      '   set name = d.new_name',
+      '  from _doing d',
+      ' where p.id = d.player_id',
+      '   and p.name = d.old_name;',
       '',
-      'select',
-      '  (select count(*) from public.player_name_changes where batch = ' + lit(batch) + ') as recorded_for_this_batch,',
-      "  (select count(*) from _state where state = 'ready')                   as renamed_in_this_run,",
-      "  (select count(*) from _state where state = 'done -- already renamed') as already_done,",
-      '  (select count(*) from _rename r join public.players p on p.id = r.player_id',
-      '    where p.name = r.old_name)                                          as still_on_the_old_name;',
+      '/* ------------------------------------------------------------ verdict',
       '',
+      '   ONE RESULT SET, DELIBERATELY. The editor shows the last statement,',
+      '   so a verdict in any earlier one is a verdict nobody sees. */',
+      'select line from (',
+      "  select 0 as ord, '' as sub, 'BATCH ' || " + lit(batch) + ' as line',
+      "  union all select 1, '', 'planned ...................... ' || " + lit(String(n)),
+      "  union all select 2, '', 'RENAMED IN THIS RUN ......... ' || (select count(*) from _doing)::text",
+      "  union all select 3, '', 'already on the new name ...... ' ||",
+      "    (select count(*) from _state where state = 'done -- already renamed')::text",
+      "  union all select 4, '', 'skipped, he has moved ........ ' ||",
+      "    (select count(*) from _state where state not in ('ready', 'done -- already renamed'))::text",
+      "  union all select 5, '', 'skipped, the holder has gone . ' ||",
+      "    (select count(*) from _holder where state not in ('holds', 'n/a -- market, no squad'))::text",
+      "  union all select 6, '', 'skipped, a credit is pending . ' ||",
+      '    (select count(*) from _rename r where exists',
+      '      (select 1 from _pending_credit pc where pc.who = r.old_name))::text',
+      "  union all select 7, '', 'recorded under this batch .... ' ||",
+      '    (select count(*) from public.player_name_changes where batch = ' + lit(batch) + ')::text',
+      "  union all select 8, '', ''",
+      "  union all select 9, '', 'SKIPPED -- these keep the name they have. A later batch'",
+      "  union all select 10, '', 'built from a fresh export picks them up:'",
+      "  union all select 11, s.old_name, '   ' || s.old_name || '  --  ' || s.state",
+      '    from _state s',
+      "   where s.state not in ('ready', 'done -- already renamed')",
+      "  union all select 12, h.old_name, '   ' || h.old_name || '  --  the holder ' || h.state",
+      '    from _holder h',
+      "   where h.state not in ('holds', 'n/a -- market, no squad')",
+      "  union all select 13, r.old_name, '   ' || r.old_name ||",
+      "         '  --  a goal is still waiting to be credited to this name'",
+      '    from _rename r',
+      '   where exists (select 1 from _pending_credit pc where pc.who = r.old_name)',
+      ') z order by ord, sub;',
+      '',
+
       'commit;',
       '',
     ].join('\n')
