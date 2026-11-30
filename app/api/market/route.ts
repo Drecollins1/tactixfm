@@ -208,10 +208,13 @@ async function topUpVeterans(tier: Tier) {
     .eq('market_tier', tier)
     .eq('no_fee', true)
 
+  const taken = await namesOnTheShelf(tier)
   const fresh = Array.from({ length: FREE_VETERANS }, () => {
     const position = VETERAN_POSITIONS[Math.floor(Math.random() * VETERAN_POSITIONS.length)]
+    const veteran = generateVeteran(tier, position, taken)
+    taken.add(veteran.name)
     return {
-      ...generateVeteran(tier, position),
+      ...veteran,
       club_id: null,
       market_tier: tier,
       squad_role: 'Reserve',
@@ -221,6 +224,26 @@ async function topUpVeterans(tier: Tier) {
 
   const { error: insertErr } = await supabaseAdmin.from('players').insert(fresh)
   if (insertErr) throw new Error(`Could not find free players: ${insertErr.message}`)
+}
+
+/**
+ * The names already on this tier's shelf.
+ *
+ * THE MARKET IS A LIST A MANAGER READS, so it earns the same promise a squad
+ * gets: no two men of one surname sitting next to each other. Each top-up is
+ * also its own batch, so the names are accumulated as they are drawn --
+ * without that, two veterans added in the same call could still collide.
+ *
+ * It reads NAMES ONLY and never blocks the top-up: a market that cannot be
+ * read is still filled, just without the courtesy.
+ */
+async function namesOnTheShelf(tier: Tier): Promise<Set<string>> {
+  const { data } = await supabaseAdmin
+    .from('players')
+    .select('name')
+    .is('club_id', null)
+    .eq('market_tier', tier)
+  return new Set((data ?? []).map((r) => r.name as string).filter(Boolean))
 }
 
 async function topUpStars(tier: Tier) {
@@ -236,9 +259,11 @@ async function topUpStars(tier: Tier) {
   const missing = STARS_PER_TIER - (count ?? 0)
   if (missing <= 0) return
 
+  const taken = await namesOnTheShelf(tier)
   const fresh = Array.from({ length: missing }, () => {
     const position = STAR_POSITIONS[Math.floor(Math.random() * STAR_POSITIONS.length)]
-    const player = generateStar(tier, position)
+    const player = generateStar(tier, position, taken)
+    taken.add(player.name)
     return { ...player, club_id: null, market_tier: tier, squad_role: 'Reserve', is_star: true }
   })
 
@@ -337,11 +362,20 @@ async function topUpPool(tier: Tier) {
   if (missing === 0 && gkShort === 0) return
 
   // the keepers first, because they are the ones that have to be there
+  const taken = await namesOnTheShelf(tier)
+  const keepers_ = generateAtPositions(
+    tier,
+    Array.from({ length: gkShort }, () => 'GK' as Position),
+    taken,
+  )
+  for (const k of keepers_) taken.add(k.name)
+
   const fresh = [
-    ...generateAtPositions(tier, Array.from({ length: gkShort }, () => 'GK' as Position)),
+    ...keepers_,
     // then a balanced 30 (3 GK, 9 DEF, 12 MID, 6 FWD), shuffled, for the
-    // ordinary places still to fill
-    ...generateSelectionPool(tier)
+    // ordinary places still to fill. Named against the keepers as well as the
+    // shelf, because the two lists end up as one screen.
+    ...generateSelectionPool(tier, taken)
       .sort(() => Math.random() - 0.5)
       .slice(0, Math.max(0, missing - gkShort)),
   ].map((p) => ({ ...p, club_id: null, market_tier: tier, squad_role: 'Reserve' }))

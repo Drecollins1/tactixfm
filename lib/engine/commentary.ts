@@ -7,6 +7,7 @@
  */
 
 import type { EventType } from "./types";
+import { matchName } from '../playerName';
 type CT = (player: string | null, team: string, minute: number) => string;
 const templates: Partial<Record<EventType, CT[]>> = {
   goal: [
@@ -101,7 +102,16 @@ const templates: Partial<Record<EventType, CT[]>> = {
   ],
 };
 
+/**
+ * A SURNAME, NOT THE WHOLE NAME. Players are stored with their full name
+ * ("Chukwuemeka Okafor") since the naming overhaul, but football is spoken in
+ * surnames -- "Okafor slots it home" -- and a line of commentary is a tight
+ * space on a phone. Shortening here rather than at each of the twenty call
+ * sites means the EVENT still carries the full name, which is what
+ * migrations 083 and 100 credit goals by.
+ */
 export function getCommentary(type: EventType, player: string|null, team: string, minute: number): string {
+  player = player ? matchName(player) : player;
   const pool = templates[type];
   if (!pool || pool.length === 0) return `${minute}' — ${team}${player ? ` (${player})` : ""}: ${type.replace(/_/g," ")}.`;
   const fn = pool[Math.floor(Math.random() * pool.length)];

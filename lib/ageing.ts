@@ -104,6 +104,8 @@ const LINE: Record<string, 'GK' | 'D' | 'M' | 'F'> = {
 
 interface Row {
   id: string
+  /** read only so an intake can avoid a surname the squad already has */
+  name: string
   club_id: string | null
   market_tier: string | null
   position: string
@@ -207,7 +209,7 @@ export async function buildAgeingPlan(
     const { data, error } = await db
       .from('players')
       .select(
-        'id, club_id, market_tier, academy_club_id, position, age, overall_rating, potential_rating, squad_role, retiring, apps, is_star, training_focus, ' +
+        'id, name, club_id, market_tier, academy_club_id, position, age, overall_rating, potential_rating, squad_role, retiring, apps, is_star, training_focus, ' +
           'pace, shooting, passing, defending, dribbling, physical, finishing, crossing, tackling, composure, decisions, leadership, work_rate, positioning, agility, stamina, strength, jumping, handling, reflexes, kicking',
       )
       // A PROSPECT IS AT NO CLUB AND ON NO MARKET (103), so the two-way or
@@ -237,9 +239,9 @@ export async function buildAgeingPlan(
   const summary: AgeingSummary = { players: 0, grew: 0, declined: 0, retired: 0, flaggedToRetire: 0, youth: 0, academyIntake: 0, academyOut: 0, academyFull: 0, prizes: [] }
 
   // what each club looks like once the season has done its work
-  const squads = new Map<string, { id: string; position: string; rating: number; role: string; youth?: boolean }[]>()
+  const squads = new Map<string, { id: string; name: string; position: string; rating: number; role: string; youth?: boolean }[]>()
   /** 103: each club's academy, keyed by club, with each boy's age AFTER ageing */
-  const academies = new Map<string, { id: string; age: number }[]>()
+  const academies = new Map<string, { id: string; name: string; age: number }[]>()
   const retiredFrom = new Map<string, { position: string; role: string }[]>()
 
   for (const p of rows) {
@@ -301,13 +303,13 @@ export async function buildAgeingPlan(
      */
     if (p.academy_club_id) {
       const list = academies.get(p.academy_club_id) ?? []
-      list.push({ id: p.id, age })
+      list.push({ id: p.id, name: p.name, age })
       academies.set(p.academy_club_id, list)
     }
 
     if (p.club_id) {
       const list = squads.get(p.club_id) ?? []
-      list.push({ id: p.id, position: p.position, rating: next, role: p.squad_role ?? 'Reserve' })
+      list.push({ id: p.id, name: p.name, position: p.position, rating: next, role: p.squad_role ?? 'Reserve' })
       squads.set(p.club_id, list)
     }
   }
@@ -319,11 +321,21 @@ export async function buildAgeingPlan(
     if (squad.length === 0 && gone.length === 0) continue
     const tier = (club.league_tier as Tier) ?? 'Bronze'
 
+    /**
+     * A REPLACEMENT IS NAMED AGAINST THE SQUAD HE JOINS. The squad list is
+     * already in hand and already has the retirements taken out of it, so the
+     * names passed here are exactly the men he will stand beside -- and
+     * because each new boy is pushed back onto that list, the second
+     * replacement of the same season avoids the first as well.
+     *
+     * A retiring player's surname is freed by his leaving, which is right:
+     * the name is not reserved, the clash is.
+     */
     const addYouth = (position: string, role: string) => {
-      const y: GeneratedPlayer = generateYouth(tier, position as Position)
+      const y: GeneratedPlayer = generateYouth(tier, position as Position, squad.map((x) => x.name))
       const id = crypto.randomUUID()
       plan.youth.push({ ...y, id, club_id: clubId, squad_role: role, freshness: 100, injured_for: 0, apps: 0, push: 0, retiring: false })
-      squad.push({ id, position, rating: y.overall_rating, role, youth: true })
+      squad.push({ id, name: y.name, position, rating: y.overall_rating, role, youth: true })
       summary.youth++
     }
 
@@ -399,9 +411,22 @@ export async function buildAgeingPlan(
     const staying = here.length - leaving.length
     const take = intakeSize(staying)
 
+    /**
+     * A PROSPECT AVOIDS BOTH LISTS -- the academy he arrives in AND the senior
+     * squad he may one day be promoted into, because a promotion does not get
+     * to rename him. The boys leaving this season are not counted: they are
+     * gone before he arrives.
+     */
+    const leavingIds = new Set(leaving.map((b) => b.id))
+    const takenHere = new Set<string>([
+      ...here.filter((b) => !leavingIds.has(b.id)).map((b) => b.name),
+      ...(squads.get(clubId) ?? []).map((x) => x.name),
+    ])
+
     for (let i = 0; i < take; i += 1) {
       const position = INTAKE_SHAPE[Math.floor(R() * INTAKE_SHAPE.length)]
-      const y: GeneratedPlayer = generateProspect(tier, position as Position)
+      const y: GeneratedPlayer = generateProspect(tier, position as Position, takenHere)
+      takenHere.add(y.name)
       plan.academy.push({
         ...y,
         id: crypto.randomUUID(),

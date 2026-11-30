@@ -239,7 +239,16 @@ export async function POST(request: Request) {
     // if the picks already cover everything, add general outfield cover
     while (needed.length < AUTO_FILL) needed.push('CM')
 
-    const extras = generateAtPositions(tier, needed.slice(0, AUTO_FILL))
+    /**
+     * THE RESERVES ARE NAMED AGAINST THE PICKS. The manager has already seen
+     * his eighteen; the seven that fill the squad out must not hand him a
+     * second man of a name he is already carrying.
+     */
+    const extras = generateAtPositions(
+      tier,
+      needed.slice(0, AUTO_FILL),
+      chosen.map((p) => p.name),
+    )
 
     const squad = [...chosen, ...extras].map((p) => {
       // pool_id is a handle for the picking screen, not a player column

@@ -9,6 +9,7 @@
 import type { Team, Player, MatchEvent, MatchResult, TeamStats, Tactic, Position, Abandonment } from "./types";
 import { narrate, narrateIdle, layOutBoth, KICK_OFF, PITCH_X, PITCH_Y, type Carry } from './narrative';
 import { describe } from './describe';
+import { matchName } from '../playerName';
 import { getCommentary, getAtmosphereSnippet } from "./commentary";
 import { teamQuality, QUALITIES, playerQuality, onTheDay, qualityBaseline, groupOf } from "./attributes";
 
@@ -965,7 +966,7 @@ function simulateMinute(
             // the goal lines end with the minute, so the provider goes before it
             commentary: provider
               ? getCommentary("goal", player.name, attackingTeam.name, minute)
-                  .replace(new RegExp(` ${minute}'$`), ` Set up by ${provider.name}. ${minute}'`)
+                  .replace(new RegExp(` ${minute}'$`), ` Set up by ${matchName(provider.name)}. ${minute}'`)
               : getCommentary("goal", player.name, attackingTeam.name, minute),
           });
         }

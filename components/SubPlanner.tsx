@@ -15,6 +15,7 @@
 
 import type { ReactNode } from 'react'
 import { describe, summarise, type Planned, type Outcome } from '../lib/subQueue'
+import { shortName } from '../lib/playerName'
 
 export interface Man {
   id: string
@@ -91,8 +92,8 @@ export function SubPicker({
                     onClick={() => setPickedOff(pickedOff === p.id ? null : p.id)}
                   >
                     <span className="ce-p-pos">{p.position}</span>
-                    <span className="ce-p-name">
-                      <span>{p.name}</span>
+                    <span className="ce-p-name" title={p.name}>
+                      <span>{shortName(p.name)}</span>
                       {gone(p.id)
                         ? <small className="ce-sentoff">sent off</small>
                         : legs(p)}
@@ -118,8 +119,8 @@ export function SubPicker({
                 onClick={() => setPickedOn(pickedOn === p.id ? null : p.id)}
               >
                 <span className="ce-p-pos">{p.position}</span>
-                <span className="ce-p-name">
-                  <span>{p.name}</span>
+                <span className="ce-p-name" title={p.name}>
+                  <span>{shortName(p.name)}</span>
                   {hurt ? <small className="ce-hurt">injured</small> : legs(p)}
                 </span>
                 <span className="ce-p-rate">{p.overall_rating}</span>
@@ -150,13 +151,13 @@ export function SwapBox({
       <div className="ce-swaprow">
         <span className="ce-arrow off">&darr;</span>
         <span className="ce-p-pos">{off.position}</span>
-        <span className="ce-p-name">{off.name}</span>
+        <span className="ce-p-name" title={off.name}>{shortName(off.name)}</span>
         <span className="ce-p-rate">{off.overall_rating}</span>
       </div>
       <div className="ce-swaprow">
         <span className="ce-arrow on">&uarr;</span>
         <span className="ce-p-pos">{on.position}</span>
-        <span className="ce-p-name">{on.name}</span>
+        <span className="ce-p-name" title={on.name}>{shortName(on.name)}</span>
         <span className="ce-p-rate">{on.overall_rating}</span>
       </div>
       <div className="ce-swapactions">
