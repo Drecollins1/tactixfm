@@ -99,34 +99,66 @@ active as (
          'credited by name where no id was recorded. In a match that has '
          'ALREADY been settled this is history and is never read again.'
 
-  /* ---- the one thing that is not history yet -------------------------- */
+  /* ---- the one thing that is not history yet --------------------------
+     READ FROM THE SETTLEMENT FUNCTION, not from a guess about it.
+
+     apply_match_fatigue claims a match with
+         update matches set fatigue_applied = true where fatigue_applied = false
+     and returns early if that found nothing. So the flag that says whether
+     the goals have been awarded is fatigue_applied -- NOT the status. A
+     match can be 'completed' with the tick still to run, and an earlier
+     version of this query filtered on status and would have missed exactly
+     that case.
+
+     Then it credits:
+         goals    where e->>'type' in ('goal','penalty_goal')
+                  by nullif(e->>'playerId','') or else by e->>'player'
+         assists  where e->>'type' = 'goal' and e->>'assist' <> ''
+                  by nullif(e->>'assistId','') or else by e->>'assist'
+
+     So each NAME is at risk against its OWN id, independently. An event
+     with a named scorer and no playerId is at risk even when it carries an
+     assistId, and the other way round. Requiring both ids to be absent --
+     which this query used to do -- misses both of those. Nor does any
+     other event type matter: an offside or a foul names a man and credits
+     nobody. */
   union all
-  select 20, 'NOT SETTLED YET', 'matches not yet completed',
-         (select count(*)::text from public.matches where status <> 'completed'),
-         'finish_matches moves a match from live to completed and credits it '
-         'on the way (083/100). Until then its goals have not been awarded.'
+  select 20, 'NOT SETTLED YET', 'matches not yet credited (fatigue_applied false)',
+         (select count(*)::text from public.matches
+           where coalesce(fatigue_applied, false) = false),
+         'the flag apply_match_fatigue itself claims the match with'
   union all
   select 21, 'NOT SETTLED YET', 'of those, carrying commentary',
          (select count(*)::text from public.matches
-           where status <> 'completed' and commentary is not null), ''
+           where coalesce(fatigue_applied, false) = false and commentary is not null), ''
   union all
-  select 22, 'NOT SETTLED YET', 'PENDING name-only events in them',
-         (select coalesce(sum(n), 0)::text from (
-            select count(*) as n
-              from public.matches m,
-                   lateral jsonb_array_elements(coalesce(m.commentary, '[]'::jsonb)) e
-             where m.status <> 'completed'
-               and m.commentary is not null
-               and (e ? 'player' or e ? 'assist')
-               and coalesce(nullif(e->>'playerId', ''), '') = ''
-               and coalesce(nullif(e->>'assistId', ''), '') = ''
-          ) x),
-         'THIS IS THE NUMBER THAT MATTERS. A goal in an unsettled match that '
-         'names its scorer and carries no id would be credited by NAME when '
-         'the match finishes. Rename that man first and the credit misses '
-         'him. If this is 0, no attribution is pending on a name at all. '
-         'The rename file refuses to run if any of these names a player it '
-         'is about to rename.'
+  select 22, 'NOT SETTLED YET', 'PENDING name-credited events in them',
+         (select coalesce(count(*), 0)::text
+            from public.matches m,
+                 lateral jsonb_array_elements(coalesce(m.commentary, '[]'::jsonb)) e,
+                 lateral (values
+                   (case when e->>'type' in ('goal', 'penalty_goal')
+                          and coalesce(nullif(e->>'playerId', ''), '') = ''
+                         then nullif(e->>'player', '') end),
+                   (case when e->>'type' = 'goal'
+                          and coalesce(e->>'assist', '') <> ''
+                          and coalesce(nullif(e->>'assistId', ''), '') = ''
+                         then nullif(e->>'assist', '') end)
+                 ) x(who)
+           where coalesce(m.fatigue_applied, false) = false
+             and m.commentary is not null
+             and x.who is not null),
+         'THIS IS THE NUMBER THAT MATTERS. A goal not yet credited that names '
+         'its scorer, or an assist that names its provider, with no id of its '
+         'own, would be awarded BY NAME when the tick runs. Rename that man '
+         'first and the credit misses him. If this is 0, no attribution is '
+         'pending on a name at all. The rename file refuses to run if any of '
+         'these names a player it is about to rename.'
+  union all
+  select 23, 'NOT SETTLED YET', 'completed but not yet credited',
+         (select count(*)::text from public.matches
+           where status = 'completed' and coalesce(fatigue_applied, false) = false),
+         'the case a status filter would have missed entirely'
 )
 select ord, sect, item, value, note from active
 union all
