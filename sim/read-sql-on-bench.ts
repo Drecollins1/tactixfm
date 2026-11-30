@@ -61,6 +61,29 @@ async function main() {
   const csvAt = process.argv.indexOf('--csv')
   const csvOut = csvAt >= 0 ? process.argv[csvAt + 1] : null
 
+  /**
+   * A FILE THAT BRINGS ITS OWN TRANSACTION runs as it is. The generated
+   * precheck opens its own, builds temporary tables -- which a read-only
+   * transaction may not -- and ends in rollback. Wrapping it would collide,
+   * so --self-transaction runs it verbatim, and refuses anything that does
+   * not actually end in a rollback.
+   */
+  if (process.argv.includes('--self-transaction')) {
+    if (!/rollback;s*$/.test(sql.trimEnd())) {
+      console.error('refusing: --self-transaction needs a file whose last statement is rollback;')
+      process.exit(1)
+    }
+    const res = await client.query(sql)
+    for (const r of (Array.isArray(res) ? res : [res])) {
+      if (!r.rows || r.rows.length === 0) continue
+      console.log(JSON.stringify(r.rows.slice(0, 12), null, 1))
+      console.log(`(${r.rows.length} rows)`)
+      console.log()
+    }
+    await client.end()
+    return
+  }
+
   await client.query('begin read only')
   try {
     const res = await client.query(sql)

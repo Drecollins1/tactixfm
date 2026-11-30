@@ -232,6 +232,151 @@ async function main() {
     ok('with him back where he was, the same file runs', r2.ok, r2.error ?? '')
   }
 
+  // ------------------------------------------------------------------ 3b
+  rule('3b. A TEAM-MATE WHO WAS NOT BEING RENAMED ACQUIRES A CLASHING NAME')
+  {
+    /* undo, so every row is ready again */
+    await db.query(
+      `update players p set name = c.old_name
+         from player_name_changes c
+        where c.player_id = p.id and c.batch = $1 and p.name = c.new_name`, [BATCH])
+    await db.query('delete from player_name_changes where batch = $1', [BATCH])
+
+    /* a man in an affected squad who is NOT in the plan, renamed by hand to
+       collide with the NEW name of a man who is */
+    const victim = [...planned.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))[0]
+    const row = (await db.query('select club_id from players where id = $1', [victim[0]])).rows[0]
+    const mate = (await db.query(
+      `select id, name from players
+        where club_id = $1 and id <> $2 and not (id = any($3::uuid[]))
+        order by id limit 1`,
+      [row.club_id, victim[0], [...planned.keys()]])).rows[0]
+    const mateWas = mate.name
+    const clashing = victim[1].newName
+    say(`   ${mate.name} is renamed by hand to "${clashing}" --`)
+    say(`   the very name the plan was about to give ${victim[1].oldName}`)
+    await db.query('update players set name = $2 where id = $1', [mate.id, clashing])
+
+    const was = await snapshot(db)
+    const r = await runFile(db, renameSql)
+    ok('the run is REFUSED on the collision', !r.ok, 'it ran anyway')
+    if (!r.ok) say(`   ${r.error?.split('\n')[0].slice(0, 160)}`)
+    ok('and the refusal is the collision check, not something else',
+      Boolean(r.error && r.error.includes('3/4')), r.error?.slice(0, 60) ?? '')
+    const now = await snapshot(db)
+    ok('nothing was written', diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
+
+    await db.query('update players set name = $2 where id = $1', [mate.id, mateWas])
+  }
+
+  // ------------------------------------------------------------------ 3c
+  rule('3c. A NEW ARRIVAL JOINS AN AFFECTED SQUAD AFTER THE EXPORT')
+  {
+    const victim = [...planned.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))[0]
+    const row = (await db.query('select club_id from players where id = $1', [victim[0]])).rows[0]
+    const comer = (await db.query(
+      `select id, name, club_id, market_tier, squad_role from players
+        where club_id is null and academy_club_id is null order by id limit 1`)).rows[0]
+    const comerWas = { ...comer }
+    say(`   ${comer.name} is signed out of the market into the squad,`)
+    say(`   carrying the name the plan was about to give ${victim[1].oldName}`)
+    await db.query(
+      'update players set name = $2, club_id = $3, market_tier = null where id = $1',
+      [comer.id, victim[1].newName, row.club_id])
+
+    const was = await snapshot(db)
+    const r = await runFile(db, renameSql)
+    ok('the run is REFUSED', !r.ok, 'it ran anyway')
+    ok('on the collision check', Boolean(r.error && r.error.includes('3/4')),
+      r.error?.split('\n')[0].slice(0, 90) ?? '')
+    const now = await snapshot(db)
+    ok('nothing was written', diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
+
+    await db.query(
+      'update players set name = $2, club_id = $3, market_tier = $4 where id = $1',
+      [comer.id, comerWas.name, comerWas.club_id, comerWas.market_tier])
+  }
+
+  // ------------------------------------------------------------------ 3d
+  rule('3d. THE MAN A RENAME WAS MAKING ROOM FOR IS RENAMED BY SOMETHING ELSE')
+  {
+    const holders = (await db.query(
+      'select id, name from players where id = any($1::uuid[])',
+      [[...planned.keys()]])).rows
+    void holders
+    /* read the holder out of the plan file itself */
+    const csv = fs.readFileSync(PLAN_CSV, 'utf8').split(/\r?\n/).slice(1).filter(Boolean)
+    const head = fs.readFileSync(PLAN_CSV, 'utf8').split(/\r?\n/)[0].split(',')
+    const hid = head.indexOf('holder_id')
+    const cells = (l: string) => (l.match(/"((?:[^"]|"")*)"|[^,]+/g) ?? [])
+      .map((c) => c.replace(/^"|"$/g, '').replace(/""/g, '"'))
+    const withHolder = csv.map(cells).find((c) => c[hid] && c[hid].length > 10)
+    if (!withHolder) {
+      say('   (no squad rename in this plan has a holder -- skipped)')
+    } else {
+      const holderId = withHolder[hid]
+      const holderWas = (await db.query('select name from players where id = $1', [holderId]))
+        .rows[0].name
+      say(`   ${holderWas} -- the man ${withHolder[4]} was moving aside for --`)
+      say('   is renamed by something else')
+      await db.query('update players set name = $2 where id = $1',
+        [holderId, 'Renamed By Something Else'])
+
+      const was = await snapshot(db)
+      const r = await runFile(db, renameSql)
+      ok('the run is REFUSED', !r.ok, 'it ran anyway')
+      ok('because the reason for the rename has gone (2/4)',
+        Boolean(r.error && r.error.includes('2/4')),
+        r.error?.split('\n')[0].slice(0, 90) ?? '')
+      const now = await snapshot(db)
+      ok('nothing was written', diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
+
+      await db.query('update players set name = $2 where id = $1', [holderId, holderWas])
+    }
+  }
+
+  // ------------------------------------------------------------------ 3e
+  rule('3e. AN UNSETTLED MATCH IS WAITING TO CREDIT A GOAL BY NAME')
+  {
+    const m = (await db.query(
+      "select id, status, commentary from matches where commentary is null order by id limit 1")).rows[0]
+    if (!m) {
+      say('   (no spare match row on the bench -- skipped)')
+    } else {
+      const who = [...planned.values()][0].oldName
+      say(`   a live match holds a goal for "${who}" with no playerId on it`)
+      await db.query(
+        `update matches set status = 'live',
+            commentary = $2::jsonb where id = $1`,
+        [m.id, JSON.stringify([
+          { minute: 12, type: 'goal', team: 'home', player: who, commentary: 'He scores.' },
+        ])])
+
+      const was = await snapshot(db)
+      const r = await runFile(db, renameSql)
+      ok('the run is REFUSED', !r.ok, 'it ran anyway')
+      ok('because a credit is pending on that name (4/4)',
+        Boolean(r.error && r.error.includes('4/4')),
+        r.error?.split('\n')[0].slice(0, 90) ?? '')
+      const now = await snapshot(db)
+      ok('nothing was written', diff(was, now).cols.length === 0, diff(was, now).cols.join(', '))
+
+      await db.query('update matches set status = $2, commentary = null where id = $1',
+        [m.id, m.status])
+    }
+  }
+
+  // ------------------------------------------------------------------ back to a clean apply
+  rule('3f. WITH ALL OF THAT PUT BACK, THE SAME FILE RUNS')
+  {
+    const r = await runFile(db, renameSql)
+    ok('it runs', r.ok, r.error?.split('\n')[0] ?? '')
+    const after = await snapshot(db)
+    let wrong = 0
+    for (const [id, pl] of planned) if (after.get(id)?.name !== pl.newName) wrong++
+    ok('and every planned man carries his new name', wrong === 0, `${wrong}`)
+  }
+
   // ------------------------------------------------------------------ 4 & 5
   rule('4. A LATER, UNRELATED CHANGE -- and 5. THE ROLLBACK')
   {

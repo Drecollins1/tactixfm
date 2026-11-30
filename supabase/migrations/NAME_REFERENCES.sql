@@ -96,10 +96,37 @@ active as (
                and e ? 'player'
                and coalesce(nullif(e->>'playerId', ''), '') = ''
           ) x),
-         'THE ONE PLACE A RENAME COULD MOVE A STATISTIC. These are credited '
-         'by name. They are only read when a match FINISHES, and every match '
-         'that finishes from now on carries ids -- but the count is here so '
-         'it is a number and not an assumption.'
+         'credited by name where no id was recorded. In a match that has '
+         'ALREADY been settled this is history and is never read again.'
+
+  /* ---- the one thing that is not history yet -------------------------- */
+  union all
+  select 20, 'NOT SETTLED YET', 'matches not yet completed',
+         (select count(*)::text from public.matches where status <> 'completed'),
+         'finish_matches moves a match from live to completed and credits it '
+         'on the way (083/100). Until then its goals have not been awarded.'
+  union all
+  select 21, 'NOT SETTLED YET', 'of those, carrying commentary',
+         (select count(*)::text from public.matches
+           where status <> 'completed' and commentary is not null), ''
+  union all
+  select 22, 'NOT SETTLED YET', 'PENDING name-only events in them',
+         (select coalesce(sum(n), 0)::text from (
+            select count(*) as n
+              from public.matches m,
+                   lateral jsonb_array_elements(coalesce(m.commentary, '[]'::jsonb)) e
+             where m.status <> 'completed'
+               and m.commentary is not null
+               and (e ? 'player' or e ? 'assist')
+               and coalesce(nullif(e->>'playerId', ''), '') = ''
+               and coalesce(nullif(e->>'assistId', ''), '') = ''
+          ) x),
+         'THIS IS THE NUMBER THAT MATTERS. A goal in an unsettled match that '
+         'names its scorer and carries no id would be credited by NAME when '
+         'the match finishes. Rename that man first and the credit misses '
+         'him. If this is 0, no attribution is pending on a name at all. '
+         'The rename file refuses to run if any of these names a player it '
+         'is about to rename.'
 )
 select ord, sect, item, value, note from active
 union all

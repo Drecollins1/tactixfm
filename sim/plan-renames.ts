@@ -230,11 +230,25 @@ interface Change {
   wasAcademy: string | null
   wasOwner: string | null
   wasMarketTier: string | null
+  /** the squad this decision was made inside, by id */
+  squadId: string | null
+  /**
+   * THE MAN HE IS MOVING ASIDE FOR, and the name that man was carrying.
+   *
+   * The decision "this one moves" is only correct while the other one is
+   * still here and still called that. If the holder has been sold, retired
+   * or renamed by something else since the export, the reason for this
+   * rename has gone and the operation refuses rather than carrying out a
+   * decision whose grounds have changed.
+   */
+  holderId: string | null
+  holderName: string | null
 }
 
 /** a collision the plan cannot remove, because every man in it is untouchable */
 interface Collision {
   squad: string
+  squadId: string
   squadKind: string
   managed: boolean
   kind: 'surname' | 'displayed name'
@@ -317,7 +331,7 @@ async function main() {
       return g
     }
 
-    const toRename: { man: P; reason: string }[] = []
+    const toRename: { man: P; reason: string; holder: P }[] = []
     const already = new Set<string>()
 
     const plan = (
@@ -334,7 +348,8 @@ async function main() {
         if (stuck.length >= 2) {
           /* two borrowed men of one name: nothing here may move either */
           collisions.push({
-            squad: label, squadKind: squad.kind, managed: managed.has(squad.id),
+            squad: label, squadId: squad.id, squadKind: squad.kind,
+            managed: managed.has(squad.id),
             kind: what, value,
             who: stuck.map((m) => `${m.p.name} (on loan)`).join(', '),
           })
@@ -350,6 +365,7 @@ async function main() {
             already.add(m.p.id)
             toRename.push({
               man: m.p,
+              holder,
               reason: `${describe(value, group.length)}; ${holder.name} is here on `
                 + `loan and cannot be renamed, so he holds it`,
             })
@@ -364,6 +380,7 @@ async function main() {
           already.add(man.id)
           toRename.push({
             man,
+            holder,
             reason: `${describe(value, group.length)}; ${holder.name} keeps it `
               + `(${holder.apps} apps, ${holder.goals} goals, rated `
               + `${holder.overall_rating}, age ${holder.age})`,
@@ -400,7 +417,7 @@ async function main() {
       newFor.set(man.id, fresh)
     }
 
-    for (const { man, reason } of toRename) {
+    for (const { man, reason, holder } of toRename) {
       changes.push({
         id: man.id,
         squad: label,
@@ -413,6 +430,9 @@ async function main() {
         wasAcademy: man.academy_club_id,
         wasOwner: man.owner_club_id,
         wasMarketTier: man.market_tier,
+        squadId: squad.id,
+        holderId: holder.id,
+        holderName: holder.name,
       })
     }
     after.set(key, squad.men.map((m) => newFor.get(m.p.id) ?? m.p.name))
@@ -441,7 +461,8 @@ async function main() {
         if (group.length < 2) continue
         if (collisions.some((c) => c.squad === label && c.kind === what && c.value === v)) continue
         collisions.push({
-          squad: label, squadKind: squad.kind, managed: managed.has(squad.id),
+          squad: label, squadId: squad.id, squadKind: squad.kind,
+          managed: managed.has(squad.id),
           kind: what, value: v,
           who: group.map((g) => g.name + (g.immovable ? ' (on loan)' : '')).join(', '),
         })
@@ -475,6 +496,9 @@ async function main() {
         wasAcademy: man.academy_club_id,
         wasOwner: man.owner_club_id,
         wasMarketTier: man.market_tier,
+        squadId: null,
+        holderId: null,
+        holderName: null,
       })
     }
     console.log(`   market players renamed     ${onMarket.length}`)
@@ -526,20 +550,22 @@ async function main() {
   /* ---- the files ------------------------------------------------------- */
   const q = (s: string) => `"${String(s).replace(/"/g, '""')}"`
   const csv = ['player_id,club,kind,managed,old_name,new_name,shown_as,'
-    + 'was_club_id,was_academy_club_id,was_owner_club_id,was_market_tier,reason']
+    + 'was_club_id,was_academy_club_id,was_owner_club_id,was_market_tier,'
+    + 'squad_id,holder_id,holder_name,reason']
   for (const c of changes.sort((a, b) => (a.squad + a.oldName).localeCompare(b.squad + b.oldName))) {
     csv.push([q(c.id), q(c.squad), q(c.squadKind), c.managed ? 'true' : 'false',
       q(c.oldName), q(c.newName), q(shortName(c.newName)),
       q(c.wasClub ?? ''), q(c.wasAcademy ?? ''), q(c.wasOwner ?? ''), q(c.wasMarketTier ?? ''),
+      q(c.squadId ?? ''), q(c.holderId ?? ''), q(c.holderName ?? ''),
       q(c.reason)].join(','))
   }
   const csvPath = path.join(OUT, `plan-${BATCH}.csv`)
   fs.writeFileSync(csvPath, csv.join('\n') + '\n')
 
   const sqlPath = path.join(OUT, `renames-${BATCH}.sql`)
-  fs.writeFileSync(sqlPath, renameSql(changes, BATCH, false))
+  fs.writeFileSync(sqlPath, renameSql(changes, collisions, BATCH, false))
   const precheckPath = path.join(OUT, `precheck-${BATCH}.sql`)
-  fs.writeFileSync(precheckPath, renameSql(changes, BATCH, true))
+  fs.writeFileSync(precheckPath, renameSql(changes, collisions, BATCH, true))
 
   const collisionsPath = path.join(OUT, `collisions-${BATCH}.txt`)
   fs.writeFileSync(collisionsPath, collisions.length === 0
@@ -653,16 +679,34 @@ async function main() {
 }
 
 /**
- * The file Ola runs. It is generated, never hand-edited, and it refuses to do
- * anything at all unless the database still looks the way the plan was built
- * against.
+ * The file Ola runs. Generated, never hand-edited.
  *
- * Two shapes from one function, so the check and the run cannot drift: the
- * precheck is the same SQL in a `begin read only` that rolls back.
+ * It does not trust the export it was built from. Everything below happens
+ * inside ONE transaction at REPEATABLE READ with the affected rows locked,
+ * and it checks four separate things before it writes anything:
+ *
+ *   1  every planned man is still the man the plan saw -- same old name,
+ *      same club, academy, owner and market tier
+ *   2  the man each rename was making room for is still there, still called
+ *      what he was called. If he has gone, the reason has gone with him.
+ *   3  no squad ends up with a repeated surname or two men who look alike,
+ *      counting unchanged team-mates, new arrivals, academy members and
+ *      borrowed players at BOTH their clubs -- except the collisions that
+ *      were reviewed and approved, which are listed in full below.
+ *   4  no unsettled match is waiting to credit a goal to one of these men
+ *      BY NAME.
+ *
+ * The precheck is the same file in a read-only transaction.
  */
-function renameSql(changes: Change[], batch: string, precheckOnly: boolean): string {
+function renameSql(
+  changes: Change[],
+  collisions: Collision[],
+  batch: string,
+  precheckOnly: boolean,
+): string {
   const lit = (v: string | null) =>
     v === null || v === '' ? 'null' : "'" + v.replace(/'/g, "''") + "'"
+  const n = String(changes.length)
 
   const values = changes
     .slice()
@@ -670,49 +714,34 @@ function renameSql(changes: Change[], batch: string, precheckOnly: boolean): str
     .map((c) => '  (' + [
       lit(c.id), lit(c.oldName), lit(c.newName), lit(c.reason),
       lit(c.wasClub), lit(c.wasAcademy), lit(c.wasOwner), lit(c.wasMarketTier),
+      lit(c.squadId), lit(c.holderId), lit(c.holderName),
     ].join(', ') + ')')
     .join(',\n')
 
-  const n = String(changes.length)
+  /* the collisions that were looked at and accepted, by squad id */
+  const approved = collisions.length === 0
+    ? "  (null::uuid, null::text, null::text) /* none */"
+    : collisions
+      .slice()
+      .sort((a, b) => (a.squadId + a.kind + a.value).localeCompare(b.squadId + b.kind + b.value))
+      .map((c) => '  (' + [lit(c.squadId), lit(c.squadKind), lit(c.kind + '|' + c.value)].join(', ') + ')')
+      .join(',\n')
 
   const whatItDoes = precheckOnly
-    ? 'reads only. It compares ' + n + ' planned renames against the database\n'
-      + '    as it stands and reports anything that has moved since the export.\n'
-      + '    RUN IT FIRST. If every row says "ready", the rename file will run; if\n'
-      + '    anything else appears, the rename file will refuse and write nothing.'
+    ? 'writes NOTHING. It runs every check the rename file runs, against the\n'
+      + '    database as it stands, and reports what it finds. RUN IT FIRST.\n'
+      + '    It ends in ROLLBACK. It is not a server-enforced read-only\n'
+      + '    transaction, because it builds temporary tables and a read-only\n'
+      + '    transaction may not -- so the guarantee is the rollback, and the\n'
+      + '    last line of the file is it.'
     : 'WRITES. It updates players.name for up to ' + n + ' players and records\n'
-      + '    every change in player_name_changes. It touches NO other column and NO\n'
-      + '    other table.'
-
-  const writerNotes = precheckOnly ? '' : [
-    '',
-    '  115_ROLLBACK.sql puts every one of these back, from the record alone.',
-    '',
-    '  IT REFUSES STALE ROWS RATHER THAN RENAMING THEM.',
-    '',
-    '  The plan was built from an export taken at one moment. Between then and now',
-    '  a player may have been sold, loaned, released to the market, taken off it,',
-    '  or renamed by something else. Renaming him anyway would apply an approval',
-    '  given for a different situation -- a man approved as "one of the 1,467 on',
-    '  the market, belonging to nobody" must not be renamed inside somebody\'s',
-    '  squad because he was bought in the meantime.',
-    '',
-    '  So every row must still match on ALL of: the old name, club_id,',
-    '  academy_club_id, owner_club_id and market_tier. One that does not stops the',
-    '  whole run and nothing is written. Re-export, re-plan, review, re-run.',
-    '',
-    '  SAFE TO RUN TWICE. A player already carrying his new name counts as done',
-    '  and is skipped, whatever has happened to him since -- the work is finished',
-    '  and a later transfer is none of this file\'s business. The record insert is',
-    '  on conflict (player_id, batch) do nothing.',
-    '',
-    '  IT IS ONE TRANSACTION. Either every name changes or none does.',
-  ].join('\n')
+      + '    every change in player_name_changes. It touches NO other column and\n'
+      + '    NO other table.'
 
   const head = [
     '/*',
     precheckOnly
-      ? '  PRECHECK-' + batch + '.sql  --  READ ONLY.'
+      ? '  precheck-' + batch + '.sql  --  READ ONLY.'
       : '  renames-' + batch + '.sql  --  WRITES.',
     '  GENERATED by sim/plan-renames.ts. Do not hand-edit.',
     '',
@@ -720,10 +749,29 @@ function renameSql(changes: Change[], batch: string, precheckOnly: boolean): str
     '  WHICH PROJECT: the one the plan was built from.',
     '  WHAT IT DOES: ' + whatItDoes,
     '',
-    '  115_a_player_can_be_renamed.sql must have been run first.' + writerNotes,
+    '  115_a_player_can_be_renamed.sql must have been run first.',
+    precheckOnly ? '' : '  115_ROLLBACK.sql puts every one of these back, from the record alone.',
+    '',
+    '  IT CHECKS FOUR THINGS AND REFUSES ON ANY OF THEM:',
+    '    1  each planned man unchanged: old name, club, academy, owner, tier',
+    '    2  the man he was making room for is still there, still so called',
+    '    3  no NEW collision in any affected squad -- team-mates who were not',
+    '       being renamed, new arrivals, academy members and borrowed players',
+    '       at both their clubs are all counted -- except ' + String(collisions.length),
+    '       collision(s) reviewed and approved, listed in the file',
+    '    4  no unsettled match is waiting to credit a goal to one of these',
+    '       men BY NAME',
+    '',
+    '  REPEATABLE READ, and every affected row is locked FOR UPDATE before',
+    '  the checks run, so a transfer landing while this runs either waits for',
+    '  it or makes it fail -- it cannot slip between the check and the write.',
+    '',
+    precheckOnly ? '' : '  SAFE TO RUN TWICE. A player already carrying his new name counts as\n'
+      + '  done and is skipped. The record insert is on conflict do nothing.',
     '*/',
     '',
-    'begin' + (precheckOnly ? ' read only' : '') + ';',
+    'begin;',
+    'set transaction isolation level repeatable read;',
     '',
     'create temporary table _rename (',
     '  player_id    uuid primary key,',
@@ -733,19 +781,113 @@ function renameSql(changes: Change[], batch: string, precheckOnly: boolean): str
     '  was_club     uuid,',
     '  was_academy  uuid,',
     '  was_owner    uuid,',
-    '  was_market   text',
+    '  was_market   text,',
+    '  squad_id     uuid,',
+    '  holder_id    uuid,',
+    '  holder_name  text',
     ') on commit drop;',
     '',
-    'insert into _rename (player_id, old_name, new_name, reason,',
-    '                     was_club, was_academy, was_owner, was_market) values',
+    'create temporary table _approved (',
+    '  squad_id   uuid,',
+    '  squad_kind text,',
+    '  what       text',
+    ') on commit drop;',
+    '',
+    'insert into _rename (player_id, old_name, new_name, reason, was_club,',
+    '                     was_academy, was_owner, was_market, squad_id,',
+    '                     holder_id, holder_name) values',
     '',
   ].join('\n')
 
-  const state = [
+  const middle = [
+    ';',
     '',
-    '/* every planned row, and what the database says about it now. A row is',
-    '   READY only if his name AND his whole location are what the plan saw. */',
-    'create temporary view _state as',
+    'insert into _approved (squad_id, squad_kind, what) values',
+    approved,
+    ';',
+    '',
+    '/* ---------------------------------------------------------------- lock',
+    '   Every player who could matter: the ones being renamed, and everyone in',
+    '   any squad they belong to -- including men borrowed in, men lent out,',
+    '   and the academy. Locking them first means the checks below are made',
+    '   against rows nothing else can move until this transaction ends. */',
+    'create temporary table _squad_ids on commit drop as',
+    '  select distinct squad_id as id from _rename where squad_id is not null;',
+    '',
+  ].join('\n')
+
+  const lockBlock = precheckOnly ? [
+    '/* THE PRECHECK DOES NOT LOCK. It is a snapshot and nothing more, so it',
+    '   cannot hold anything up. The rename file locks; see its header. */',
+    '',
+  ].join('\n') : [
+    'do $lock$',
+    'begin',
+    '  perform 1 from public.players p',
+    '   where p.id in (select player_id from _rename)',
+    '      or p.club_id in (select id from _squad_ids)',
+    '      or p.academy_club_id in (select id from _squad_ids)',
+    '      or p.owner_club_id in (select id from _squad_ids)',
+    '   for update;',
+    'end',
+    '$lock$;',
+    '',
+  ].join('\n')
+
+  const middle2 = [
+    '/* ---------------------------------------------------------- the people',
+    '   One row per (player, squad he counts towards). A borrowed man counts',
+    '   twice: at the club he is visiting and at the club he returns to. */',
+    '/* TABLES, NOT VIEWS. A temporary VIEW has no ON COMMIT DROP and lives',
+    '   until the connection closes, so a second run on the same pooled',
+    '   connection would fail with "relation already exists" -- which is how',
+    '   this was found. Everything below is materialised and dropped at commit. */',
+    'create temporary table _member on commit drop as',
+    'select p.id, p.name, s.squad_id, s.squad_kind,',
+    '       (p.owner_club_id is not null and p.owner_club_id <> p.club_id) as borrowed',
+    '  from public.players p',
+    '  cross join lateral (',
+    '    select p.club_id as squad_id, \'senior\'::text as squad_kind',
+    '     where p.club_id is not null',
+    '    union all',
+    '    select p.owner_club_id, \'senior\'',
+    '     where p.club_id is not null and p.owner_club_id is not null',
+    '       and p.owner_club_id <> p.club_id',
+    '    union all',
+    '    select p.academy_club_id, \'academy\'',
+    '     where p.club_id is null and p.academy_club_id is not null',
+    '  ) s(squad_id, squad_kind)',
+    ' where s.squad_id is not null;',
+    '',
+    '/* a man\'s surname, particles and the old initial-only shape allowed for,',
+    '   and the form a squad list shows -- the same two rules as',
+    '   lib/playerName.ts */',
+    'create temporary table _named on commit drop as',
+    'select m.*,',
+    '       w.parts,',
+    '       case',
+    '         when array_length(w.parts, 1) >= 3',
+    '          and lower(w.parts[array_length(w.parts, 1) - 1]) in',
+    "              ('de','del','della','di','da','das','dos','du','van','von','der',",
+    "               'den','ter','te','le','la','los','bin','ibn','el','al')",
+    "         then w.parts[array_length(w.parts, 1) - 1] || ' ' || w.parts[array_length(w.parts, 1)]",
+    '         else w.parts[array_length(w.parts, 1)]',
+    '       end as surname',
+    '  from _member m',
+    "  cross join lateral (select regexp_split_to_array(trim(m.name), '\\s+') as parts) w;",
+    '',
+    'create temporary table _shown on commit drop as',
+    'select n.*,',
+    '       case',
+    '         when array_length(n.parts, 1) < 2 then n.name',
+    "         when n.parts[1] ~ '^[A-Za-z]\\.?$'",
+    "           then rtrim(n.parts[1], '.') || '. ' || n.surname",
+    "         else upper(left(n.parts[1], 1)) || '. ' || n.surname",
+    '       end as shown',
+    '  from _named n;',
+    '',
+    '/* ------------------------------------------------------------- check 1 */',
+    'create temporary table _state on commit drop as',
     'select r.*,',
     '       p.name as name_now,',
     '       case',
@@ -762,92 +904,205 @@ function renameSql(changes: Change[], batch: string, precheckOnly: boolean): str
     '  from _rename r',
     '  left join public.players p on p.id = r.player_id;',
     '',
-    '/* 1 -- the state of every row, which is the thing to read first */',
+    '/* ------------------------------------------------------------- check 2',
+    '   the man each rename was making room for */',
+    'create temporary table _holder on commit drop as',
+    'select r.player_id, r.old_name, r.holder_id, r.holder_name, h.name as holder_now,',
+    '       case',
+    "         when r.holder_id is null  then 'n/a -- market, no squad'",
+    "         when h.id is null         then 'GONE -- the man he moved aside for has left'",
+    "         when h.name <> r.holder_name then 'CHANGED -- that man is called something else now'",
+    '         when not exists (select 1 from _member m',
+    '                           where m.id = r.holder_id and m.squad_id = r.squad_id)',
+    "                                   then 'GONE -- that man is no longer in this squad'",
+    "         else 'holds'",
+    '       end as state',
+    '  from _rename r',
+    '  left join public.players h on h.id = r.holder_id;',
+    '',
+    '/* ------------------------------------------------------------- check 3',
+    '   the squads AS THEY WOULD READ afterwards, every man in them */',
+    'create temporary table _after on commit drop as',
+    'select s.squad_id, s.squad_kind, s.id, s.borrowed,',
+    '       coalesce(r.new_name, s.name) as final_name',
+    '  from _shown s',
+    '  left join _rename r on r.player_id = s.id',
+    ' where s.squad_id in (select id from _squad_ids);',
+    '',
+    'create temporary table _after_named on commit drop as',
+    'select a.*,',
+    '       w.parts,',
+    '       case',
+    '         when array_length(w.parts, 1) >= 3',
+    '          and lower(w.parts[array_length(w.parts, 1) - 1]) in',
+    "              ('de','del','della','di','da','das','dos','du','van','von','der',",
+    "               'den','ter','te','le','la','los','bin','ibn','el','al')",
+    "         then w.parts[array_length(w.parts, 1) - 1] || ' ' || w.parts[array_length(w.parts, 1)]",
+    '         else w.parts[array_length(w.parts, 1)]',
+    '       end as surname,',
+    '       case',
+    '         when array_length(w.parts, 1) < 2 then a.final_name',
+    "         when w.parts[1] ~ '^[A-Za-z]\\.?$'",
+    "           then rtrim(w.parts[1], '.') || '. ' || (case",
+    '              when array_length(w.parts, 1) >= 3',
+    '               and lower(w.parts[array_length(w.parts, 1) - 1]) in',
+    "                   ('de','del','della','di','da','das','dos','du','van','von','der',",
+    "                    'den','ter','te','le','la','los','bin','ibn','el','al')",
+    "              then w.parts[array_length(w.parts, 1) - 1] || ' ' || w.parts[array_length(w.parts, 1)]",
+    '              else w.parts[array_length(w.parts, 1)] end)',
+    "         else upper(left(w.parts[1], 1)) || '. ' || (case",
+    '              when array_length(w.parts, 1) >= 3',
+    '               and lower(w.parts[array_length(w.parts, 1) - 1]) in',
+    "                   ('de','del','della','di','da','das','dos','du','van','von','der',",
+    "                    'den','ter','te','le','la','los','bin','ibn','el','al')",
+    "              then w.parts[array_length(w.parts, 1) - 1] || ' ' || w.parts[array_length(w.parts, 1)]",
+    '              else w.parts[array_length(w.parts, 1)] end)',
+    '       end as shown',
+    '  from _after a',
+    "  cross join lateral (select regexp_split_to_array(trim(a.final_name), '\\s+') as parts) w;",
+    '',
+    'create temporary table _clash on commit drop as',
+    "select squad_id, squad_kind, 'surname' as kind, surname as value,",
+    "       count(*) as men, string_agg(final_name, ', ' order by final_name) as who",
+    '  from _after_named group by 1, 2, 3, 4 having count(*) > 1',
+    'union all',
+    "select squad_id, squad_kind, 'displayed name', shown,",
+    "       count(*), string_agg(final_name, ', ' order by final_name)",
+    '  from _after_named group by 1, 2, 3, 4 having count(*) > 1;',
+    '',
+    'create temporary table _new_clash on commit drop as',
+    'select c.* from _clash c',
+    ' where not exists (',
+    '   select 1 from _approved a',
+    '    where a.squad_id = c.squad_id',
+    '      and a.squad_kind = c.squad_kind',
+    "      and a.what = c.kind || '|' || c.value);",
+    '',
+    '/* ------------------------------------------------------------- check 4',
+    '   a goal in a match that has NOT been settled, credited by name only */',
+    'create temporary table _pending_credit on commit drop as',
+    'select m.id as match_id, m.status, x.who',
+    '  from public.matches m,',
+    '       lateral jsonb_array_elements(coalesce(m.commentary, \'[]\'::jsonb)) e,',
+    '       lateral (values',
+    "         (case when coalesce(nullif(e->>'playerId',''),'') = '' then e->>'player' end),",
+    "         (case when coalesce(nullif(e->>'assistId',''),'') = '' then e->>'assist' end)",
+    '       ) x(who)',
+    " where m.status <> 'completed'",
+    '   and m.commentary is not null',
+    '   and x.who is not null',
+    '   and exists (select 1 from _rename r where r.old_name = x.who);',
+    '',
+    '/* ------------------------------------------------- what the checks say */',
     'select state, count(*) as players from _state group by state order by 1;',
     '',
-    '/* 2 -- and every row that is neither ready nor already done, named */',
-    'select player_id, old_name, new_name, name_now, state,',
-    '       was_club, was_academy, was_owner, was_market',
+    'select player_id, old_name, new_name, name_now, state',
     '  from _state',
     " where state not in ('ready', 'done -- already renamed')",
     ' order by state, old_name;',
     '',
-  ].join('\n')
-
-  if (precheckOnly) {
-    return head + values + ';\n' + state
-      + '/* nothing is written: this transaction is read only, and is rolled back */\n'
-      + 'rollback;\n'
-  }
-
-  const guard = [
-    '/* 3 -- STOP unless every row is either ready or already done */',
-    'do $guard$',
-    'declare',
-    '  v_bad integer;',
-    '  v_list text;',
-    'begin',
-    "  select count(*), string_agg(distinct state, '; ')",
-    '    into v_bad, v_list',
-    '    from _state',
-    "   where state not in ('ready', 'done -- already renamed');",
+    'select state, count(*) as renames from _holder group by state order by 1;',
     '',
-    '  if v_bad > 0 then',
-    '    raise exception',
-    "      'REFUSING: % of " + n + " planned players no longer match the plan (%). '",
-    "      'Nothing has been written. Re-export with NAME_EXPORT.sql, rebuild the '",
-    "      'plan, review it, and run the new file.', v_bad, v_list;",
-    '  end if;',
-    'end',
-    '$guard$;',
+    'select player_id, old_name, holder_name, holder_now, state',
+    "  from _holder where state not in ('holds', 'n/a -- market, no squad')",
+    ' order by old_name;',
     '',
-    '/* 4 -- is this batch already recorded as a DIFFERENT plan? One batch name',
-    '        must mean one plan, or 115_ROLLBACK.sql undoes the wrong thing. */',
-    'do $guard$',
-    'declare',
-    '  v_clash integer;',
-    'begin',
-    '  select count(*) into v_clash',
-    '    from public.player_name_changes c',
-    '    join _rename r on r.player_id = c.player_id',
-    '   where c.batch = ' + lit(batch),
-    '     and (c.new_name <> r.new_name or c.old_name <> r.old_name);',
-    '  if v_clash > 0 then',
-    '    raise exception',
-    "      'Batch % is already recorded with % different change(s). Give this plan '",
-    "      'its own batch name and regenerate it.', " + lit(batch) + ', v_clash;',
-    '  end if;',
-    'end',
-    '$guard$;',
+    'select squad_id, squad_kind, kind, value, men, who from _new_clash order by 2, 3, 4;',
     '',
-    '/* 5 -- the record goes in FIRST, so a name can never change without one */',
-    'insert into public.player_name_changes (player_id, old_name, new_name, reason, batch)',
-    'select s.player_id, s.old_name, s.new_name, s.reason, ' + lit(batch),
-    '  from _state s',
-    " where s.state = 'ready'",
-    'on conflict (player_id, batch) do nothing;',
-    '',
-    '/* 6 -- the name, and ONLY the name */',
-    'update public.players p',
-    '   set name = s.new_name',
-    '  from _state s',
-    ' where p.id = s.player_id',
-    "   and s.state = 'ready'",
-    '   and p.name = s.old_name;',
-    '',
-    '/* 7 -- what happened */',
-    'select',
-    '  (select count(*) from public.player_name_changes where batch = ' + lit(batch) + ') as recorded_for_this_batch,',
-    "  (select count(*) from _state where state = 'ready')                   as renamed_in_this_run,",
-    "  (select count(*) from _state where state = 'done -- already renamed') as already_done,",
-    '  (select count(*) from _rename r join public.players p on p.id = r.player_id',
-    '    where p.name = r.old_name)                                          as still_on_the_old_name;',
-    '',
-    'commit;',
+    'select * from _pending_credit order by match_id;',
     '',
   ].join('\n')
 
-  return head + values + ';\n' + state + guard
+  const tail = precheckOnly
+    ? [
+      '/* nothing is written: rolled back */',
+      'rollback;',
+      '',
+    ].join('\n')
+    : [
+      '/* --------------------------------------------------------- the guard */',
+      'do $guard$',
+      'declare',
+      '  v_stale integer; v_states text;',
+      '  v_holder integer;',
+      '  v_clash integer;',
+      '  v_credit integer;',
+      'begin',
+      "  select count(*), string_agg(distinct state, '; ') into v_stale, v_states",
+      "    from _state where state not in ('ready', 'done -- already renamed');",
+      '  if v_stale > 0 then',
+      '    raise exception',
+      "      'REFUSING (1/4): % of " + n + " planned players no longer match the plan (%). '",
+      "      'Nothing written.', v_stale, v_states;",
+      '  end if;',
+      '',
+      '  select count(*) into v_holder',
+      "    from _holder where state not in ('holds', 'n/a -- market, no squad');",
+      '  if v_holder > 0 then',
+      '    raise exception',
+      "      'REFUSING (2/4): for % rename(s) the man being made room for has gone or '",
+      "      'been renamed, so the decision no longer stands. Nothing written.', v_holder;",
+      '  end if;',
+      '',
+      '  select count(*) into v_clash from _new_clash;',
+      '  if v_clash > 0 then',
+      '    raise exception',
+      "      'REFUSING (3/4): % squad collision(s) that were not in the reviewed plan. '",
+      "      'Somebody has arrived, left or been renamed since the export. Nothing written.', v_clash;",
+      '  end if;',
+      '',
+      '  select count(*) into v_credit from _pending_credit;',
+      '  if v_credit > 0 then',
+      '    raise exception',
+      "      'REFUSING (4/4): % unsettled match event(s) would credit a goal BY NAME to '",
+      "      'a player this file renames. Let those matches finish first. Nothing written.', v_credit;",
+      '  end if;',
+      'end',
+      '$guard$;',
+      '',
+      '/* one batch name means one plan, or 115_ROLLBACK undoes the wrong thing */',
+      'do $guard$',
+      'declare v_clash integer;',
+      'begin',
+      '  select count(*) into v_clash',
+      '    from public.player_name_changes c',
+      '    join _rename r on r.player_id = c.player_id',
+      '   where c.batch = ' + lit(batch),
+      '     and (c.new_name <> r.new_name or c.old_name <> r.old_name);',
+      '  if v_clash > 0 then',
+      '    raise exception',
+      "      'Batch % is already recorded with % different change(s). Give this plan '",
+      "      'its own batch name and regenerate it.', " + lit(batch) + ', v_clash;',
+      '  end if;',
+      'end',
+      '$guard$;',
+      '',
+      '/* the record first, so a name can never change without one */',
+      'insert into public.player_name_changes (player_id, old_name, new_name, reason, batch)',
+      'select s.player_id, s.old_name, s.new_name, s.reason, ' + lit(batch),
+      "  from _state s where s.state = 'ready'",
+      'on conflict (player_id, batch) do nothing;',
+      '',
+      '/* the name, and ONLY the name */',
+      'update public.players p',
+      '   set name = s.new_name',
+      '  from _state s',
+      ' where p.id = s.player_id',
+      "   and s.state = 'ready'",
+      '   and p.name = s.old_name;',
+      '',
+      'select',
+      '  (select count(*) from public.player_name_changes where batch = ' + lit(batch) + ') as recorded_for_this_batch,',
+      "  (select count(*) from _state where state = 'ready')                   as renamed_in_this_run,",
+      "  (select count(*) from _state where state = 'done -- already renamed') as already_done,",
+      '  (select count(*) from _rename r join public.players p on p.id = r.player_id',
+      '    where p.name = r.old_name)                                          as still_on_the_old_name;',
+      '',
+      'commit;',
+      '',
+    ].join('\n')
+
+  return head + values + middle + lockBlock + middle2 + tail
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
