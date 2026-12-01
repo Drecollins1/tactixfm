@@ -317,11 +317,24 @@ Must read **OPEN**. Re-read it if time has passed before you merge.
 1. Window verdict on production reads **OPEN**.
 2. Take PR #39 out of draft and merge it to `main`.
 3. Vercel deploys from the push. Wait for it to finish.
-4. Open a match on `www.tactixfm.com` on a phone. The boards should look
-   exactly as they do today — words on colours, nothing tappable — because
-   **production has no advert with artwork or a destination yet**. That is the
-   correct result, and it is the whole of the post-deploy check for existing
-   behaviour. Opening a match counts impressions, which is normal traffic.
+4. Open a match on `www.tactixfm.com` on a phone. **It should look visibly
+   different**, because this ships the approved pitch release. Expected:
+
+   | | |
+   | --- | --- |
+   | the ground | deep green and charcoal with one gold kerb line round the surface — not the old flat surround |
+   | either side | an advertising tower on the left, a raised screen on the right, each with a visible side, supports and a shadow |
+   | the two structures' faces | **unsold** — dark panel, gold frame, no words. Nothing is booked on them |
+   | the far board | running corner flag to corner flag, ending exactly at them |
+   | the four boards | **house messages** — "TACTIX FM · MANAGE YOUR CLUB", "ADVERTISE HERE" and the rest, taking turns at fifteen seconds |
+   | goals | nets |
+   | weather | sunny or rain, the same every time for a given fixture |
+   | tapping a board | **nothing happens**, and that is correct: no advert has artwork or a destination yet |
+
+   House messages and unsold faces are the **expected** state of an unsold
+   ground, not a sign the release did not land. The thing that would be wrong
+   is the old appearance. Opening a match counts impressions, which is normal
+   traffic.
 5. Go to `/admin/adverts` and add the first real advertiser. If `/admin`
    already shows you the numbers, this screen will work the same way; if it
    404s, `ALERT_MANAGER_ID` is not set on production and that is the fix.
