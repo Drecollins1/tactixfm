@@ -108,15 +108,31 @@ const box = (quad: [number, number][]) => {
 }
 
 /**
- * WHERE THE BOARDS ARE.
+ * THE PITCH'S OWN EDGES, at any row down the screen.
  *
- * The far board used to run from one corner flag to the other, which is 484
- * of the stage's 820 units -- so on a phone it read as a short sign parked in
- * the middle of the picture rather than as the hoarding behind a goal. It now
- * runs past both corners to where the stands begin, and it is a trapezoid
- * rather than a rectangle: its lower edge is nearer the camera and therefore
- * wider, which is what makes it sit in the same world as the pitch instead of
- * floating on top of it.
+ * The playing surface is a quad: its left edge runs from `farLeft` to
+ * `nearLeft` and its right edge from `farRight` to `nearRight`, and both are
+ * straight lines, which is the whole of this projection's perspective. So the
+ * x of either edge at screen row `y` is one interpolation, and `t` is allowed
+ * to go NEGATIVE -- above the far line there is no pitch, but the lines that
+ * define it carry on, and that is exactly where a board standing behind the
+ * far touchline has to put its top edge if it is to sit in the same world.
+ *
+ * Anything that must line up with the pitch measures itself with these rather
+ * than carrying its own copy of the numbers.
+ */
+function pitchLeftAt(c: ReturnType<typeof corners>, y: number): number {
+  const t = (y - c.farLeft.y) / (c.nearLeft.y - c.farLeft.y)
+  return c.farLeft.x + (c.nearLeft.x - c.farLeft.x) * t
+}
+
+function pitchRightAt(c: ReturnType<typeof corners>, y: number): number {
+  const t = (y - c.farRight.y) / (c.nearRight.y - c.farRight.y)
+  return c.farRight.x + (c.nearRight.x - c.farRight.x) * t
+}
+
+/**
+ * WHERE THE BOARDS ARE.
  *
  * The near board is new. It spans the near touchline across the bottom of the
  * stage, below the turf and above everything the page puts underneath, and it
@@ -128,15 +144,32 @@ const box = (quad: [number, number][]) => {
  * x=140 by the time it reaches y=106 cannot overlap it.
  */
 export function slots(): { slot: SlotId; quad: [number, number][]; hit?: [number, number][] }[] {
+  const c = corners()
+  /*
+    THE FAR BOARD, BETWEEN THE TWO FAR CORNERS AND NOT A UNIT PAST THEM.
+
+    It used to be written out as four hand-set numbers -- 112, 708, 716, 104
+    -- which had it overhanging the corner flags by about sixty-four units a
+    side, sticking out into the precinct at both ends like a sign resting on
+    top of the picture (Ola's screenshot, both ends circled).
+
+    Now its bottom edge IS the far touchline: `pitchLeftAt`/`pitchRightAt` at
+    the corners' own row, which returns the corners themselves. Its top edge
+    is the same two lines carried 34 units further away, so the board narrows
+    with the pitch instead of flaring against it. No width of its own to drift
+    out of step -- move the pitch and the board moves with it.
+  */
+  const FAR_TOP = 22
+  const farBase = c.farLeft.y
   return [
-    /*
-      THE FAR BOARD, the full length of the far touchline and a little wider,
-      sitting on the line rather than up in the sky: the strip above it is
-      where the city shows.
-    */
     {
       slot: 'far',
-      quad: [[112, 22], [708, 22], [716, 56], [104, 56]],
+      quad: [
+        [pitchLeftAt(c, FAR_TOP), FAR_TOP],
+        [pitchRightAt(c, FAR_TOP), FAR_TOP],
+        [c.farRight.x, farBase],
+        [c.farLeft.x, farBase],
+      ],
     },
     /* THE NEAR BOARD, the full width of the near edge */
     {
