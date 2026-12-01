@@ -20,19 +20,28 @@ by weight, counts an impression on each row it returns, and hands back
 `id, sponsor, body, bg, fg` — nothing else, because the return type is written
 out column by column.
 
-The preview on `/dev/pitch` shows three things the table has no room for:
+The preview shows three things the table has no room for:
 
 | what the preview shows | what the table has |
 | --- | --- |
-| artwork on the hoarding face | no column |
+| artwork on an advertising face | no column |
 | a Visit/Shop link out of the panel | no column |
 | "Shop" rather than "Visit" on the button | no column |
 
-So the samples live in `app/dev/pitch/page.tsx` and `lib/pitchAds.ts` ships
-with its `LINKS` map empty. On production today every board is still words on
-a colour, nothing is tappable, and nothing leaves the game. That is not a
-limitation I worked around — it is deliberate, and it stays until this is
-decided.
+So the samples live in `lib/devSampleAds.ts`, which only `app/dev/pitch` and
+a development-only `?sampleads=1` branch on the match page can reach, and
+`lib/pitchAds.ts` ships with its `LINKS` map empty. On production today every
+board is still words on a colour, nothing is tappable, and nothing leaves the
+game. That is not a limitation I worked around — it is deliberate, and it
+stays until this is decided.
+
+**And there are now six faces, not four.** The far board, the near board and
+the two hoardings are joined by the advertising tower and the raised screen,
+the two freestanding structures either side of the ground. Those two are not
+in the dealing, because their faces are portrait and about thirty-six stage
+units across — four words autofitted into that come out around seven pixels
+on a phone. They take artwork or they stay unsold, which makes `image_url`
+the column that actually unlocks them.
 
 ---
 
@@ -92,9 +101,22 @@ holding the public URL. The alternative — a `data:` URI in the column — work
 and needs no bucket, but every row is then tens of kilobytes travelling with
 every match that opens, and an advertiser cannot be asked to produce one.
 
-Whatever is chosen, the artwork wants to be **240 × 255** or near it. That is
-the hoarding face's own proportion; anything squarer gets cropped top and
-bottom, and the crop is centred, so an advertiser's name can end up outside it.
+Whatever is chosen, the artwork has to be drawn for the FACE IT IS GOING ON,
+because the board crops rather than squashes and the crop is centred — so an
+advertiser's name can end up outside it. The three shapes, measured off
+`structures()` and `slots()`:
+
+| face | proportion | artwork |
+| --- | --- | --- |
+| a pitch-side hoarding | 96 × 98 units | ~240 × 255 |
+| the advertising tower | 35 × 74 units | ~160 × 336 |
+| the raised screen | 36 × 56 units | ~168 × 261 |
+
+The far and near boards are long strips and take words rather than artwork.
+If an advertiser is only ever going to supply one image, it should be the
+hoarding shape: a hoarding advert dropped on a tower loses its sides, which
+is survivable, while a tower advert on a hoarding loses its top and bottom,
+which is usually the name.
 
 ### 2. What an impression now means
 
@@ -120,14 +142,21 @@ decision about what you would be selling, not a technical one.
 ### 3. Whether an advertiser can buy a particular face
 
 Today the dealing is automatic: `take_adverts` returns least-shown first, and
-`boardsFor` deals round the four faces — far board, left hoarding, right
-hoarding, near board — then round again. An advertiser cannot ask for the
-left hoarding.
+`boardsFor` deals round the four word-and-colour faces — far board, left
+hoarding, right hoarding, near board — then round again. An advertiser cannot
+ask for the left hoarding.
 
 If they should be able to, that is a fourth column (`slot text` constrained to
-the four names) and a rule for what happens when two advertisers buy the same
+the six names) and a rule for what happens when two advertisers buy the same
 face. I have not proposed it, because nobody has asked to sell a specific
 board and the dealing is fairer without it.
+
+It does leave one loose end. The tower and the raised screen are outside the
+dealing entirely, so once artwork exists something has to decide what goes on
+them. The cheapest honest answer is that artwork-bearing adverts are dealt to
+the structures first and words-only adverts to the four boards, which needs
+no new column at all — but it is a choice about what is being sold, so it is
+yours.
 
 ---
 

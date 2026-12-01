@@ -21,6 +21,7 @@ import type { Moment } from '../../../lib/pitchMotion'
 import type { Weather } from '../../../lib/pitchWeather'
 import BoardLinks from '../../match/[id]/BoardLinks'
 import type { Advert, SlotId } from '../../../lib/pitchAds'
+import { HOUSE, samplePlaylists } from '../../../lib/devSampleAds'
 
 const GAP = 4000
 
@@ -44,163 +45,21 @@ const RUN: Moment[] = [
   { minute: 45, type: 'half_time', team: null, player: null, commentary: 'Half time.' },
 ]
 
-/** the house boards 047 seeds, so the dev pitch shows what a real one will */
-const BOARDS = [
-  { id: '1', sponsor: 'Tactix FM', body: 'TACTIX FM · MANAGE YOUR CLUB', bg: '#0B1712', fg: '#E9A13B' },
-  { id: '2', sponsor: 'Tactix FM', body: 'BRING A FRIEND · TACTIX FM', bg: '#0B1712', fg: '#EDE7D9' },
-  { id: '3', sponsor: 'Tactix FM', body: 'THE WINDOW IS OPEN · MAKE AN OFFER', bg: '#132019', fg: '#7CF2A8' },
-  { id: '4', sponsor: 'Tactix FM', body: 'TEAM TALKS WIN POINTS', bg: '#132019', fg: '#EDE7D9' },
-  { id: '5', sponsor: 'Tactix FM', body: 'ADVERTISE HERE', bg: '#E9A13B', fg: '#0B1712' },
-  { id: '6', sponsor: 'Tactix FM', body: 'TRAIN HARD · PLAY SUNDAY', bg: '#0B1712', fg: '#5FB3F2' },
-]
-
-/**
- * THE SAMPLE ADVERTS, for judging the hoardings.
- *
- * They live HERE and only here. lib/pitchAds.ts ships with no destinations
- * and no artwork in it, because putting a real advertiser on the live boards
- * is a production advertising change and is not part of this work.
- *
- * The artwork is drawn below, in a few lines of SVG, and is ORIGINAL: made up
- * names, made up shapes, each face labelled SAMPLE ADVERT so nobody looking
- * at a preview can mistake one for a client. Nothing is copied from the
- * reference recording.
- */
-const art = (w: number, h: number, body: string) =>
-  'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${body}</svg>`,
-  )
-
-/** the artwork is XML, and an advertiser is allowed an ampersand in its name */
-const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
-type Sample = {
-  id: string
-  sponsor: string
-  line1: string
-  line2: string
-  cta: string
-  bg: string
-  deep: string
-  strip: string
-  label: string
-  accent: string
-  shape: 'disc' | 'wedge' | 'bars'
-}
-
-/**
- * One sample advert, as artwork the shape of the hoarding face.
- *
- * 240x255 is the face's own proportion, so the board's cover-crop has nothing
- * to crop and the whole advert is on the board. Each one carries SAMPLE
- * ADVERT across the top in its own colours, which is the point: an advertiser
- * brings their own palette, and the precinct's green and gold is the frame
- * round it rather than a filter over it.
- */
-function sampleAd(s: Sample) {
-  const flash =
-    s.shape === 'disc' ? `<circle cx="192" cy="198" r="48" fill="${s.accent}"/>`
-      : s.shape === 'wedge'
-        ? `<path d="M126 0 L182 0 L82 255 L26 255 Z" fill="${s.accent}" opacity="0.55"/>`
-          + `<path d="M204 0 L260 0 L160 255 L104 255 Z" fill="${s.accent}" opacity="0.35"/>`
-        : `<rect x="150" y="176" width="22" height="62" fill="${s.accent}"/>`
-          + `<rect x="182" y="152" width="22" height="86" fill="${s.accent}" opacity="0.75"/>`
-          + `<rect x="214" y="196" width="22" height="42" fill="${s.accent}" opacity="0.55"/>`
-
-  return {
-    id: s.id,
-    sponsor: s.sponsor,
-    body: `SAMPLE ADVERT · ${s.line1} ${s.line2}`,
-    bg: s.bg,
-    fg: '#FFFFFF',
-    href: 'https://example.com',
-    cta: s.cta,
-    image: art(240, 255, `
-      <rect width="240" height="255" fill="${s.bg}"/>
-      <path d="M0 196 L240 172 L240 255 L0 255 Z" fill="${s.deep}"/>
-      ${flash}
-      <rect x="0" y="14" width="240" height="34" fill="${s.strip}"/>
-      <text x="13" y="40" font-family="system-ui, sans-serif" font-size="21"
-        font-weight="700" letter-spacing="2" fill="${s.label}">SAMPLE ADVERT</text>
-      <text x="15" y="112" font-family="system-ui, sans-serif" font-size="52"
-        font-weight="800" fill="#FFFFFF">${xml(s.line1)}</text>
-      <text x="15" y="162" font-family="system-ui, sans-serif" font-size="36"
-        font-weight="700" fill="${s.accent}">${xml(s.line2)}</text>
-    `),
-  }
-}
-
-/**
- * SIX SAMPLE ADVERTISERS, THREE TO A HOARDING.
- *
- * Three on each main face, which is what Ola asked to see: enough to watch a
- * playlist come round rather than guess at one. They are made up -- the names,
- * the words and the shapes are all invented, every face says SAMPLE ADVERT,
- * and every destination is example.com, which is the address reserved for
- * exactly this. Nothing is copied from the reference recording, and nothing
- * here is or becomes a real advertiser.
- */
-const LEFT_PLAYLIST = [
-  sampleAd({
-    id: 'sample-1', sponsor: 'Sample Advertiser One', line1: 'ZOBO', line2: '& CHILL',
-    cta: 'Shop', bg: '#0F6B4F', deep: '#0B5540', strip: '#083F30', label: '#9FE0C2',
-    accent: '#F2C14E', shape: 'disc',
-  }),
-  sampleAd({
-    id: 'sample-3', sponsor: 'Sample Advertiser Three', line1: 'OKADA', line2: 'PARTS',
-    cta: 'Visit', bg: '#8C3A1E', deep: '#6E2C15', strip: '#4E1E0E', label: '#F2C4A8',
-    accent: '#F2A33C', shape: 'bars',
-  }),
-  sampleAd({
-    id: 'sample-5', sponsor: 'Sample Advertiser Five', line1: 'SUYA', line2: 'ROYALE',
-    cta: 'Shop', bg: '#1F2A44', deep: '#172034', strip: '#101729', label: '#AFC0E8',
-    accent: '#E9A13B', shape: 'wedge',
-  }),
-]
-
-const RIGHT_PLAYLIST = [
-  sampleAd({
-    id: 'sample-2', sponsor: 'Sample Advertiser Two', line1: 'ALAKE', line2: 'FABRICS',
-    cta: 'Shop', bg: '#5B2A7A', deep: '#47205F', strip: '#3F1C55', label: '#E6C2F5',
-    accent: '#F2A1C4', shape: 'wedge',
-  }),
-  sampleAd({
-    id: 'sample-4', sponsor: 'Sample Advertiser Four', line1: 'HARMATTAN', line2: 'RADIO',
-    cta: 'Visit', bg: '#0E5566', deep: '#0A4150', strip: '#073340', label: '#A6DCE8',
-    accent: '#5FD4E8', shape: 'bars',
-  }),
-  sampleAd({
-    id: 'sample-6', sponsor: 'Sample Advertiser Six', line1: 'KICK', line2: '& TURN',
-    cta: 'Shop', bg: '#2F4A1E', deep: '#243A17', strip: '#1A2B10', label: '#C2E0A6',
-    accent: '#C8E85F', shape: 'disc',
-  }),
-]
 
 export default function DevPitch() {
   const [weather, setWeather] = useState<Weather>('sunny')
   const [linked, setLinked] = useState(true)
   /*
-    THE ARRANGEMENT BEING JUDGED, set out slot by slot rather than left to the
-    dealing, because what matters is what is on each face:
-
-      the two hoardings  three sample advertisers each, taking turns
-      the far board      two house boards, so a long face is seen turning too
-      the near board     ONE house board, which is the static case -- a
-                         playlist of one must not rotate, must not dissolve,
-                         and must look exactly like a board always did
+    THE ARRANGEMENT BEING JUDGED, slot by slot, from lib/devSampleAds.ts --
+    the same module the match page's `?sampleads=1` reads, so what is judged
+    here and what is judged on the real screen are the same adverts.
 
     None of this reaches production. `playlists` is a development-only prop
     and lib/pitchAds.ts still ships with no destinations and no artwork in it.
   */
-  const playlists: Partial<Record<SlotId, Advert[]>> | undefined = linked
-    ? {
-        far: [BOARDS[0], BOARDS[2]],
-        near: [BOARDS[3]],
-        'city-left': LEFT_PLAYLIST,
-        'city-right': RIGHT_PLAYLIST,
-      }
-    : undefined
-  const boards = BOARDS
+  const playlists: Partial<Record<SlotId, Advert[]>> | undefined =
+    linked ? samplePlaylists() : undefined
+  const boards = HOUSE
   const [i, setI] = useState(0)
   const [now, setNow] = useState(Date.now())
   const startedAt = useRef(Date.now())
@@ -298,11 +157,14 @@ export default function DevPitch() {
           on a 540px phone. Judge the scenery at this size.
         </p>
         <p style={{ color: '#869A8D', fontSize: 12, margin: '0 0 0.5rem', lineHeight: 1.5 }}>
-          Each side hoarding carries three sample advertisers, 15 seconds each,
-          on real elapsed time — so they do not speed up on a 2× or 4× replay
-          and they stop while this tab is in the background. The far board turns
-          between two; the near board holds one and stays still. Tap a hoarding
-          to open the advert that is showing.
+          Six advertising faces, every one of them carrying something: three
+          sample advertisers on each side hoarding, three more on the tower and
+          three on the raised screen, 15 seconds each. The clock is real elapsed
+          time — so they do not speed up on a 2× or 4× replay and they stop
+          while this tab is in the background. The far board turns between two;
+          the near board holds one and stays still. Tap any of them to open the
+          advert that is showing. For the same thing on the real match screen,
+          add <code>?sampleads=1</code> to a match URL.
         </p>
         <div className="ce-stage" style={{ position: 'relative', width: 480, maxWidth: '100%' }}>
         <PitchStage

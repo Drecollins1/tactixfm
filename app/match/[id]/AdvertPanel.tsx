@@ -36,16 +36,29 @@ const CSS = `
 .ce-adp {
   position: fixed; inset: 0; z-index: 70;
   display: flex; align-items: center; justify-content: center;
-  padding: 1.25rem;
+  padding: 1rem;
   background: rgba(4,10,8,0.72);
   -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
 }
+/*
+  THREE PARTS, AND ONLY THE MIDDLE ONE SCROLLS.
+
+  The first version of this was one box with overflow:auto and the close
+  button positioned inside it -- so on a short screen, or with artwork taller
+  than the room, the button scrolled off the top and the Visit link scrolled
+  off the bottom, and the way out of the panel was a guess. Now the card is a
+  flex column: the head holds the close button and cannot scroll, the foot
+  holds the one link that leaves and cannot scroll, and the artwork in between
+  is what moves if anything has to. min-height:0 on the middle is what
+  actually lets it shrink -- a flex item defaults to its content's size and
+  would otherwise push the foot off the bottom of the card.
+*/
 .ce-adp-card {
-  position: relative;
   box-sizing: border-box;
+  display: flex; flex-direction: column;
   width: 100%; max-width: 21rem;
-  max-height: calc(100dvh - 2.5rem);
-  overflow: auto;
+  max-height: calc(100dvh - 2rem);
+  overflow: hidden;
   background: #132019;
   border: 1px solid #26372D;
   border-top: 3px solid #E9A13B;
@@ -54,7 +67,13 @@ const CSS = `
   color: #EDE7D9;
   font-family: 'Barlow', system-ui, sans-serif;
 }
-.ce-adp-head { padding: 0.9rem 2.6rem 0.75rem 1rem; }
+.ce-adp-head {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0.9rem 2.9rem 0.75rem 1rem;
+}
+.ce-adp-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.ce-adp-foot { flex: 0 0 auto; padding: 0.85rem 1rem 1rem; }
 .ce-adp-badge {
   display: inline-block;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
@@ -69,8 +88,17 @@ const CSS = `
   font-size: 1.3rem; font-weight: 700; line-height: 1.1;
 }
 .ce-adp-where { margin: 0; font-size: 0.72rem; color: #869A8D; }
+/*
+  THE WHOLE ADVERT, NOT A CROP OF IT. The board crops artwork to fit a
+  hoarding; in here there is room to show all of it, which is most of the
+  reason for opening it. contain is what keeps that true for a tall totem
+  from one of the structures as well as a squarer hoarding advert -- and the
+  height cap is what stops a tall one from pushing everything else out of a
+  short phone's screen.
+*/
 .ce-adp-art {
   display: block; width: 100%; height: auto;
+  max-height: 46dvh; object-fit: contain;
   background: #0B1712;
   border-top: 1px solid #26372D; border-bottom: 1px solid #26372D;
 }
@@ -81,8 +109,7 @@ const CSS = `
   font-size: 1.15rem; font-weight: 700; line-height: 1.2;
   border-top: 1px solid #26372D; border-bottom: 1px solid #26372D;
 }
-.ce-adp-body { padding: 0.85rem 1rem 1rem; }
-.ce-adp-words { margin: 0 0 0.85rem; font-size: 0.85rem; color: #C9CFC6; }
+.ce-adp-words { margin: 0; padding: 0.85rem 1rem 0; font-size: 0.85rem; color: #C9CFC6; }
 .ce-adp-go {
   display: block; width: 100%;
   box-sizing: border-box;
@@ -123,13 +150,15 @@ function hostOf(href: string): string {
 }
 
 export default function AdvertPanel({
-  ad, count, index, onClose,
+  ad, count, index, where, onClose,
 }: {
   /** the advert that was showing when the board was tapped. It does not change. */
   ad: Advert
   /** how many take turns on that face, and which one this was */
   count: number
   index: number
+  /** which face in the ground it was on, in words */
+  where: string
   onClose: () => void
 }) {
   const href = linkOf(ad)
@@ -146,7 +175,7 @@ export default function AdvertPanel({
     return () => document.removeEventListener('keydown', key)
   }, [onClose])
 
-  const turns = count > 1 ? `${index + 1} of ${count} taking turns` : 'the only advert on this board'
+  const turns = count > 1 ? `${index + 1} of ${count} taking turns` : 'the only advert on this face'
 
   return (
     <>
@@ -163,42 +192,42 @@ export default function AdvertPanel({
           aria-labelledby="ce-adp-name"
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            ref={closer}
-            type="button"
-            className="ce-adp-x"
-            onClick={onClose}
-            aria-label="Close advert and go back to the match"
-          >
-            ×
-          </button>
-
+          {/*
+            THE CLOSE BUTTON LIVES IN THE HEAD, and the head is the part of
+            the card that cannot scroll. Anywhere else and the way out of the
+            panel is a thing that can move off the screen.
+          */}
           <div className="ce-adp-head">
+            <button
+              ref={closer}
+              type="button"
+              className="ce-adp-x"
+              onClick={onClose}
+              aria-label="Close advert and go back to the match"
+            >
+              ×
+            </button>
             <span className="ce-adp-badge">Advertisement</span>
             <h2 className="ce-adp-name" id="ce-adp-name">{nameOf(ad)}</h2>
-            <p className="ce-adp-where">Pitch-side hoarding · {turns}</p>
+            <p className="ce-adp-where">{where} · {turns}</p>
           </div>
 
-          {ad.image ? (
-            /*
-              The artwork at its own aspect, not cropped. The board crops it
-              to fit a hoarding; here there is room to show the whole thing,
-              which is the point of opening it.
-            */
-            // eslint-disable-next-line @next/next/no-img-element
-            <img className="ce-adp-art" src={ad.image} alt={`Advert for ${nameOf(ad)}`} />
-          ) : (
-            <div
-              className="ce-adp-flat"
-              style={{ background: ad.bg || '#0B1712', color: ad.fg || '#EDE7D9' }}
-            >
-              {ad.body || nameOf(ad)}
-            </div>
-          )}
-
-          <div className="ce-adp-body">
+          <div className="ce-adp-scroll">
+            {ad.image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img className="ce-adp-art" src={ad.image} alt={`Advert for ${nameOf(ad)}`} />
+            ) : (
+              <div
+                className="ce-adp-flat"
+                style={{ background: ad.bg || '#0B1712', color: ad.fg || '#EDE7D9' }}
+              >
+                {ad.body || nameOf(ad)}
+              </div>
+            )}
             {ad.image && ad.body ? <p className="ce-adp-words">{ad.body}</p> : null}
+          </div>
 
+          <div className="ce-adp-foot">
             {href ? (
               <>
                 <a

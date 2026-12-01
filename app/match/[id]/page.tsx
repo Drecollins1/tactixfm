@@ -64,7 +64,7 @@ import { useDeviceZone } from '../../../lib/useDeviceZone'
 import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
 import BoardLinks from './BoardLinks'
-import { type Advert } from '../../../lib/pitchAds'
+import { type Advert, type SlotId } from '../../../lib/pitchAds'
 import { weatherFor, type Weather } from '../../../lib/pitchWeather'
 import EnableAlerts from '../../../components/EnableAlerts'
 import type { Sequence } from '../../../lib/engine/narrative'
@@ -436,6 +436,34 @@ export default function MatchPage() {
       gone = true
     }
   }, [])
+
+  /**
+   * ?sampleads=1 — THE SAMPLE ADVERTISERS, ON THIS SCREEN, IN DEVELOPMENT ONLY.
+   *
+   * The rotation and the advert panel cannot honestly be judged on a harness.
+   * They have to be driven here, with the real 1x/2x/4x controls and a real
+   * simulation underneath, and `public.adverts` has no column for artwork or a
+   * destination yet (ADVERT-SCHEMA-PROPOSAL.md) -- so there is nothing in the
+   * database that can make a board tappable to try it with.
+   *
+   * IT CANNOT EXIST IN A PRODUCTION BUILD. `process.env.NODE_ENV` is replaced
+   * by a literal at build time, so in production this reads `if (true) return`
+   * and the import below it is unreachable code that the bundler drops. The
+   * sample advertisers are never in a production chunk and this branch is
+   * never in a production browser -- which is checked by grepping the build
+   * output, not assumed.
+   */
+  const [sampleAds, setSampleAds] = useState<Partial<Record<SlotId, Advert[]>> | undefined>(undefined)
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production') return
+    if (!new URLSearchParams(window.location.search).has('sampleads')) return
+    let gone = false
+    import('../../../lib/devSampleAds')
+      .then((m) => { if (!gone) setSampleAds(m.samplePlaylists()) })
+      .catch(() => {})
+    return () => { gone = true }
+  }, [])
+
   const [stats, setStats] = useState<{ home: SideStats; away: SideStats } | null>(null)
 
   const [now, setNow] = useState<number>(Date.now())
@@ -1976,6 +2004,7 @@ export default function MatchPage() {
                   awayColor={awayKit}
                   swapped={halfTimeGone}
                   adverts={adverts}
+                  adPlaylists={sampleAds}
                   mode="sim"
                   playAccount={stage2}
                   homeLineup={homeLineup}
@@ -1985,7 +2014,7 @@ export default function MatchPage() {
                   weather={weather}
                   sceneSeed={matchId}
                 />
-                <BoardLinks adverts={adverts} />
+                <BoardLinks adverts={adverts} playlists={sampleAds} />
                 </div>
                 </div>
 
@@ -2723,6 +2752,7 @@ export default function MatchPage() {
                       awayColor={awayKit}
                       swapped={halfTimeGone}
                       adverts={adverts}
+                      adPlaylists={sampleAds}
                       mode="sim"
                       playAccount={stage2}
                       homeLineup={homeLineup}
@@ -2732,7 +2762,7 @@ export default function MatchPage() {
                       weather={weather}
                       sceneSeed={matchId}
                     />
-                    <BoardLinks adverts={adverts} />
+                    <BoardLinks adverts={adverts} playlists={sampleAds} />
                     </div>
                     {recent.length > 0 && (
                       <div className="ce-latest">

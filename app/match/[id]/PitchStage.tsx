@@ -38,7 +38,7 @@ import {
 } from '../../../lib/pitchWeather'
 import {
   drawSky, drawSkyline, drawGroundAndPrecinct, drawCity,
-  drawHoardingLegs, drawHoardingFrame, seedOf,
+  drawHoardingLegs, drawHoardingFrame, drawStructureFrames, seedOf,
 } from '../../../lib/pitchCity'
 /**
  * The account player (chat 44). It owns the ball and the twenty-two when
@@ -319,12 +319,28 @@ function drawGround(
   drawCity(ctx, weather, seed, c)
   drawHoardingLegs(ctx, weather, boards)
 
+  /*
+    EVERY FACE EXCEPT THE NEAR BOARD, which is nearer the camera than the turf
+    and is therefore painted after it, further down.
+
+    A STRUCTURE WITH NOTHING BOOKED ON IT IS LEFT ALONE. drawCity has already
+    given it an unsold face -- dark, with a flash of light and a gold frame --
+    and that is a better answer than painting "ADVERTISE HERE" autofitted into
+    thirty-six units of width, which comes out at about seven pixels on a
+    phone. `filled` is the ones that did get painted, so the gold frame goes
+    back round those and only those.
+  */
+  const filled = new Set<string>()
   for (const b of boards) {
-    if (b.slot === 'far' || b.slot === 'city-left' || b.slot === 'city-right') {
-      drawBoard(ctx, b, adAt, reduced)
+    if (b.slot === 'near') continue
+    if (b.slot === 'tower-left' || b.slot === 'screen-right') {
+      if (!b.ads.length) continue
+      filled.add(b.slot)
     }
+    drawBoard(ctx, b, adAt, reduced)
   }
   drawHoardingFrame(ctx, weather, boards)
+  drawStructureFrames(ctx, weather, c, filled)
 
   /**
    * THE BOARDS, behind the far touchline.

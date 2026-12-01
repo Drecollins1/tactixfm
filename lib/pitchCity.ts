@@ -151,6 +151,110 @@ export function edgeAt(c: Corners, y: number): number {
   return topX + (botX - topX) * t
 }
 
+/* ------------------------------------------------------------------ *
+ * WHERE THE FREESTANDING STRUCTURES STAND, AND WHERE THEIR FACES ARE
+ *
+ * This is the ONE source for it. The body of each structure is drawn from
+ * these numbers, the advertising face on it is painted from these numbers by
+ * the board code, the gold frame is stroked round these numbers and the thumb
+ * lands on these numbers. Four things that must agree, agreeing because they
+ * are reading the same function rather than four copies of the same
+ * arithmetic.
+ *
+ * THE ARITHMETIC IS NOT NEGOTIABLE, and it is worth writing down because it
+ * is what decides how big these faces can ever be. The strip between the
+ * touchline and the edge of the picture is about sixty-five units wide where
+ * they stand; a structure needs its own width plus the depth of the side you
+ * can see; and the pitch's width is not for sale. So each face is PORTRAIT
+ * and about thirty-six units across -- roughly seventeen CSS pixels on a
+ * phone. Height is the one dimension the perspective is not charging for,
+ * which is why both of them are tall, and why the top of each is held just
+ * below the hoardings' feet rather than reaching up behind them.
+ * ------------------------------------------------------------------ */
+
+/** both structures stand on this row, where the precinct is still deep enough */
+const BASE = 272
+/**
+ * Tall, but not tall enough to reach y=170.
+ *
+ * The hoardings' posts are painted AFTER the precinct, because a post is
+ * nearer the camera than the ground behind it. Their feet are at y=170. A
+ * structure whose cap or lip climbs above that line gets a post foot painted
+ * across it -- the near thing in front of the far thing, which is backwards,
+ * since a structure standing at y=272 is nearer the camera than a hoarding
+ * standing at y=144. So both of these are held below it, cap and all.
+ */
+const TOWER_H = 94
+const SCREEN_H = 62
+/** how far the raised screen is held off the ground by its legs */
+const SCREEN_LIFT = 30
+
+export type StructureSlot = 'tower-left' | 'screen-right'
+
+export type Structure = {
+  slot: StructureSlot
+  kind: 'tower' | 'raised'
+  cx: number
+  groundY: number
+  w: number
+  h: number
+  /** which way the visible side faces: always towards the middle of the picture */
+  dir: 1 | -1
+  /** the advertising face, axis aligned, clockwise from the top left */
+  face: [number, number][]
+  /** the whole structure, which is what a thumb may land on */
+  hit: [number, number][]
+  /** the highest row anything on this structure is actually PAINTED on */
+  top: number
+}
+
+const rect = (x: number, y: number, w: number, h: number): [number, number][] =>
+  [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+
+export function structures(c: Corners): Structure[] {
+  const room = edgeAt(c, BASE)
+  const out: Structure[] = []
+
+  /*
+    The widest face that fits. The visible side of a structure sticks out
+    towards the middle by a fraction of its width -- 0.34 for the tower, 0.22
+    for the raised screen -- and THAT has to be inside the edge too. A
+    structure whose body clears the precinct but whose visible side does not
+    is still a structure standing on the pitch. Below 24 units wide there is
+    nothing worth standing there, and the side gets planting instead.
+  */
+  const tw = Math.min(42, (room - 10) / 1.34)
+  if (tw >= 24) {
+    const cx = 4 + tw / 2
+    const topY = BASE - TOWER_H
+    const sw = tw * 0.34, sh = TOWER_H * 0.07
+    out.push({
+      slot: 'tower-left', kind: 'tower', cx, groundY: BASE, w: tw, h: TOWER_H, dir: 1,
+      // inset 3 either side, 11 off the top to clear the gold crown band
+      face: rect(cx - tw / 2 + 3, topY + 11, tw - 6, TOWER_H - 20),
+      hit: rect(cx - tw / 2 - 2, topY - sh - 2, tw + sw + 4, TOWER_H + sh + 6),
+      top: topY - sh,   // the back edge of the cap
+    })
+  }
+
+  const sw2 = Math.min(42, (room - 10) / 1.22)
+  if (sw2 >= 24) {
+    const cx = STAGE_W - (4 + sw2 / 2)
+    const bottom = BASE - SCREEN_LIFT
+    const topY = bottom - SCREEN_H
+    const side = sw2 * 0.22, sh = SCREEN_H * 0.16
+    out.push({
+      slot: 'screen-right', kind: 'raised', cx, groundY: BASE, w: sw2, h: SCREEN_H, dir: -1,
+      face: rect(cx - sw2 / 2 + 3, topY + 3, sw2 - 6, SCREEN_H - 6),
+      // the legs are part of the structure, so the hit area runs to the ground
+      hit: rect(cx - sw2 / 2 - side - 2, topY - sh - 4, sw2 + side + 4, BASE - topY + sh + 6),
+      top: Math.min(topY - sh, topY - 3),   // the back of the side, or the gold lip
+    })
+  }
+
+  return out
+}
+
 /** the sky, and the light in it */
 export function drawSky(ctx: CanvasRenderingContext2D, weather: Weather, horizon: number) {
   const p = paletteFor(weather)
@@ -278,14 +382,18 @@ function shadow(
 }
 
 /**
- * A GOLD-FRAMED ADVERTISING FACE, in the plane of the front of a structure.
+ * AN UNSOLD ADVERTISING FACE, in the plane of the front of a structure.
  *
- * Deliberately NOT legible. These are the precinct's own structures, not
- * advertisers' -- an advertiser's artwork goes on the two main hoardings,
- * which are big enough to read on a phone. Putting words on something this
- * size is how a picture ends up with "many tiny unreadable signs", so what
- * goes here is a dark face, a diagonal flash of light across it and a gold
- * frame: unmistakably an advertising face, pretending to be nothing more.
+ * This is what a structure shows when NOTHING IS BOOKED ON IT: a dark face, a
+ * diagonal flash of light across it and a gold frame -- unmistakably an
+ * advertising face with nobody on it. It is drawn before the boards are
+ * painted, so a face that does have a playlist gets the artwork laid straight
+ * over this and none of it shows.
+ *
+ * It carries no words on purpose. "ADVERTISE HERE" autofitted into thirty-six
+ * units of width comes out at seven pixels on a phone, which is the "many
+ * tiny unreadable signs" Ola threw out, arrived at by being literal rather
+ * than by looking at it.
  */
 function face(
   ctx: CanvasRenderingContext2D, p: Palette,
@@ -322,10 +430,8 @@ function face(
  * side facing right catches the sun and the side facing left does not, which
  * is the whole of the lighting model and is enough at this size.
  */
-function tower(
-  ctx: CanvasRenderingContext2D, p: Palette,
-  cx: number, groundY: number, w: number, h: number, dir: 1 | -1,
-) {
+function tower(ctx: CanvasRenderingContext2D, p: Palette, s: Structure) {
+  const { cx, groundY, w, h, dir } = s
   const sw = w * 0.34, sh = h * 0.07
   const left = cx - w / 2, right = cx + w / 2
   const topY = groundY - h
@@ -363,8 +469,10 @@ function tower(
   ctx.fillStyle = p.goldLow
   ctx.fillRect(sx, topY + 4, dir * sw, 2.5)
 
-  // the screen down the front, and a plinth under it
-  face(ctx, p, left + 4, topY + 13, w - 8, h - 24)
+  // the screen down the front -- at the quad `structures()` reported, not at
+  // numbers worked out again here -- and a plinth under it
+  const f = s.face
+  face(ctx, p, f[0][0], f[0][1], f[1][0] - f[0][0], f[2][1] - f[0][1])
   ctx.fillStyle = p.bodyShade
   ctx.fillRect(left - 2, groundY - 4, w + 4, 4)
 }
@@ -376,12 +484,9 @@ function tower(
  * that is clearly held UP by something, rather than a rectangle lying on the
  * grass.
  */
-function raised(
-  ctx: CanvasRenderingContext2D, p: Palette,
-  cx: number, groundY: number, w: number, h: number, dir: 1 | -1,
-) {
-  const lift = Math.max(26, h * 1.1)
-  const bottom = groundY - lift
+function raised(ctx: CanvasRenderingContext2D, p: Palette, s: Structure) {
+  const { cx, groundY, w, h, dir } = s
+  const bottom = groundY - SCREEN_LIFT
   const topY = bottom - h
   const sw = w * 0.22, sh = h * 0.16
 
@@ -405,10 +510,11 @@ function raised(
   ctx.closePath()
   ctx.fill()
 
-  // the frame and the face in it
+  // the frame, and the face in it at the quad `structures()` reported
   ctx.fillStyle = p.bodyFront
   ctx.fillRect(cx - w / 2, topY, w, h)
-  face(ctx, p, cx - w / 2 + 3, topY + 3, w - 6, h - 6)
+  const f = s.face
+  face(ctx, p, f[0][0], f[0][1], f[1][0] - f[0][0], f[2][1] - f[0][1])
 
   // the lip along the top
   ctx.fillStyle = p.gold
@@ -483,28 +589,14 @@ export function drawCity(
     The left gets a tower and the right a raised screen. Two of the same thing
     facing each other looks like a mistake; one of each looks like a ground.
   */
-  const BASE = 272      // where both structures stand
-  const ROOM = edgeAt(c, BASE)
+  for (const s of structures(c)) {
+    if (s.kind === 'tower') tower(ctx, p, s)
+    else raised(ctx, p, s)
+  }
 
   for (const side of [-1, 1] as const) {
     const r = rng(seed + (side === -1 ? 104729 : 224737))
-    const dir: 1 | -1 = side === -1 ? 1 : -1
     const place = (xLeft: number) => (side === -1 ? xLeft : STAGE_W - xLeft)
-
-    /*
-      The widest face that fits. The visible side of a structure sticks out
-      towards the middle by a fraction of its width -- 0.34 for the tower,
-      0.22 for the raised screen -- and THAT has to be inside the edge too. A
-      structure whose body clears the precinct but whose visible side does not
-      is still a structure standing on the pitch.
-    */
-    if (side === -1) {
-      const w = Math.min(42, (ROOM - 10) / 1.34)
-      if (w >= 24) tower(ctx, p, place(4 + w / 2), BASE, w, 96, dir)
-    } else {
-      const w = Math.min(42, (ROOM - 10) / 1.22)
-      if (w >= 24) raised(ctx, p, place(4 + w / 2), BASE, w, 34, dir)
-    }
 
     /*
       LANDSCAPING, not more signs.
@@ -571,6 +663,31 @@ export function drawHoardingLegs(
     // a cross-brace between them
     ctx.fillStyle = p.bodyShade
     ctx.fillRect(Math.min(a, b), footY - 11, Math.abs(b - a), 3.5)
+  }
+}
+
+/**
+ * THE GOLD FRAME BACK ROUND A STRUCTURE'S FACE.
+ *
+ * An unsold face draws its own frame (see `face`). A face with a playlist on
+ * it has the artwork painted over the top of that, edge to edge -- which is
+ * what an advertiser is paying for -- so the frame has to go back on
+ * afterwards or the structure reads as a coloured rectangle floating in front
+ * of a charcoal slab. Called after the boards are painted and before the turf.
+ *
+ * `filled` is the slots that actually have something on them, so this never
+ * strokes a second frame over the one `face` already drew.
+ */
+export function drawStructureFrames(
+  ctx: CanvasRenderingContext2D, weather: Weather, c: Corners, filled: Set<string>,
+) {
+  const p = paletteFor(weather)
+  for (const s of structures(c)) {
+    if (!filled.has(s.slot)) continue
+    const [tl, , br] = s.face
+    ctx.strokeStyle = p.gold
+    ctx.lineWidth = 2
+    ctx.strokeRect(tl[0] + 1, tl[1] + 1, br[0] - tl[0] - 2, br[1] - tl[1] - 2)
   }
 }
 

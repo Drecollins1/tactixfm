@@ -18,7 +18,8 @@
  * would be worse than leaving it blank.
  */
 
-import { STAGE_W, STAGE_H } from './pitchView'
+import { STAGE_W, STAGE_H, corners } from './pitchView'
+import { structures } from './pitchCity'
 
 /** What the server already returns, plus the two fields a link needs. */
 export type Advert = {
@@ -41,14 +42,33 @@ export type Advert = {
   cta?: string | null
 }
 
-export type SlotId = 'far' | 'near' | 'city-left' | 'city-right'
+/**
+ * SIX ADVERTISING FACES.
+ *
+ * Four of them are boards in the ground: the full-length far and near boards
+ * and the two big hoardings on their posts. The other two are the faces on
+ * the freestanding structures either side -- the tower and the raised screen
+ * -- whose geometry comes from lib/pitchCity.ts, because that is what draws
+ * the things they are the front of.
+ */
+export type SlotId = 'far' | 'near' | 'city-left' | 'city-right' | 'tower-left' | 'screen-right'
 
 export type Board = {
   slot: SlotId
   /** the shape painted on the stage, clockwise from the top left */
   quad: [number, number][]
-  /** the axis-aligned box that covers it, which is what the link sits on */
+  /** the axis-aligned box the face is painted into */
   box: { x: number; y: number; w: number; h: number }
+  /**
+   * WHAT A THUMB LANDS ON, which is not always the face.
+   *
+   * On a board it is the face. On a structure it is the WHOLE STRUCTURE --
+   * body, visible side, legs and all -- because the face itself is about
+   * seventeen CSS pixels across on a phone and a seventeen-pixel target is a
+   * mis-tap waiting to happen. The artwork is painted into `box`; the tap is
+   * taken on this.
+   */
+  hit: { x: number; y: number; w: number; h: number }
   /**
    * THE PLAYLIST ON THIS FACE, in the order it takes turns. Empty means the
    * slot is vacant; one entry means a static board that never changes. The
@@ -107,7 +127,7 @@ const box = (quad: [number, number][]) => {
  * x=168 at the far line to x=12 at the near one, so a panel that ends at
  * x=140 by the time it reaches y=106 cannot overlap it.
  */
-export function slots(): { slot: SlotId; quad: [number, number][] }[] {
+export function slots(): { slot: SlotId; quad: [number, number][]; hit?: [number, number][] }[] {
   return [
     /*
       THE FAR BOARD, the full length of the far touchline and a little wider,
@@ -145,10 +165,34 @@ export function slots(): { slot: SlotId; quad: [number, number][] }[] {
       slot: 'city-right',
       quad: [[STAGE_W - 102, 46], [STAGE_W - 6, 50], [STAGE_W - 6, 144], [STAGE_W - 102, 140]],
     },
+    /*
+      THE TWO FREESTANDING STRUCTURES' FACES.
+
+      Not written out here, because they are the front of something another
+      file draws. `structures()` in lib/pitchCity.ts decides where the tower
+      and the raised screen stand and how big they are -- measured against the
+      same `edgeAt` as everything else in the precinct -- and hands back both
+      the face to paint into and the whole structure to take the tap on. Two
+      copies of that arithmetic would be two chances for the advert and the
+      thumb to end up in different places.
+    */
+    ...structures(corners()).map((s) => ({ slot: s.slot as SlotId, quad: s.face, hit: s.hit })),
   ]
 }
 
-/** the order slots are dealt into, best board first */
+/**
+ * The order slots are dealt into, best board first.
+ *
+ * THE STRUCTURES ARE NOT IN IT, and that is deliberate. Their faces are
+ * portrait and about thirty-six units across, so what works on them is
+ * ARTWORK -- a tall totem drawn for that shape -- and `public.adverts` has no
+ * column for artwork today (see ADVERT-SCHEMA-PROPOSAL.md). An advert that is
+ * four words and two colours dealt onto a face that size autofits down to
+ * about seven pixels on a phone, which is exactly the unreadable sign this
+ * whole piece of work was a reaction to. So until there is artwork to put on
+ * them, the structures show their unsold face and nothing is dealt there.
+ * They carry a playlist only when one is handed in explicitly.
+ */
 const DEAL: SlotId[] = ['far', 'city-left', 'city-right', 'near']
 
 function dressed(adverts: Advert[] | undefined | null): Advert[] {
@@ -184,14 +228,16 @@ export function boardsFor(
   playlists?: Partial<Record<SlotId, Advert[]>>,
 ): Board[] {
   const list = dressed(adverts)
-  const dealt: Record<string, Advert[]> = { far: [], near: [], 'city-left': [], 'city-right': [] }
+  const dealt: Record<string, Advert[]> = {}
+  for (const d of DEAL) dealt[d] = []
   list.forEach((a, i) => { dealt[DEAL[i % DEAL.length]].push(a) })
 
   return slots().map((s) => ({
     slot: s.slot,
     quad: s.quad,
     box: box(s.quad),
-    ads: playlists?.[s.slot] ? dressed(playlists[s.slot]) : dealt[s.slot],
+    hit: box(s.hit ?? s.quad),
+    ads: playlists?.[s.slot] ? dressed(playlists[s.slot]) : (dealt[s.slot] ?? []),
   }))
 }
 
@@ -206,6 +252,23 @@ export function linkOf(ad: Advert | null): string | null {
   // configured against it: it must not carry somebody off to a destination
   if ((ad.body || '').trim().toUpperCase() === VACANT) return null
   return href
+}
+
+/**
+ * Where in the ground this face is, in words.
+ *
+ * The advert panel says it under the advertiser's name, and it has to be
+ * true: calling the tower a hoarding in the one place a manager reads the
+ * advert properly is a small lie that makes the whole panel feel generated.
+ */
+export function placeOf(slot: SlotId): string {
+  switch (slot) {
+    case 'far': return 'The board behind the far goal'
+    case 'near': return 'The board along the near touchline'
+    case 'tower-left': return 'The advertising tower'
+    case 'screen-right': return 'The raised screen'
+    default: return 'A pitch-side hoarding'
+  }
 }
 
 /** The advertiser's name, or something honest when there isn't one. */
@@ -235,8 +298,20 @@ export function openable(ad: Advert | null): boolean {
  * something with no tab stop and no handler is a lie told to exactly the
  * people least able to check it.
  */
-export function labelOf(ad: Advert | null, count = 1, index = 0): string {
-  if (!ad) return `${VACANT}. This advertising board is empty.`
+export function labelOf(ad: Advert | null, count = 1, index = 0, slot?: SlotId): string {
+  if (!ad) {
+    /*
+      A vacant BOARD has the words ADVERTISE HERE painted across it, so that
+      is what it is read as. A vacant STRUCTURE has no words on it at all --
+      see `face` in lib/pitchCity.ts, which leaves the panel blank because
+      four words on a face that size come out at seven pixels -- so reading
+      it out a sign that is not there would be describing the wrong picture.
+    */
+    const wordless = slot === 'tower-left' || slot === 'screen-right'
+    return wordless
+      ? `${placeOf(slot!)}: an empty advertising face.`
+      : `${VACANT}. This advertising board is empty.`
+  }
   const of = count > 1 ? `, ${index + 1} of ${count} taking turns` : ''
   return `Advertisement: ${nameOf(ad)}${of}.${openable(ad) ? ' Opens the advert.' : ''}`
 }

@@ -54,7 +54,7 @@
 
 import { useEffect, useState } from 'react'
 import {
-  boardsFor, labelOf, openable, type Advert, type SlotId,
+  boardsFor, labelOf, openable, placeOf, type Advert, type SlotId,
 } from '../../../lib/pitchAds'
 import { elapsed, showing, subscribe } from '../../../lib/adRotation'
 import { STAGE_W, STAGE_H } from '../../../lib/pitchView'
@@ -109,7 +109,9 @@ export default function BoardLinks({
   useEffect(() => subscribe(() => bump((n) => n + 1)), [])
 
   /** the advert that was tapped, captured as a value. Not a board, not an index. */
-  const [open, setOpen] = useState<{ ad: Advert; count: number; index: number } | null>(null)
+  const [open, setOpen] = useState<
+    { ad: Advert; count: number; index: number; where: string } | null
+  >(null)
 
   return (
     <>
@@ -117,11 +119,18 @@ export default function BoardLinks({
       <div className="ce-boards" aria-label="Advertising boards">
         {boards.map((b) => {
           const s = showing(b.ads, elapsed())
+          /*
+            `hit`, not `box`. On a board the two are the same rectangle. On a
+            freestanding structure the face is about seventeen CSS pixels
+            across on a phone, so the control covers the WHOLE structure --
+            body, side and legs -- and a thumb aimed at the tower gets the
+            tower.
+          */
           const style = {
-            left: `${(b.box.x / STAGE_W) * 100}%`,
-            top: `${(b.box.y / STAGE_H) * 100}%`,
-            width: `${(b.box.w / STAGE_W) * 100}%`,
-            height: `${(b.box.h / STAGE_H) * 100}%`,
+            left: `${(b.hit.x / STAGE_W) * 100}%`,
+            top: `${(b.hit.y / STAGE_H) * 100}%`,
+            width: `${(b.hit.w / STAGE_W) * 100}%`,
+            height: `${(b.hit.h / STAGE_H) * 100}%`,
           }
 
           if (!openable(s.ad)) {
@@ -136,7 +145,7 @@ export default function BoardLinks({
                 className="ce-board vacant"
                 style={style}
                 role="img"
-                aria-label={labelOf(s.ad, s.count, s.index)}
+                aria-label={labelOf(s.ad, s.count, s.index, b.slot)}
               />
             )
           }
@@ -155,10 +164,14 @@ export default function BoardLinks({
                   one that gets the credit for it.
                 */
                 const at = showing(b.ads, elapsed())
-                if (at.ad) setOpen({ ad: at.ad, count: at.count, index: at.index })
+                if (at.ad) {
+                  setOpen({
+                    ad: at.ad, count: at.count, index: at.index, where: placeOf(b.slot),
+                  })
+                }
               }}
             >
-              <span className="ce-sr">{labelOf(s.ad, s.count, s.index)}</span>
+              <span className="ce-sr">{labelOf(s.ad, s.count, s.index, b.slot)}</span>
             </button>
           )
         })}
@@ -169,6 +182,7 @@ export default function BoardLinks({
           ad={open.ad}
           count={open.count}
           index={open.index}
+          where={open.where}
           onClose={() => setOpen(null)}
         />
       ) : null}
