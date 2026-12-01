@@ -426,7 +426,28 @@ export default function MatchPage() {
   const [adverts, setAdverts] = useState<Advert[]>([])
   useEffect(() => {
     let gone = false
-    fetch('/api/adverts?count=6')
+    /*
+      TWELVE, NOT SIX. There are six faces now, and each of them holds a
+      playlist rather than one advert -- six adverts cannot fill six boards
+      and still leave anything to take turns with.
+
+      WHAT THIS DOES TO IMPRESSIONS, said plainly because it is a real
+      change and nobody should find it in a report. The unit is untouched:
+      one advert served to one person opening one match is one impression.
+      But up to twelve adverts are now served per viewing instead of up to
+      six, so up to twelve rows get their +1 instead of six, and a given
+      advert will be credited more often than it was.
+
+      It also changes what `weight` does while there are twelve or fewer
+      live adverts: the function takes up to twelve, so every eligible
+      advert is served every time and weight only decides the ORDER they
+      come back in -- which is the order they are dealt onto boards, so it
+      still decides who gets the far board. Weight goes back to deciding
+      WHETHER an advert is served at all as soon as there are more than
+      twelve live. Twelve is also the function's own hard ceiling (047), so
+      this is the most the boards can ever ask for.
+    */
+    fetch('/api/adverts?count=12')
       .then((r) => r.json())
       .then((b) => {
         if (!gone && b?.ok) setAdverts(b.adverts ?? [])

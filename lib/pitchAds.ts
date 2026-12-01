@@ -40,6 +40,15 @@ export type Advert = {
    * destination is `href` and nothing here can change it.
    */
   cta?: string | null
+  /**
+   * THE BOARD THIS ADVERT WAS BOUGHT ON, if it was bought on one.
+   *
+   * Absent means "anywhere": the advert joins the rotation and is dealt
+   * round the ordinary boards with the rest, which is what every advert in
+   * the table did before migration 116 and what every house advert still
+   * does. Set, it goes on that face and only that face.
+   */
+  slot?: SlotId | null
 }
 
 /**
@@ -214,19 +223,35 @@ export function slots(): { slot: SlotId; quad: [number, number][]; hit?: [number
 }
 
 /**
- * The order slots are dealt into, best board first.
+ * The order UNASSIGNED adverts are dealt into, best board first.
  *
  * THE STRUCTURES ARE NOT IN IT, and that is deliberate. Their faces are
  * portrait and about thirty-six units across, so what works on them is
- * ARTWORK -- a tall totem drawn for that shape -- and `public.adverts` has no
- * column for artwork today (see ADVERT-SCHEMA-PROPOSAL.md). An advert that is
- * four words and two colours dealt onto a face that size autofits down to
- * about seven pixels on a phone, which is exactly the unreadable sign this
- * whole piece of work was a reaction to. So until there is artwork to put on
- * them, the structures show their unsold face and nothing is dealt there.
- * They carry a playlist only when one is handed in explicitly.
+ * ARTWORK -- a tall totem drawn for that shape -- and an advert that is four
+ * words and two colours dealt onto a face that size autofits down to about
+ * seven pixels on a phone, which is exactly the unreadable sign this whole
+ * piece of work was a reaction to. An advert that has deliberately BOUGHT a
+ * structure goes on it (`slot`, migration 116); nothing lands there by
+ * accident.
  */
 const DEAL: SlotId[] = ['far', 'city-left', 'city-right', 'near']
+
+/** the six faces, for checking what came back from the database */
+const SLOTS: SlotId[] = [...DEAL, 'tower-left', 'screen-right']
+
+/**
+ * The board an advert was bought on, if the value is one we recognise.
+ *
+ * The column is constrained to these six names in the database too, so a
+ * stranger here means the two have drifted -- a migration half-applied, or a
+ * row written by hand with a typo. The answer is to IGNORE the assignment and
+ * let the advert be dealt normally: an advert on the wrong board is a mistake,
+ * an advert on no board is money taken for nothing.
+ */
+function slotOf(ad: Advert): SlotId | null {
+  const s = (ad.slot || '').trim() as SlotId
+  return SLOTS.includes(s) ? s : null
+}
 
 function dressed(adverts: Advert[] | undefined | null): Advert[] {
   return (Array.isArray(adverts) ? adverts.filter(Boolean) : []).map((a) => {
@@ -240,13 +265,24 @@ function dressed(adverts: Advert[] | undefined | null): Advert[] {
 /**
  * Put the adverts the server gave us into the slots, as PLAYLISTS.
  *
- * A face holds a list that takes turns rather than one advert, so the dealing
- * goes round the four slots and then round again: the far board is the
- * biggest and the most watched so it takes the first advert, the two
- * hoardings take the next two, the near board the fourth, and a fifth advert
- * starts a second turn on the far board. `take_adverts` already returns
- * least-shown first, so the dealing spreads the least-shown adverts across
- * the best faces instead of burying them behind a longer playlist.
+ * A face holds a list that takes turns rather than one advert. There are two
+ * ways an advert gets onto one.
+ *
+ * BOUGHT A BOARD (`slot`, migration 116). It goes on that face, in the order
+ * the server returned, and NOTHING ELSE GOES THERE. A board with one advert
+ * sold on it shows that advert; a board with three shows three taking turns.
+ * That exclusivity is the point of selling a board -- an advertiser who has
+ * paid for the near touchline should not find a house advert sharing it.
+ *
+ * BOUGHT NOTHING IN PARTICULAR. It is dealt round the boards nobody has
+ * claimed, best first and then round again: the far board is the biggest and
+ * the most watched so it takes the first, the two hoardings the next two, the
+ * near board the fourth, and a fifth starts a second turn on the far board.
+ * `take_adverts` returns least-shown first, so this spreads the least-shown
+ * adverts across the best faces rather than burying them behind a longer
+ * playlist. If every ordinary board has been sold, unassigned adverts go
+ * round all four anyway -- sharing a sold board is a small broken promise,
+ * and serving a house advert to nowhere at all is a bigger one.
  *
  * Deterministic in the order the server returned, so the same viewing shows
  * the same advert on the same face at the same moment rather than shuffling
@@ -262,8 +298,18 @@ export function boardsFor(
 ): Board[] {
   const list = dressed(adverts)
   const dealt: Record<string, Advert[]> = {}
-  for (const d of DEAL) dealt[d] = []
-  list.forEach((a, i) => { dealt[DEAL[i % DEAL.length]].push(a) })
+  for (const s of SLOTS) dealt[s] = []
+
+  const loose: Advert[] = []
+  for (const a of list) {
+    const s = slotOf(a)
+    if (s) dealt[s].push(a)
+    else loose.push(a)
+  }
+
+  const open = DEAL.filter((s) => dealt[s].length === 0)
+  const target = open.length ? open : DEAL
+  loose.forEach((a, i) => { dealt[target[i % target.length]].push(a) })
 
   return slots().map((s) => ({
     slot: s.slot,
@@ -279,8 +325,18 @@ export function linkOf(ad: Advert | null): string | null {
   if (!ad) return null
   const href = (ad.href || '').trim()
   if (!href) return null
-  // only ever an ordinary web address: no javascript:, no data:, no mailto:
-  if (!/^https?:\/\//i.test(href)) return null
+  /*
+    ONLY EVER AN ORDINARY SECURE WEB ADDRESS: no javascript:, no data:, no
+    mailto:, and no http: either.
+
+    This used to allow http, which made it the loosest of the three layers
+    that check -- migration 116's constraint and /api/admin/adverts both
+    refuse it -- and the loosest layer is the one that matters, because it is
+    the one that actually puts a manager on a page. The game is served over
+    TLS; a board that drops him onto plain text looks broken in his browser
+    and warns him about us.
+  */
+  if (!/^https:\/\//i.test(href)) return null
   // a board inviting advertisers is not itself an advert, whatever is
   // configured against it: it must not carry somebody off to a destination
   if ((ad.body || '').trim().toUpperCase() === VACANT) return null

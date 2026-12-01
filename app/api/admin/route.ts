@@ -27,9 +27,8 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '../../../lib/supabaseAdmin'
+import { notTheOwner } from '../../../lib/ownerOnly'
 import { TARGET_TIER } from '../../../lib/claimClub'
-
-const OWNER = process.env.ALERT_MANAGER_ID ?? ''
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
@@ -51,17 +50,11 @@ async function countSince(table: string, column: string, since: string): Promise
 }
 
 export async function GET(request: Request) {
-  // not 401: an unauthorised caller should not learn the route exists
-  if (!OWNER) return NextResponse.json({ ok: false }, { status: 404 })
-
-  const header = request.headers.get('authorization') ?? ''
-  const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
-  if (!token) return NextResponse.json({ ok: false }, { status: 404 })
-
-  const { data: userData } = await supabaseAdmin.auth.getUser(token)
-  if (!userData?.user || userData.user.id !== OWNER) {
-    return NextResponse.json({ ok: false }, { status: 404 })
-  }
+  // lib/ownerOnly.ts, which is the same check this route used to spell out:
+  // unset ALERT_MANAGER_ID means nobody, and the answer is 404 rather than
+  // 401 so an unauthorised caller does not learn the route exists
+  const no = await notTheOwner(request)
+  if (no) return no
 
   try {
     const now = Date.now()

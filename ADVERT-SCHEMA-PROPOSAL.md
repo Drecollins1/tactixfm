@@ -1,9 +1,30 @@
 # What the advertising boards would need from the database
 
-**Nothing in this file has been applied anywhere.** It is a proposal, written
-because the pitch presentation now does things `public.adverts` cannot store.
-No migration has been written, nothing has been run on the bench, and nothing
-has been run on production. Branch `pitch-presentation`, 1 December 2026.
+> ## SUPERSEDED — this was answered, and the answer is migration 116
+>
+> Ola decided all three open questions on 1 December 2026 and asked for the
+> implementation. It is `supabase/migrations/116_*.sql`, and the release notes
+> are **[RELEASE-116.md](RELEASE-116.md)** — read that, not this.
+>
+> What he chose, against what is proposed below:
+>
+> | question | the answer |
+> | --- | --- |
+> | where artwork lives | a Supabase Storage bucket in the same project, uploaded through an owner-only route. There was no existing image service to reuse — the game had none at all |
+> | what an impression means | **left exactly as it was**, and explained rather than changed. See RELEASE-116.md |
+> | buying a particular face | **yes.** A `slot` column, and a board with an advert on it shows only its own |
+>
+> One thing 116 does that is not proposed anywhere below: a **fourth** column,
+> `slot`, and an admin screen at `/admin/adverts` to fill all of them in
+> without touching code. The three columns and the warning about the dropped
+> function's permissions survived into 116 unchanged.
+>
+> This file is kept because the reasoning behind the shape is still the
+> reasoning, and because the artwork proportions table below is the one a
+> designer needs.
+
+**Nothing in THIS file was ever applied.** It is the proposal that came first.
+Branch `pitch-presentation`, 1 December 2026.
 
 ---
 

@@ -136,6 +136,8 @@ export default function Admin() {
             : error
               ? ''
               : 'Loading.'}
+          {' · '}
+          <a href="/admin/adverts">The boards</a>
         </p>
 
         {error === 'signin' ? (
@@ -246,6 +248,7 @@ const css = `
   font-weight:700; font-size:1.1rem; margin:2rem 0 0.1rem;
 }
 .ce-sub { color:var(--muted); font-size:0.82rem; margin:0.2rem 0 1.2rem; }
+.ce-sub a { color:var(--lamp); }
 .ce-err { color:#ffb4a8; font-size:0.9rem; }
 
 .ce-grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:0.7rem; }
