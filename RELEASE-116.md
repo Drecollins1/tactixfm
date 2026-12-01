@@ -17,12 +17,14 @@ deployed.**
 > **The ACL survived the drop** — the one real danger. Verified on production:
 > `anon` false, `authenticated` false, `service_role` true.
 >
-> So the release order below is partly done, out of order. What remains:
+> The bench has since had 116 applied too, and the whole journey has been
+> walked on it — see the checks below. So the release order is partly done,
+> out of order. What remains:
 >
-> 1. run 116 on the **bench** and walk the eight journey checks there
-> 2. merge and deploy the application
-> 3. production needs **no further SQL** — it already has it; re-run
+> 1. merge and deploy the application
+> 2. production needs **no further SQL** — it already has it; re-run
 >    `116_VERIFY_APPLIED.sql` there once before relying on it
+> 3. add the first real advertiser on `/admin/adverts`
 >
 > Telling the two projects apart in the SQL editor, since nothing on screen
 > says which you are in: `select end_date from public.seasons where is_active`.
@@ -226,23 +228,35 @@ random UUID; nothing an advertiser sends is used to build a path.
 | upload refusals | text file named `.png`, 600KB file, empty file, no file — all refused with a readable reason |
 | the stored path | a random UUID; the uploaded filename is not in it |
 
-### Waiting on 116 being applied to the bench
+### The journey, walked on the bench after 116 was applied there
 
-These need the columns and cannot be faked:
+All of it against real rows in `public.adverts` and real artwork in the
+bucket — no samples, no fixtures in code. Three advertisers were created
+through `/api/admin/adverts`, driven on the real match page, and deleted
+again; the bench has none of them left.
 
-1. Configure an advert on `/admin/adverts` with artwork, a destination, a
-   Shop button, dates and a board → it saves.
-2. Open a match → it is on the board it was assigned to, and nothing else is.
-3. Three on one board → they take turns at fifteen seconds, on real time, at
-   1× and at 4×.
-4. Tap it → the panel shows that advertiser, that artwork, and Shop → the right
-   address, in a new tab, with the match still running.
-5. **Expiry** — an end date in the past → not served at all.
-6. **Switched off** — `active` false → not served at all.
-7. **No artwork** — a text-only advert on a board → words on its colour, and
-   not tappable.
-8. **Empty playlist** — a board with nothing on it → "ADVERTISE HERE" on the
-   four boards, the unsold face on the two structures, no tap target either way.
+| | |
+| --- | --- |
+| **Configure** — artwork uploaded, destination, Shop/Visit, weight, board | saves, and comes back out of `/api/adverts` with `slot`, `image`, `href`, `cta` |
+| **Assigned board** | the three sold to `city-left` were the only things on it; the house adverts went to `far` and `city-right`; nothing reached the tower or the screen |
+| **Rotation at 1×** | 6 moments in 37s, two board turns, **15.0s apart** |
+| **Rotation at 4×** | 11 moments in 18s — 3.8× the playback rate — two board turns, still **15.0s apart** |
+| **Tap** | panel reads *Bench Advertiser A*, "A pitch-side hoarding · 1 of 3 taking turns", artwork served from the bucket |
+| **Destination** | `Shop example.com` → `https://example.com/a` — that advertiser's own address, not a neighbour's. One anchor in the panel, `target="_blank"`, `rel="noopener noreferrer sponsored"` |
+| **Held while the board turned** | 20s later the board behind had moved to Advertiser B; the panel still held A and A's address. Playback advanced 8 moments underneath it |
+| **Close** | panel gone, replay carried on from moment 10 to 11, still 1×, six boards still there |
+| **Expiry** | an advert whose `ends_at` has passed is **not served at all** |
+| **Switched off** | `active = false` is **not served at all** |
+| **No artwork** | a text-only advert paints its words on its colour and is **not tappable** — rendered as a `<span>`, no tab stop |
+| **Empty playlist** | the tower and the raised screen show their unsold face, announced as "an empty advertising face", with no tap target |
+
+Exactly **one** tappable board on that screen, and it was the right one.
+
+The admin API's refusals were checked the same way, each with the message it
+gives: `http://` and `javascript:` destinations, a board name that does not
+exist, a button word of its own, a weight of 0, a missing sponsor, and a
+campaign that ends before it starts. An attempt to set `impressions` through
+the admin API is rejected and the stored figure does not move.
 
 ---
 
