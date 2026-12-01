@@ -260,6 +260,99 @@ the admin API is rejected and the stored figure does not move.
 
 ---
 
+## Merge and deploy — the handoff
+
+**PR [#39](https://github.com/OlayinkaAkingbade/club-empire/pull/39), head
+`6582e92`, base `main`.** Local and `origin/pitch-presentation` are the same
+commit. CI: **2 passing, 0 failing, 0 pending**, mergeable **CLEAN**. Still a
+draft; auto-merge off, auto-fix off.
+
+### No SQL on the day
+
+**116 is already applied to both databases.** Nothing in this release runs SQL
+at deploy time. Do not re-apply it: the columns exist, and a second run would
+drop and recreate `take_adverts` for no reason.
+
+### The window still applies, for a different reason
+
+110 and 113 needed a window because they took **locks** on `matches`. This one
+takes no locks at all — the remaining action is a push to `main`, which the
+Vercel project is wired to, so it ships to real managers and **restarts the
+functions that serve live matches and run the scheduler**. That is the reason
+here, and it is a weaker one than a lock: a deployment swap is brief and the
+match page retries its poll. It is still not worth doing while a kickoff is
+being claimed.
+
+Same three conditions, same gate, read-only, run it on **production**:
+
+```sql
+with w as (
+  select
+    (select count(*) from matches
+      where status in ('live','in_progress'))::int as live_now,
+    (select count(*) from matches
+      where status = 'scheduled' and match_date < now())::int as overdue,
+    (select min(match_date) from matches
+      where status = 'scheduled' and match_date > now()) as next_off
+),
+wv as (
+  select w.*,
+    case when w.next_off is null then null
+         else floor(extract(epoch from (w.next_off - now())) / 60)::int
+    end as mins
+    from w
+)
+select '>>> WINDOW VERDICT' as row_kind,
+       case when live_now = 0 and overdue = 0 and coalesce(mins, 999) >= 25
+            then 'OPEN' else 'HOLD' end as item,
+       'live ' || live_now || ', overdue ' || overdue
+         || ', next kickoff in ' || coalesce(mins::text, 'none') || ' min' as detail
+  from wv;
+```
+
+Must read **OPEN**. Re-read it if time has passed before you merge.
+
+### The steps
+
+1. Window verdict on production reads **OPEN**.
+2. Take PR #39 out of draft and merge it to `main`.
+3. Vercel deploys from the push. Wait for it to finish.
+4. Open a match on `www.tactixfm.com` on a phone. The boards should look
+   exactly as they do today — words on colours, nothing tappable — because
+   **production has no advert with artwork or a destination yet**. That is the
+   correct result, and it is the whole of the post-deploy check for existing
+   behaviour. Opening a match counts impressions, which is normal traffic.
+5. Go to `/admin/adverts` and add the first real advertiser. If `/admin`
+   already shows you the numbers, this screen will work the same way; if it
+   404s, `ALERT_MANAGER_ID` is not set on production and that is the fix.
+
+### Rollback
+
+1. **Revert the merge and redeploy.** This is the whole rollback for anything
+   the boards do wrong. The old code ignores the four columns entirely, so the
+   data can stay.
+2. Only if the database itself misbehaves: **step 1 of `116_ROLLBACK.sql`** —
+   the function alone, back to its 047 body with 047's grants.
+3. Only if the columns must go: step 2, which is commented out so it cannot be
+   run by accident. **Export first**; the SELECT is in the file. The bucket is
+   never dropped.
+
+### What merging actually ships
+
+Nine commits, not just the advertising work. The visual release you approved
+goes with it: the Tactix palette and precinct, the advertising structures,
+goal nets, fixture-by-fixture weather, the rotation, the advert panel and the
+far board's alignment. Plus `/dev/pitch`, which stays reachable and unlisted
+as it already is.
+
+**No test advertisers and no bench settings are in it.** Checked rather than
+assumed: no bench account id, no `ALERT_MANAGER_ID` value and no test advert
+anywhere in the tracked tree; `.env.local` is untracked; the four bench test
+adverts were deleted and the bench has none left. The only "Bench Advertiser"
+string in the repository is the sentence above describing the test.
+
+---
+
 ## Release order
 
 Either half can go first — this is deliberate, and it is why there is no
