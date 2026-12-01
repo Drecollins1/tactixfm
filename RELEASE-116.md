@@ -1,8 +1,33 @@
 # Release 116 — selling the advertising boards
 
-Branch `pitch-presentation`. **Nothing here has been applied to production, and
-nothing has been merged or deployed.** The bench has the storage bucket and
-nothing else yet; migration 116 has not been run anywhere.
+Branch `pitch-presentation`. **The application has not been merged or
+deployed.**
+
+> ## Status, 1 December 2026 — the database half is already on PRODUCTION
+>
+> `116_an_advert_can_carry_artwork_a_link_and_a_board.sql` was run on
+> **production (`wsqkmdopnqsipteswngx`)**, intended for the bench. It has not
+> been rolled back. The bench did not have it at the time of writing.
+>
+> **It is inert.** The columns are nullable with no backfill, so every existing
+> row is NULL in all four; the code deployed on `main` does not know they exist
+> and reads `href`, which is NULL everywhere. No board became a link, no
+> artwork appeared, no row changed.
+>
+> **The ACL survived the drop** — the one real danger. Verified on production:
+> `anon` false, `authenticated` false, `service_role` true.
+>
+> So the release order below is partly done, out of order. What remains:
+>
+> 1. run 116 on the **bench** and walk the eight journey checks there
+> 2. merge and deploy the application
+> 3. production needs **no further SQL** — it already has it; re-run
+>    `116_VERIFY_APPLIED.sql` there once before relying on it
+>
+> Telling the two projects apart in the SQL editor, since nothing on screen
+> says which you are in: `select end_date from public.seasons where is_active`.
+> The bench answers `2026-11-15 10:00:00+00`; production answered
+> `2026-12-06 23:59:00+00`.
 
 ---
 
