@@ -30,8 +30,9 @@ import {
 } from '../../../lib/pitchMotion'
 import { STAGE_W, STAGE_H, project, lift, ballColour, corners } from '../../../lib/pitchView'
 import {
-  type Advert, type Board, boardsFor, linkOf, VACANT,
+  type Advert, type Board, type SlotId, boardsFor, VACANT,
 } from '../../../lib/pitchAds'
+import { elapsed as adElapsed, showing } from '../../../lib/adRotation'
 import {
   type Weather, LOOK, drawRain, drawWet, prefersReducedMotion,
 } from '../../../lib/pitchWeather'
@@ -136,6 +137,12 @@ export interface PitchStageProps {
   swapped: boolean
   adverts?: Advert[]
   /**
+   * SAMPLE CONFIGURATION, AND NOTHING ELSE USES IT. The development pitch
+   * passes playlists in directly so a rotation can be shown without a single
+   * row of production advertising being touched. The live page never sets it.
+   */
+  adPlaylists?: Partial<Record<SlotId, Advert[]>>
+  /**
    * Presentation only (see lib/pitchWeather.ts). Derived from the fixture's
    * own id so it is the same on every refresh and every replay, and read by
    * nothing that decides a result.
@@ -196,14 +203,16 @@ function artwork(src: string | null | undefined): HTMLImageElement | null {
  * own dark colours, not an advertiser's, and the link layer in the page
  * gives it no href -- an empty space must not send anybody anywhere.
  */
-function drawBoard(ctx: CanvasRenderingContext2D, b: Board, now: number) {
+function paintFace(
+  ctx: CanvasRenderingContext2D, b: Board, ad: Advert | null, alpha: number,
+) {
   const q = b.quad
-  const ad = b.ad
   const vacant = !ad
   const w = b.box.w
   const h = b.box.h
 
   ctx.save()
+  ctx.globalAlpha = alpha
   ctx.beginPath()
   ctx.moveTo(q[0][0], q[0][1])
   for (let i = 1; i < q.length; i++) ctx.lineTo(q[i][0], q[i][1])
@@ -234,8 +243,32 @@ function drawBoard(ctx: CanvasRenderingContext2D, b: Board, now: number) {
     ctx.fillText(text, b.box.x + w / 2, b.box.y + h / 2 + 1)
   }
   ctx.restore()
+}
+
+/**
+ * THE BOARD, WITH WHICHEVER OF ITS ADVERTS IS UP.
+ *
+ * `at` is elapsed VISIBLE time from lib/adRotation -- not the match clock,
+ * and not the simulation's. The rotation is therefore unaffected by watching
+ * a replay at 2x or 4x, and it stops while the tab is hidden. `showing` is
+ * the same function the clickable layer runs, so what is painted here and
+ * what a tap opens are by construction the same advert.
+ *
+ * The dissolve paints the outgoing advert at full strength and the incoming
+ * one over it, which is cheaper than two alpha passes and, at this size,
+ * indistinguishable from one. A playlist of one never dissolves, and nor does
+ * anything for a viewer who has asked for less motion: `showing` hands back
+ * mix: 1 and there is nothing to fade.
+ */
+function drawBoard(
+  ctx: CanvasRenderingContext2D, b: Board, at: number, reduced: boolean,
+) {
+  const s = showing(b.ads, at, reduced)
+  if (s.out) paintFace(ctx, b, s.out, 1)
+  paintFace(ctx, b, s.ad, s.out ? s.mix : 1)
 
   // the frame, drawn on the quad so the trapezoid reads as a board in space
+  const q = b.quad
   ctx.strokeStyle = 'rgba(0,0,0,0.5)'
   ctx.lineWidth = 1.5
   ctx.beginPath()
@@ -243,7 +276,6 @@ function drawBoard(ctx: CanvasRenderingContext2D, b: Board, now: number) {
   for (let i = 1; i < q.length; i++) ctx.lineTo(q[i][0], q[i][1])
   ctx.closePath()
   ctx.stroke()
-  void now
 }
 
 /**
@@ -258,7 +290,9 @@ function drawBoard(ctx: CanvasRenderingContext2D, b: Board, now: number) {
 function drawGround(
   ctx: CanvasRenderingContext2D,
   boards: Board[],
-  now: number,
+  /** elapsed VISIBLE time, which is what turns the advert playlists */
+  adAt: number,
+  reduced: boolean,
   weather: Weather,
   seed: number,
 ) {
@@ -287,7 +321,7 @@ function drawGround(
 
   for (const b of boards) {
     if (b.slot === 'far' || b.slot === 'city-left' || b.slot === 'city-right') {
-      drawBoard(ctx, b, now)
+      drawBoard(ctx, b, adAt, reduced)
     }
   }
   drawHoardingFrame(ctx, weather, boards)
@@ -486,12 +520,12 @@ function drawGround(
   }
 
   // ---- the near board, closest to the camera, drawn over the turf edge
-  for (const b of boards) if (b.slot === 'near') drawBoard(ctx, b, now)
+  for (const b of boards) if (b.slot === 'near') drawBoard(ctx, b, adAt, reduced)
 }
 
 export default function PitchStage({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
-  homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], mode = 'slide', weather = 'sunny', sceneSeed = null,
+  homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], adPlaylists, mode = 'slide', weather = 'sunny', sceneSeed = null,
   homeTactic, awayTactic, homeLineup, awayLineup, playAccount = false, ended = false,
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
@@ -515,13 +549,13 @@ export default function PitchStage({
 
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
-    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic, weather, sceneSeed,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts, adPlaylists, mode, homeTactic, awayTactic, weather, sceneSeed,
     homeLineup, awayLineup, playAccount, ended,
     offset: now - Date.now(),
   })
   live.current = {
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
-    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic, weather, sceneSeed,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts, adPlaylists, mode, homeTactic, awayTactic, weather, sceneSeed,
     homeLineup, awayLineup, playAccount, ended,
     offset: now - Date.now(),
   }
@@ -913,8 +947,16 @@ export default function PitchStage({
 
       drawGround(
         ctx,
-        boardsFor(L.adverts),
-        Date.now() + L.offset,
+        boardsFor(L.adverts, L.adPlaylists),
+        /*
+          THE ADVERT CLOCK, which is deliberately not any of the three other
+          clocks in this loop. Not `nowAt`, which the replay compresses; not
+          `performance.now()`, which keeps running in a hidden tab; and not
+          the simulation's. Fifteen seconds of advertising has to be fifteen
+          seconds of somebody watching.
+        */
+        adElapsed(),
+        reduced.current,
         L.weather,
         seedOf(L.sceneSeed),
       )

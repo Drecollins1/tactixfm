@@ -33,6 +33,12 @@ export type Advert = {
   href?: string | null
   /** optional artwork, drawn to fill the board instead of the flat colour */
   image?: string | null
+  /**
+   * The word on the button in the advert panel: 'Visit' unless the advertiser
+   * is selling something, in which case 'Shop'. It is only ever a word -- the
+   * destination is `href` and nothing here can change it.
+   */
+  cta?: string | null
 }
 
 export type SlotId = 'far' | 'near' | 'city-left' | 'city-right'
@@ -43,8 +49,12 @@ export type Board = {
   quad: [number, number][]
   /** the axis-aligned box that covers it, which is what the link sits on */
   box: { x: number; y: number; w: number; h: number }
-  /** null when the slot is vacant */
-  ad: Advert | null
+  /**
+   * THE PLAYLIST ON THIS FACE, in the order it takes turns. Empty means the
+   * slot is vacant; one entry means a static board that never changes. The
+   * turning of it belongs to lib/adRotation.ts -- this is only the list.
+   */
+  ads: Advert[]
 }
 
 /** What a vacant board says. It is never a link. */
@@ -138,29 +148,50 @@ export function slots(): { slot: SlotId; quad: [number, number][] }[] {
   ]
 }
 
-/**
- * Put the adverts the server gave us into the slots.
- *
- * The far board is the biggest and the most watched, so it gets the first
- * advert. Whatever is left over fills the near board and then the two city
- * boards. Slots with nothing to show come back with `ad: null` and are
- * painted as vacant.
- *
- * Deterministic in the order the server returned, so the same viewing shows
- * the same board in the same place rather than shuffling under the viewer.
- */
-export function boardsFor(adverts: Advert[] | undefined | null): Board[] {
-  const list = (Array.isArray(adverts) ? adverts.filter(Boolean) : []).map((a) => {
+/** the order slots are dealt into, best board first */
+const DEAL: SlotId[] = ['far', 'city-left', 'city-right', 'near']
+
+function dressed(adverts: Advert[] | undefined | null): Advert[] {
+  return (Array.isArray(adverts) ? adverts.filter(Boolean) : []).map((a) => {
     // the destination and the artwork come from the one config source; an
     // advert may also carry them itself, and its own values win
     const extra = LINKS[(a.sponsor || '').trim()] || {}
     return { ...a, href: a.href ?? extra.href ?? null, image: a.image ?? extra.image ?? null }
   })
-  return slots().map((s, i) => ({
+}
+
+/**
+ * Put the adverts the server gave us into the slots, as PLAYLISTS.
+ *
+ * A face holds a list that takes turns rather than one advert, so the dealing
+ * goes round the four slots and then round again: the far board is the
+ * biggest and the most watched so it takes the first advert, the two
+ * hoardings take the next two, the near board the fourth, and a fifth advert
+ * starts a second turn on the far board. `take_adverts` already returns
+ * least-shown first, so the dealing spreads the least-shown adverts across
+ * the best faces instead of burying them behind a longer playlist.
+ *
+ * Deterministic in the order the server returned, so the same viewing shows
+ * the same advert on the same face at the same moment rather than shuffling
+ * under the viewer.
+ *
+ * `playlists` overrides a slot outright, and is how the development pitch
+ * shows a rotation without any of it touching production advertising. It is
+ * not read anywhere in the live path.
+ */
+export function boardsFor(
+  adverts: Advert[] | undefined | null,
+  playlists?: Partial<Record<SlotId, Advert[]>>,
+): Board[] {
+  const list = dressed(adverts)
+  const dealt: Record<string, Advert[]> = { far: [], near: [], 'city-left': [], 'city-right': [] }
+  list.forEach((a, i) => { dealt[DEAL[i % DEAL.length]].push(a) })
+
+  return slots().map((s) => ({
     slot: s.slot,
     quad: s.quad,
     box: box(s.quad),
-    ad: list[i] ?? null,
+    ads: playlists?.[s.slot] ? dressed(playlists[s.slot]) : dealt[s.slot],
   }))
 }
 
@@ -177,13 +208,37 @@ export function linkOf(ad: Advert | null): string | null {
   return href
 }
 
-/** What a screen reader should say for a board. */
-export function labelOf(ad: Advert | null): string {
+/** The advertiser's name, or something honest when there isn't one. */
+export function nameOf(ad: Advert | null): string {
+  return (ad?.sponsor || '').trim() || 'an advertiser'
+}
+
+/**
+ * Is there anything in the advert panel this board has not already shown?
+ *
+ * Artwork there is room to see properly, or a destination to offer. An advert
+ * that is a colour and four words going nowhere is not worth a tap -- and on
+ * production today that is every advert, because `adverts` has no column for
+ * either. Those boards therefore stay exactly as they have always been: paint
+ * on a canvas, announced but not interactive.
+ */
+export function openable(ad: Advert | null): boolean {
+  return !!ad && !!(ad.image || linkOf(ad))
+}
+
+/**
+ * What a screen reader should say for a board.
+ *
+ * Tapping an openable board opens the advert's own panel rather than leaving
+ * the game, so that is what the label promises -- and a board that is not
+ * openable promises nothing, because a label that says "opens the advert" on
+ * something with no tab stop and no handler is a lie told to exactly the
+ * people least able to check it.
+ */
+export function labelOf(ad: Advert | null, count = 1, index = 0): string {
   if (!ad) return `${VACANT}. This advertising board is empty.`
-  const name = (ad.sponsor || '').trim() || 'an advertiser'
-  return linkOf(ad)
-    ? `Advertisement: ${name}. Opens in a new tab.`
-    : `Advertisement: ${name}.`
+  const of = count > 1 ? `, ${index + 1} of ${count} taking turns` : ''
+  return `Advertisement: ${nameOf(ad)}${of}.${openable(ad) ? ' Opens the advert.' : ''}`
 }
 
 export { STAGE_W, STAGE_H }
