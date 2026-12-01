@@ -28,7 +28,18 @@ import { useEffect, useRef } from 'react'
 import {
   type Moment, W, H, clampN, lerp, ballAt, chainAt, traitsOf, targetsAt, follow, spot, keyOf,
 } from '../../../lib/pitchMotion'
-import { STAGE_W, STAGE_H, project, lift, ballColour } from '../../../lib/pitchView'
+import { STAGE_W, STAGE_H, project, lift, ballColour, corners } from '../../../lib/pitchView'
+import {
+  type Advert, type Board, type SlotId, boardsFor, VACANT,
+} from '../../../lib/pitchAds'
+import { elapsed as adElapsed, showing } from '../../../lib/adRotation'
+import {
+  type Weather, LOOK, drawRain, drawWet, prefersReducedMotion,
+} from '../../../lib/pitchWeather'
+import {
+  drawSky, drawSkyline, drawGroundAndPrecinct, drawCity,
+  drawHoardingLegs, drawHoardingFrame, drawStructureFrames, seedOf,
+} from '../../../lib/pitchCity'
 /**
  * The account player (chat 44). It owns the ball and the twenty-two when
  * the engine has written an account for the minute.
@@ -124,7 +135,21 @@ export interface PitchStageProps {
   homeTactic?: string | null
   awayTactic?: string | null
   swapped: boolean
-  adverts?: { id: string; sponsor: string; body: string; bg: string; fg: string }[]
+  adverts?: Advert[]
+  /**
+   * SAMPLE CONFIGURATION, AND NOTHING ELSE USES IT. The development pitch
+   * passes playlists in directly so a rotation can be shown without a single
+   * row of production advertising being touched. The live page never sets it.
+   */
+  adPlaylists?: Partial<Record<SlotId, Advert[]>>
+  /**
+   * Presentation only (see lib/pitchWeather.ts). Derived from the fixture's
+   * own id so it is the same on every refresh and every replay, and read by
+   * nothing that decides a result.
+   */
+  weather?: Weather
+  /** the fixture's id, which seeds the skyline so one match keeps one city */
+  sceneSeed?: string | null
   /**
    * 'slide' interpolates across the whole minute between two moments, which
    * is what shipped. 'highlight' shows the last few seconds before the moment
@@ -151,14 +176,171 @@ const SAYS: Record<string, string> = {
 const GOALS = ['goal', 'own_goal', 'penalty_goal']
 const SHOTS = ['shot_saved', 'shot_missed', 'shot_blocked', 'penalty_missed', ...GOALS]
 
-/** the turf, its markings and the boards: everything that never moves */
+/**
+ * Artwork, loaded once and kept. A board with a picture on it draws the
+ * picture; a board without one draws its colours and its words. Nothing waits
+ * on a download -- until the image is there the board paints as it would have
+ * done anyway, so a slow or missing file costs the match nothing.
+ */
+const art = new Map<string, HTMLImageElement | null>()
+function artwork(src: string | null | undefined): HTMLImageElement | null {
+  if (!src) return null
+  if (art.has(src)) return art.get(src) ?? null
+  if (typeof Image === 'undefined') return null
+  const img = new Image()
+  img.decoding = 'async'
+  img.onerror = () => art.set(src, null)
+  img.src = src
+  art.set(src, img)
+  return img
+}
+
+/**
+ * One advertising board, painted into its own quad so it keeps the pitch's
+ * perspective rather than sitting flat on the glass.
+ *
+ * A VACANT BOARD SAYS SO AND GOES NO FURTHER. It is painted in the ground's
+ * own dark colours, not an advertiser's, and the link layer in the page
+ * gives it no href -- an empty space must not send anybody anywhere.
+ */
+function paintFace(
+  ctx: CanvasRenderingContext2D, b: Board, ad: Advert | null, alpha: number,
+) {
+  const q = b.quad
+  const vacant = !ad
+  const w = b.box.w
+  const h = b.box.h
+
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.beginPath()
+  ctx.moveTo(q[0][0], q[0][1])
+  for (let i = 1; i < q.length; i++) ctx.lineTo(q[i][0], q[i][1])
+  ctx.closePath()
+  ctx.clip()
+
+  ctx.fillStyle = vacant ? 'rgba(14,22,28,0.92)' : (ad!.bg || '#101820')
+  ctx.fillRect(b.box.x, b.box.y, w, h)
+
+  const img = vacant ? null : artwork(ad!.image)
+  if (img && img.complete && img.naturalWidth > 0) {
+    // fill the board, cropping rather than squashing the advertiser's artwork
+    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight)
+    const dw = img.naturalWidth * scale
+    const dh = img.naturalHeight * scale
+    ctx.drawImage(img, b.box.x + (w - dw) / 2, b.box.y + (h - dh) / 2, dw, dh)
+  } else {
+    const text = vacant ? VACANT : (ad!.body || ad!.sponsor || '')
+    ctx.fillStyle = vacant ? 'rgba(150,170,182,0.70)' : (ad!.fg || '#F3F6F8')
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    let size = Math.min(30, h * 0.62)
+    ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
+    while (ctx.measureText(text).width > w - 18 && size > 7) {
+      size -= 0.5
+      ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
+    }
+    ctx.fillText(text, b.box.x + w / 2, b.box.y + h / 2 + 1)
+  }
+  ctx.restore()
+}
+
+/**
+ * THE BOARD, WITH WHICHEVER OF ITS ADVERTS IS UP.
+ *
+ * `at` is elapsed VISIBLE time from lib/adRotation -- not the match clock,
+ * and not the simulation's. The rotation is therefore unaffected by watching
+ * a replay at 2x or 4x, and it stops while the tab is hidden. `showing` is
+ * the same function the clickable layer runs, so what is painted here and
+ * what a tap opens are by construction the same advert.
+ *
+ * The dissolve paints the outgoing advert at full strength and the incoming
+ * one over it, which is cheaper than two alpha passes and, at this size,
+ * indistinguishable from one. A playlist of one never dissolves, and nor does
+ * anything for a viewer who has asked for less motion: `showing` hands back
+ * mix: 1 and there is nothing to fade.
+ */
+function drawBoard(
+  ctx: CanvasRenderingContext2D, b: Board, at: number, reduced: boolean,
+) {
+  const s = showing(b.ads, at, reduced)
+  if (s.out) paintFace(ctx, b, s.out, 1)
+  paintFace(ctx, b, s.ad, s.out ? s.mix : 1)
+
+  // the frame, drawn on the quad so the trapezoid reads as a board in space
+  const q = b.quad
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)'
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  ctx.moveTo(q[0][0], q[0][1])
+  for (let i = 1; i < q.length; i++) ctx.lineTo(q[i][0], q[i][1])
+  ctx.closePath()
+  ctx.stroke()
+}
+
+/**
+ * THE SCENERY AND THE BOARDS, in the order a camera sees them.
+ *
+ * Sky, then the city behind the ground, then the stands in the wedges either
+ * side, then the hoarding behind the far goal -- and only then the turf. The
+ * ordering is the safety rule as much as the picture: everything that is not
+ * football is painted BEFORE the playing surface, so no amount of wrong
+ * geometry in the scenery can ever end up on top of a player or a marking.
+ */
 function drawGround(
   ctx: CanvasRenderingContext2D,
-  adverts: PitchStageProps['adverts'],
-  now: number,
+  boards: Board[],
+  /** elapsed VISIBLE time, which is what turns the advert playlists */
+  adAt: number,
+  reduced: boolean,
+  weather: Weather,
+  seed: number,
 ) {
+  const look = LOOK[weather]
+  const c = corners()
+
   ctx.fillStyle = '#0B1712'
   ctx.fillRect(0, 0, STAGE_W, STAGE_H)
+
+  /*
+    THE PLACE THE GROUND STANDS IN, back to front: sky, a distant skyline,
+    the landscaped ground, the concourse round the pitch, the city either
+    side, and the posts the two hoardings stand on. Then the hoarding faces
+    and the far board, and the frames round the hoardings last so the faces
+    sit inside them.
+
+    All of it is above this line in the function and the turf is below it,
+    which is the guarantee that none of it can end up over a player.
+  */
+  const horizon = c.farLeft.y - 6
+  drawSky(ctx, weather, horizon)
+  drawSkyline(ctx, weather, seed, horizon)
+  drawGroundAndPrecinct(ctx, weather, seed, c)
+  drawCity(ctx, weather, seed, c)
+  drawHoardingLegs(ctx, weather, boards)
+
+  /*
+    EVERY FACE EXCEPT THE NEAR BOARD, which is nearer the camera than the turf
+    and is therefore painted after it, further down.
+
+    A STRUCTURE WITH NOTHING BOOKED ON IT IS LEFT ALONE. drawCity has already
+    given it an unsold face -- dark, with a flash of light and a gold frame --
+    and that is a better answer than painting "ADVERTISE HERE" autofitted into
+    thirty-six units of width, which comes out at about seven pixels on a
+    phone. `filled` is the ones that did get painted, so the gold frame goes
+    back round those and only those.
+  */
+  const filled = new Set<string>()
+  for (const b of boards) {
+    if (b.slot === 'near') continue
+    if (b.slot === 'tower-left' || b.slot === 'screen-right') {
+      if (!b.ads.length) continue
+      filled.add(b.slot)
+    }
+    drawBoard(ctx, b, adAt, reduced)
+  }
+  drawHoardingFrame(ctx, weather, boards)
+  drawStructureFrames(ctx, weather, c, filled)
 
   /**
    * THE BOARDS, behind the far touchline.
@@ -175,38 +357,12 @@ function drawGround(
    * at a time anyway, so this is also the more honest picture. They simply
    * come round faster to make up for showing one at once.
    */
-  if (adverts && adverts.length > 0) {
-    const left = project(0, -2)
-    const right = project(W, -2)
-    const height = 40
-    const top = left.y - height - 7
-    const span = right.x - left.x
-    const ad = adverts[Math.floor(now / 4200) % adverts.length]
-
-    ctx.fillStyle = ad.bg
-    ctx.fillRect(left.x, top, span, height)
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)'
-    ctx.lineWidth = 1.5
-    ctx.strokeRect(left.x, top, span, height)
-
-    ctx.fillStyle = ad.fg
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    let size = 30
-    ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
-    while (ctx.measureText(ad.body).width > span - 24 && size > 10) {
-      size -= 0.5
-      ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
-    }
-    ctx.fillText(ad.body, left.x + span / 2, top + height / 2 + 1)
-  }
-
   // ---- the turf ------------------------------------------------------
   const fl = project(0, 0)
   const fr = project(W, 0)
   const nr = project(W, H)
   const nl = project(0, H)
-  ctx.fillStyle = '#2E7D3A'
+  ctx.fillStyle = look.turf
   ctx.beginPath()
   ctx.moveTo(fl.x, fl.y)
   ctx.lineTo(fr.x, fr.y)
@@ -218,7 +374,7 @@ function drawGround(
   // mown stripes run along the pitch, so they converge with it
   ctx.save()
   ctx.clip()
-  ctx.fillStyle = '#2A7335'
+  ctx.fillStyle = look.turfStripe
   for (let i = 0; i < 8; i += 2) {
     const a = project((i * W) / 8, 0)
     const b = project(((i + 1) * W) / 8, 0)
@@ -233,6 +389,22 @@ function drawGround(
     ctx.fill()
   }
   ctx.restore()
+
+  /*
+    THE LIGHT OF THE DAY.
+
+    One wash over the ground and the scenery, and it stops here: the
+    markings, the goals, the players and the ball are all drawn after it, so
+    nothing anybody has to see clearly is tinted. Warm and barely there in
+    the sun, cool and a little heavier in the rain. This is the thing that
+    makes the two conditions tell apart at a glance on a phone, where the
+    difference in the grass alone is too small to notice.
+  */
+  ctx.fillStyle = look.cast
+  ctx.fillRect(0, 0, STAGE_W, STAGE_H)
+
+  // a wet pitch, under the markings so it never softens a line
+  drawWet(ctx, weather, c)
 
   // ---- markings ------------------------------------------------------
   ctx.strokeStyle = 'rgba(255,255,255,0.8)'
@@ -263,38 +435,120 @@ function drawGround(
   }
   ctx.stroke()
 
-  // ---- goals ---------------------------------------------------------
+  // ---- goals, with netting -------------------------------------------
+  /*
+    A GOAL HAS A BACK TO IT.
+
+    What was here was a flat pane across the goalmouth with a 10% white wash:
+    correct posts, no goal. A goal is a box -- a mouth on the goal line and a
+    second, smaller frame set back behind it -- and the net is the mesh
+    stretched between the two. Drawing both frames and joining the corners is
+    all the depth this view needs, and it is the thing that makes the ball
+    look as though it has gone IN rather than past.
+
+    DEPTH goes outwards from the pitch, which is -x at the left goal and +x at
+    the right, so the back frame is projected from a point off the field. The
+    mesh is drawn thin and faint: it must read as a net at a glance and still
+    leave a ball in front of it perfectly visible, which is the whole reason
+    the old flat pane was only 10% white.
+  */
   for (const end of [0, W] as const) {
-    const postTop = project(end, H / 2 - 30)
-    const postBot = project(end, H / 2 + 30)
-    const height = 26
+    const out = end === 0 ? -1 : 1
+    const DEPTH = 15           // how far the goal reaches back, in pitch units
+    const HEIGHT = 26          // the crossbar, in the same units lift() takes
+    const BACK = 0.82          // the back frame sits a little lower on screen
+
+    const mouthTop = project(end, H / 2 - 30)
+    const mouthBot = project(end, H / 2 + 30)
+    const backTop = project(end + out * DEPTH, H / 2 - 27)
+    const backBot = project(end + out * DEPTH, H / 2 + 27)
+
+    const mTopHi = lift(mouthTop, HEIGHT)
+    const mBotHi = lift(mouthBot, HEIGHT)
+    const bTopHi = lift(backTop, HEIGHT * BACK)
+    const bBotHi = lift(backBot, HEIGHT * BACK)
+
+    // the net itself: a pale wash over the whole box, then the mesh
+    ctx.save()
+    ctx.beginPath()
+    ctx.moveTo(mouthTop.x, mTopHi)
+    ctx.lineTo(backTop.x, bTopHi)
+    ctx.lineTo(backBot.x, bBotHi)
+    ctx.lineTo(mouthBot.x, mBotHi)
+    ctx.lineTo(mouthBot.x, mouthBot.y)
+    ctx.lineTo(backBot.x, backBot.y)
+    ctx.lineTo(backTop.x, backTop.y)
+    ctx.lineTo(mouthTop.x, mouthTop.y)
+    ctx.closePath()
+    ctx.fillStyle = 'rgba(236,244,248,0.10)'
+    ctx.fill()
+    ctx.clip()
+
+    ctx.strokeStyle = 'rgba(236,244,248,0.26)'
+    ctx.lineWidth = 0.7
+    // the strings running back from the mouth to the stanchion
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6
+      const fx = mouthTop.x + (mouthBot.x - mouthTop.x) * t
+      const fyTop = mTopHi + (mBotHi - mTopHi) * t
+      const fyBot = mouthTop.y + (mouthBot.y - mouthTop.y) * t
+      const bx = backTop.x + (backBot.x - backTop.x) * t
+      const byTop = bTopHi + (bBotHi - bTopHi) * t
+      const byBot = backTop.y + (backBot.y - backTop.y) * t
+      ctx.beginPath(); ctx.moveTo(fx, fyTop); ctx.lineTo(bx, byTop); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(fx, fyBot); ctx.lineTo(bx, byBot); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(bx, byTop); ctx.lineTo(bx, byBot); ctx.stroke()
+    }
+    // and the courses running across it
+    for (let i = 0; i <= 4; i++) {
+      const t = i / 4
+      const y1 = mTopHi + (mouthTop.y - mTopHi) * t
+      const y2 = mBotHi + (mouthBot.y - mBotHi) * t
+      const y3 = bTopHi + (backTop.y - bTopHi) * t
+      const y4 = bBotHi + (backBot.y - bBotHi) * t
+      ctx.beginPath()
+      ctx.moveTo(mouthTop.x, y1)
+      ctx.lineTo(backTop.x, y3)
+      ctx.lineTo(backBot.x, y4)
+      ctx.lineTo(mouthBot.x, y2)
+      ctx.stroke()
+    }
+    ctx.restore()
+
+    // the frame last, so the woodwork is crisp over its own net
     ctx.strokeStyle = 'rgba(255,255,255,0.95)'
     ctx.lineWidth = 2.4
     ctx.beginPath()
-    ctx.moveTo(postTop.x, postTop.y)
-    ctx.lineTo(postTop.x, lift(postTop, height))
-    ctx.lineTo(postBot.x, lift(postBot, height))
-    ctx.lineTo(postBot.x, postBot.y)
+    ctx.moveTo(mouthTop.x, mouthTop.y)
+    ctx.lineTo(mouthTop.x, mTopHi)
+    ctx.lineTo(mouthBot.x, mBotHi)
+    ctx.lineTo(mouthBot.x, mouthBot.y)
     ctx.stroke()
-    // the net as a pane of mesh rather than a row of rungs: six uprights
-    // read as a ladder leaning on the goal, which is what it looked like
-    ctx.fillStyle = 'rgba(255,255,255,0.1)'
+    // the stanchion at the back, thinner because it is further away
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'
+    ctx.lineWidth = 1.3
     ctx.beginPath()
-    ctx.moveTo(postTop.x, postTop.y)
-    ctx.lineTo(postTop.x, lift(postTop, height))
-    ctx.lineTo(postBot.x, lift(postBot, height))
-    ctx.lineTo(postBot.x, postBot.y)
-    ctx.closePath()
-    ctx.fill()
+    ctx.moveTo(backTop.x, backTop.y)
+    ctx.lineTo(backTop.x, bTopHi)
+    ctx.lineTo(backBot.x, bBotHi)
+    ctx.lineTo(backBot.x, backBot.y)
+    ctx.stroke()
   }
+
+  // ---- the near board, closest to the camera, drawn over the turf edge
+  for (const b of boards) if (b.slot === 'near') drawBoard(ctx, b, adAt, reduced)
 }
 
 export default function PitchStage({
   prev, next, prevAt, nextAt, now, restartUntil, scored, ticker, pausedFor,
-  homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], mode = 'slide',
+  homeShape, awayShape, homeColor, awayColor, swapped, adverts = [], adPlaylists, mode = 'slide', weather = 'sunny', sceneSeed = null,
   homeTactic, awayTactic, homeLineup, awayLineup, playAccount = false, ended = false,
 }: PitchStageProps) {
   const canvas = useRef<HTMLCanvasElement | null>(null)
+
+  /** asked once: whether this viewer wants motion kept down */
+  const reduced = useRef(false)
+  useEffect(() => { reduced.current = prefersReducedMotion() }, [])
 
   /** where the ball has just been, for the tail behind a moving one */
   const trail = useRef<{ x: number; y: number }[]>([])
@@ -311,13 +565,13 @@ export default function PitchStage({
 
   const live = useRef({
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
-    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts, adPlaylists, mode, homeTactic, awayTactic, weather, sceneSeed,
     homeLineup, awayLineup, playAccount, ended,
     offset: now - Date.now(),
   })
   live.current = {
     prev, next, prevAt, nextAt, restartUntil, scored, ticker, pausedFor,
-    homeShape, awayShape, homeColor, awayColor, swapped, adverts, mode, homeTactic, awayTactic,
+    homeShape, awayShape, homeColor, awayColor, swapped, adverts, adPlaylists, mode, homeTactic, awayTactic, weather, sceneSeed,
     homeLineup, awayLineup, playAccount, ended,
     offset: now - Date.now(),
   }
@@ -707,7 +961,21 @@ export default function PitchStage({
       const turn = (x: number) => (L.swapped ? W - x : x)
 
 
-      drawGround(ctx, L.adverts, Date.now() + L.offset)
+      drawGround(
+        ctx,
+        boardsFor(L.adverts, L.adPlaylists),
+        /*
+          THE ADVERT CLOCK, which is deliberately not any of the three other
+          clocks in this loop. Not `nowAt`, which the replay compresses; not
+          `performance.now()`, which keeps running in a hidden tab; and not
+          the simulation's. Fifteen seconds of advertising has to be fifteen
+          seconds of somebody watching.
+        */
+        adElapsed(),
+        reduced.current,
+        L.weather,
+        seedOf(L.sceneSeed),
+      )
 
       /**
        * THE NET FLASHES where the goal went in. Drawn before the players, so
@@ -1210,6 +1478,16 @@ export default function PitchStage({
         ctx.font = "500 18px 'Barlow Semi Condensed', system-ui, sans-serif"
         ctx.fillText(`Play resumes in ${L.pausedFor}s`, STAGE_W / 2, STAGE_H / 2 + 22)
       }
+
+      /**
+       * THE RAIN GOES LAST, in front of everything, because that is where
+       * rain is. It is kept thin and sparse on purpose: it has to read as
+       * weather at a glance on a phone and still leave the ball and the
+       * twenty-two perfectly legible. Asked for reduced motion, the streaks
+       * are not drawn at all and the overcast wash carries the condition on
+       * its own.
+       */
+      drawRain(ctx, L.weather, STAGE_W, STAGE_H, Date.now() + L.offset, reduced.current)
 
       raf = requestAnimationFrame(step)
     }

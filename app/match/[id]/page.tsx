@@ -63,6 +63,9 @@ import { kickoffText } from '../../../lib/matchClock'
 import { useDeviceZone } from '../../../lib/useDeviceZone'
 import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
+import BoardLinks from './BoardLinks'
+import { type Advert, type SlotId } from '../../../lib/pitchAds'
+import { weatherFor, type Weather } from '../../../lib/pitchWeather'
 import EnableAlerts from '../../../components/EnableAlerts'
 import type { Sequence } from '../../../lib/engine/narrative'
 import {
@@ -400,12 +403,51 @@ export default function MatchPage() {
    * not with the two-second match poll -- otherwise one person watching one
    * half would count a sponsor forty-five impressions.
    */
-  const [adverts, setAdverts] = useState<
-    { id: string; sponsor: string; body: string; bg: string; fg: string }[]
-  >([])
+  /**
+   * THE WEATHER OVER THIS FIXTURE — presentation only.
+   *
+   * Derived from the fixture's own id and its round, so it is the same every
+   * time this match is opened: a refresh mid-game, a replay next week, two
+   * managers on different phones. Nothing stores it and nothing reads it
+   * except the drawing, so it cannot touch the simulation or the result.
+   *
+   * `?weather=sunny|rain` overrides it for review. It is a URL parameter and
+   * nothing else -- it changes what this one browser draws and is never sent
+   * anywhere.
+   */
+  const weather: Weather = useMemo(() => {
+    if (typeof window !== 'undefined') {
+      const want = new URLSearchParams(window.location.search).get('weather')
+      if (want === 'sunny' || want === 'rain') return want
+    }
+    return weatherFor(matchId, round)
+  }, [matchId, round])
+
+  const [adverts, setAdverts] = useState<Advert[]>([])
   useEffect(() => {
     let gone = false
-    fetch('/api/adverts?count=6')
+    /*
+      TWELVE, NOT SIX. There are six faces now, and each of them holds a
+      playlist rather than one advert -- six adverts cannot fill six boards
+      and still leave anything to take turns with.
+
+      WHAT THIS DOES TO IMPRESSIONS, said plainly because it is a real
+      change and nobody should find it in a report. The unit is untouched:
+      one advert served to one person opening one match is one impression.
+      But up to twelve adverts are now served per viewing instead of up to
+      six, so up to twelve rows get their +1 instead of six, and a given
+      advert will be credited more often than it was.
+
+      It also changes what `weight` does while there are twelve or fewer
+      live adverts: the function takes up to twelve, so every eligible
+      advert is served every time and weight only decides the ORDER they
+      come back in -- which is the order they are dealt onto boards, so it
+      still decides who gets the far board. Weight goes back to deciding
+      WHETHER an advert is served at all as soon as there are more than
+      twelve live. Twelve is also the function's own hard ceiling (047), so
+      this is the most the boards can ever ask for.
+    */
+    fetch('/api/adverts?count=12')
       .then((r) => r.json())
       .then((b) => {
         if (!gone && b?.ok) setAdverts(b.adverts ?? [])
@@ -415,6 +457,34 @@ export default function MatchPage() {
       gone = true
     }
   }, [])
+
+  /**
+   * ?sampleads=1 — THE SAMPLE ADVERTISERS, ON THIS SCREEN, IN DEVELOPMENT ONLY.
+   *
+   * The rotation and the advert panel cannot honestly be judged on a harness.
+   * They have to be driven here, with the real 1x/2x/4x controls and a real
+   * simulation underneath, and `public.adverts` has no column for artwork or a
+   * destination yet (ADVERT-SCHEMA-PROPOSAL.md) -- so there is nothing in the
+   * database that can make a board tappable to try it with.
+   *
+   * IT CANNOT EXIST IN A PRODUCTION BUILD. `process.env.NODE_ENV` is replaced
+   * by a literal at build time, so in production this reads `if (true) return`
+   * and the import below it is unreachable code that the bundler drops. The
+   * sample advertisers are never in a production chunk and this branch is
+   * never in a production browser -- which is checked by grepping the build
+   * output, not assumed.
+   */
+  const [sampleAds, setSampleAds] = useState<Partial<Record<SlotId, Advert[]>> | undefined>(undefined)
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production') return
+    if (!new URLSearchParams(window.location.search).has('sampleads')) return
+    let gone = false
+    import('../../../lib/devSampleAds')
+      .then((m) => { if (!gone) setSampleAds(m.samplePlaylists()) })
+      .catch(() => {})
+    return () => { gone = true }
+  }, [])
+
   const [stats, setStats] = useState<{ home: SideStats; away: SideStats } | null>(null)
 
   const [now, setNow] = useState<number>(Date.now())
@@ -1955,13 +2025,17 @@ export default function MatchPage() {
                   awayColor={awayKit}
                   swapped={halfTimeGone}
                   adverts={adverts}
+                  adPlaylists={sampleAds}
                   mode="sim"
                   playAccount={stage2}
                   homeLineup={homeLineup}
                   awayLineup={awayLineup}
                   homeTactic={homeTactic}
                   awayTactic={awayTactic}
+                  weather={weather}
+                  sceneSeed={matchId}
                 />
+                <BoardLinks adverts={adverts} playlists={sampleAds} />
                 </div>
                 </div>
 
@@ -2680,6 +2754,7 @@ export default function MatchPage() {
 
                 {replaying && (
                   <>
+                    <div className="ce-stage">
                     <PitchStage
                       prev={latest}
                       next={nextEvent}
@@ -2698,13 +2773,18 @@ export default function MatchPage() {
                       awayColor={awayKit}
                       swapped={halfTimeGone}
                       adverts={adverts}
+                      adPlaylists={sampleAds}
                       mode="sim"
                       playAccount={stage2}
                       homeLineup={homeLineup}
                   awayLineup={awayLineup}
                   homeTactic={homeTactic}
                       awayTactic={awayTactic}
+                      weather={weather}
+                      sceneSeed={matchId}
                     />
+                    <BoardLinks adverts={adverts} playlists={sampleAds} />
+                    </div>
                     {recent.length > 0 && (
                       <div className="ce-latest">
                         <p className="ce-latestlab">Latest event</p>

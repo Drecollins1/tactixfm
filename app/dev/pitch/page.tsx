@@ -18,6 +18,10 @@ import { useEffect, useRef, useState } from 'react'
 import Pitch from '../../match/[id]/Pitch'
 import PitchStage from '../../match/[id]/PitchStage'
 import type { Moment } from '../../../lib/pitchMotion'
+import type { Weather } from '../../../lib/pitchWeather'
+import BoardLinks from '../../match/[id]/BoardLinks'
+import type { Advert, SlotId } from '../../../lib/pitchAds'
+import { HOUSE, samplePlaylists } from '../../../lib/devSampleAds'
 
 const GAP = 4000
 
@@ -41,17 +45,21 @@ const RUN: Moment[] = [
   { minute: 45, type: 'half_time', team: null, player: null, commentary: 'Half time.' },
 ]
 
-/** the house boards 047 seeds, so the dev pitch shows what a real one will */
-const BOARDS = [
-  { id: '1', sponsor: 'Tactix FM', body: 'TACTIX FM · MANAGE YOUR CLUB', bg: '#0B1712', fg: '#E9A13B' },
-  { id: '2', sponsor: 'Tactix FM', body: 'BRING A FRIEND · TACTIX FM', bg: '#0B1712', fg: '#EDE7D9' },
-  { id: '3', sponsor: 'Tactix FM', body: 'THE WINDOW IS OPEN · MAKE AN OFFER', bg: '#132019', fg: '#7CF2A8' },
-  { id: '4', sponsor: 'Tactix FM', body: 'TEAM TALKS WIN POINTS', bg: '#132019', fg: '#EDE7D9' },
-  { id: '5', sponsor: 'Tactix FM', body: 'ADVERTISE HERE', bg: '#E9A13B', fg: '#0B1712' },
-  { id: '6', sponsor: 'Tactix FM', body: 'TRAIN HARD · PLAY SUNDAY', bg: '#0B1712', fg: '#5FB3F2' },
-]
 
 export default function DevPitch() {
+  const [weather, setWeather] = useState<Weather>('sunny')
+  const [linked, setLinked] = useState(true)
+  /*
+    THE ARRANGEMENT BEING JUDGED, slot by slot, from lib/devSampleAds.ts --
+    the same module the match page's `?sampleads=1` reads, so what is judged
+    here and what is judged on the real screen are the same adverts.
+
+    None of this reaches production. `playlists` is a development-only prop
+    and lib/pitchAds.ts still ships with no destinations and no artwork in it.
+  */
+  const playlists: Partial<Record<SlotId, Advert[]>> | undefined =
+    linked ? samplePlaylists() : undefined
+  const boards = HOUSE
   const [i, setI] = useState(0)
   const [now, setNow] = useState(Date.now())
   const startedAt = useRef(Date.now())
@@ -106,9 +114,59 @@ export default function DevPitch() {
             </button>
           ))}
         </div>
+        {/*
+          THE WEATHER PREVIEW. Presentation only: it changes what is drawn and
+          nothing else, which is why it can sit here as a plain toggle with no
+          consequences. On a real fixture the condition comes from the
+          fixture's own id and cannot be switched; `?weather=sunny|rain` on the
+          match page overrides it for review in the same way.
+        */}
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '0 0 0.6rem', flexWrap: 'wrap' }}>
+          <span style={{ color: '#869A8D', fontSize: 12 }}>Weather</span>
+          {(['sunny', 'rain'] as const).map((w) => (
+            <button
+              key={w}
+              onClick={() => setWeather(w)}
+              aria-pressed={weather === w}
+              style={{
+                background: weather === w ? '#E9A13B' : '#132019',
+                color: weather === w ? '#0B1712' : '#869A8D',
+                border: '1px solid #26372D', borderRadius: 3,
+                fontSize: 12, padding: '4px 10px', fontFamily: 'system-ui', cursor: 'pointer',
+              }}
+            >
+              {w === 'sunny' ? 'Sunny' : 'Rainy'}
+            </button>
+          ))}
+          <button
+            onClick={() => setLinked((v) => !v)}
+            aria-pressed={linked}
+            style={{
+              background: linked ? '#E9A13B' : '#132019',
+              color: linked ? '#0B1712' : '#869A8D',
+              border: '1px solid #26372D', borderRadius: 3,
+              fontSize: 12, padding: '4px 10px', fontFamily: 'system-ui', cursor: 'pointer',
+              marginLeft: 8,
+            }}
+          >
+            {linked ? 'Sample advertisers on' : 'Sample advertisers off'}
+          </button>
+        </div>
         <p style={{ color: '#869A8D', fontSize: 13, margin: '0 0 0.5rem' }}>
-          SIM — blue v white, the kits from Ola’s recording. Attacking v defensive.
+          SIM — 480px wide, which is exactly what the match page gives the pitch
+          on a 540px phone. Judge the scenery at this size.
         </p>
+        <p style={{ color: '#869A8D', fontSize: 12, margin: '0 0 0.5rem', lineHeight: 1.5 }}>
+          Six advertising faces, every one of them carrying something: three
+          sample advertisers on each side hoarding, three more on the tower and
+          three on the raised screen, 15 seconds each. The clock is real elapsed
+          time — so they do not speed up on a 2× or 4× replay and they stop
+          while this tab is in the background. The far board turns between two;
+          the near board holds one and stays still. Tap any of them to open the
+          advert that is showing. For the same thing on the real match screen,
+          add <code>?sampleads=1</code> to a match URL.
+        </p>
+        <div className="ce-stage" style={{ position: 'relative', width: 480, maxWidth: '100%' }}>
         <PitchStage
           mode="sim"
           homeTactic="attacking"
@@ -127,8 +185,13 @@ export default function DevPitch() {
           homeColor="#0000ff"
           awayColor="#FFFFFF"
           swapped={false}
-          adverts={BOARDS}
+          adverts={boards}
+          adPlaylists={playlists}
+          weather={weather}
+          sceneSeed="dev-preview"
         />
+        <BoardLinks adverts={boards} playlists={playlists} />
+        </div>
         <p style={{ color: '#869A8D', fontSize: 13, margin: '1.5rem 0 0.5rem' }}>
           HIGHLIGHT — the last few seconds before each moment, then a cut
         </p>
@@ -148,7 +211,10 @@ export default function DevPitch() {
           homeColor="#E9A13B"
           awayColor="#5FB3F2"
           swapped={false}
-          adverts={BOARDS}
+          adverts={boards}
+          adPlaylists={playlists}
+          weather={weather}
+          sceneSeed="dev-preview"
         />
         <p style={{ color: '#869A8D', fontSize: 13, margin: '1.5rem 0 0.5rem' }}>
           SLIDE — what ships today: the whole minute interpolated
@@ -191,7 +257,10 @@ export default function DevPitch() {
           homeColor="#E9A13B"
           awayColor="#5FB3F2"
           swapped={false}
-          adverts={BOARDS}
+          adverts={boards}
+          adPlaylists={playlists}
+          weather={weather}
+          sceneSeed="dev-preview"
         />
         <p style={{ color: '#869A8D', fontFamily: 'system-ui', fontSize: 13, margin: '1.25rem 0 0.5rem' }}>
           the flat pitch, for comparison
@@ -211,7 +280,7 @@ export default function DevPitch() {
           homeColor="#E9A13B"
           awayColor="#5FB3F2"
           swapped={false}
-          adverts={BOARDS}
+          adverts={boards}
         />
       </div>
     </main>
