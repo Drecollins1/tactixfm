@@ -131,8 +131,54 @@ const WET: Palette = {
   shadow: 'rgba(6,12,9,0.40)',
 }
 
+/**
+ * OVERCAST. The blue is drained out of the sky and the warm band at the
+ * horizon cools off, but nothing goes dark: this is a flat grey afternoon,
+ * not dusk. The gold on the hoardings is left alone -- it is the one thing in
+ * the scene that is lit from within rather than by the sun.
+ */
+const CLOUD: Palette = {
+  skyTop: '#3F4C55', skyMid: '#828F96', skyLow: '#B6BCB5',
+  far: '#2F4A45', mid: '#223B36',
+  apron: '#1C3327', apronAlt: '#294C37', apronDeep: '#1A2E21', apronPatch: 'rgba(188,218,160,0.06)',
+  concourse: '#262E2B', kerb: '#A88342',
+  faceDark: '#111A16', faceFlash: 'rgba(224,170,90,0.20)',
+  bodyFront: '#1F2A25', bodyLit: '#293630', bodyShade: '#151D19',
+  gold: '#D5964A', goldLow: '#9B6F2E',
+  post: '#131A17',
+  canopy: '#2C6440', canopyShade: '#204B30', trunk: '#292118',
+  hedge: '#2A573A',
+  shadow: 'rgba(6,13,10,0.26)',
+}
+
+/**
+ * HARMATTAN. Dust, so everything warms and -- more tellingly -- everything
+ * DISTANT pales towards the colour of the sky. The far band and the skyline
+ * are lifted most, the near apron least, which is what gives the ground its
+ * depth under haze. Shadows go weak because there is no hard sun to cast
+ * them.
+ */
+const HAZE: Palette = {
+  skyTop: '#8A7E63', skyMid: '#BCA981', skyLow: '#D9C49A',
+  far: '#4A5742', mid: '#35422F',
+  apron: '#26341F', apronAlt: '#36502F', apronDeep: '#1F2B1B', apronPatch: 'rgba(222,208,150,0.07)',
+  concourse: '#2F3129', kerb: '#BE9247',
+  faceDark: '#19190F', faceFlash: 'rgba(236,196,120,0.22)',
+  bodyFront: '#2A2E20', bodyLit: '#373B29', bodyShade: '#1D2017',
+  gold: '#E2A94F', goldLow: '#A87C33',
+  post: '#1A1A11',
+  canopy: '#3C6440', canopyShade: '#2C4C30', trunk: '#332818',
+  hedge: '#355A3A',
+  shadow: 'rgba(30,22,8,0.22)',
+}
+
 function paletteFor(weather: Weather): Palette {
-  return weather === 'rain' ? WET : DAY
+  switch (weather) {
+    case 'rain': return WET
+    case 'cloudy': return CLOUD
+    case 'harmattan': return HAZE
+    default: return DAY
+  }
 }
 
 /**
@@ -265,15 +311,30 @@ export function drawSky(ctx: CanvasRenderingContext2D, weather: Weather, horizon
   ctx.fillStyle = g
   ctx.fillRect(0, 0, STAGE_W, horizon)
 
-  if (weather !== 'rain') {
-    // a high sun off to one side, well away from the middle of the picture.
-    // It is the reason every shadow below falls down and to the left.
-    const sx = STAGE_W * 0.82, sy = 16
+  /*
+    THE SUN, AND HOW MUCH OF IT GETS THROUGH.
+
+    Sunny keeps the hard little halo it always had -- it is the reason every
+    shadow below falls down and to the left, so softening it would leave the
+    shadows unexplained. Rain and cloud have no visible sun at all. The
+    harmattan has the most characteristic one: a disc you can look straight
+    at, wide and weak, because the dust spreads it right across that corner
+    of the sky instead of hiding it.
+  */
+  const sx = STAGE_W * 0.82, sy = 16
+  if (weather === 'sunny') {
     const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, 150)
     halo.addColorStop(0, 'rgba(255,238,198,0.62)')
     halo.addColorStop(1, 'rgba(255,238,198,0)')
     ctx.fillStyle = halo
     ctx.fillRect(sx - 150, sy - 150, 300, 300)
+  } else if (weather === 'harmattan') {
+    const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, 230)
+    halo.addColorStop(0, 'rgba(255,232,176,0.40)')
+    halo.addColorStop(0.45, 'rgba(252,224,168,0.16)')
+    halo.addColorStop(1, 'rgba(250,220,164,0)')
+    ctx.fillStyle = halo
+    ctx.fillRect(sx - 230, sy - 230, 460, 460)
   }
 }
 

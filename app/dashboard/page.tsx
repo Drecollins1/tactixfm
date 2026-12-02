@@ -65,7 +65,8 @@ import { kickoffText, clocksFor } from '../../lib/matchClock'
 import { readinessNote, type Readiness } from '../../lib/readiness'
 import { ReadinessPanel, readinessCss } from './ReadinessPanel'
 import { useDeviceZone } from '../../lib/useDeviceZone'
-import { weatherFor } from '../../lib/pitchWeather'
+import { WeatherLine, weatherLineCss } from './WeatherLine'
+import { weatherFor, WEATHERS, type Weather } from '../../lib/pitchWeather'
 
 interface Fixture {
   id: string
@@ -511,22 +512,44 @@ export default function DashboardPage() {
   /**
    * THE WEATHER OVER THE NEXT FIXTURE, SAID BEFORE HE GETS THERE.
    *
-   * THE SAME CALL THE PITCH MAKES, with the same two arguments: the
-   * fixture's own id and its round. `weatherFor` is a pure function of
-   * those (lib/pitchWeather.ts), and both `id` and `round` come straight
+   * THE SAME CALL THE PITCH MAKES, with the same three arguments: the
+   * fixture's own id, its round and its kickoff. `weatherFor` is a pure
+   * function of those (lib/pitchWeather.ts), and all three come straight
    * off the match row -- /api/dashboard's `describe()` passes them through
    * untouched, and /match/[id] reads them from the same row. So this label
    * cannot disagree with the sky drawn when the match is played or replayed.
    * There is no second forecast here and nothing is stored.
    *
+   * The kickoff is the third argument because the four conditions only
+   * apply from a fixed instant onwards; a fixture older than that keeps the
+   * two it was played in. See EXPANDED_FROM in lib/pitchWeather.ts.
+   *
    * It is display only. Nothing reads it back, and the weather itself is
    * already display only -- no player is quicker in the sun.
    *
-   * The `?weather=` override on the match screen is deliberately not
-   * honoured here: it is a review switch for one browser on one page, not a
-   * change to what the fixture's weather IS.
+   * `?weather=sunny|cloudy|rain|harmattan` overrides the label for review,
+   * IN DEVELOPMENT ONLY, exactly as the same parameter overrides the sky on
+   * /match/[id] and exactly as ?sampleads=1 is gated there.
+   * `process.env.NODE_ENV` is replaced by a literal at build time, so in a
+   * production build the block below reads `if (false)` and the bundler drops
+   * it: on the live site the parameter does nothing, because the code that
+   * reads it is not in the chunk. Checked by grepping the build output.
+   *
+   * It exists so all four labels can be looked at side by side without
+   * waiting for four fixtures that happen to hash to one each. It changes
+   * what this one browser puts on this one card and nothing else -- it is
+   * never sent anywhere and cannot alter what the fixture's weather IS.
    */
-  const weather = next ? weatherFor(next.id, next.round) : null
+  const weather: Weather | null = (() => {
+    if (!next) return null
+    if (process.env.NODE_ENV !== 'production') {
+      if (typeof window !== 'undefined') {
+        const want = new URLSearchParams(window.location.search).get('weather')
+        if ((WEATHERS as readonly string[]).includes(want ?? '')) return want as Weather
+      }
+    }
+    return weatherFor(next.id, next.round, next.kickoff)
+  })()
 
   const countdown = (() => {
     if (!next?.kickoff) return null
@@ -943,16 +966,7 @@ export default function DashboardPage() {
                   different match's sky under a live scoreline would be a lie.
                   It is the same condition the countdown above it uses.
                 */}
-                {!live && weather ? (
-                  <p className="tx-weather">
-                    <span className="tx-wicon" aria-hidden>
-                      {weather === 'rain' ? '🌧️' : '☀️'}
-                    </span>
-                    Weather
-                    <i />
-                    <b>{weather === 'rain' ? 'Rainy' : 'Fine'}</b>
-                  </p>
-                ) : null}
+                {!live && weather ? <WeatherLine weather={weather} /> : null}
 
                 <p className="tx-meta">
                   <b>{match.atHome ? 'Home' : 'Away'}</b>
@@ -1526,19 +1540,11 @@ const css = `
   display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
 .tx-meta b{color:var(--text);font-weight:600}
 .tx-meta i{width:3px;height:3px;border-radius:50%;background:var(--dim);opacity:.6;display:block}
-/* THE WEATHER LINE sits between the countdown and the Home/Away line and is
-   deliberately the same small print: tx-meta's size, colour, dot and centring.
-   nowrap because "Weather · Fine" is short enough to hold one line at 320px
-   and breaking it would read as two facts instead of one. flex:none on the
-   dot stops it being squeezed to nothing when the row is tight. */
-.tx-weather{position:relative;margin:10px 0 0;padding:0 15px;font-size:12.5px;color:var(--dim);
-  display:flex;align-items:center;gap:7px;flex-wrap:nowrap;justify-content:center;line-height:1}
-.tx-weather b{color:var(--text);font-weight:600}
-.tx-weather i{width:3px;height:3px;border-radius:50%;background:var(--dim);opacity:.6;
-  display:block;flex:none}
-/* the glyph carries its own colour; keeping it near the text size stops it
-   towering over the words on Android, where the emoji font runs large */
-.tx-wicon{font-size:13px;line-height:1}
+/* THE WEATHER LINE sits between the countdown and the Home/Away line. Its
+   rules live with its markup in ./WeatherLine -- all of them, the wider-screen
+   ones included -- so that /dev/weather renders the real stylesheet and not a
+   copy that can quietly drift from it. */
+${weatherLineCss}
 .tx-actions{position:relative;display:grid;grid-template-columns:1.9fr 1fr;gap:9px;padding:13px}
 .tx-btn{display:flex;align-items:center;justify-content:center;gap:7px;text-align:center;
   padding:13px 15px;border-radius:12px;background:var(--raise);color:var(--text);
@@ -1856,7 +1862,6 @@ ${readinessCss}
   .tx-ring{width:250px;height:250px;margin:-125px 0 0 -125px}
   .tx-actions{padding:16px;gap:11px}
   .tx-meta{margin-top:18px;font-size:13px}
-  .tx-weather{margin-top:16px;font-size:13px}
 
   .tx-column{grid-area:side;display:flex;flex-direction:column;gap:18px}
   .tx-admin{gap:18px}

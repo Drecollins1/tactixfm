@@ -34,7 +34,7 @@ import {
 } from '../../../lib/pitchAds'
 import { elapsed as adElapsed, showing } from '../../../lib/adRotation'
 import {
-  type Weather, LOOK, drawRain, drawWet, prefersReducedMotion,
+  type Weather, LOOK, drawRain, drawAir, drawWet, prefersReducedMotion,
 } from '../../../lib/pitchWeather'
 import {
   drawSky, drawSkyline, drawGroundAndPrecinct, drawCity,
@@ -1488,6 +1488,15 @@ export default function PitchStage({
        * its own.
        */
       drawRain(ctx, L.weather, STAGE_W, STAGE_H, Date.now() + L.offset, reduced.current)
+
+      /*
+       * AND THE AIR, for the two conditions made of it rather than of water:
+       * the flat wash of an overcast day, and the harmattan's dust, which is
+       * thickest over the far end and gone by the near touchline. Neither
+       * moves, so neither has anything to suppress when reduced motion is
+       * asked for.
+       */
+      drawAir(ctx, L.weather, STAGE_W, STAGE_H)
 
       raf = requestAnimationFrame(step)
     }

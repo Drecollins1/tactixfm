@@ -65,7 +65,7 @@ import { useManager } from '../../../lib/useManager'
 import PitchStage from './PitchStage'
 import BoardLinks from './BoardLinks'
 import { type Advert, type SlotId } from '../../../lib/pitchAds'
-import { weatherFor, type Weather } from '../../../lib/pitchWeather'
+import { weatherFor, WEATHERS, type Weather } from '../../../lib/pitchWeather'
 import EnableAlerts from '../../../components/EnableAlerts'
 import type { Sequence } from '../../../lib/engine/narrative'
 import {
@@ -411,17 +411,35 @@ export default function MatchPage() {
    * managers on different phones. Nothing stores it and nothing reads it
    * except the drawing, so it cannot touch the simulation or the result.
    *
-   * `?weather=sunny|rain` overrides it for review. It is a URL parameter and
-   * nothing else -- it changes what this one browser draws and is never sent
-   * anywhere.
+   * `?weather=sunny|cloudy|rain|harmattan` overrides it for review, IN
+   * DEVELOPMENT ONLY -- gated exactly as ?sampleads=1 is below, and for the
+   * same reason. `process.env.NODE_ENV` is replaced by a literal at build
+   * time, so in a production build the block below reads `if (false)` and the
+   * bundler drops it: the parameter does nothing on the live site because the
+   * code that reads it is not in the chunk. Checked by grepping the build
+   * output, not assumed.
+   *
+   * It is a review switch for one browser on one page. Even in development it
+   * changes only what is drawn -- the fixture's actual condition is whatever
+   * weatherFor says, and that is what every other screen shows.
    */
   const weather: Weather = useMemo(() => {
-    if (typeof window !== 'undefined') {
-      const want = new URLSearchParams(window.location.search).get('weather')
-      if (want === 'sunny' || want === 'rain') return want
+    if (process.env.NODE_ENV !== 'production') {
+      if (typeof window !== 'undefined') {
+        const want = new URLSearchParams(window.location.search).get('weather')
+        if ((WEATHERS as readonly string[]).includes(want ?? '')) return want as Weather
+      }
     }
-    return weatherFor(matchId, round)
-  }, [matchId, round])
+    /*
+     * THE KICKOFF IS PART OF THE QUESTION NOW. Fixtures that kicked off
+     * before lib/pitchWeather's EXPANDED_FROM keep the two-condition weather
+     * they were played in; the kickoff is what tells them apart, so it has to
+     * be passed here as well as on the dashboard. Until the match row has
+     * loaded it is null, which is read as "old" -- the safe direction, and
+     * nothing is drawn before then anyway.
+     */
+    return weatherFor(matchId, round, kickoff)
+  }, [matchId, round, kickoff])
 
   const [adverts, setAdverts] = useState<Advert[]>([])
   useEffect(() => {
