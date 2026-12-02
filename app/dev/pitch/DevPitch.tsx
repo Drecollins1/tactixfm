@@ -26,7 +26,7 @@ import { WEATHERS, WEATHER_ICON, WEATHER_LABEL, type Weather } from '../../../li
 import BoardLinks from '../../match/[id]/BoardLinks'
 import type { Advert, SlotId } from '../../../lib/pitchAds'
 import {
-  HOUSE, samplePlaylists, soldPlaylists, tolzPlaylists,
+  HOUSE, samplePlaylists, soldPlaylists, TOLZ, tolzPlaylists,
 } from '../../../lib/devSampleAds'
 
 const GAP = 4000
@@ -58,6 +58,69 @@ type Booking = (typeof BOOKINGS)[number]['id']
 
 /** the query string does not change under us, so there is nothing to subscribe to */
 const NEVER_CHANGES = () => () => {}
+
+/**
+ * `?art=inline` -- THE REAL ARTWORK, RE-SERVED FROM THIS PAGE.
+ *
+ * The advertiser's picture comes from Supabase storage, which is another
+ * origin, and an image from another origin TAINTS the canvas: `getImageData`
+ * and `toDataURL` both throw `SecurityError` from that moment on. So the one
+ * board worth judging a light on was the one board that could not be
+ * measured or captured, and the glow was measured on invented artwork
+ * instead.
+ *
+ * The bucket answers `access-control-allow-origin: *`, so this fetches the
+ * SAME BYTES by hand and hands the canvas a data URI of them. Same picture,
+ * same pixels, same JPEG -- and the canvas stays readable.
+ *
+ * Nothing is written anywhere: the advertiser's record and the uploaded file
+ * are read, once, by a development page that is 404 on the live site.
+ */
+function useInlineArt(on: boolean, src: string | null | undefined) {
+  const [uri, setUri] = useState<string | null>(null)
+  useEffect(() => {
+    if (!on || !src) return
+    let dead = false
+    fetch(src, { cache: 'force-cache' })
+      .then((r) => r.blob())
+      .then((b) => new Promise<string>((done, bad) => {
+        const fr = new FileReader()
+        fr.onload = () => done(String(fr.result))
+        fr.onerror = () => bad(fr.error)
+        fr.readAsDataURL(b)
+      }))
+      .then((u) => { if (!dead) setUri(u) })
+      .catch(() => { if (!dead) setUri(null) })
+    return () => { dead = true }
+  }, [on, src])
+  return uri
+}
+
+/**
+ * The same arrangement with the Tolz board's artwork swapped for the inlined
+ * copy of itself. Every other face is untouched, and with `?art=inline` off
+ * this hands back exactly what it was given.
+ */
+function withInlineArt(
+  lists: Partial<Record<SlotId, Advert[]>>, uri: string | null, on: boolean,
+): Partial<Record<SlotId, Advert[]>> {
+  if (!on) return lists
+  /*
+    NOTHING CROSS-ORIGIN MAY EVER BE DRAWN, not even once. A canvas is
+    tainted by the first such picture painted into it and stays tainted for
+    good, so while the bytes are still being fetched the board shows its
+    words rather than the artwork from the bucket. Two hundred milliseconds
+    of text, and a canvas that can be read for the rest of the session.
+  */
+  const swap = (a: Advert): Advert => (
+    a.image === TOLZ.image ? { ...a, image: uri ?? undefined } : a
+  )
+  const out: Partial<Record<SlotId, Advert[]>> = {}
+  for (const [slot, ads] of Object.entries(lists)) {
+    out[slot as SlotId] = (ads ?? []).map(swap)
+  }
+  return out
+}
 
 const RUN: Moment[] = [
   { minute: 0, type: 'kickoff', team: null, player: null, commentary: 'Under way.' },
@@ -99,11 +162,12 @@ export default function DevPitch() {
     first and the browser's immediately after, without either a mismatch or a
     setState in an effect.
   */
-  const fromUrl = useSyncExternalStore(
+  const query = useSyncExternalStore(
     NEVER_CHANGES,
-    () => new URLSearchParams(window.location.search).get('booking'),
-    () => null,
+    () => window.location.search,
+    () => '',
   )
+  const fromUrl = new URLSearchParams(query).get('booking')
   /** null until the button is used; then the button wins over the URL */
   const [picked, setPicked] = useState<Booking | null>(null)
   const booking: Booking = picked
@@ -116,8 +180,11 @@ export default function DevPitch() {
     None of this reaches production. `playlists` is a development-only prop
     and lib/pitchAds.ts still ships with no destinations and no artwork in it.
   */
+  const inlineArt = new URLSearchParams(query).get('art') === 'inline'
+  const inline = useInlineArt(inlineArt, TOLZ.image)
   const playlists: Partial<Record<SlotId, Advert[]>> | undefined =
-    linked ? BOOKINGS.find((b) => b.id === booking)!.of() : undefined
+    !linked ? undefined
+      : withInlineArt(BOOKINGS.find((b) => b.id === booking)!.of(), inline, inlineArt)
   const boards = HOUSE
   const [i, setI] = useState(0)
   const [now, setNow] = useState(Date.now())

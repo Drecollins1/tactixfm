@@ -48,8 +48,11 @@ import {
   startPlay, playSequence, step as stepPlay, finished as finishedPlay, formUp, isKickoff, type Play,
 } from '../../../lib/pitchPlay'
 import { PITCH_X, PITCH_Y } from '../../../lib/engine/narrative'
-/** the light round a board that opens the advert panel -- see lib/adGlow.ts */
-import { frameLight, RING_OUT } from '../../../lib/adGlow'
+/** a board that opens the advert panel is lit like a screen -- see lib/adGlow.ts */
+import {
+  faceLight, FACE_LIFT, FACE_SHEEN, LIGHT,
+  SPILL_ALPHA, SPILL_LIGHT, SPILL_OUT, SPILL_PASSES,
+} from '../../../lib/adGlow'
 
 /**
  * STAGE 2 IS NOT FINISHED, SO IT IS OFF (chat 44).
@@ -207,6 +210,8 @@ function artwork(src: string | null | undefined): HTMLImageElement | null {
  */
 function paintFace(
   ctx: CanvasRenderingContext2D, b: Board, ad: Advert | null, alpha: number,
+  /** 0 for a board that does nothing; up to 1 for one that is lit like a screen */
+  lit = 0,
 ) {
   const q = b.quad
   const vacant = !ad
@@ -221,29 +226,67 @@ function paintFace(
   ctx.closePath()
   ctx.clip()
 
-  ctx.fillStyle = vacant ? 'rgba(14,22,28,0.92)' : (ad!.bg || '#101820')
-  ctx.fillRect(b.box.x, b.box.y, w, h)
-
+  const bg = vacant ? 'rgba(14,22,28,0.92)' : (ad!.bg || '#101820')
   const img = vacant ? null : artwork(ad!.image)
-  if (img && img.complete && img.naturalWidth > 0) {
-    // fill the board, cropping rather than squashing the advertiser's artwork
-    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight)
-    const dw = img.naturalWidth * scale
-    const dh = img.naturalHeight * scale
-    ctx.drawImage(img, b.box.x + (w - dw) / 2, b.box.y + (h - dh) / 2, dw, dh)
-  } else {
-    const text = vacant ? VACANT : (ad!.body || ad!.sponsor || '')
-    ctx.fillStyle = vacant ? 'rgba(150,170,182,0.70)' : (ad!.fg || '#F3F6F8')
+  const hasArt = !!(img && img.complete && img.naturalWidth > 0)
+
+  /*
+    THE FACE, AS ONE THING THAT CAN BE PAINTED TWICE. The second pass is what
+    makes a screen a screen -- see below -- and it has to be the same pixels
+    as the first, down to the crop and the fitted type, or the board would
+    glow slightly out of register with itself.
+  */
+  let text = ''
+  let size = 0
+  if (!hasArt) {
+    text = vacant ? VACANT : (ad!.body || ad!.sponsor || '')
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    let size = Math.min(30, h * 0.62)
+    size = Math.min(30, h * 0.62)
     ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
     while (ctx.measureText(text).width > w - 18 && size > 7) {
       size -= 0.5
       ctx.font = `700 ${size}px 'Barlow Semi Condensed', system-ui, sans-serif`
     }
-    ctx.fillText(text, b.box.x + w / 2, b.box.y + h / 2 + 1)
   }
+  const face = () => {
+    ctx.fillStyle = bg
+    ctx.fillRect(b.box.x, b.box.y, w, h)
+    if (hasArt) {
+      // fill the board, cropping rather than squashing the advertiser's artwork
+      const scale = Math.max(w / img!.naturalWidth, h / img!.naturalHeight)
+      const dw = img!.naturalWidth * scale
+      const dh = img!.naturalHeight * scale
+      ctx.drawImage(img!, b.box.x + (w - dw) / 2, b.box.y + (h - dh) / 2, dw, dh)
+    } else {
+      ctx.fillStyle = vacant ? 'rgba(150,170,182,0.70)' : (ad!.fg || '#F3F6F8')
+      ctx.fillText(text, b.box.x + w / 2, b.box.y + h / 2 + 1)
+    }
+  }
+
+  face()
+
+  /*
+    LIT FROM WITHIN, BY ADDING THE PICTURE TO ITSELF.
+
+    A board that opens the advert panel is lit like a digital hoarding, and
+    the way to brighten a picture without spoiling it is to add it to itself
+    rather than to wash white over it. A wash lifts every channel towards
+    white, which is exactly how an orange goes pale; adding the picture to
+    itself lifts each channel in proportion to what is already there, so Tolz
+    Kitchen's orange gets more orange and its white -- already 253 of a
+    possible 255 -- simply stays white. The photograph and the lettering keep
+    their own colours and their contrast with each other.
+
+    It is the advertiser's own pixels, drawn a second time by the canvas at
+    paint time. Their uploaded file is read and never written.
+  */
+  if (lit > 0) {
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.globalAlpha = alpha * FACE_LIFT * lit
+    face()
+  }
+
   ctx.restore()
 }
 
@@ -262,17 +305,6 @@ function paintFace(
  * anything for a viewer who has asked for less motion: `showing` hands back
  * mix: 1 and there is nothing to fade.
  */
-/** the quad pushed out from its own centre, so the light sits OUTSIDE the art */
-function expand(q: [number, number][], by: number): [number, number][] {
-  const cx = q.reduce((n, p) => n + p[0], 0) / q.length
-  const cy = q.reduce((n, p) => n + p[1], 0) / q.length
-  return q.map(([x, y]) => {
-    const dx = x - cx, dy = y - cy
-    const d = Math.hypot(dx, dy) || 1
-    return [x + (dx / d) * by, y + (dy / d) * by] as [number, number]
-  })
-}
-
 function trace(ctx: CanvasRenderingContext2D, q: [number, number][]) {
   ctx.moveTo(q[0][0], q[0][1])
   for (let i = 1; i < q.length; i++) ctx.lineTo(q[i][0], q[i][1])
@@ -280,35 +312,12 @@ function trace(ctx: CanvasRenderingContext2D, q: [number, number][]) {
 }
 
 /**
- * THE GOLD AROUND A BOARD THAT OPENS.
- *
- * Drawn on the board's own quad, so it keeps the trapezoid and reads as light
- * on a frame standing in the ground rather than a rectangle stuck to the
- * screen.
- *
- * WHY IT RUNS SO FAR OUT. The first version put the ring two units off the
- * quad and painted it before the face, reasoning that the artwork would then
- * cover anything that fell inside. It would have -- but `drawHoardingFrame`
- * runs after the face and lays a SEVEN-unit charcoal body along that same
- * edge, so on the two city hoardings the light was buried under the frame and
- * never seen at all. So this runs last, after the frames, and the ring is
- * pushed clear of the charcoal: at RING_OUT, with a two-unit line, it sits
- * from four and a half to six and a half units outside the board, and the
- * frame body reaches three and a half.
- *
- * IT CANNOT TOUCH THE ARTWORK. Painting after the face means the glow's blur
- * could wash inwards over the advertiser's picture, so the board's own quad
- * is clipped OUT: nothing this function draws can land inside it. Not tinted,
- * not cropped, not darkened at the edge.
- *
- * IT CANNOT TOUCH THE PLAYING SURFACE, because the turf quad is clipped out
- * too. Two separate clips, because clips intersect -- one even-odd path
- * holding both holes would have turned the strip where the near board laps
- * over the turf edge back ON, that being inside two holes at once, and that
- * strip is the one place both rules apply.
- *
- * How far out the ring runs, and how bright it is, are in lib/adGlow.ts with
- * the rest of the arithmetic the clickable layer has to agree with.
+ * A quad clipped OUT of everything that follows: the stage, with a hole in
+ * it. Clips intersect, so calling this twice leaves what is outside both
+ * quads -- which is why the two rules below are two calls and not two holes
+ * in one even-odd path. One path holding both would have turned the strip
+ * where the near board laps over the turf edge back ON, that strip being
+ * inside two holes at once, and it is the one place both rules apply.
  */
 function hole(ctx: CanvasRenderingContext2D, q: [number, number][]) {
   ctx.beginPath()
@@ -317,55 +326,138 @@ function hole(ctx: CanvasRenderingContext2D, q: [number, number][]) {
   ctx.clip('evenodd')
 }
 
-function drawBoardGlow(ctx: CanvasRenderingContext2D, b: Board, lit: number) {
+/** the bounding box of a quad, since a trapezoid's own box is not its face */
+function bounds(q: [number, number][]) {
+  const xs = q.map((p) => p[0])
+  const ys = q.map((p) => p[1])
+  const x = Math.min(...xs)
+  const y = Math.min(...ys)
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
+}
+
+/**
+ * THE SHEEN ON A LIT FACE.
+ *
+ * The brightening itself happens in `paintFace`, by adding the advert to
+ * itself; this is the touch on top of it. A backlit panel is brightest where
+ * its lamps are, and a face lifted dead flat looks like a sticker of a
+ * screen, so a little warm light is laid down the face from the top edge.
+ *
+ * `screen` rather than a plain fill, because `screen` cannot darken a pixel
+ * and cannot push one past 255: Tolz Kitchen's white background measures 253
+ * before this and 253 after it. Inside the board's own quad and nowhere else,
+ * and before the frame goes on, so the frame still reads as a frame in front
+ * of a bright panel.
+ */
+function liftFace(ctx: CanvasRenderingContext2D, b: Board, lit: number) {
   if (lit <= 0) return
-  const c = corners()
+  const r = bounds(b.quad)
   ctx.save()
-
-  // not on the grass, and not on the advertiser's picture
-  hole(ctx, [
-    [c.farLeft.x, c.farLeft.y], [c.farRight.x, c.farRight.y],
-    [c.nearRight.x, c.nearRight.y], [c.nearLeft.x, c.nearLeft.y],
-  ])
-  hole(ctx, b.quad)
-
-  const ring = expand(b.quad, RING_OUT)
-  ctx.lineJoin = 'round'
-  ctx.shadowColor = `rgba(233,161,59,${(0.55 * lit).toFixed(3)})`
-  ctx.shadowBlur = 9 + 11 * lit
-  ctx.strokeStyle = `rgba(233,161,59,${(0.80 * lit).toFixed(3)})`
-  ctx.lineWidth = 2
   ctx.beginPath()
-  trace(ctx, ring)
-  ctx.stroke()
-  // a second pass over the same line deepens the halo without widening it
-  ctx.stroke()
+  trace(ctx, b.quad)
+  ctx.clip()
+  ctx.globalCompositeOperation = 'screen'
+
+  const sheen = ctx.createLinearGradient(0, r.y, 0, r.y + r.h)
+  sheen.addColorStop(0, `rgba(${LIGHT},${(FACE_SHEEN * lit).toFixed(3)})`)
+  sheen.addColorStop(1, `rgba(${LIGHT},0)`)
+  ctx.fillStyle = sheen
+  ctx.fillRect(r.x, r.y, r.w, r.h)
 
   ctx.restore()
 }
 
 /**
- * The light for one board, if that board opens the panel.
+ * THE LIGHT THE SCREEN THROWS ON WHAT IS AROUND IT.
+ *
+ * This is the part that makes a board read as lit rather than as brightly
+ * printed, and it is why the first attempt -- a thin gold line on the frame
+ * -- did not. A screen you believe in is a screen that is lighting its
+ * surroundings: the frame, the legs it stands on, the concourse behind it.
+ *
+ * It is drawn as the board's own shadow, in warm white, with the board
+ * clipped away. A canvas has no outer-glow primitive; a blur hung off a shape
+ * whose own area is clipped out is the one, and stacking SPILL_PASSES of
+ * decreasing reach is what turns a blur with a hard inner edge into a
+ * falloff.
+ *
+ * THREE THINGS IT CANNOT TOUCH, each a clipped-out hole:
+ *
+ *   the playing surface   the turf quad, so no light of any kind lands on
+ *                         the grass the football is played on
+ *   the artwork           the board's own quad, so the spill cannot wash
+ *                         back inwards over the picture it comes from
+ *   the other adverts     every other board's quad, so one advertiser's
+ *                         screen never lights another's face
+ *
+ * Painted after `drawHoardingFrame` and `drawStructureFrames`, because the
+ * frame is seven units of charcoal laid along the quad's edge and anything
+ * drawn before it is buried underneath it. That was how the first version of
+ * this failed on both city hoardings.
+ */
+function drawSpill(
+  ctx: CanvasRenderingContext2D, b: Board, all: Board[], lit: number,
+) {
+  if (lit <= 0) return
+  const c = corners()
+  ctx.save()
+
+  hole(ctx, [
+    [c.farLeft.x, c.farLeft.y], [c.farRight.x, c.farRight.y],
+    [c.nearRight.x, c.nearRight.y], [c.nearLeft.x, c.nearLeft.y],
+  ])
+  hole(ctx, b.quad)
+  for (const o of all) if (o.slot !== b.slot) hole(ctx, o.quad)
+
+  /*
+    SHADOW BLUR IS IN DEVICE PIXELS, not in the units everything else here is
+    drawn in: the stage is scaled by the device pixel ratio, and the blur
+    ignores that scale. Left alone, the spill would reach SPILL_OUT units on a
+    plain screen and half that on a phone -- the devices it matters on. The
+    scale is read back off the transform and multiplied in, so SPILL_OUT
+    means the same distance everywhere.
+  */
+  const k = ctx.getTransform().a || 1
+
+  // light adds to what it falls on; it never replaces it
+  ctx.globalCompositeOperation = 'lighter'
+  ctx.fillStyle = '#000'
+  for (let p = 0; p < SPILL_PASSES; p++) {
+    ctx.shadowColor = `rgba(${SPILL_LIGHT},${(SPILL_ALPHA * lit / SPILL_PASSES).toFixed(3)})`
+    ctx.shadowBlur = SPILL_OUT * k * (1 - p / SPILL_PASSES)
+    ctx.beginPath()
+    trace(ctx, b.quad)
+    ctx.fill()
+  }
+
+  ctx.restore()
+}
+
+/**
+ * How lit a board is right now, or 0 if it is not a board that opens.
  *
  * `openable` is the same predicate BoardLinks uses to decide whether to
  * render a button at all, read from the same advert clock at the same
  * millisecond, so the light and the tap target cannot disagree: a house
  * message or an unsold face is never lit, and never looks tappable.
  */
-function litBoard(
-  ctx: CanvasRenderingContext2D, b: Board, at: number, reduced: boolean,
-) {
+function litness(b: Board, at: number, reduced: boolean): number {
   const s = showing(b.ads, at, reduced)
-  if (!openable(s.ad)) return
-  drawBoardGlow(ctx, b, frameLight(s.count, at, reduced))
+  if (!openable(s.ad)) return 0
+  return faceLight(s.count, at, reduced)
 }
 
 function drawBoard(
   ctx: CanvasRenderingContext2D, b: Board, at: number, reduced: boolean,
 ) {
   const s = showing(b.ads, at, reduced)
-  if (s.out) paintFace(ctx, b, s.out, 1)
-  paintFace(ctx, b, s.ad, s.out ? s.mix : 1)
+  // a board that opens the advert panel is lit; one that does nothing is not
+  const lit = litness(b, at, reduced)
+  if (s.out) paintFace(ctx, b, s.out, 1, lit)
+  paintFace(ctx, b, s.ad, s.out ? s.mix : 1, lit)
+
+  // and the sheen over the top of it, inside the quad only and under the frame
+  liftFace(ctx, b, lit)
 
   // the frame, drawn on the quad so the trapezoid reads as a board in space
   const q = b.quad
@@ -443,8 +535,8 @@ function drawGround(
   }
   drawHoardingFrame(ctx, weather, boards)
   drawStructureFrames(ctx, weather, c, filled)
-  // and the light, last of the three, over the frames it runs outside of
-  for (const b of painted) litBoard(ctx, b, adAt, reduced)
+  // and the spill, last of the three, over the frames it washes across
+  for (const b of painted) drawSpill(ctx, b, boards, litness(b, adAt, reduced))
 
   /**
    * THE BOARDS, behind the far touchline.
@@ -643,7 +735,7 @@ function drawGround(
   for (const b of boards) {
     if (b.slot !== 'near') continue
     drawBoard(ctx, b, adAt, reduced)
-    litBoard(ctx, b, adAt, reduced)
+    drawSpill(ctx, b, boards, litness(b, adAt, reduced))
   }
 }
 
