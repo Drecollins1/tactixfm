@@ -171,6 +171,14 @@ export default function BoardLinks({
                 }
               }}
             >
+              {/*
+                THE ONLY THING INSIDE THE BUTTON, and it is for screen
+                readers. The board says it opens the advert by being lit, and
+                the light is on the canvas; nothing is written over the
+                picture. `labelOf` is read from `showing` on the same advert
+                clock the handler reads and the canvas painted from, so the
+                board a reader is told about is the one a tap would open.
+              */}
               <span className="ce-sr">{labelOf(s.ad, s.count, s.index, b.slot)}</span>
             </button>
           )

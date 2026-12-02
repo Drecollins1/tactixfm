@@ -30,7 +30,7 @@ import {
 } from '../../../lib/pitchMotion'
 import { STAGE_W, STAGE_H, project, lift, ballColour, corners } from '../../../lib/pitchView'
 import {
-  type Advert, type Board, type SlotId, boardsFor, VACANT,
+  type Advert, type Board, type SlotId, boardsFor, openable, VACANT,
 } from '../../../lib/pitchAds'
 import { elapsed as adElapsed, showing } from '../../../lib/adRotation'
 import {
@@ -48,6 +48,8 @@ import {
   startPlay, playSequence, step as stepPlay, finished as finishedPlay, formUp, isKickoff, type Play,
 } from '../../../lib/pitchPlay'
 import { PITCH_X, PITCH_Y } from '../../../lib/engine/narrative'
+/** the light round a board that opens the advert panel -- see lib/adGlow.ts */
+import { frameLight, RING_OUT } from '../../../lib/adGlow'
 
 /**
  * STAGE 2 IS NOT FINISHED, SO IT IS OFF (chat 44).
@@ -260,6 +262,104 @@ function paintFace(
  * anything for a viewer who has asked for less motion: `showing` hands back
  * mix: 1 and there is nothing to fade.
  */
+/** the quad pushed out from its own centre, so the light sits OUTSIDE the art */
+function expand(q: [number, number][], by: number): [number, number][] {
+  const cx = q.reduce((n, p) => n + p[0], 0) / q.length
+  const cy = q.reduce((n, p) => n + p[1], 0) / q.length
+  return q.map(([x, y]) => {
+    const dx = x - cx, dy = y - cy
+    const d = Math.hypot(dx, dy) || 1
+    return [x + (dx / d) * by, y + (dy / d) * by] as [number, number]
+  })
+}
+
+function trace(ctx: CanvasRenderingContext2D, q: [number, number][]) {
+  ctx.moveTo(q[0][0], q[0][1])
+  for (let i = 1; i < q.length; i++) ctx.lineTo(q[i][0], q[i][1])
+  ctx.closePath()
+}
+
+/**
+ * THE GOLD AROUND A BOARD THAT OPENS.
+ *
+ * Drawn on the board's own quad, so it keeps the trapezoid and reads as light
+ * on a frame standing in the ground rather than a rectangle stuck to the
+ * screen.
+ *
+ * WHY IT RUNS SO FAR OUT. The first version put the ring two units off the
+ * quad and painted it before the face, reasoning that the artwork would then
+ * cover anything that fell inside. It would have -- but `drawHoardingFrame`
+ * runs after the face and lays a SEVEN-unit charcoal body along that same
+ * edge, so on the two city hoardings the light was buried under the frame and
+ * never seen at all. So this runs last, after the frames, and the ring is
+ * pushed clear of the charcoal: at RING_OUT, with a two-unit line, it sits
+ * from four and a half to six and a half units outside the board, and the
+ * frame body reaches three and a half.
+ *
+ * IT CANNOT TOUCH THE ARTWORK. Painting after the face means the glow's blur
+ * could wash inwards over the advertiser's picture, so the board's own quad
+ * is clipped OUT: nothing this function draws can land inside it. Not tinted,
+ * not cropped, not darkened at the edge.
+ *
+ * IT CANNOT TOUCH THE PLAYING SURFACE, because the turf quad is clipped out
+ * too. Two separate clips, because clips intersect -- one even-odd path
+ * holding both holes would have turned the strip where the near board laps
+ * over the turf edge back ON, that being inside two holes at once, and that
+ * strip is the one place both rules apply.
+ *
+ * How far out the ring runs, and how bright it is, are in lib/adGlow.ts with
+ * the rest of the arithmetic the clickable layer has to agree with.
+ */
+function hole(ctx: CanvasRenderingContext2D, q: [number, number][]) {
+  ctx.beginPath()
+  ctx.rect(0, 0, STAGE_W, STAGE_H)
+  trace(ctx, q)
+  ctx.clip('evenodd')
+}
+
+function drawBoardGlow(ctx: CanvasRenderingContext2D, b: Board, lit: number) {
+  if (lit <= 0) return
+  const c = corners()
+  ctx.save()
+
+  // not on the grass, and not on the advertiser's picture
+  hole(ctx, [
+    [c.farLeft.x, c.farLeft.y], [c.farRight.x, c.farRight.y],
+    [c.nearRight.x, c.nearRight.y], [c.nearLeft.x, c.nearLeft.y],
+  ])
+  hole(ctx, b.quad)
+
+  const ring = expand(b.quad, RING_OUT)
+  ctx.lineJoin = 'round'
+  ctx.shadowColor = `rgba(233,161,59,${(0.55 * lit).toFixed(3)})`
+  ctx.shadowBlur = 9 + 11 * lit
+  ctx.strokeStyle = `rgba(233,161,59,${(0.80 * lit).toFixed(3)})`
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  trace(ctx, ring)
+  ctx.stroke()
+  // a second pass over the same line deepens the halo without widening it
+  ctx.stroke()
+
+  ctx.restore()
+}
+
+/**
+ * The light for one board, if that board opens the panel.
+ *
+ * `openable` is the same predicate BoardLinks uses to decide whether to
+ * render a button at all, read from the same advert clock at the same
+ * millisecond, so the light and the tap target cannot disagree: a house
+ * message or an unsold face is never lit, and never looks tappable.
+ */
+function litBoard(
+  ctx: CanvasRenderingContext2D, b: Board, at: number, reduced: boolean,
+) {
+  const s = showing(b.ads, at, reduced)
+  if (!openable(s.ad)) return
+  drawBoardGlow(ctx, b, frameLight(s.count, at, reduced))
+}
+
 function drawBoard(
   ctx: CanvasRenderingContext2D, b: Board, at: number, reduced: boolean,
 ) {
@@ -331,6 +431,7 @@ function drawGround(
     back round those and only those.
   */
   const filled = new Set<string>()
+  const painted: Board[] = []
   for (const b of boards) {
     if (b.slot === 'near') continue
     if (b.slot === 'tower-left' || b.slot === 'screen-right') {
@@ -338,9 +439,12 @@ function drawGround(
       filled.add(b.slot)
     }
     drawBoard(ctx, b, adAt, reduced)
+    painted.push(b)
   }
   drawHoardingFrame(ctx, weather, boards)
   drawStructureFrames(ctx, weather, c, filled)
+  // and the light, last of the three, over the frames it runs outside of
+  for (const b of painted) litBoard(ctx, b, adAt, reduced)
 
   /**
    * THE BOARDS, behind the far touchline.
@@ -536,7 +640,11 @@ function drawGround(
   }
 
   // ---- the near board, closest to the camera, drawn over the turf edge
-  for (const b of boards) if (b.slot === 'near') drawBoard(ctx, b, adAt, reduced)
+  for (const b of boards) {
+    if (b.slot !== 'near') continue
+    drawBoard(ctx, b, adAt, reduced)
+    litBoard(ctx, b, adAt, reduced)
+  }
 }
 
 export default function PitchStage({

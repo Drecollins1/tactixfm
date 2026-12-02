@@ -210,6 +210,52 @@ export const HOUSE: Advert[] = [
   { id: 'house-6', sponsor: 'Tactix FM', body: 'TRAIN HARD · PLAY SUNDAY', bg: '#0B1712', fg: '#5FB3F2' },
 ]
 
+/* ------------------------------------------------------------------ *
+ * THE REAL BOOKING, FOR JUDGING THE FRAME LIGHT AGAINST REAL ARTWORK
+ *
+ * Tolz Kitchen is the first advertiser on the boards, and the light round a
+ * tappable board was asked to be judged against it rather than against a
+ * generated sample. These values are READ FROM the production record and
+ * nothing here writes to it -- the row is untouched, and `image` points at
+ * the advertiser's own artwork in public storage, the same file the live
+ * board loads.
+ *
+ * It reproduces the live arrangement exactly, which is the point: Tolz alone
+ * on city-left, so it never turns and the pulse happens once when the screen
+ * opens; house messages on the faces around it, which must NOT light up; and
+ * the tower and raised screen left unbooked, so an unsold face is in the
+ * picture too.
+ *
+ * Development only. /dev/pitch is closed on the live site.
+ * ------------------------------------------------------------------ */
+
+export const TOLZ: Advert = {
+  id: 'tolz-kitchen',
+  sponsor: 'Tolz Kitchen',
+  body: 'Tolz Kitchen - Shawarma',
+  bg: '#0B1712',
+  fg: '#5FB3F2',
+  href: 'https://tolzkitchen.co.uk',
+  image:
+    'https://wsqkmdopnqsipteswngx.supabase.co/storage/v1/object/public/adverts/'
+    + '977369b7-4299-46d7-84a1-acc06f26d9fc.jpg',
+}
+
+/** the live board, as it stands today: one advertiser among house messages */
+export function tolzPlaylists(): Partial<Record<SlotId, Advert[]>> {
+  return {
+    'city-left': [TOLZ],
+    far: [HOUSE[1], HOUSE[4]],
+    'city-right': [HOUSE[5]],
+    near: [{
+      id: 'house-space', sponsor: 'Tactix FM',
+      body: 'THIS SPACE AVAILABLE', bg: '#0B1712', fg: '#7CF2A8',
+    }],
+    // tower-left and screen-right deliberately absent: nothing is booked on
+    // them in production either, and an unsold face belongs in the picture
+  }
+}
+
 /**
  * WHAT GOES ON EVERY FACE, slot by slot.
  *
@@ -235,5 +281,30 @@ export function samplePlaylists(): Partial<Record<SlotId, Advert[]>> {
     // so the board's cover-crop has nothing to crop.
     'tower-left': TOWER.map((s) => structureAd(s, 160, 336)),
     'screen-right': SCREEN.map((s) => structureAd(s, 168, 261)),
+  }
+}
+
+/**
+ * EVERY FACE SOLD, which is the only arrangement that puts the frame light on
+ * the FAR and NEAR hoardings.
+ *
+ * Those two are house boards in `samplePlaylists` on purpose -- they are
+ * there to prove a long face turns and a single advert does not -- so this
+ * borrows that arrangement and sells the two of them, by giving the house
+ * copy somewhere to go. A destination is all `openable` asks for; no artwork
+ * is needed to judge where the light falls.
+ *
+ * It exists because those two are the awkward pair: both have the playing
+ * surface on their inside, and the near one is drawn OVER the turf edge, so
+ * they are the two boards where the glow's clip is the only thing keeping the
+ * light off the grass. If it behaves on these, it behaves.
+ */
+export function soldPlaylists(): Partial<Record<SlotId, Advert[]>> {
+  const sold = (a: Advert): Advert => ({ ...a, href: 'https://example.com' })
+  const base = samplePlaylists()
+  return {
+    ...base,
+    far: (base.far ?? []).map(sold),
+    near: (base.near ?? []).map(sold),
   }
 }

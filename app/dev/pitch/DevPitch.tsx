@@ -18,16 +18,46 @@
  * boards are the house ones.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import Pitch from '../../match/[id]/Pitch'
 import PitchStage from '../../match/[id]/PitchStage'
 import type { Moment } from '../../../lib/pitchMotion'
 import { WEATHERS, WEATHER_ICON, WEATHER_LABEL, type Weather } from '../../../lib/pitchWeather'
 import BoardLinks from '../../match/[id]/BoardLinks'
 import type { Advert, SlotId } from '../../../lib/pitchAds'
-import { HOUSE, samplePlaylists } from '../../../lib/devSampleAds'
+import {
+  HOUSE, samplePlaylists, soldPlaylists, tolzPlaylists,
+} from '../../../lib/devSampleAds'
 
 const GAP = 4000
+
+/**
+ * THE THREE ARRANGEMENTS THE BUTTON CYCLES, and `?booking=` names.
+ *
+ * 'live' is the board as it actually stands -- Tolz Kitchen alone on
+ * city-left, house messages around it -- which is the one to judge the frame
+ * light on, because it is the only one with a real advertiser's artwork and
+ * the only one that shows a lit board next to an unlit one.
+ *
+ * 'samples' is twelve invented advertisers, three to a face, for judging
+ * rotation. Its artwork is drawn here as data URIs, so unlike the live
+ * booking it leaves the canvas readable and the glow can be measured.
+ *
+ * 'sold' is that, with the far and near hoardings sold too: the two boards
+ * whose inside is the playing surface. See lib/devSampleAds.ts.
+ *
+ * None of the three touches a production record.
+ */
+const BOOKINGS = [
+  { id: 'live', label: 'Live booking (Tolz Kitchen)', of: tolzPlaylists },
+  { id: 'samples', label: 'Twelve samples', of: samplePlaylists },
+  { id: 'sold', label: 'Every face sold', of: soldPlaylists },
+] as const
+
+type Booking = (typeof BOOKINGS)[number]['id']
+
+/** the query string does not change under us, so there is nothing to subscribe to */
+const NEVER_CHANGES = () => () => {}
 
 const RUN: Moment[] = [
   { minute: 0, type: 'kickoff', team: null, player: null, commentary: 'Under way.' },
@@ -53,6 +83,31 @@ const RUN: Moment[] = [
 export default function DevPitch() {
   const [weather, setWeather] = useState<Weather>('sunny')
   const [linked, setLinked] = useState(true)
+  /** which of BOOKINGS is on the faces */
+  /*
+    `?booking=samples` and `?booking=sold` open straight onto the invented
+    advertisers, without the real artwork ever being fetched. That matters for
+    measuring: a cross-origin image taints the canvas and `getImageData`
+    throws, so the only way to put a ruler on the glow is a page that never
+    loaded one.
+
+    NOT READ IN THE INITIAL STATE. This page is prerendered, and the server
+    has no query string -- a lazy initialiser that reads one renders a
+    different button than the HTML it is hydrating into, which React reports
+    as a hydration mismatch and which this did. `useSyncExternalStore` is the
+    way to say "the server does not know this": it renders the server's answer
+    first and the browser's immediately after, without either a mismatch or a
+    setState in an effect.
+  */
+  const fromUrl = useSyncExternalStore(
+    NEVER_CHANGES,
+    () => new URLSearchParams(window.location.search).get('booking'),
+    () => null,
+  )
+  /** null until the button is used; then the button wins over the URL */
+  const [picked, setPicked] = useState<Booking | null>(null)
+  const booking: Booking = picked
+    ?? (BOOKINGS.some((b) => b.id === fromUrl) ? (fromUrl as Booking) : 'live')
   /*
     THE ARRANGEMENT BEING JUDGED, slot by slot, from lib/devSampleAds.ts --
     the same module the match page's `?sampleads=1` reads, so what is judged
@@ -62,7 +117,7 @@ export default function DevPitch() {
     and lib/pitchAds.ts still ships with no destinations and no artwork in it.
   */
   const playlists: Partial<Record<SlotId, Advert[]>> | undefined =
-    linked ? samplePlaylists() : undefined
+    linked ? BOOKINGS.find((b) => b.id === booking)!.of() : undefined
   const boards = HOUSE
   const [i, setI] = useState(0)
   const [now, setNow] = useState(Date.now())
@@ -155,6 +210,23 @@ export default function DevPitch() {
             }}
           >
             {linked ? 'Sample advertisers on' : 'Sample advertisers off'}
+          </button>
+          {/* which booking is on the faces -- see lib/devSampleAds.ts */}
+          <button
+            onClick={() => {
+              const at = BOOKINGS.findIndex((b) => b.id === booking)
+              setPicked(BOOKINGS[(at + 1) % BOOKINGS.length].id)
+            }}
+            disabled={!linked}
+            style={{
+              background: booking === 'live' ? '#E9A13B' : '#132019',
+              color: booking === 'live' ? '#0B1712' : '#869A8D',
+              border: '1px solid #26372D', borderRadius: 3,
+              fontSize: 12, padding: '4px 10px', fontFamily: 'system-ui',
+              cursor: linked ? 'pointer' : 'default', opacity: linked ? 1 : 0.45,
+            }}
+          >
+            {BOOKINGS.find((b) => b.id === booking)!.label}
           </button>
         </div>
         <p style={{ color: '#869A8D', fontSize: 13, margin: '0 0 0.5rem' }}>
