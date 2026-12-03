@@ -337,8 +337,15 @@ export default function MarketScreen({
    * refuse it and a lost scroll position is not worth a broken screen.
    */
   const scrollKey = `mk-scroll:${pathname}?${search}`
+  /**
+   * The list scrolls inside its own card now (December 2026, landscape),
+   * so it is the card's offset that is remembered -- and the window's,
+   * where a narrow desktop window lays the page out as one column.
+   */
+  const listRef = useRef<HTMLDivElement>(null)
   const rememberWhereHeWas = () => {
-    try { sessionStorage.setItem(scrollKey, String(Math.round(window.scrollY))) } catch { /* fine */ }
+    const y = listRef.current?.scrollTop || window.scrollY
+    try { sessionStorage.setItem(scrollKey, String(Math.round(y))) } catch { /* fine */ }
   }
 
   const restored = useRef(false)
@@ -349,7 +356,9 @@ export default function MarketScreen({
     let y = 0
     try { y = Number(sessionStorage.getItem(scrollKey) ?? 0) } catch { /* fine */ }
     if (y > 0) {
-      window.scrollTo({ top: y })
+      const list = listRef.current
+      if (list && list.scrollHeight > list.clientHeight) list.scrollTop = y
+      else window.scrollTo({ top: y })
       try { sessionStorage.removeItem(scrollKey) } catch { /* fine */ }
     }
   }, [loading, listReady, scrollKey])
@@ -437,7 +446,11 @@ export default function MarketScreen({
     if (!man) {
       return (
         <div className="mk-empty">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9v-1c0-2.8 2.7-5 6-5s6 2.2 6 5v1M16 4.5a3 3 0 0 1 0 6M18 14c2 .5 3.5 2.2 3.5 4.5V20" />
+          </svg>
           <p>Tap a player to see where he has been.</p>
+          <small>His style, his season and every club he has played for.</small>
         </div>
       )
     }
@@ -871,113 +884,156 @@ export default function MarketScreen({
     ? (half === 'pool' ? pool.filter((p) => inGroup(p.position)) : [])
     : squad.filter((p) => inGroup(p.position))
 
+  /** the detail card belongs to the halves where a row opens a man here */
+  const hasPanel = tab !== 'offers' && !(tab === 'buy' && (half === 'clubs' || half === 'list'))
+  const pickTab = (t: 'buy' | 'sell' | 'offers') => { setTab(t); setConfirming(null); setPicked(null) }
+
+  /** the haggle over a star, in the card beside the list (December 2026) */
+  function Talks({ who: p }: { who: PoolPlayer }) {
+    return (
+      <div className="mk-talks">
+        <p className="txg-lab">Make an offer</p>
+        <h2 className="mk-h2">{p.name} <span>rated {p.overall_rating}</span></h2>
+        {p.profile && (
+          <p className="mk-kind">
+            <b>{p.profile}</b>
+            {profileByName(p.profile) ? <span>{profileByName(p.profile)!.blurb}</span> : null}
+          </p>
+        )}
+        <p className="mk-rules">
+          He is asking around {fmt(p.price)}, but he will decide for himself. You have{' '}
+          {left(p.id)} offer{left(p.id) === 1 ? '' : 's'} left today, so make them
+          count: offer too little and he stays on the market, where another manager may sign him.
+        </p>
+        <div className="mk-bidrow">
+          <label className="mk-label" htmlFor="bid">Your offer</label>
+          <input id="bid" className="mk-bid" type="number" inputMode="numeric"
+            value={bid} min={0} step={500}
+            onChange={(e) => setBid(e.target.value)} />
+        </div>
+        <div className="mk-talkacts">
+          <button type="button" className="txg-btn cta" disabled={busy || left(p.id) <= 0} onClick={offer}>
+            {busy ? 'Waiting' : left(p.id) <= 0 ? 'Not today' : 'Offer'}
+          </button>
+          <button type="button" className="txg-btn"
+            onClick={() => { setTalking(null); onClearReply?.() }}>Leave it</button>
+        </div>
+        {reply && <p className="mk-reply">{reply}</p>}
+      </div>
+    )
+  }
+
+  const rules =
+    tab === 'offers'
+      ? 'Three offers a day for any one player. A bid you never answer dies after 24 hours.'
+      : !windowOpen
+        ? 'The window opens again on Sunday at 09:15, after the morning round, and runs until Tuesday night.'
+        : tab === 'buy' && half === 'list'
+          ? `Your shortlist is private: saving a man tells nobody and holds nothing. Up to ${shortlistCap} of them.`
+          : tab === 'buy' && half === 'clubs' && onlyOffered
+            /* 112: a different list and a different rule set, so a
+               different sentence. It says the scope, because that is the
+               whole difference from the line below. */
+            ? 'Every club in the game, in every league and tier, whose manager has offered a player for loan. It is not a promise — each one still answers for himself. Two in and two out at a time.'
+            : tab === 'buy' && half === 'clubs'
+              /* browsing other squads: selling is not what he is doing */
+              ? `Every club in your league is here. A bid goes to them and they decide — they can accept, ask for more, or say no. Your squad must stay between ${squadMin} and ${squadMax} players.`
+              : `Your squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. A man in your eleven cannot be sold. Selling returns 70% of his price.`
+
   return (
-    <main className="mk">
+    <main className="txg mk">
       <style>{css}</style>
 
       {loading ? (
-        <div className="mk-wrap"><p className="mk-lede">Loading the market.</p></div>
+        <div className="mk-alone"><p className="txg-dim">Loading the market.</p></div>
       ) : error && pool.length === 0 && squad.length === 0 ? (
-        <div className="mk-wrap">
-          <h1 className="mk-title">Something is wrong.</h1>
-          <p className="mk-lede">{error}</p>
+        <div className="mk-alone txg-card">
+          <h1 className="txg-title">Something is wrong.</h1>
+          <p className="txg-dim">{error}</p>
         </div>
       ) : (
-        <div className="mk-wrap">
-
-          <div className="mk-head">
-            <div>
-              <h1 className="mk-title">Market</h1>
-              <p className="mk-lede">
-                {clubName} &middot; {tier} &middot; {squad.length} players
+        <>
+          <header className="txg-head mk-head">
+            <div className="mk-headtext">
+              <h1 className="txg-title">Transfer market</h1>
+              <p className="txg-sub">
                 <span className={windowOpen ? 'mk-win open' : 'mk-win shut'}>
                   {windowOpen ? 'Window open' : 'Window closed'}
+                  {/* WHEN, not just whether (076): both instants come from
+                      the database, so this cannot drift from the rule. */}
+                  {windowSays ? ` · ${windowSays}` : ''}
                 </span>
-                {/*
-                  WHEN, not just whether (076). The badge used to say only
-                  open or closed, and the error behind it said "It opens
-                  again on Sunday morning" -- a hard-coded day that is
-                  wrong half the week now there is a Thursday window too.
-                  Both instants come from the database, so this cannot
-                  drift from the rule the way the countdown bar did.
-                */}
-                {windowSays && <span className="mk-winwhen">{windowSays}</span>}
+                {' '}· {clubName} · {tier}
               </p>
             </div>
-            <div className="mk-bank">
-              <span>Coins</span>
-              <strong>{fmt(coins)}</strong>
+            <div className="txg-headside">
+              <span className="txg-pill" aria-label={`${fmt(coins)} coins`}>
+                <span className="txg-coin" aria-hidden="true" />{fmt(coins)}
+              </span>
+              <span className="txg-pill">Squad {squad.length} / {squadMax}</span>
             </div>
-          </div>
+          </header>
 
-          {error && <p className="mk-error" role="alert">{error}</p>}
-          {flash && <p className="mk-flash">{flash}</p>}
-          {offers?.notice && <p className="mk-flash">{offers.notice}</p>}
+          {error || flash || offers?.notice ? (
+            <div className="mk-notes">
+              {error && <p className="mk-error" role="alert">{error}</p>}
+              {flash && <p className="mk-flash">{flash}</p>}
+              {offers?.notice && <p className="mk-flash">{offers.notice}</p>}
+            </div>
+          ) : null}
 
-          <div className="mk-cols">
-            <aside className="mk-side">
-              <div className="mk-tabs">
-                <button type="button" className={tab === 'buy' ? 'mk-tab on' : 'mk-tab'}
-                  onClick={() => { setTab('buy'); setConfirming(null); setPicked(null) }}>
-                  Buy from the pool
-                </button>
-                <button type="button" className={tab === 'sell' ? 'mk-tab on' : 'mk-tab'}
-                  onClick={() => { setTab('sell'); setConfirming(null); setPicked(null) }}>
-                  Sell from your squad
-                </button>
-                <button type="button" className={tab === 'offers' ? 'mk-tab on' : 'mk-tab'}
-                  onClick={() => { setTab('offers'); setConfirming(null); setPicked(null) }}>
-                  Offers
-                  {(offers?.waiting ?? 0) > 0 && <i className="mk-count">{offers?.waiting}</i>}
-                </button>
-                {/*
-                  LOANS SIT BESIDE THE MARKET, NOT INSIDE IT (110).
-                  A link rather than a fourth tab: this screen is already
-                  built around one league's pool and one tier's prices, and
-                  loans are the opposite -- every league, every tier, no tier
-                  filter at all. Sharing the shell would mean teaching every
-                  branch above which of the two it is in.
-                */}
-                <a className="mk-tab" href="/loans">Loans</a>
-              </div>
-
-              {tab === 'buy' && (
-                <div className="mk-half" role="group" aria-label="Which half of the market">
-                  <button type="button" className={half === 'pool' ? 'on' : undefined}
-                    onClick={() => { setHalf('pool'); setPicked(null) }}>
-                    Free agents <i>{pool.length}</i>
+          <div className="mk-body">
+            {/* ------------------------------------------------ the list */}
+            <section className="txg-card mk-listcard" aria-label="Players">
+              <div className="mk-tabbar">
+                <div className="mk-tabs" role="tablist" aria-label="Market sections">
+                  <button type="button" role="tab" aria-selected={tab === 'buy'}
+                    className={tab === 'buy' ? 'mk-tab on' : 'mk-tab'} onClick={() => pickTab('buy')}>
+                    Buy
                   </button>
-                  <button type="button" className={half === 'clubs' ? 'on' : undefined}
-                    onClick={() => { setHalf('clubs'); setPicked(null); if (!others) onLoadOthers?.() }}>
-                    At other clubs {others ? <i>{others.length}</i> : null}
+                  <button type="button" role="tab" aria-selected={tab === 'sell'}
+                    className={tab === 'sell' ? 'mk-tab on' : 'mk-tab'} onClick={() => pickTab('sell')}>
+                    Sell
                   </button>
-                  <button type="button" className={half === 'list' ? 'on' : undefined}
-                    onClick={() => { setHalf('list'); setPicked(null); if (!shortlist) onLoadShortlist?.() }}>
-                    Shortlist {shortlisted.length > 0 ? <i>{shortlisted.length}</i> : null}
+                  <button type="button" role="tab" aria-selected={tab === 'offers'}
+                    className={tab === 'offers' ? 'mk-tab on' : 'mk-tab'} onClick={() => pickTab('offers')}>
+                    Offers
+                    {(offers?.waiting ?? 0) > 0 && <i className="mk-count">{offers?.waiting}</i>}
                   </button>
+                  {/* LOANS SIT BESIDE THE MARKET, NOT INSIDE IT (110): every
+                      league and every tier, so a link rather than a tab. */}
+                  <a className="mk-tab" href="/loans">Loans</a>
                 </div>
-              )}
+
+                {tab === 'buy' && (
+                  <div className="txg-seg mk-half" role="group" aria-label="Which half of the market">
+                    <button type="button" aria-pressed={half === 'pool'}
+                      onClick={() => { setHalf('pool'); setPicked(null) }}>
+                      Free agents <i>{pool.length}</i>
+                    </button>
+                    <button type="button" aria-pressed={half === 'clubs'}
+                      onClick={() => { setHalf('clubs'); setPicked(null); if (!others) onLoadOthers?.() }}>
+                      Other clubs {others ? <i>{others.length}</i> : null}
+                    </button>
+                    <button type="button" aria-pressed={half === 'list'}
+                      onClick={() => { setHalf('list'); setPicked(null); if (!shortlist) onLoadShortlist?.() }}>
+                      Shortlist {shortlisted.length > 0 ? <i>{shortlisted.length}</i> : null}
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {tab !== 'offers' && (
                 <div className="mk-filters">
                   {GROUPS.map((g) => (
-                    <button key={g.key} type="button"
+                    <button key={g.key} type="button" aria-pressed={group === g.key}
                       className={group === g.key ? 'mk-chip on' : 'mk-chip'}
                       onClick={() => { setGroup(g.key); setConfirming(null) }}>
                       <span className="wide">{g.label}</span><span className="narrow">{g.short}</span>
                     </button>
                   ))}
-                  {/**
-                    * 112: and one more chip, only where it means anything --
-                    * the other clubs' squads. The free-agent pool has no
-                    * owner to offer anybody, and a shortlisted man's row
-                    * already says where he stands.
-                    *
-                    * It is a FILTER and not a mode: switching it off puts
-                    * every man back, because every man at these clubs can be
-                    * asked for on loan whether his manager has offered him
-                    * or not.
-                    */}
+                  {/* 112: one more chip, only on the other clubs' squads. A
+                      FILTER, not a mode: off puts every man back. */}
                   {tab === 'buy' && half === 'clubs' && (
                     <button type="button"
                       className={onlyOffered ? 'mk-chip on' : 'mk-chip'}
@@ -989,39 +1045,16 @@ export default function MarketScreen({
                         setQuery({ loan: !onlyOffered })
                         setConfirming(null)
                       }}>
-                      {/* the count is the live total over the same filter
-                          the rows came through, shown where the half
-                          counts are shown and only once the list is in */}
                       <span className="wide">
                         Offered for loan{onlyOffered && listed ? ` ${listedTotal ?? 0}` : ''}
                       </span>
-                      <span className="narrow">Loan</span>
+                      <span className="narrow">Loan{onlyOffered && listed ? ` ${listedTotal ?? 0}` : ''}</span>
                     </button>
                   )}
                 </div>
               )}
 
-              <p className="mk-rules">
-                {tab === 'offers'
-                  ? 'Three offers a day for any one player. A bid you never answer dies after 24 hours.'
-                  : !windowOpen
-                    ? 'The window opens again on Sunday at 09:15, after the morning round, and runs until Tuesday night.'
-                    : tab === 'buy' && half === 'list'
-                      ? `Your shortlist is private: saving a man tells nobody and holds nothing. Up to ${shortlistCap} of them.`
-                    : tab === 'buy' && half === 'clubs' && onlyOffered
-                      /* 112: a different list and a different rule set, so
-                         a different sentence. It says the scope, because
-                         that is the whole difference from the line below. */
-                      ? 'Every club in the game, in every league and tier, whose manager has offered a player for loan. It is not a promise — each one still answers for himself. Two in and two out at a time.'
-                    : tab === 'buy' && half === 'clubs'
-                      /* browsing other squads: selling is not what he is doing */
-                      ? `Every club in your league is here. A bid goes to them and they decide — they can accept, ask for more, or say no. Your squad must stay between ${squadMin} and ${squadMax} players.`
-                      : `Your squad must stay between ${squadMin} and ${squadMax} players, with at least 2 keepers. A man in your eleven cannot be sold. Selling returns 70% of his price.`}
-              </p>
-            </aside>
-
-            <div className="mk-main" data-picked={picked ? 'yes' : 'no'}>
-              <section className="mk-list">
+              <div className="mk-scroll" ref={listRef}>
                 {tab === 'offers' ? (
                   !offers ? (
                     <p className="mk-lede">Offers are not shown here.</p>
@@ -1037,436 +1070,352 @@ export default function MarketScreen({
                       onAct={(id, action, amount) => void offers.act(id, action, amount)}
                     />
                   )
+                ) : tab === 'buy' && half === 'list' ? (
+                  shortlistLoading || !shortlist ? (
+                    <p className="mk-lede">Reading your shortlist.</p>
+                  ) : (
+                    <>
+                      <ul className="mk-rows">
+                        {listShown.map((p) => <ShortRow key={p.id} p={p} />)}
+                      </ul>
+                      {listShown.length === 0 && (
+                        <p className="mk-lede">
+                          {shortlist.length === 0
+                            ? 'Nobody saved yet. Tap the star beside a player to keep him here.'
+                            : 'Nobody of that kind on your shortlist.'}
+                        </p>
+                      )}
+                    </>
+                  )
+                ) : tab === 'buy' && half === 'clubs' && onlyOffered ? (
+                  /* 112: the shop window — every league, every tier */
+                  listedLoading || listed === null || listed === undefined ? (
+                    listedError ? (
+                      /* the first page never arrived: say why, and let him
+                         ask again rather than leaving the screen on
+                         "Reading the loan list." for ever */
+                      <>
+                        <p className="mk-lede">{listedError}</p>
+                        <p className="mk-lede">
+                          <button type="button" className="mk-chip" disabled={listedBusy}
+                            onClick={() => onMoreListed?.()}>
+                            {listedBusy ? 'Trying' : 'Try again'}
+                          </button>
+                        </p>
+                      </>
+                    ) : <p className="mk-lede">Reading the loan list.</p>
+                  ) : (
+                    <>
+                      <ul className="mk-rows">
+                        {listedShown.map((p) => <ListedRow key={p.id} p={p} />)}
+                      </ul>
+                      {/* A FAULT AND AN EMPTY LIST ARE DIFFERENT SENTENCES,
+                          and the rows that did load stay on screen. */}
+                      {listedError && (
+                        <p className="mk-lede">
+                          {listedError}{' '}
+                          <button type="button" className="mk-chip" disabled={listedBusy}
+                            onClick={() => onMoreListed?.()}>
+                            {listedBusy ? 'Trying' : 'Try again'}
+                          </button>
+                        </p>
+                      )}
+                      {!listedError && listedShown.length === 0 && (
+                        <p className="mk-lede">
+                          {listed.length === 0
+                            ? 'Nobody in the game is offered for loan just now. You can still ask any club for any player — turn the filter off for your own league, or open Loans to browse every club.'
+                            : 'Nobody of that kind is offered for loan.'}
+                        </p>
+                      )}
+                      {/* NO "(n to go)": the window is walked by cursor and
+                          the total is a live count, so the two drift. */}
+                      {listedMore && !listedError && (
+                        <p className="mk-lede">
+                          <button type="button" className="mk-chip" disabled={listedBusy}
+                            onClick={() => onMoreListed?.()}>
+                            {listedBusy ? 'Loading' : 'Show more'}
+                          </button>
+                        </p>
+                      )}
+                    </>
+                  )
+                ) : tab === 'buy' && half === 'clubs' ? (
+                  othersLoading ? (
+                    <p className="mk-lede">Reading the other squads.</p>
+                  ) : (
+                    <>
+                      <ul className="mk-rows">
+                        {otherShown.map((p) => <OtherRow key={p.id} p={p} />)}
+                      </ul>
+                      {otherShown.length === 0 && (
+                        <p className="mk-lede">
+                          {others === null || others === undefined
+                            ? 'Reading the other squads.'
+                            : 'Nobody of that kind at the other clubs.'}
+                        </p>
+                      )}
+                    </>
+                  )
                 ) : (
                   <>
-                    {talking && (
-                      <div className="mk-talks">
-                        <h2 className="mk-h2">{talking.name} <span>rated {talking.overall_rating}</span></h2>
-                        {talking.profile && (
-                          <p className="mk-kind">
-                            <b>{talking.profile}</b>
-                            {profileByName(talking.profile)
-                              ? <span>{profileByName(talking.profile)!.blurb}</span>
-                              : null}
-                          </p>
-                        )}
-                        <p className="mk-rules">
-                          He is asking around {fmt(talking.price)}, but he will decide for himself. You have{' '}
-                          {left(talking.id)} offer{left(talking.id) === 1 ? '' : 's'} left today, so make them
-                          count: offer too little and he stays on the market, where another manager may sign him.
-                        </p>
-                        <div className="mk-bidrow">
-                          <label className="mk-label" htmlFor="bid">Your offer</label>
-                          <input id="bid" className="mk-bid" type="number" inputMode="numeric"
-                            value={bid} min={0} step={500}
-                            onChange={(e) => setBid(e.target.value)} />
-                          <button type="button" className="mk-do go" disabled={busy || left(talking.id) <= 0}
-                            onClick={offer}>
-                            {busy ? 'Waiting' : left(talking.id) <= 0 ? 'Not today' : 'Offer'}
-                          </button>
-                          <button type="button" className="mk-chip"
-                            onClick={() => { setTalking(null); onClearReply?.() }}>Leave it</button>
-                        </div>
-                        {reply && <p className="mk-reply">{reply}</p>}
-                      </div>
-                    )}
-
-                    {tab === 'buy' && half === 'list' ? (
-                      shortlistLoading || !shortlist ? (
-                        <p className="mk-lede">Reading your shortlist.</p>
-                      ) : (
-                        <>
-                          <ul className="mk-rows">
-                            {listShown.map((p) => <ShortRow key={p.id} p={p} />)}
-                          </ul>
-                          {listShown.length === 0 && (
-                            <p className="mk-lede">
-                              {shortlist.length === 0
-                                ? 'Nobody saved yet. Tap the star beside a player to keep him here.'
-                                : 'Nobody of that kind on your shortlist.'}
-                            </p>
-                          )}
-                        </>
-                      )
-                    ) : tab === 'buy' && half === 'clubs' && onlyOffered ? (
-                      /* 112: the shop window — every league, every tier */
-                      listedLoading || listed === null || listed === undefined ? (
-                        listedError ? (
-                          /* the first page never arrived: say why, and let
-                             him ask again rather than leaving the screen
-                             on "Reading the loan list." for ever */
-                          <>
-                            <p className="mk-lede">{listedError}</p>
-                            <p className="mk-lede">
-                              <button type="button" className="mk-chip"
-                                disabled={listedBusy}
-                                onClick={() => onMoreListed?.()}>
-                                {listedBusy ? 'Trying' : 'Try again'}
-                              </button>
-                            </p>
-                          </>
-                        ) : <p className="mk-lede">Reading the loan list.</p>
-                      ) : (
-                        <>
-                          <ul className="mk-rows">
-                            {listedShown.map((p) => <ListedRow key={p.id} p={p} />)}
-                          </ul>
-                          {/**
-                            * A FAULT AND AN EMPTY LIST ARE DIFFERENT
-                            * SENTENCES. "Nobody in the game is offered for
-                            * loan" is a claim about the game; when the
-                            * query failed the truth is a claim about the
-                            * database, and the first one would send a
-                            * manager away believing something untrue.
-                            * The rows that did load stay on screen.
-                            */}
-                          {listedError && (
-                            <p className="mk-lede">
-                              {listedError}{' '}
-                              <button type="button" className="mk-chip"
-                                disabled={listedBusy}
-                                onClick={() => onMoreListed?.()}>
-                                {listedBusy ? 'Trying' : 'Try again'}
-                              </button>
-                            </p>
-                          )}
-                          {!listedError && listedShown.length === 0 && (
-                            <p className="mk-lede">
-                              {listed.length === 0
-                                ? 'Nobody in the game is offered for loan just now. You can still ask any club for any player — turn the filter off for your own league, or open Loans to browse every club.'
-                                : 'Nobody of that kind is offered for loan.'}
-                            </p>
-                          )}
-                          {/* NO "(n to go)": the window is walked by cursor
-                              and the total is a live count, so the two
-                              drift the moment somebody places or withdraws
-                              an advert while a manager is paging. */}
-                          {listedMore && !listedError && (
-                            <p className="mk-lede">
-                              <button type="button" className="mk-chip"
-                                disabled={listedBusy}
-                                onClick={() => onMoreListed?.()}>
-                                {listedBusy ? 'Loading' : 'Show more'}
-                              </button>
-                            </p>
-                          )}
-                        </>
-                      )
-                    ) : tab === 'buy' && half === 'clubs' ? (
-                      othersLoading ? (
-                        <p className="mk-lede">Reading the other squads.</p>
-                      ) : (
-                        <>
-                          <ul className="mk-rows">
-                            {otherShown.map((p) => <OtherRow key={p.id} p={p} />)}
-                          </ul>
-                          {otherShown.length === 0 && (
-                            <p className="mk-lede">
-                              {others === null || others === undefined
-                                ? 'Reading the other squads.'
-                                : 'Nobody of that kind at the other clubs.'}
-                            </p>
-                          )}
-                        </>
-                      )
-                    ) : (
-                      <>
-                        <ul className="mk-rows">
-                          {tab === 'buy'
-                            ? (shown as PoolPlayer[]).map((p) => <PoolRow key={p.id} p={p} />)
-                            : (shown as SquadPlayer[]).map((p) => <SquadRow key={p.id} p={p} />)}
-                        </ul>
-                        {shown.length === 0 && (
-                          <p className="mk-lede">
-                            {tab === 'buy' ? 'Nobody in that part of the pool.' : 'Nobody of yours there.'}
-                          </p>
-                        )}
-                      </>
+                    <ul className="mk-rows">
+                      {tab === 'buy'
+                        ? (shown as PoolPlayer[]).map((p) => <PoolRow key={p.id} p={p} />)
+                        : (shown as SquadPlayer[]).map((p) => <SquadRow key={p.id} p={p} />)}
+                    </ul>
+                    {shown.length === 0 && (
+                      <p className="mk-lede">
+                        {tab === 'buy' ? 'Nobody in that part of the pool.' : 'Nobody of yours there.'}
+                      </p>
                     )}
                   </>
                 )}
-              </section>
+              </div>
+            </section>
 
-              {tab !== 'offers' && !(tab === 'buy' && (half === 'clubs' || half === 'list')) && (
-                <aside className="mk-panel"><Panel /></aside>
+            {/* ------------------------------------- the card beside it
+                The man you tapped, or the offer you are making a star, and
+                the rules for whichever list is open underneath. */}
+            <aside className="txg-card mk-aside" aria-label={talking ? 'Your offer' : 'Selected player'}>
+              {talking && tab !== 'offers' ? <Talks who={talking} /> : hasPanel ? <Panel /> : (
+                /* the halves whose rows open somewhere else: say what the
+                   list is for, rather than leave the card blank */
+                <div className="mk-empty">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={tab === 'offers'
+                      ? 'M4 6h16v12H4zM4 7l8 6 8-6'
+                      : half === 'list'
+                        ? 'm12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9L12 3.5Z'
+                        : 'M3 21V8l9-5 9 5v13M9 21v-6h6v6'} />
+                  </svg>
+                  <p>
+                    {tab === 'offers'
+                      ? (offers?.waiting ?? 0) > 0
+                        ? `${offers?.waiting} waiting for your answer`
+                        : 'Bids in and out'
+                      : half === 'list'
+                        ? `${shortlisted.length} of ${shortlistCap} saved`
+                        : onlyOffered ? 'Offered for loan' : 'Players at other clubs'}
+                  </p>
+                  <small>
+                    {tab === 'offers'
+                      ? 'Every bid for your players, and every bid you have made, with what each one would change.'
+                      : half === 'list'
+                        ? 'The men you have starred, wherever they are now, and what you can do about each.'
+                        : 'Make an offer opens his club, where you build the bid — coins, a swap, or a loan.'}
+                  </small>
+                </div>
               )}
-            </div>
+              <p className="mk-rules">{rules}</p>
+            </aside>
           </div>
-        </div>
+        </>
       )}
     </main>
   )
 }
 
 const css = `
-.mk {
-  min-height: 100dvh; background: #050A08; color: #EAF2EC;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  letter-spacing: .1px;
+/* ==========================================================================
+   The market, Night, landscape (December 2026). The list on the left
+   scrolls inside its card; the card beside it holds the man you tapped, or
+   the offer you are making a star, and the rules. Sizes are rem: the root
+   size in app/tx.css does the fitting.
+   ========================================================================== */
+main.mk { height: 100dvh; display: flex; flex-direction: column; gap: .75rem; }
+main.mk .txg-head { margin-bottom: 0; flex: none; }
+.mk-headtext { min-width: 0; }
+.mk-headtext .txg-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-win { font-weight: 600; }
+.mk-win.open { color: var(--tx-good); }
+.mk-win.shut { color: var(--tx-low); }
+
+.mk-notes { flex: none; display: flex; flex-direction: column; gap: .4rem; }
+.mk-error, .mk-flash { margin: 0; padding: .55rem .8rem; border-radius: .625rem; font-size: .875rem; background: var(--tx-panel); border-left: 3px solid var(--tx-good); }
+.mk-error { border-left-color: var(--tx-danger); background: rgba(225, 29, 72, .14); color: #FECDD3; }
+
+.mk-body {
+  flex: 1; min-height: 16rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 22.5rem); gap: .75rem;
 }
-.mk-wrap { max-width: 84rem; margin: 0 auto; padding: 1.4rem 0.85rem 2rem; }
 
-.mk-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px; }
-.mk-title { font-weight: 700; font-size: clamp(1.7rem, 7vw, 2.2rem); line-height: 1; margin: 0; }
-.mk-lede { margin: 7px 0 0; font-size: 14px; color: #A7BCB0; }
-.mk-win {
-  margin-left: 9px; padding: 5px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-  white-space: nowrap;
+/* --------------------------------------------------------------- list card */
+.mk-listcard { display: flex; flex-direction: column; min-height: 0; padding: 0 1rem .75rem; }
+.mk-tabbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+  gap: .25rem .75rem; border-bottom: 1px solid var(--tx-rule);
 }
-.mk-win.open { background: rgba(75,208,122,.14); border: 1px solid rgba(75,208,122,.4); color: #8EE8AC; }
-.mk-win.shut { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.16); color: #A7BCB0; }
-
-.mk-bank {
-  display: flex; align-items: baseline; gap: 11px; padding: 10px 15px; border-radius: 13px;
-  background: #0B1411; border: 1px solid rgba(255,255,255,.075);
-}
-.mk-bank span { font-size: 12.5px; color: #A7BCB0; text-transform: uppercase; font-weight: 600; letter-spacing: .6px; }
-.mk-bank strong { font-size: 23px; font-weight: 700; color: #E9B44C; line-height: 1; }
-
-.mk-error, .mk-flash {
-  margin: 14px 0 0; padding: 11px 13px; border-radius: 12px; font-size: 14px;
-}
-.mk-error { border: 1px solid rgba(226,156,138,.45); background: rgba(226,156,138,.09); color: #F0BCB0; }
-.mk-flash { border: 1px solid rgba(75,208,122,.4); background: rgba(75,208,122,.1); color: #8EE8AC; }
-
-.mk-cols { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; margin-top: 16px; }
-.mk-side { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.mk-main { flex: 999 1 540px; min-width: 0; display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
-.mk-list { flex: 999 1 400px; min-width: 0; }
-.mk-panel { flex: 1 1 340px; min-width: 0; }
-
-.mk-tabs { display: flex; gap: 6px; }
+.mk-tabs { display: flex; gap: 1.25rem; }
 .mk-tab {
-  flex: 1 1 0; min-width: 0; min-height: 46px; padding: 0 12px; border-radius: 12px;
-  border: 1px solid rgba(255,255,255,.14); background: #0B1411; color: #A7BCB0;
-  font-family: inherit; font-size: 15.5px; font-weight: 600; cursor: pointer;
-  display: flex; align-items: center; justify-content: center; gap: 7px;
+  display: flex; align-items: center; gap: .45rem; min-height: 2.75rem; padding: .25rem .125rem 0;
+  border: 0; border-bottom: 3px solid transparent; background: transparent;
+  color: var(--tx-muted) !important; font: 700 1.0625rem var(--tx-body); cursor: pointer; text-decoration: none;
 }
-.mk-tab.on { border-color: rgba(75,208,122,.45); background: rgba(75,208,122,.14); color: #EAF2EC; font-weight: 700; }
-.mk-count {
-  font-style: normal; min-width: 21px; padding: 1px 6px; border-radius: 999px;
-  background: #E9B44C; color: #11170F; font-size: 12.5px; font-weight: 700;
-}
+.mk-tab:hover { color: var(--tx-text) !important; }
+.mk-tab.on { color: var(--tx-text) !important; border-bottom-color: var(--tx-accent); }
+.mk-count { font: 700 .6875rem/1 var(--tx-body); font-style: normal; background: #D6246E; color: #FFFFFF; border-radius: .5rem; padding: .2rem .4rem; }
+.mk-half { margin-bottom: .5rem; }
+.mk-half > button { min-height: 2.125rem; font-size: .875rem; }
+.mk-half i { font-style: normal; opacity: .7; }
 
-/* which half of Buy you are looking at (chat 73) */
-.mk-half {
-  display: flex; gap: 0; padding: 3px; border-radius: 12px;
-  background: #0B1411; border: 1px solid rgba(255,255,255,.1);
-}
-.mk-half button {
-  flex: 1 1 0; min-width: 0; min-height: 44px; border-radius: 9px; border: 0;
-  background: transparent; color: #A7BCB0; font-family: inherit;
-  font-size: 14.5px; font-weight: 600; cursor: pointer;
-}
-.mk-half button.on { background: rgba(255,255,255,.09); color: #EAF2EC; font-weight: 700; }
-.mk-half i { font-style: normal; color: #7F978A; margin-left: 3px; }
-.mk-half button.on i { color: #A7BCB0; }
-
-.mk-who.as-text { cursor: default; }
-.mk-name small.mk-at { color: #9CC6F5; }
-
-.mk-do.bid {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  text-align: center; text-decoration: none;
-  border-color: rgba(233,180,76,.5); background: rgba(233,180,76,.12); color: #F2CB85;
-  font-size: 13.5px;
-}
-.mk-do.bid small { color: #C9A978; }
-.mk-do.waiting {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  text-align: center;
-  border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.03);
-  color: #93A89C; font-weight: 600; font-size: 13.5px;
-}
-
-.mk-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.mk-filters { flex: none; display: flex; flex-wrap: wrap; gap: .35rem; padding: .625rem 0 .5rem; }
 .mk-chip {
-  flex: 1 1 auto; min-height: 44px; padding: 0 12px; border-radius: 999px;
-  border: 1px solid rgba(255,255,255,.12); background: transparent; color: #A7BCB0;
-  font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  min-height: 2rem; padding: 0 .8rem; border-radius: 999px; border: 1px solid var(--tx-rule);
+  background: transparent; color: var(--tx-muted); font: 600 .8125rem var(--tx-body); cursor: pointer;
 }
-.mk-chip.on { border-color: rgba(255,255,255,.22); background: rgba(255,255,255,.08); color: #EAF2EC; font-weight: 700; }
-.mk-chip .wide { display: none; }
-.mk-chip .narrow { display: inline; }
+.mk-chip:hover:not(:disabled) { color: var(--tx-text); }
+.mk-chip.on { background: var(--tx-on); border-color: var(--tx-accent); color: var(--tx-text); }
+.mk-chip:disabled { opacity: .5; cursor: default; }
+.mk-chip .narrow { display: none; }
 
-.mk-rules { margin: 0; font-size: 13.5px; line-height: 1.5; color: #A7BCB0; }
+.mk-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -.375rem; padding: 0 .375rem; }
+.mk-lede { margin: .75rem .25rem; font-size: .875rem; color: var(--tx-muted); }
 
-.mk-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-/* THE NAME COLUMN IS WHAT IS LEFT OVER, so everything else in the row is
-   spending its width. MEASURED at 375px on 29 November 2026, before this:
-   the row is 346px, of which the position chip took 36, the rating 32, the
-   shortlist star 38 and the action button 112, leaving the name SIXTY-SIX --
-   and "K. Okafor" is exactly 66px wide. Fifteen of the thirty-six free
-   agents were clipped: "C. Nwachukwu" by 28px, "C. MokoenaSTAR" by 37.
-
-   None of that is new and none of it is about long names; those are the OLD
-   initial-and-surname names. The gaps, the chip and the action button each
-   give back a few pixels below, and the name wraps to a second line rather
-   than losing its end. The shortlist star keeps its size: it is a tap
-   target and is already under 44px. */
+.mk-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .2rem; }
 .mk-rows > li {
-  display: flex; align-items: stretch; gap: 7px; padding: 9px 10px; border-radius: 13px;
-  background: #0B1411; border: 1px solid rgba(255,255,255,.075);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .5rem;
+  padding: .3rem .4rem; border-radius: .625rem;
 }
-.mk-rows > li.star { border-color: rgba(233,180,76,.32); }
-
+.mk-rows > li:hover { background: var(--tx-panel2); }
+.mk-rows > li.star { background: linear-gradient(90deg, rgba(250, 204, 21, .08), transparent 40%); }
 .mk-who {
-  flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px;
-  background: none; border: 0; padding: 2px 0; margin: 0; text-align: left;
-  color: inherit; font: inherit; cursor: pointer;
+  display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) auto; align-items: center; gap: .65rem;
+  min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--tx-text);
+  text-align: left; font: inherit; cursor: pointer;
 }
+.mk-who.as-text { cursor: default; }
 .mk-pos {
-  flex: none; width: 32px; height: 32px; border-radius: 9px; font-size: 13px; font-weight: 700;
-  display: flex; align-items: center; justify-content: center;
+  display: grid; place-items: center; height: 1.875rem; border-radius: .4rem;
+  font: 700 .75rem/1 var(--tx-cond); letter-spacing: .03em; background: var(--tx-sunk);
 }
-.mk-pos.gk { background: rgba(233,180,76,.18); color: #F0C572; }
-.mk-pos.def { background: rgba(127,179,240,.16); color: #A8CEF7; }
-.mk-pos.mid { background: rgba(75,208,122,.16); color: #7FE0A2; }
-.mk-pos.fwd { background: rgba(242,144,122,.16); color: #FAB5A2; }
+.mk-pos.gk { color: var(--tx-coin); }
+.mk-pos.def { color: var(--tx-good); }
+.mk-pos.mid { color: #5EEAD4; }
+.mk-pos.fwd { color: #FB7185; }
+.mk-name { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.mk-name b { font: 600 .9375rem/1.15 var(--tx-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-name small { font-size: .8125rem; color: var(--tx-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-name small.mk-at { color: #C4B5FD; }
+.mk-name small.mk-past { font-size: .75rem; opacity: .85; }
+.mk-star { font: 700 .5625rem/1 var(--tx-cond); font-style: normal; letter-spacing: .06em; color: #2A1C04; background: var(--tx-coin); border-radius: .2rem; padding: .1rem .25rem; margin-right: .35rem; vertical-align: .1em; }
+.mk-lent { font: 700 .625rem/1 var(--tx-cond); letter-spacing: .04em; color: #04202E; background: #5EEAD4; border-radius: .2rem; padding: .1rem .3rem; }
+.mk-rate {
+  display: inline-flex; align-items: baseline; justify-content: center; gap: .2rem; min-width: 3rem;
+  padding: .4rem .45rem; border-radius: .4rem; background: var(--tx-sunk);
+  font: 700 .9375rem/1 var(--tx-body);
+}
+.mk-rate small { font-size: .6875rem; font-weight: 600; color: var(--tx-muted); }
 
-.mk-name { flex: 1 1 0; min-width: 0; }
-.mk-name b {
-  /* TWO LINES, THEN AN ELLIPSIS. One line with nowrap meant any name wider
-     than the column lost its end, and a surname is the half that matters:
-     "C. Nwachukwu" read as "C. Nwachuk...". Two lines hold every name the
-     generator can produce; anywhere is the backstop for a single word
-     longer than the column, which would otherwise overflow rather than
-     break. The row is already 48px tall because of the action button, so a
-     second line usually costs nothing at all. */
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  font-size: 16px; font-weight: 600; line-height: 1.15;
-  overflow: hidden; overflow-wrap: anywhere;
-}
-.mk-name small { display: block; margin-top: 1px; font-size: 13.5px; line-height: 1.3; color: #A7BCB0; }
-.mk-name small.mk-past { font-size: 13px; line-height: 1.35; color: #93A89C; }
-/* on the line UNDER the name now, where it costs the name nothing */
-.mk-star { font-style: normal; margin-right: 5px; font-size: 11px; font-weight: 700; color: #E9B44C; letter-spacing: .5px; }
-
-.mk-rate { flex: none; min-width: 32px; text-align: right; font-size: 20px; font-weight: 700; line-height: 1.1; }
-.mk-rate small { display: block; font-size: 12.5px; font-weight: 500; color: #A7BCB0; }
-
-.mk-do {
-  flex: none; width: 100px; min-height: 48px; padding: 5px 3px; border-radius: 11px;
-  border: 1px solid rgba(75,208,122,.45); background: rgba(75,208,122,.14); color: #8EE8AC;
-  font-family: inherit; font-size: 15px; font-weight: 700; line-height: 1.2; cursor: pointer;
-}
-.mk-do small { display: block; font-size: 12.5px; font-weight: 500; }
-/* 112: TWO ACTIONS IN ONE COLUMN, stacked, when a man is offered for loan.
-   Side by side they would be 112px twice over and the name would have
-   nothing left on a 375px phone, so the column keeps its width and the row
-   grows instead -- and only for the rows that have two things to do. Both
-   stay 44px tall: one of them sends a loan request. */
-.mk-acts { flex: none; width: 100px; display: flex; flex-direction: column; gap: 5px; }
-.mk-acts > .mk-do, .mk-acts > .mk-do.bid { width: 100%; min-height: 44px; }
-.mk-do.loan { border-color: rgba(127,179,240,.45); background: rgba(127,179,240,.14);
-  color: #A8CEF7; }
-.mk-do.loan small { color: #8FB7E4; }
-/* and the badge on his name, on its own line under the club */
-.mk-lent { display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 999px;
-  font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
-  background: rgba(127,179,240,.16); color: #A8CEF7; }
-.mk-do.go { border-color: #7BE39F; background: rgba(123,227,159,.26); color: #EAF2EC; }
-.mk-do[disabled] {
-  border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.03); color: #93A89C;
-  font-weight: 600; cursor: default;
-}
-
-.mk-talks {
-  margin-bottom: 12px; padding: 14px; border-radius: 15px;
-  background: #0B1411; border: 1px solid rgba(233,180,76,.4);
-}
-.mk-h2 { margin: 0 0 6px; font-size: 18px; font-weight: 700; }
-.mk-h2 span { font-size: 14px; font-weight: 500; color: #A7BCB0; }
-.mk-kind { margin: 0 0 8px; font-size: 13.5px; color: #A7BCB0; }
-.mk-kind b { color: #F0C572; margin-right: 6px; }
-.mk-bidrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 11px; }
-.mk-label { font-size: 13px; color: #A7BCB0; }
-.mk-bid {
-  flex: 1 1 120px; min-width: 0; min-height: 48px; padding: 0 12px; border-radius: 12px;
-  border: 1px solid rgba(255,255,255,.18); background: #050A08; color: #EAF2EC;
-  font-family: inherit; font-size: 16px;
-}
-.mk-reply { margin: 10px 0 0; font-size: 14px; line-height: 1.45; color: #F0C572; }
-
-/* ---- the shortlist star (108) ---------------------------------------- */
 .mk-star-btn {
-  flex: 0 0 auto; width: 2.4rem; min-height: 2.4rem; margin-right: .35rem;
-  border: 1px solid var(--line2, #23302A); border-radius: 10px;
-  background: rgba(255,255,255,.03); color: #8A968F;
-  font-size: 1.05rem; line-height: 1; cursor: pointer; font-family: inherit;
+  width: 2.25rem; height: 2.25rem; border-radius: .5rem; border: 0; background: transparent;
+  color: var(--tx-muted); font-size: 1.15rem; line-height: 1; cursor: pointer;
 }
-.mk-star-btn.on { color: #F2C14E; border-color: rgba(242,193,78,.45); background: rgba(242,193,78,.08); }
-.mk-star-btn:disabled { opacity: .45; cursor: default; }
-.mk-chead .mk-star-btn { margin-right: .5rem; }
-/* his owner has said no: the words, not a button that cannot work */
-.mk-do.nfs { color: #9AA0A6; font-style: italic; }
+.mk-star-btn:hover:not(:disabled) { background: var(--tx-sunk); color: var(--tx-text); }
+.mk-star-btn.on { color: var(--tx-coin); }
+.mk-star-btn:disabled { opacity: .4; cursor: default; }
 
-/* ---- the panel ------------------------------------------------------- */
-.mk-empty, .mk-card {
-  padding: 15px; border-radius: 15px; background: #0B1411; border: 1px solid rgba(255,255,255,.075);
+.mk-acts { display: flex; flex-direction: column; gap: .25rem; }
+.mk-do {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem;
+  min-width: 6.75rem; min-height: 2.75rem; padding: .25rem .6rem; border-radius: .625rem;
+  border: 1px solid var(--tx-rule); background: var(--tx-panel2); color: var(--tx-text) !important;
+  font: 700 .875rem/1.1 var(--tx-body); text-align: center; text-decoration: none; cursor: pointer;
 }
-.mk-empty p { margin: 0; font-size: 14px; color: #93A89C; }
+.mk-do small { font-size: .6875rem; font-weight: 600; color: var(--tx-muted); }
+.mk-do:hover:not(:disabled) { background: var(--tx-on); }
+.mk-do.go { background: var(--tx-cta); border: 0; }
+.mk-do.go small { color: rgba(255, 255, 255, .85); }
+.mk-do.bid { border-color: rgba(167, 139, 250, .6); }
+.mk-do.loan { border-color: rgba(94, 234, 212, .5); }
+.mk-do.loan small { color: #99F6E4; }
+.mk-do.waiting { background: var(--tx-sunk); color: var(--tx-muted) !important; cursor: default; font-weight: 600; }
+.mk-do.waiting.bid { cursor: pointer; color: #C4B5FD !important; }
+.mk-do.nfs { color: var(--tx-low) !important; }
+.mk-do:disabled { opacity: .45; cursor: default; }
 
-.mk-chead { display: flex; align-items: center; gap: 11px; }
+/* --------------------------------------------------------------- the aside */
+.mk-aside { display: flex; flex-direction: column; gap: .75rem; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1rem 1.125rem; }
+.mk-rules { margin: auto 0 0; padding-top: .625rem; border-top: 1px solid var(--tx-rule); font-size: .8125rem; line-height: 1.5; color: var(--tx-muted); }
+.mk-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4rem; text-align: center; padding: 1rem 0; }
+.mk-empty svg { width: 2.75rem; height: 2.75rem; fill: none; stroke: var(--tx-accent); stroke-width: 1.5; stroke-linecap: round; opacity: .8; margin-bottom: .25rem; }
+.mk-empty p { margin: 0; color: var(--tx-text); font-size: .9375rem; font-weight: 600; }
+.mk-empty small { color: var(--tx-muted); font-size: .8125rem; max-width: 15rem; }
+
+.mk-card { display: flex; flex-direction: column; gap: .7rem; }
+.mk-chead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; }
 .mk-back {
-  flex: none; width: 44px; height: 44px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14);
-  background: #050A08; color: #EAF2EC; font-size: 18px; font-family: inherit; cursor: pointer;
+  grid-row: 1; width: 2rem; height: 2rem; border-radius: .5rem; border: 1px solid var(--tx-rule);
+  background: var(--tx-panel2); color: var(--tx-muted); cursor: pointer; font-size: 1rem;
 }
+.mk-back:hover { color: var(--tx-text); }
 .mk-big {
-  flex: none; width: 54px; height: 54px; border-radius: 15px; font-size: 24px; font-weight: 700;
-  display: flex; align-items: center; justify-content: center;
+  grid-column: 3; grid-row: 1; width: 3.5rem; height: 3.5rem; border-radius: 50%;
+  display: grid; place-items: center; font: 700 1.375rem/1 var(--tx-body);
+  background: var(--tx-on); box-shadow: inset 0 0 0 3px var(--tx-accent);
 }
-.mk-big.gk { background: rgba(233,180,76,.18); color: #F0C572; }
-.mk-big.def { background: rgba(127,179,240,.16); color: #A8CEF7; }
-.mk-big.mid { background: rgba(75,208,122,.16); color: #7FE0A2; }
-.mk-big.fwd { background: rgba(242,144,122,.16); color: #FAB5A2; }
-.mk-cwho { flex: 1 1 0; min-width: 0; }
-.mk-cwho b { display: block; font-size: 21px; font-weight: 700; line-height: 1.1; }
-.mk-cwho small { display: block; margin-top: 3px; font-size: 13.5px; color: #A7BCB0; }
-.mk-cwho small.here { color: #8EE8AC; font-weight: 600; }
-.mk-cwho small.free { color: #A7BCB0; }
+.mk-big.gk { box-shadow: inset 0 0 0 3px var(--tx-coin); }
+.mk-big.def { box-shadow: inset 0 0 0 3px var(--tx-good); }
+.mk-big.mid { box-shadow: inset 0 0 0 3px #5EEAD4; }
+.mk-big.fwd { box-shadow: inset 0 0 0 3px #FB7185; }
+.mk-chead .mk-star-btn { grid-column: 1; grid-row: 1; }
+/* the list is always beside this card, so there is nothing to go back to;
+   the arrow returns only where the page is one column */
+.mk-back { display: none; }
+@media (max-width: 720px) { .mk-back { display: block; } .mk-chead .mk-star-btn { grid-row: 2; } }
+.mk-cwho { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.mk-cwho b { font: 700 1.5rem/1.05 var(--tx-cond); overflow-wrap: anywhere; }
+.mk-cwho small { font-size: .8125rem; color: var(--tx-muted); }
+.mk-cwho small.here { color: #C4B5FD; }
+.mk-cwho small.free { color: var(--tx-good); }
+.mk-blurb { margin: 0; font-size: .875rem; line-height: 1.4; color: var(--tx-muted); }
+.mk-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; }
+.mk-tiles span { display: flex; flex-direction: column; align-items: center; padding: .5rem .25rem; border-radius: .5rem; background: var(--tx-panel2); }
+.mk-tiles b { font: 700 1.125rem/1 var(--tx-body); }
+.mk-tiles b.hurt { color: #FDA4AF; }
+.mk-tiles small { font-size: .6875rem; color: var(--tx-muted); margin-top: .2rem; }
+.mk-h3 { margin: .25rem 0 0; font: 700 .8125rem/1 var(--tx-cond); letter-spacing: .08em; text-transform: uppercase; color: var(--tx-muted); }
+.mk-none { margin: 0; font-size: .875rem; color: var(--tx-muted); }
+.mk-career { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .55rem; }
+.mk-career li { display: grid; grid-template-columns: .75rem minmax(0, 1fr); gap: .55rem; align-items: start; }
+.mk-career .dot { width: .6rem; height: .6rem; margin-top: .3rem; border-radius: 50%; background: var(--tx-rule); }
+.mk-career .dot.now { background: var(--tx-accent); box-shadow: 0 0 0 .2rem rgba(167, 139, 250, .25); }
+.mk-spell { display: flex; flex-direction: column; gap: .1rem; }
+.mk-spell b { font-weight: 600; font-size: .9375rem; }
+.mk-spell small { font-size: .78rem; color: var(--tx-muted); }
+.mk-spell small.how { color: #C4B5FD; }
+.mk-foot { margin: 0; font-size: .75rem; line-height: 1.45; color: var(--tx-muted); }
 
-.mk-blurb { margin: 11px 0 0; font-size: 13.5px; line-height: 1.5; color: #A7BCB0; }
-
-.mk-tiles { display: flex; gap: 7px; margin-top: 13px; }
-.mk-tiles span {
-  flex: 1 1 0; min-width: 0; padding: 9px 6px; border-radius: 11px;
-  background: rgba(255,255,255,.04); text-align: center;
+.mk-talks { display: flex; flex-direction: column; gap: .6rem; }
+.mk-h2 { margin: 0; font: 700 1.5rem/1.05 var(--tx-cond); }
+.mk-h2 span { font: 500 .875rem var(--tx-body); color: var(--tx-muted); }
+.mk-kind { margin: 0; font-size: .875rem; line-height: 1.4; color: var(--tx-muted); }
+.mk-kind b { color: var(--tx-accent); margin-right: .3rem; }
+.mk-talks .mk-rules { margin: 0; padding: 0; border: 0; }
+.mk-bidrow { display: flex; align-items: center; gap: .6rem; }
+.mk-label { font-size: .8125rem; color: var(--tx-muted); white-space: nowrap; }
+.mk-bid {
+  flex: 1; min-width: 0; min-height: 2.75rem; padding: 0 .75rem; border-radius: .625rem;
+  border: 1px solid var(--tx-rule); background: var(--tx-sunk); color: var(--tx-text);
+  font: 700 1.125rem var(--tx-body); text-align: center;
 }
-.mk-tiles b { display: block; font-size: 18px; font-weight: 700; }
-.mk-tiles b.hurt { color: #F0BCB0; }
-.mk-tiles small { display: block; font-size: 12px; color: #A7BCB0; }
+.mk-bid:focus { outline: 2px solid var(--tx-accent); outline-offset: 1px; }
+.mk-talkacts { display: grid; grid-template-columns: 1fr auto; gap: .5rem; }
+.mk-reply { margin: 0; padding: .55rem .75rem; border-radius: .625rem; background: var(--tx-on); color: #DDD6FE; font-size: .875rem; line-height: 1.4; }
 
-.mk-h3 { margin: 16px 0 9px; font-size: 12px; font-weight: 700; letter-spacing: 1.2px; color: #A7BCB0; }
-.mk-none { margin: 0; font-size: 13.5px; color: #93A89C; }
+.mk-alone { max-width: 28rem; margin: 3rem auto; display: flex; flex-direction: column; gap: .5rem; }
 
-.mk-career { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 13px; }
-.mk-career > li { display: flex; gap: 11px; }
-.mk-career .dot {
-  flex: none; width: 11px; height: 11px; margin-top: 5px; border-radius: 999px;
-  background: #0B1411; border: 2px solid rgba(255,255,255,.34); box-sizing: border-box;
+/* A phone held sideways: the list card is under 500px wide, so the short
+   labels for the position filter. */
+@media (max-width: 1000px) {
+  .mk-chip .wide { display: none; }
+  .mk-chip .narrow { display: inline; }
 }
-.mk-career .dot.now { background: #4BD07A; border-color: #4BD07A; }
-.mk-spell { flex: 1 1 0; min-width: 0; }
-.mk-spell b { display: block; font-size: 16px; font-weight: 600; line-height: 1.2; }
-.mk-spell small { display: block; margin-top: 3px; font-size: 13.5px; color: #A7BCB0; }
-.mk-spell small.how { color: #D4E0D8; }
 
-.mk-foot { margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; color: #93A89C; }
-
-/* ---- one screen at a time on a phone ---------------------------------- */
-@media (max-width: 899px) {
-  .mk-main[data-picked="yes"] .mk-list { display: none; }
-  .mk-main[data-picked="no"] .mk-panel { display: none; }
-}
-@media (min-width: 900px) {
-  .mk-wrap { padding: 1.6rem 1.4rem 2.5rem; }
-  .mk-tabs, .mk-half { flex-direction: column; }
-  .mk-half button { text-align: left; padding: 0 12px; }
-  .mk-tab { justify-content: flex-start; }
-  .mk-chip { flex: 0 1 auto; }
-  .mk-chip .wide { display: inline; }
-  .mk-chip .narrow { display: none; }
-  .mk-back { display: none; }
+/* A desktop window narrower than a phone held sideways: one column, the
+   page scrolling as a whole. */
+@media (max-width: 720px) {
+  main.mk { height: auto; min-height: 100dvh; }
+  .mk-body { grid-template-columns: minmax(0, 1fr); }
+  .mk-scroll, .mk-aside { overflow: visible; }
 }
 `

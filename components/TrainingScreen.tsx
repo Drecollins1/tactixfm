@@ -134,421 +134,377 @@ export default function TrainingScreen({
   const maxed = hubNextCost === null
   const affordable = hubNextCost !== null && coins >= hubNextCost
 
+
+  /** The four lines, said in words on the filter (the groups are lib/trainingBands'). */
+  const LINE: Record<PosGroup, string> = { GK: 'Keepers', DEF: 'Defence', MID: 'Midfield', FWD: 'Attack' }
+
   if (loading) {
     return (
-      <main className="tr">
+      <main className="txg tr">
         <style>{css}</style>
+        <header className="txg-head">
+          <div><h1 className="txg-title">Training</h1></div>
+        </header>
         <p className="tr-quiet">Loading your training hub.</p>
       </main>
     )
   }
 
   return (
-    <main className="tr">
+    <main className="txg tr">
       <style>{css}</style>
 
-      <header className="tr-head">
-        <a href="/dashboard" className="tr-back" aria-label="Back to your club">&#8592;</a>
-        <h1>Training</h1>
-        <span className="tr-club">{clubName}</span>
+      <header className="txg-head">
+        <div className="tr-headtext">
+          <h1 className="txg-title">Training</h1>
+          <p className="txg-sub">
+            {clubName} &middot; Put a player on focus and he develops faster, or declines slower,
+            at the next rollover.
+          </p>
+        </div>
+        {/* find anybody by line: the four groups, each saying how many sit in it */}
+        <div className="txg-seg tr-lines" role="group" aria-label="Filter by position">
+          <button type="button" className={group === null ? 'on' : ''} aria-pressed={group === null} onClick={() => setGroup(null)}>
+            All <small>{players.length}</small>
+          </button>
+          {POS_GROUPS.map((g) => (
+            <button
+              key={g}
+              type="button"
+              className={group === g ? 'on' : ''}
+              aria-pressed={group === g}
+              onClick={() => setGroup(group === g ? null : g)}
+            >
+              <span className="tr-wide">{LINE[g]}</span>
+              <span className="tr-narrow">{g}</span> <small>{counts[g] ?? 0}</small>
+            </button>
+          ))}
+        </div>
       </header>
 
-      {/*
-        THE BUDGET, NEVER A MYSTERY. The old page showed "(2/3)" on the
-        button of whoever happened to be tapped, so the only way to learn
-        how many slots were left was to tap somebody. It sits at the top
-        now and is the first thing on the screen.
-      */}
-      <section className={`tr-hub${full ? ' full' : ''}`} aria-label="Training hub">
-        <div className="tr-hubtext">
-          <span className="tr-lbl">
-            TRAINING HUB &middot; LEVEL {hubLevel}
-            {maxed ? ' · FULLY UPGRADED' : full ? ' · FULL' : ''}
-          </span>
-          <strong>
-            <span className="tr-used">{used}</span> of {slots} slot{slots === 1 ? '' : 's'} used
-          </strong>
-          <span className="tr-pips" aria-hidden="true">
-            {Array.from({ length: slots }, (_, i) => (
-              <i key={i} className={i < used ? (full ? 'gold' : 'on') : ''} />
-            ))}
-          </span>
-        </div>
+      <div className="tr-body">
+        <section className="txg-card tr-card" aria-label="Your squad">
+          <div className="tr-tools">
+            {/* find anybody, by name */}
+            <div className="tr-find">
+              <label htmlFor="tr-search" className="tr-sr">Search your squad by name</label>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 4 4" /></svg>
+              <input
+                id="tr-search"
+                type="search"
+                value={term}
+                placeholder="Search your squad"
+                onChange={(e) => setTerm(e.target.value)}
+              />
+              {term ? (
+                <button type="button" className="tr-clear" onClick={() => setTerm('')} aria-label="Clear the search">
+                  <span>&times;</span>
+                </button>
+              ) : null}
+            </div>
+            <span className="tr-count">
+              {shown.length === players.length ? `${players.length} players` : `${shown.length} of ${players.length}`}
+            </span>
+          </div>
 
-        {/*
-          AT LEVEL 5 THERE IS NOTHING TO SELL (Ola, point 7). training_cost()
-          returns NULL above 5 and upgrade_training() raises CAPPED, so a
-          button here could only ever fail. It says the hub is finished.
-        */}
-        {maxed ? (
-          <span className="tr-maxed">Fully<br />upgraded</span>
-        ) : (
-          <button
-            type="button"
-            className="tr-build"
-            onClick={onUpgrade}
-            disabled={upgrading || !affordable}
-            title={affordable ? undefined : `You need ${fmt(hubNextCost ?? 0)} coins`}
-          >
-            {upgrading ? 'Building…' : 'Build up'}
-            <small>{fmt(hubNextCost ?? 0)}</small>
-          </button>
-        )}
-      </section>
+          {error ? <p className="tr-error" role="alert">{error}</p> : null}
+          {flash ? <p className="tr-flash" role="status">{flash}</p> : null}
 
-      {/*
-        SAID ONCE, HERE (Ola, 28 October: "avoid repeating 'Hub full --
-        take someone off first' underneath every player. Show that
-        explanation once prominently near the Training Hub").
+          <div className="tr-row tr-th" aria-hidden="true">
+            <span>Player</span><span>Pos</span><span>Age</span><span>Now &rarr; potential</span><span>What focus changes</span><span />
+          </div>
 
-        It was on every unfocused row, which is up to twenty-four
-        copies of one sentence, and it had pushed out the line saying
-        what focus would actually buy that player -- the thing he needs
-        in order to choose who to take off.
-      */}
-      {full ? (
-        <p className="tr-hubfull" role="status">
-          <b>Your hub is full.</b> Take someone off focus to make room
-          {maxed ? '' : ', or build the hub up'}.
-        </p>
-      ) : null}
+          {shown.length === 0 ? (
+            <p className="tr-empty">Nobody in your squad matches that.</p>
+          ) : (
+            <ul className="tr-list">
+              {shown.map((p) => {
+                const band = trainingBand(p)
+                const on = Boolean(p.training_focus)
+                const savingThis = savingId === p.id
+                // The cap is the database's; this only stops a tap that could
+                // not succeed, and says which it is.
+                const blocked = !on && full
+                const pot = p.potential_rating ?? p.overall_rating
+                // the bar runs from the engine's floor of 40 to his ceiling
+                const nowW = pot > 40 ? Math.max(4, Math.min(100, ((p.overall_rating - 40) / (pot - 40)) * 100)) : 100
+                return (
+                  // The ROW is never dimmed. Only the button is: a man who
+                  // cannot be focused right now is still a man whose name,
+                  // rating and ceiling the manager is reading in order to
+                  // decide who to take off (Ola, 28 October).
+                  <li key={p.id} className={`tr-row${on ? ' on' : ''}`}>
+                    <span className="tr-who">
+                      <span className="tr-nm">{p.name}</span>
+                      <small>{p.squad_role ?? 'Reserve'}</small>
+                    </span>
+                    <span className="tr-pos">{p.position}</span>
+                    <span className="tr-age">{p.age ?? '—'}</span>
+                    {/*
+                      TWO NUMBERS THAT SAY WHICH IS WHICH (Ola, 28 October:
+                      "74 OVR · 86 POT, rather than two unexplained numbers").
+                      Rating, a bar towards the ceiling, then the ceiling.
+                    */}
+                    <span className="tr-rate" aria-label={`${p.overall_rating} now, potential ${pot}`}>
+                      <b>{p.overall_rating}</b>
+                      <span className="tr-bar"><i style={{ width: `${nowW.toFixed(0)}%` }} /></span>
+                      <span className="tr-pot">{pot}</span>
+                    </span>
+                    <span className={`tr-band ${band.worth ? 'good' : 'warn'}`}>
+                      {savingThis ? 'Saving…' : band.says}
+                      {!savingThis && growsWithoutPlaying(band, p.squad_role) ? ' · even without playing' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={on}
+                      aria-label={`Training focus for ${p.name}`}
+                      className={`tr-fb${on ? ' on' : ''}${savingThis ? ' saving' : ''}`}
+                      disabled={saving || blocked}
+                      onClick={() => onFocus(p.id, !on)}
+                    >
+                      {savingThis ? 'Saving…' : on ? 'On focus' : blocked ? 'No place free' : 'Put on focus'}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
 
-      <p className="tr-coins">
-        <span className="tr-lbl">COINS</span> <strong>{fmt(coins)}</strong>
-        {!maxed && !affordable ? (
-          <span className="tr-short">
-            {fmt((hubNextCost ?? 0) - coins)} short of the next level
-          </span>
-        ) : null}
-      </p>
+        <aside className="tr-side">
+          {/*
+            THE BUDGET, NEVER A MYSTERY. The old page showed "(2/3)" on the
+            button of whoever happened to be tapped, so the only way to learn
+            how many slots were left was to tap somebody. It is the first
+            thing in the rail, with who holds them under it.
+          */}
+          <section className={`txg-card tr-places${full ? ' full' : ''}`} aria-label="Focus places">
+            <p className="txg-lab">On focus now</p>
+            <p className="tr-big">
+              {used} <span>of {slots} in use</span>
+            </p>
+            <span className="tr-pips" aria-hidden="true">
+              {Array.from({ length: slots }, (_, i) => (
+                <i key={i} className={i < used ? (full ? 'gold' : 'on') : ''} />
+              ))}
+            </span>
 
-      {error ? <p className="tr-error" role="alert">{error}</p> : null}
-      {flash ? <p className="tr-flash" role="status">{flash}</p> : null}
+            {/*
+              SAID ONCE, HERE (Ola, 28 October: "avoid repeating 'Hub full --
+              take someone off first' underneath every player. Show that
+              explanation once prominently near the Training Hub").
+            */}
+            {full ? (
+              <p className="tr-hubfull" role="status">
+                <b>Your hub is full.</b> Take someone off focus to make room
+                {maxed ? '' : ', or build the hub up'}.
+              </p>
+            ) : null}
 
-      {/* who is on focus, answerable at a glance */}
-      <div className="tr-sechead">
-        <span className="tr-lbl">ON FOCUS NOW</span>
-        <span className={full ? 'tr-gold' : 'tr-green'}>
-          {used === 0 ? 'nobody yet' : `${used} of ${slots}${full ? ' · full' : ''}`}
-        </span>
-      </div>
+            {used === 0 ? (
+              <p className="tr-note">
+                Nobody is on training focus. You have {slots} slot{slots === 1 ? '' : 's'} going unused —
+                turn one on and he develops faster at the end of the season.
+              </p>
+            ) : (
+              <ul className="tr-focused">
+                {onFocusNow.map((p) => {
+                  const band = trainingBand(p)
+                  return (
+                    <li key={p.id} className={band.worth ? '' : 'waste'}>
+                      <span className="tr-fpos">{p.position}</span>
+                      <span className="tr-fwho">
+                        <span className="tr-nm">
+                          {p.name}
+                          {band.worth ? null : (
+                            <em className="tr-tag">
+                              {p.overall_rating} of {p.potential_rating ?? p.overall_rating}
+                            </em>
+                          )}
+                        </span>
+                        {band.worth ? null : <small>{band.says}</small>}
+                      </span>
+                      <button type="button" className="tr-off" onClick={() => onFocus(p.id, false)} disabled={saving}>
+                        {savingId === p.id ? 'Saving…' : 'Take off'}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
 
-      {used === 0 ? (
-        <p className="tr-empty">
-          Nobody is on training focus. You have {slots} slot{slots === 1 ? '' : 's'} going unused —
-          turn one on below and he develops faster at the end of the season.
-        </p>
-      ) : (
-        <ul className="tr-focused">
-          {onFocusNow.map((p) => {
-            const band = trainingBand(p)
-            return (
-              <li key={p.id} className={`tr-card${band.worth ? '' : ' waste'}`}>
-                <span className={`tr-pos${band.worth ? ' on' : ' warn'}`}>{p.position}</span>
-                <span className="tr-who">
-                  <span className="tr-nm">
-                    {p.name}
-                    {band.worth ? null : (
-                      <em className="tr-tag">
-                        {p.overall_rating} of {p.potential_rating ?? p.overall_rating}
-                      </em>
-                    )}
-                  </span>
-                  <small className={band.worth ? 'good' : 'warn'}>{band.says}</small>
-                </span>
+          <section className="txg-card tr-hub" aria-label="Training hub">
+            <div className="tr-hubhead">
+              <p className="txg-lab">Training hub</p>
+              <span className="txg-coin-amt">
+                <span className="txg-coin" aria-hidden="true" /> {fmt(coins)}
+              </span>
+            </div>
+            <p className="tr-level">
+              Level {hubLevel}
+              <span>{slots} focus place{slots === 1 ? '' : 's'}</span>
+            </p>
+            {/*
+              AT LEVEL 5 THERE IS NOTHING TO SELL (Ola, point 7). training_cost()
+              returns NULL above 5 and upgrade_training() raises CAPPED, so a
+              button here could only ever fail. It says the hub is finished.
+            */}
+            {maxed ? (
+              <p className="tr-maxed">Fully upgraded</p>
+            ) : (
+              <>
                 <button
                   type="button"
-                  className="tr-off"
-                  onClick={() => onFocus(p.id, false)}
-                  disabled={saving}
+                  className="txg-btn cta tr-build"
+                  onClick={onUpgrade}
+                  disabled={upgrading || !affordable}
+                  title={affordable ? undefined : `You need ${fmt(hubNextCost ?? 0)} coins`}
                 >
-                  {savingId === p.id ? 'Saving…' : 'Take off'}
+                  {upgrading ? 'Building…' : `Build up · ${fmt(hubNextCost ?? 0)}`}
                 </button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+                {!affordable ? (
+                  <p className="tr-short">{fmt((hubNextCost ?? 0) - coins)} short of the next level</p>
+                ) : (
+                  <p className="tr-note">One more focus place for every level.</p>
+                )}
+              </>
+            )}
+          </section>
 
-      {/* find anybody, by name or by line */}
-      <div className="tr-find">
-        <label htmlFor="tr-search" className="tr-sr">Search your squad by name</label>
-        <input
-          id="tr-search"
-          type="search"
-          value={term}
-          placeholder="Search your squad"
-          onChange={(e) => setTerm(e.target.value)}
-        />
-        {term ? (
-          <button type="button" className="tr-clear" onClick={() => setTerm('')} aria-label="Clear the search">
-            <span>&times;</span>
-          </button>
-        ) : null}
+          <p className="tr-foot">
+            A focused player develops at the end of the season. Nothing here is guaranteed — focus
+            changes what the rollover adds, and no player ever grows past his ceiling.
+          </p>
+        </aside>
       </div>
-
-      <div className="tr-chips" role="group" aria-label="Filter by position">
-        <button
-          type="button"
-          className={group === null ? 'on' : ''}
-          aria-pressed={group === null}
-          onClick={() => setGroup(null)}
-        >
-          All {players.length}
-        </button>
-        {POS_GROUPS.map((g) => (
-          <button
-            key={g}
-            type="button"
-            className={group === g ? 'on' : ''}
-            aria-pressed={group === g}
-            onClick={() => setGroup(group === g ? null : g)}
-          >
-            {g} {counts[g] ?? 0}
-          </button>
-        ))}
-      </div>
-
-      <div className="tr-sechead">
-        <span className="tr-lbl">YOUR SQUAD</span>
-        <span className="tr-dim">
-          {shown.length === players.length
-            ? `${players.length}`
-            : `${shown.length} of ${players.length}`}
-        </span>
-      </div>
-
-      {shown.length === 0 ? (
-        <p className="tr-empty">Nobody in your squad matches that.</p>
-      ) : (
-        <ul className="tr-list">
-          {shown.map((p) => {
-            const band = trainingBand(p)
-            const on = Boolean(p.training_focus)
-            const savingThis = savingId === p.id
-            // The cap is the database's; this only stops a tap that could
-            // not succeed, and says which it is.
-            const blocked = !on && full
-            return (
-              // The ROW is never dimmed. Only the switch is: a man who
-              // cannot be focused right now is still a man whose name,
-              // rating and ceiling the manager is reading in order to
-              // decide who to take off (Ola, 28 October).
-              <li key={p.id} className={`tr-row${on ? ' on' : ''}`}>
-                <div className="tr-rowtop">
-                  <span className={`tr-pos${on ? ' on' : ''}`}>{p.position}</span>
-                  <span className="tr-who">
-                    <span className="tr-nm">{p.name}</span>
-                    <small className="tr-sub">
-                      {p.age ?? '—'} yrs &middot; {p.squad_role ?? 'Reserve'}
-                    </small>
-                  </span>
-                  {/*
-                    TWO NUMBERS THAT SAY WHICH IS WHICH (Ola, 28 October:
-                    "74 OVR · 86 POT, rather than two unexplained
-                    numbers"). They were a big figure and a small one,
-                    which only reads as rating-and-potential if you
-                    already know that it does.
-
-                    Stacked rather than written along the row: "74 OVR ·
-                    86 POT" on one line measures far wider than the two
-                    bare numbers did, and at 360px that width comes
-                    straight out of the player's name.
-                  */}
-                  <span className="tr-rate">
-                    <b>{p.overall_rating}<i>OVR</i></b>
-                    <b className="pot">{p.potential_rating ?? p.overall_rating}<i>POT</i></b>
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={on}
-                    aria-label={`Training focus for ${p.name}`}
-                    className={`tr-sw${on ? ' on' : ''}${savingThis ? ' saving' : ''}`}
-                    disabled={saving || blocked}
-                    onClick={() => onFocus(p.id, !on)}
-                  >
-                    <i />
-                  </button>
-                </div>
-                <p className={`tr-band ${band.worth ? (on ? 'good' : '') : 'warn'}`}>
-                  {savingThis ? 'Saving…' : band.says}
-                  {!savingThis && growsWithoutPlaying(band, p.squad_role)
-                    ? ' · even without playing'
-                    : ''}
-                </p>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-
-      <p className="tr-foot">
-        A focused player develops at the end of the season. Nothing here is guaranteed — focus
-        changes what the rollover adds, and no player ever grows past his ceiling.
-      </p>
     </main>
   )
 }
 
 const css = `
-.tr{--bg:#050A08;--card:#0B1411;--line:rgba(255,255,255,.075);--line2:rgba(255,255,255,.14);
-  --bright:#4BD07A;--lime:#7BE39F;--gold:#E9B44C;--amber:#F2CB85;--text:#EAF2EC;--dim:#87A296;
-  max-width:560px;margin:0 auto;padding:12px 14px 40px;background:var(--bg);color:var(--text);
-  font-family:'Barlow Semi Condensed',system-ui,Arial,sans-serif;min-height:100vh}
+/* ==========================================================================
+   Training, Night, landscape (December 2026). The squad on the left with a
+   focus button on every row; how many places are in use, who holds them,
+   and the hub on the right.
+   ========================================================================== */
+main.tr { height: 100dvh; display: flex; flex-direction: column; gap: .75rem; }
+main.tr .txg-head { margin-bottom: 0; flex: none; }
+.tr-headtext { min-width: 0; }
+.tr-headtext .txg-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.3; }
+.tr-lines { flex: none; }
+.tr-lines small { margin-left: .2rem; font-size: .75rem; opacity: .7; }
+.tr-narrow { display: none; }
+.tr-quiet { color: var(--tx-muted); }
+.tr-body { flex: 1; min-height: 14rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 18.75rem); gap: .75rem; }
 
-.tr-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.tr-lbl{font-size:11.5px;font-weight:700;letter-spacing:.1em;color:var(--dim)}
-.tr-quiet{color:var(--dim);padding:24px 2px;font-size:15px}
-.tr-dim{font-size:12.5px;color:var(--dim);font-weight:600}
-.tr-green{font-size:12.5px;color:var(--bright);font-weight:600}
-.tr-gold{font-size:12.5px;color:var(--gold);font-weight:600}
+/* ------------------------------------------------------------ the squad */
+.tr-card { min-height: 0; display: flex; flex-direction: column; padding: .625rem .625rem .5rem; }
+.tr-tools { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .125rem .25rem .5rem; }
+.tr-find { position: relative; flex: 1; max-width: 20rem; }
+.tr-find svg { position: absolute; left: .7rem; top: 50%; width: 1rem; height: 1rem; transform: translateY(-50%); fill: none; stroke: var(--tx-muted); stroke-width: 2; stroke-linecap: round; }
+.tr-find input {
+  width: 100%; min-height: 2.5rem; padding: 0 2.25rem 0 2.2rem; border-radius: .625rem; border: 1px solid var(--tx-rule);
+  background: var(--tx-sunk); color: var(--tx-text); font: 500 .9375rem var(--tx-body);
+}
+.tr-find input::placeholder { color: var(--tx-muted); }
+.tr-find input::-webkit-search-cancel-button { display: none; }
+.tr-clear {
+  position: absolute; right: .3rem; top: 50%; transform: translateY(-50%); width: 2rem; height: 2rem;
+  border: 0; border-radius: .4rem; background: transparent; color: var(--tx-muted); font-size: 1.25rem; cursor: pointer;
+}
+.tr-count { font-size: .8125rem; color: var(--tx-muted); white-space: nowrap; }
+.tr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tr-error, .tr-flash { flex: none; margin: 0 .25rem .5rem; padding: .5rem .75rem; border-radius: .625rem; font-size: .875rem; }
+.tr-error { background: rgba(225, 29, 72, .14); border-left: 3px solid var(--tx-danger); color: #FECDD3; }
+.tr-flash { background: rgba(124, 196, 250, .12); border-left: 3px solid var(--tx-good); color: #D6ECFD; }
+.tr-empty { margin: .75rem; color: var(--tx-muted); font-size: .9375rem; }
 
-.tr-head{display:flex;align-items:center;gap:10px;padding:2px 2px 12px}
-.tr-head h1{margin:0;font-size:25px;font-weight:700;flex-grow:1;line-height:1.1}
-/* 44px, which is the smallest a thumb reliably hits */
-.tr-back{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;
-  border:1px solid var(--line2);border-radius:10px;text-decoration:none;color:var(--dim);font-size:18px}
-.tr-back:hover{color:var(--text)}
-.tr-club{font-size:12px;font-weight:600;letter-spacing:.09em;color:var(--dim);text-align:right}
+.tr-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem 2.25rem 7.5rem minmax(0, 1.3fr) 6.75rem;
+  gap: .75rem; align-items: center; padding: .45rem .75rem; border-radius: .625rem; font-size: .9375rem;
+}
+.tr-th { flex: none; padding-top: .2rem; padding-bottom: .2rem; font-size: .75rem; font-weight: 600; color: var(--tx-muted); }
+.tr-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.tr-list > .tr-row:nth-child(odd) { background: var(--tx-panel2); }
+.tr-list > .tr-row.on { background: #3A2C6B; }
+.tr-who { min-width: 0; display: flex; flex-direction: column; }
+.tr-nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-who small { font-size: .6875rem; color: var(--tx-muted); }
+.tr-pos, .tr-age { font-size: .875rem; color: var(--tx-muted); }
+.tr-rate { display: flex; align-items: center; gap: .5rem; }
+.tr-rate b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.tr-bar { position: relative; flex: 1; height: .375rem; border-radius: .2rem; background: var(--tx-sunk); overflow: hidden; }
+.tr-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--tx-accent); border-radius: .2rem; }
+.tr-pot { color: var(--tx-muted); font-variant-numeric: tabular-nums; }
+.tr-band { font-size: .8125rem; line-height: 1.3; }
+.tr-band.good { color: var(--tx-good); }
+.tr-band.warn { color: var(--tx-low); }
+.tr-fb {
+  min-height: 2.25rem; padding: 0 .75rem; border-radius: 999px; border: 1px solid #4A4870;
+  background: transparent; color: var(--tx-text); font: 700 .8125rem var(--tx-body); cursor: pointer; white-space: nowrap;
+}
+.tr-fb:hover:not(:disabled) { border-color: var(--tx-accent); }
+.tr-fb.on { background: var(--tx-hi); border-color: var(--tx-hi); color: #FFFFFF; }
+.tr-fb:disabled { color: var(--tx-muted); cursor: default; }
+.tr-fb.on:disabled { color: #FFFFFF; opacity: .7; }
+.tr-fb.saving { opacity: .6; }
 
-.tr-hub{display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--card);
-  border:1px solid var(--line);border-radius:13px}
-.tr-hub.full{border-color:rgba(233,180,76,.42)}
-.tr-hub.full .tr-lbl{color:var(--gold)}
-.tr-hubtext{flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-.tr-hubtext strong{font-size:19px;font-weight:700}
-.tr-used{color:var(--bright)}
-.tr-hub.full .tr-used{color:var(--gold)}
-.tr-pips{display:flex;gap:5px;margin-top:4px;flex-wrap:wrap}
-.tr-pips i{width:30px;height:5px;border-radius:3px;background:var(--line2)}
-.tr-pips i.on{background:var(--bright)}
-.tr-pips i.gold{background:var(--gold)}
+/* ------------------------------------------------------------ the rail */
+.tr-side { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: .75rem; }
+.tr-side > .txg-card { flex: none; display: flex; flex-direction: column; gap: .55rem; }
+.tr-big { margin: 0; font: 700 2.5rem/1 var(--tx-cond); }
+.tr-big span { font-size: 1.375rem; color: var(--tx-muted); }
+.tr-pips { display: flex; gap: .375rem; }
+.tr-pips i { flex: 1; height: .5rem; border-radius: .25rem; background: var(--tx-sunk); }
+.tr-pips i.on { background: var(--tx-accent); }
+.tr-pips i.gold { background: var(--tx-coin); }
+.tr-places.full { border-color: rgba(250, 204, 21, .45); }
+.tr-hubfull { margin: 0; padding: .45rem .6rem; border-radius: .5rem; background: rgba(250, 204, 21, .1); color: #FDE68A; font-size: .8125rem; line-height: 1.4; }
+.tr-hubfull b { color: var(--tx-coin); }
+.tr-note { margin: 0; font-size: .8125rem; line-height: 1.4; color: var(--tx-muted); }
+.tr-focused { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .3rem; }
+.tr-focused li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; gap: .5rem; align-items: center; padding: .35rem .4rem .35rem .5rem; border-radius: .5rem; background: var(--tx-panel2); }
+.tr-focused li.waste { box-shadow: inset 3px 0 0 var(--tx-low); }
+.tr-fpos { font: 700 .75rem/1 var(--tx-cond); color: var(--tx-accent); }
+.tr-focused li.waste .tr-fpos { color: var(--tx-low); }
+.tr-fwho { min-width: 0; display: flex; flex-direction: column; }
+.tr-fwho .tr-nm { font-size: .875rem; }
+.tr-fwho small { font-size: .6875rem; line-height: 1.3; color: var(--tx-low); }
+.tr-tag { margin-left: .35rem; font: 700 .625rem/1 var(--tx-cond); font-style: normal; padding: .15rem .3rem; border-radius: .25rem; background: rgba(251, 146, 60, .16); color: var(--tx-low); }
+.tr-off {
+  min-height: 2rem; padding: 0 .6rem; border-radius: .5rem; border: 1px solid var(--tx-rule);
+  background: transparent; color: var(--tx-text); font: 600 .75rem var(--tx-body); cursor: pointer; white-space: nowrap;
+}
+.tr-off:hover:not(:disabled) { border-color: var(--tx-accent); }
+.tr-off:disabled { opacity: .55; cursor: default; }
+.tr-hubhead { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.txg-coin-amt { display: inline-flex; align-items: center; gap: .35rem; font-weight: 700; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.tr-level { margin: 0; font: 700 1.5rem/1 var(--tx-cond); display: flex; align-items: baseline; gap: .5rem; }
+.tr-level span { font: 500 .8125rem var(--tx-body); color: var(--tx-muted); }
+.tr-build { width: 100%; }
+.tr-maxed { margin: 0; font-weight: 600; color: var(--tx-good); font-size: .9375rem; }
+.tr-short { margin: 0; font-size: .8125rem; color: var(--tx-low); }
+.tr-foot { margin: 0; padding: 0 .25rem; font-size: .75rem; line-height: 1.45; color: var(--tx-muted); }
 
-.tr-build{flex:none;min-height:44px;padding:9px 13px;background:transparent;border:1px solid var(--line2);
-  border-radius:10px;color:var(--gold);font-family:inherit;font-size:13.5px;font-weight:700;
-  line-height:1.25;cursor:pointer;display:flex;flex-direction:column;align-items:center;
-  justify-content:center;gap:1px}
-.tr-build small{font-size:11.5px;font-weight:600;color:var(--dim)}
-.tr-build:disabled{opacity:.45;cursor:not-allowed}
-.tr-maxed{flex:none;padding:9px 13px;border:1px solid rgba(75,208,122,.4);border-radius:10px;
-  color:var(--lime);font-size:13px;font-weight:700;text-align:center;line-height:1.25}
-
-/* the hub-full explanation, said once, directly under the hub card */
-.tr-hubfull{margin:9px 0 0;padding:10px 13px;background:rgba(233,180,76,.09);
-  border:1px solid rgba(233,180,76,.34);border-radius:11px;font-size:13.5px;
-  line-height:1.45;color:#F2CB85}
-.tr-hubfull b{color:var(--gold);font-weight:700}
-
-.tr-coins{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:9px 2px 0}
-.tr-coins strong{font-size:16px;font-weight:700;color:var(--amber)}
-.tr-short{font-size:12.5px;color:var(--dim)}
-
-.tr-error,.tr-flash{margin:11px 0 0;padding:10px 12px;border-radius:11px;font-size:14px;font-weight:600}
-.tr-error{background:rgba(214,88,70,.12);border:1px solid rgba(214,88,70,.42);color:#E79585}
-.tr-flash{background:rgba(75,208,122,.1);border:1px solid rgba(75,208,122,.36);color:var(--lime)}
-
-.tr-sechead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:17px 2px 7px}
-
-.tr-empty{margin:0;padding:13px;background:var(--card);border:1px dashed var(--line2);
-  border-radius:12px;font-size:13.5px;line-height:1.5;color:var(--dim)}
-
-.tr-focused{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
-.tr-card{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#0A1A13;
-  border:1px solid rgba(75,208,122,.38);border-radius:12px}
-.tr-card.waste{border-color:rgba(233,180,76,.46)}
-.tr-off{flex:none;min-height:44px;padding:7px 11px;background:transparent;border:1px solid var(--line2);
-  border-radius:9px;color:var(--dim);font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
-.tr-card.waste .tr-off{background:rgba(233,180,76,.14);border-color:rgba(233,180,76,.46);color:var(--amber);font-weight:700}
-.tr-off:disabled{opacity:.6;cursor:progress}
-
-.tr-pos{flex:none;width:38px;text-align:center;font-size:11.5px;font-weight:700;color:#9FBCAD;
-  background:rgba(255,255,255,.06);border-radius:7px;padding:5px 0}
-.tr-pos.on{color:var(--lime);background:rgba(75,208,122,.13)}
-.tr-pos.warn{color:var(--amber);background:rgba(233,180,76,.14)}
-
-.tr-who{flex-grow:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-.tr-nm{font-size:15.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tr-who small{font-size:12px;line-height:1.35}
-.tr-who small.good{color:var(--lime)}
-.tr-who small.warn{color:var(--amber)}
-.tr-sub{color:var(--dim)}
-.tr-tag{font-style:normal;font-size:11px;font-weight:700;color:var(--amber);
-  border:1px solid rgba(233,180,76,.46);border-radius:5px;padding:1px 4px;margin-left:5px;white-space:nowrap}
-
-.tr-find{position:relative;margin-top:15px}
-.tr-find input{width:100%;box-sizing:border-box;padding:12px 44px 12px 13px;background:var(--card);
-  border:1px solid var(--line2);border-radius:11px;color:var(--text);font-family:inherit;font-size:15px}
-.tr-find input:focus{outline:none;border-color:var(--bright)}
-.tr-find input::placeholder{color:var(--dim)}
-/* the circle is drawn at 24px but the button it sits in is 44, so the
-   clear is as easy to hit as everything else on the page */
-.tr-clear{position:absolute;right:0;top:50%;transform:translateY(-50%);width:44px;height:44px;
-  padding:0;background:transparent;border:0;color:#9FBCAD;font-family:inherit;font-size:14px;
-  cursor:pointer;display:flex;align-items:center;justify-content:center}
-.tr-clear::before{content:'';position:absolute;width:24px;height:24px;border-radius:50%;
-  background:rgba(255,255,255,.1)}
-.tr-clear > span{position:relative}
-
-.tr-chips{display:flex;gap:6px;margin-top:10px;overflow-x:auto;padding-bottom:2px;
-  -webkit-overflow-scrolling:touch}
-/* min-height 44 is the house figure, set on .sq-chip in the squad page */
-.tr-chips button{flex:none;padding:8px 14px;background:transparent;border:1px solid var(--line2);
-  border-radius:999px;color:#9FBCAD;font-family:inherit;font-size:13.5px;font-weight:600;cursor:pointer;
-  min-height:44px}
-.tr-chips button.on{background:var(--bright);border-color:var(--bright);color:#04140B;font-weight:700}
-
-.tr-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-/* NO ROW DIMMING. A blocked row used to carry opacity:.58, which faded
-   the name, the rating and the ceiling along with the switch -- exactly
-   the three things a manager reads to decide who to drop. The switch
-   alone says it is unavailable; see .tr-sw:disabled below. */
-.tr-row{padding:9px 12px;background:var(--card);border:1px solid var(--line);border-radius:12px}
-.tr-row.on{background:#0A1A13;border-color:rgba(75,208,122,.3)}
-.tr-rowtop{display:flex;align-items:center;gap:10px}
-/* rating and potential, each under its own label, so neither is a guess */
-.tr-rate{flex:none;display:flex;gap:8px;align-items:flex-start}
-.tr-rate b{display:flex;flex-direction:column;align-items:center;line-height:1;
-  font-size:16px;font-weight:700;color:var(--text)}
-.tr-rate b.pot{color:#9FBCAD}
-.tr-rate i{font-style:normal;font-size:8.5px;font-weight:700;letter-spacing:.08em;
-  color:var(--dim);margin-top:3px}
-
-.tr-band{margin:6px 0 0;font-size:12.5px;line-height:1.4;color:#9FBCAD}
-.tr-band.good{color:var(--lime)}
-.tr-band.warn{color:var(--amber)}
-
-/* 44px of reachable switch, even though the track is drawn smaller */
-.tr-sw{flex:none;position:relative;width:48px;height:44px;padding:0;background:transparent;
-  border:0;cursor:pointer}
-.tr-sw::before{content:'';position:absolute;left:0;top:8px;width:48px;height:28px;border-radius:999px;
-  background:rgba(255,255,255,.1);border:1px solid var(--line2);box-sizing:border-box;transition:background .15s}
-.tr-sw.on::before{background:var(--bright);border-color:var(--bright)}
-.tr-sw i{position:absolute;top:13px;left:5px;width:18px;height:18px;border-radius:50%;
-  background:#6E7A64;transition:transform .15s,background .15s}
-.tr-sw.on i{transform:translateX(20px);background:#04140B}
-/* the ONLY thing that looks unavailable: a flatter track and a dimmer
-   knob, on the switch itself. :not(.on) so a focused man's switch stays
-   green while a save elsewhere has every switch briefly disabled. */
-.tr-sw:disabled{cursor:not-allowed}
-.tr-sw:disabled:not(.on)::before{background:rgba(255,255,255,.035);border-color:rgba(255,255,255,.08)}
-.tr-sw:disabled:not(.on) i{background:#39433F}
-.tr-sw.saving{cursor:progress}
-.tr-sw.saving i{animation:tr-pulse .8s ease-in-out infinite}
-@keyframes tr-pulse{0%,100%{opacity:1}50%{opacity:.35}}
-@media (prefers-reduced-motion: reduce){
-  .tr-sw::before,.tr-sw i{transition:none}
-  .tr-sw.saving i{animation:none}
+/* A phone held sideways: shorter filter labels, and the band takes the room. */
+@media (max-width: 1000px) {
+  .tr-wide { display: none; }
+  .tr-narrow { display: inline; }
+  .tr-row { grid-template-columns: minmax(0, 1fr) 2.25rem 1.75rem 6.5rem minmax(0, 1.3fr) 6.25rem; }
 }
 
-.tr-foot{margin:18px 2px 0;font-size:12.5px;line-height:1.5;color:var(--dim)}
-
-/* 360px: the narrowest phone the game sees */
-@media (max-width:370px){
-  .tr{padding:12px 11px 40px}
-  .tr-pos{width:34px}
-  .tr-nm{font-size:15px}
-  .tr-hubtext strong{font-size:18px}
-  .tr-pips i{width:24px}
+/* A desktop window narrower than a phone held sideways: one column. */
+@media (max-width: 720px) {
+  main.tr { height: auto; min-height: 100dvh; }
+  main.tr .txg-head { flex-wrap: wrap; }
+  .tr-body { grid-template-columns: minmax(0, 1fr); }
+  .tr-side { overflow: visible; order: -1; }
+  .tr-list { overflow: visible; }
+  .tr-th { display: none; }
+  .tr-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .tr-age, .tr-pos { display: none; }
+  .tr-band { grid-column: 1 / -1; }
 }
 `

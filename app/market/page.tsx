@@ -51,7 +51,7 @@ const fmt = (n: number) => n.toLocaleString('en-GB')
  */
 export default function MarketPage() {
   return (
-    <Suspense fallback={<main className="mk" />}>
+    <Suspense fallback={<main className="txg mk" />}>
       <Market />
     </Suspense>
   )

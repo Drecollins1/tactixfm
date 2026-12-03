@@ -436,13 +436,13 @@ export default function Pitch({
       {/* the stoppage, shown on the pitch itself */}
       {pausedFor !== null && (
         <g>
-          <rect x="0" y="0" width={W} height={H} fill="#0B1712" opacity="0.55" />
-          <rect x={W / 2 - 165} y={MID_Y - 34} width="330" height="68" rx="4" fill="#0B1712" opacity="0.95" />
-          <rect x={W / 2 - 165} y={MID_Y - 34} width="330" height="68" rx="4" fill="none" stroke="#E9A13B" strokeWidth="2" />
+          <rect x="0" y="0" width={W} height={H} fill="#0D0B1E" opacity="0.55" />
+          <rect x={W / 2 - 165} y={MID_Y - 34} width="330" height="68" rx="4" fill="#0D0B1E" opacity="0.95" />
+          <rect x={W / 2 - 165} y={MID_Y - 34} width="330" height="68" rx="4" fill="none" stroke="#A78BFA" strokeWidth="2" />
           <text
             x={W / 2}
             y={MID_Y - 6}
-            fill="#E9A13B"
+            fill="#A78BFA"
             fontSize="26"
             fontFamily="'Barlow Semi Condensed', system-ui, sans-serif"
             fontWeight="700"

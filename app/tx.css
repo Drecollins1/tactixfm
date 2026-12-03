@@ -1,0 +1,265 @@
+/* ===========================================================================
+   Tactix FM — the landscape game (December 2026)
+
+   One stylesheet for the redesign, shared by every page that has moved to it.
+   A page opts in by rendering <main className="txg">; nothing here touches a
+   page that has not, so pages can move one at a time.
+
+   THE DESIGN IS DRAWN AT 1280 x 640 AND FITS A PHONE BY SCALING, NOT BY
+   REARRANGING. Every size in a redesigned page is in rem, and on those pages
+   the root font size follows the screen: 16px on a 1280-wide window, 11px
+   (the floor, for legibility) on a phone held sideways. A phone at 844 x 390
+   therefore gets the same layout as the mock-up, a little denser, and any
+   list longer than the screen scrolls inside its own panel.
+=========================================================================== */
+
+:root {
+  --tx-bg: #0D0B1E;
+  --tx-panel: #1B1A2E;
+  --tx-panel2: #25243B;
+  --tx-sunk: #141327;
+  --tx-rule: #34334D;
+  --tx-text: #F1F0F7;
+  --tx-muted: #ABA9C3;
+  --tx-accent: #A78BFA;
+  --tx-hi: #7C3AED;
+  --tx-hi-ink: #FFFFFF;
+  --tx-cta: linear-gradient(90deg, #D6246E, #8B3DF0);
+  --tx-cta-ink: #FFFFFF;
+  --tx-on: #2E2452;
+  --tx-line1: #D946EF;
+  --tx-line2: #7C3AED;
+  --tx-good: #7CC4FA;
+  --tx-low: #FB923C;
+  --tx-coin: #FACC15;
+  --tx-win: #7CC4FA;
+  --tx-draw: #A9A7C0;
+  --tx-loss: #FB923C;
+  --tx-chip: #ECEBF5;
+  --tx-chip-ink: #14122A;
+  --tx-pink: #F472B6;
+  --tx-danger: #E11D48;
+  --tx-pitch-a: #1D6A44;
+  --tx-pitch-b: #1A623F;
+  --tx-pitch-panel: #123D2B;
+  --tx-rail: 5.75rem;
+  --tx-body: 'Barlow', system-ui, sans-serif;
+  --tx-cond: 'Barlow Semi Condensed', system-ui, sans-serif;
+}
+
+html:has(main.txg) {
+  font-size: clamp(11px, min(1.25vw, 2.5vh), 17px);
+  background: var(--tx-bg);
+}
+
+html:has(main.txg) body {
+  background: var(--tx-bg);
+  color: var(--tx-text);
+  font-family: var(--tx-body);
+}
+
+/* The angled neon lines behind every screen. Fixed to the window, beneath
+   everything, and never in the way of a tap. */
+html:has(main.txg) body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1280 640' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%23D946EF' stroke-opacity='.5' stroke-width='1.5'%3E%3Cpath d='M88 150 L300 60 L520 90'/%3E%3Cpath d='M1280 110 L1030 40 L840 80'/%3E%3Cpath d='M1280 560 L1060 620 L880 590'/%3E%3Cpath d='M600 0 L740 50 L940 0'/%3E%3C/g%3E%3Cg fill='none' stroke='%237C3AED' stroke-opacity='.7' stroke-width='2'%3E%3Cpath d='M1200 640 L1280 540'/%3E%3Cpath d='M1280 280 L1170 350 L1280 420'/%3E%3Cpath d='M160 640 L260 560 L420 640'/%3E%3C/g%3E%3C/svg%3E") center / 100% 100% no-repeat;
+}
+
+main.txg {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  min-height: 100dvh;
+  width: 100%;
+  padding: 1.1rem 1.4rem 1.4rem;
+  padding-right: max(1.4rem, env(safe-area-inset-right, 0px));
+  color: var(--tx-text);
+  font-family: var(--tx-body);
+  font-size: 1rem;
+  line-height: 1.35;
+}
+main.txg *, main.txg *::before, main.txg *::after { box-sizing: border-box; }
+main.txg a { color: #C4B5FD; }
+main.txg a:hover { color: #DDD6FE; }
+main.txg :focus-visible { outline: 2px solid var(--tx-accent); outline-offset: 2px; }
+
+/* --------------------------------------------------------------- the head */
+.txg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3.25rem;
+  margin-bottom: 0.75rem;
+}
+.txg-title {
+  margin: 0;
+  font: 700 1.625rem/1 var(--tx-cond);
+  letter-spacing: 0.005em;
+}
+.txg-sub { margin: 0.25rem 0 0; font-size: 0.875rem; color: var(--tx-muted); }
+.txg-headside { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
+
+/* --------------------------------------------------------------- surfaces */
+.txg-card {
+  background: var(--tx-panel);
+  border: 1px solid var(--tx-rule);
+  border-radius: 1rem;
+  padding: 1rem 1.125rem;
+  min-width: 0;
+}
+.txg-sunk { background: var(--tx-sunk); border-radius: 0.625rem; }
+.txg-lab {
+  margin: 0;
+  font: 700 0.8125rem/1 var(--tx-cond);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tx-muted);
+}
+.txg-dim { color: var(--tx-muted); }
+.txg-small { font-size: 0.875rem; }
+
+/* ---------------------------------------------------------------- buttons */
+.txg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--tx-rule);
+  background: var(--tx-panel2);
+  color: var(--tx-text) !important;
+  font: 700 0.9375rem var(--tx-cond);
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.txg-btn:hover { background: var(--tx-on); }
+.txg-btn:disabled, .txg-btn[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
+.txg-btn.cta { background: var(--tx-cta); border: 0; color: var(--tx-cta-ink) !important; }
+.txg-btn.hi { background: var(--tx-hi); border: 0; color: var(--tx-hi-ink) !important; }
+.txg-btn.quiet { background: var(--tx-sunk); color: var(--tx-muted) !important; }
+
+/* ------------------------------------------------------- pills and chips */
+.txg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  padding: 0 0.875rem;
+  border-radius: 999px;
+  background: var(--tx-panel);
+  border: 1px solid var(--tx-rule);
+  font: 600 0.9375rem var(--tx-cond);
+  color: var(--tx-text) !important;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.txg-coin {
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  background: var(--tx-coin);
+  box-shadow: inset 0 0 0 0.2rem rgba(0, 0, 0, 0.18);
+  flex: none;
+}
+.txg-res {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 0.375rem;
+  font: 700 0.8125rem/1 var(--tx-cond);
+  color: #14122A;
+  background: var(--tx-draw);
+}
+.txg-res.W { background: var(--tx-win); }
+.txg-res.L { background: var(--tx-loss); }
+a.txg-res, a.txg-res:visited { color: #14122A; text-decoration: none; }
+.txg-res.F, a.txg-res.F { background: var(--tx-rule); color: var(--tx-text); }
+.txg-new {
+  font: 700 0.625rem/1 var(--tx-cond);
+  letter-spacing: 0.06em;
+  color: #14122A;
+  background: #F0ABFC;
+  border-radius: 0.25rem;
+  padding: 0.2rem 0.3rem;
+}
+
+/* segmented control: a row of options, one on */
+.txg-seg { display: inline-flex; gap: 0.25rem; padding: 0.2rem; border-radius: 0.625rem; background: var(--tx-sunk); border: 1px solid var(--tx-rule); }
+.txg-seg > button, .txg-seg > a {
+  min-height: 2.25rem;
+  padding: 0 0.875rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--tx-text);
+  font: 600 0.9375rem var(--tx-cond);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+.txg-seg > [aria-pressed='true'], .txg-seg > [aria-current='page'], .txg-seg > .on { background: var(--tx-hi); color: var(--tx-hi-ink); }
+
+/* a strip of small text that scrolls when it does not fit */
+.txg-scroll { overflow: auto; min-height: 0; overscroll-behavior: contain; }
+
+/* the phone keeps its notch side clear */
+@supports (padding: env(safe-area-inset-left)) {
+  main.txg { padding-bottom: max(1.4rem, env(safe-area-inset-bottom, 0px)); }
+}
+
+/* ==========================================================================
+   THE PAGES NOT YET DRAWN FOR LANDSCAPE (December 2026).
+
+   Friendlies, offers, loans, a club's squad, the replay list, the guide,
+   the account page -- and login, signup, setup and the landing page, which
+   keep their portrait shape. They were all written against the same six
+   colour names on .ce-page; these win over each page's own values, so every
+   one of them wears Night without a line of its own changing.
+
+   Beside the rail (every in-game page), the phone-width panel they used to
+   sit in on a laptop becomes a wider card, so a screen held sideways is not
+   two thirds empty.
+   ========================================================================== */
+body > main.ce-page:not(.txg),
+body > main.ce-load {
+  --pitch:  #0D0B1E;
+  --raised: #1B1A2E;
+  --rule:   #34334D;
+  --cream:  #F1F0F7;
+  --muted:  #ABA9C3;
+  --lamp:   #A78BFA;
+  --danger: #E11D48;
+  background: var(--tx-bg);
+  color: var(--tx-text);
+}
+/* the old placeholder grey was green; on Night it read as a mistake */
+body > main.ce-page:not(.txg) input::placeholder,
+body > main.ce-page:not(.txg) textarea::placeholder { color: #6F6C8C; }
+html:has(body > main.ce-page:not(.txg)),
+html:has(body > main.ce-page:not(.txg)) body { background: var(--tx-bg); }
+
+@media (min-width: 700px) {
+  body:has(nav.ce-nav) > main.ce-page:not(.txg) {
+    width: calc(100% - 2rem);
+    max-width: 58rem;
+    margin: 1rem auto;
+    min-height: calc(100dvh - 2rem);
+    border-radius: 1.25rem;
+    border: 1px solid var(--tx-rule);
+    background: var(--tx-panel);
+    box-shadow: none;
+  }
+  body:has(nav.ce-nav) > main.ce-page:not(.txg) .ce-frame { max-width: 52rem; }
+}

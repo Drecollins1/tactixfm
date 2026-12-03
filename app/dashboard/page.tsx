@@ -41,6 +41,13 @@
  *     became a row of result cards you can actually read at a glance.
  *     Fewer boxes, more football, nothing lost.
  *
+ * LANDSCAPE (December 2026). The game is held sideways now, and this page
+ * is the approved Night design: a 3 x 2 board under the club header and the
+ * ticker -- where he stands, the match, the news; the season, the results,
+ * the ground -- and the things he opens rather than glances at below it.
+ * The section rail is components/Nav.tsx, on every page, so the page no
+ * longer draws its own. Nothing the page read or did before has gone.
+ *
  * THE CREST IS DRAWN, NOT DOWNLOADED. There are no crest images in the
  * database, only badge_color, so a shield is drawn from the club's own
  * colour and its initials. Nothing to fetch, nothing invented, and every
@@ -174,15 +181,6 @@ const coins = (n: number) => n.toLocaleString('en-GB')
 /** Cash: naira. A separate balance, and not the one that buys players. */
 const money = (n: number) => '₦' + n.toLocaleString('en-GB')
 
-/** The five destinations the game already has. The rail does not invent a sixth. */
-const RAIL = [
-  { href: '/dashboard', label: 'Club', icon: 'M12 3 4 6.5v5c0 4.4 3.2 8.2 8 9.5 4.8-1.3 8-5.1 8-9.5v-5L12 3Z' },
-  { href: '/squad', label: 'Squad', icon: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm0 2c-3.3 0-6 1.8-6 4v3h12v-3c0-2.2-2.7-4-6-4Zm8.5-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm.5 2c-.8 0-1.6.1-2.3.4 1.1.9 1.8 2.1 1.8 3.6v3h5v-3c0-2.2-2.4-4-4.5-4Z' },
-  { href: '/fixtures', label: 'Fixtures', icon: 'M7 3v2m10-2v2M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 7h3v3H8v-3Z' },
-  { href: '/table', label: 'Table', icon: 'M4 20V10h4v10H4Zm6 0V4h4v16h-4Zm6 0v-7h4v7h-4Z' },
-  { href: '/market', label: 'Market', icon: 'M4 5h2l2.2 9.2a2 2 0 0 0 2 1.5h6.9a2 2 0 0 0 1.9-1.4L21 8H7m2 12.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm8 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z' },
-]
-
 /** Up to three letters, so a shield reads at 44px on a phone. */
 function initialsOf(name: string): string {
   const words = name.replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
@@ -247,15 +245,27 @@ function Crest({ name, colour, size = 56 }: { name: string; colour?: string | nu
   )
 }
 
-/** Floodlit night: bloom, crowd speckle, a pitch in perspective. All CSS. */
-function Stadium({ turf = true }: { turf?: boolean }) {
+/**
+ * The floodlit ground behind the match card, as the mock-up draws it: a
+ * pitch in perspective, a stand across the middle, a lamp in each top
+ * corner. One inline drawing, nothing to download.
+ */
+function MatchSky() {
   return (
-    <div className="tx-sky" aria-hidden>
-      <span className="tx-stand" />
-      <span className="tx-lamp l" />
-      <span className="tx-lamp r" />
-      {turf ? <span className="tx-turf" /> : null}
-    </div>
+    <svg className="db-sky" aria-hidden="true" viewBox="0 0 420 230" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <radialGradient id="db-flood">
+          <stop offset="0" stopColor="#FFFFFF" stopOpacity=".55" />
+          <stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="420" height="230" fill="#141327" />
+      <path d="M60 230 L150 120 H270 L360 230 Z" fill="#1D6A44" />
+      <path d="M150 120 H270 M105 175 H315 M210 120 V230" stroke="#FFFFFF" strokeOpacity=".35" fill="none" />
+      <circle cx="40" cy="30" r="60" fill="url(#db-flood)" />
+      <circle cx="380" cy="30" r="60" fill="url(#db-flood)" />
+      <rect x="0" y="90" width="420" height="30" fill="#25243B" opacity=".8" />
+    </svg>
   )
 }
 
@@ -268,11 +278,11 @@ function Pills({ recent }: { recent: Fixture[] }) {
    * worse bug than the one being fixed (Ola, chat 60).
    */
   const five = recent.filter((r) => r.outcome).slice(0, 5).reverse()
-  if (!five.length) return <span className="tx-dim">No matches played</span>
+  if (!five.length) return <span className="txg-dim txg-small">No matches played</span>
   return (
-    <span className="tx-pills">
+    <span className="db-pills" aria-label={`Form, oldest first: ${five.map((r) => r.outcome).join(' ')}`}>
       {five.map((r) => (
-        <b key={r.id} className={`tx-pill ${r.outcome}`} title={`${r.us}-${r.them} v ${r.opponent}`}>
+        <b key={r.id} className={`txg-res ${r.outcome}`} title={`${r.us}-${r.them} v ${r.opponent}`}>
           {r.outcome}
         </b>
       ))}
@@ -284,13 +294,13 @@ function Fold({
   title, note, open, children,
 }: { title: string; note?: string; open?: boolean; children: React.ReactNode }) {
   return (
-    <details className="tx-fold" open={open}>
+    <details className="db-fold" open={open}>
       <summary>
         <span>{title}</span>
         {note ? <em>{note}</em> : null}
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
       </summary>
-      <div className="tx-foldbody">{children}</div>
+      <div className="db-foldbody">{children}</div>
     </details>
   )
 }
@@ -325,6 +335,8 @@ export default function DashboardPage() {
   /** the two folds that stand open on a desktop, because there is room */
   const [wide, setWide] = useState(false)
   const [building, setBuilding] = useState(false)
+  /** a team talk is open and not yet given, so the match card can point at it */
+  const [talkWaiting, setTalkWaiting] = useState(false)
   const [buildError, setBuildError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -563,38 +575,36 @@ export default function DashboardPage() {
 
   if (authLoading || loading) {
     return (
-      <main className={'tx'}><style>{css}</style>
-        <div className="tx-page"><div className="tx-wrap tx-loading">
-          <div className="tx-skel tx-skel-hero" />
-          <div className="tx-skel tx-skel-card" />
-          <div className="tx-skel tx-skel-row" />
-        </div></div>
+      <main className="txg db"><style>{css}</style>
+        <div className="db-loading" aria-busy="true" aria-label="Loading your club">
+          <div className="db-skel db-skel-head" />
+          <div className="db-skel db-skel-tick" />
+          <div className="db-grid">
+            {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="db-skel" />)}
+          </div>
+        </div>
       </main>
     )
   }
   if (error) {
     return (
-      <main className={'tx'}><style>{css}</style>
-        <div className="tx-page"><div className="tx-wrap">
-          <div className="tx-card tx-pad">
-            <h2 className="tx-h2">Something is wrong</h2>
-            <p className="tx-dim">{error}</p>
-            <button className="tx-btn" onClick={() => { setLoading(true); void load() }}>Try again</button>
-          </div>
-        </div></div>
+      <main className="txg db"><style>{css}</style>
+        <div className="db-alone txg-card">
+          <h2 className="db-h2">Something is wrong</h2>
+          <p className="txg-dim">{error}</p>
+          <button className="txg-btn hi" onClick={() => { setLoading(true); void load() }}>Try again</button>
+        </div>
       </main>
     )
   }
   if (!club) {
     return (
-      <main className={'tx'}><style>{css}</style>
-        <div className="tx-page"><div className="tx-wrap">
-          <div className="tx-card tx-pad">
-            <h2 className="tx-h2">No club yet</h2>
-            <p className="tx-dim">Claim a club and it will appear here.</p>
-            <Link className="tx-btn" href="/setup">Choose a club</Link>
-          </div>
-        </div></div>
+      <main className="txg db"><style>{css}</style>
+        <div className="db-alone txg-card">
+          <h2 className="db-h2">No club yet</h2>
+          <p className="txg-dim">Claim a club and it will appear here.</p>
+          <Link className="txg-btn hi" href="/setup">Choose a club</Link>
+        </div>
       </main>
     )
   }
@@ -614,6 +624,7 @@ export default function DashboardPage() {
   )
   const manager = data?.manager?.username ?? 'you'
   const ready = readinessNote(data?.readiness ?? null, zone)
+  const unread = data?.unreadNotifications ?? 0
 
   /** the one thing to do, and it follows the match rather than the clock */
   const action = live
@@ -629,298 +640,149 @@ export default function DashboardPage() {
    *  and null until the device has been read (chat 91) */
   const clocks = match?.kickoff ? clocksFor(match.kickoff, zone) : null
   /** a preview, not the inbox: the head link is how you see the rest */
-  const shown = news.slice(0, 2)
+  const shown = news.slice(0, 3)
+  /** the live score, home side first, the way a scoreboard reads */
+  const liveScore = live && live.us !== null && live.them !== null
+    ? (live.atHome ? `${live.us}–${live.them}` : `${live.them}–${live.us}`)
+    : null
+  const homeName = match ? (match.atHome ? club.name : match.opponent) : ''
+  const awayName = match ? (match.atHome ? match.opponent : club.name) : ''
 
   return (
-    <main className={'tx'}>
+    <main className="txg db">
       <style>{css}</style>
-      <div className="tx-page">
 
-        {/* ------------------------------------------- the rail, desktop only */}
-        <aside className="tx-rail" aria-label="Sections">
-          <div className="tx-mark">
-            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
-              <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              <path d="m12 6.6 3.6 2.6-1.4 4.3H9.8L8.4 9.2 12 6.6Z" fill="currentColor" />
-            </svg>
-            <b>TACTIX<i>FM</i></b>
+      {/* 113: THE STATEMENT, BY ITSELF, ONCE. A dialog over everything,
+          because it is about the match he has just played, and it is a
+          statement rather than a decision, so it closes with one x. */}
+      {pending.length > 0 && (
+        <MatchFinances key={pendingKey} statements={pending} onClose={dismiss} />
+      )}
+      {pending.length === 0 && historical && (
+        <MatchFinances key={`hist-${historical.id}`} historical
+          statements={[historical]} onClose={() => setHistory(null)} />
+      )}
+
+      {/* ------------------------------------------------------ who I am */}
+      <header className="txg-head db-head">
+        <div className="db-who">
+          <span className="db-crest"><Crest name={club.name} colour={club.badge_color} size={44} /></span>
+          <div className="db-whotext">
+            <h1 className="txg-title db-club">{club.name}</h1>
+            <p className="txg-sub">{leagueName} · Manager {manager}</p>
           </div>
-          <div className="tx-railclub">
-            <Crest name={club.name} colour={club.badge_color} size={46} />
-            <div>
-              <strong>{club.name}</strong>
-              <span>Manager {manager}</span>
-            </div>
-          </div>
-          <nav className="tx-raillinks">
-            {RAIL.map((l) => (
-              <Link key={l.href} href={l.href} className={l.href === '/dashboard' ? 'on' : ''}>
-                <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden>
-                  <path d={l.icon} fill="none" stroke="currentColor" strokeWidth="1.7"
-                    strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                {l.label}
-              </Link>
-            ))}
-          </nav>
-          <Link href="/inbox" className="tx-railinbox">
-            Inbox{data?.unreadNotifications ? <b>{data.unreadNotifications}</b> : null}
-          </Link>
-        </aside>
+        </div>
 
-        <div className="tx-wrap">
+        {/* WHAT HE HAS TO SPEND (chat 46, Ola: coins and cash were not
+            both visible). Two balances, told apart on purpose: coins buy
+            players and build the ground, cash is naira and is a separate
+            thing, not live yet. Both read from the manager record. */}
+        <div className="txg-headside">
+          <span className="txg-pill" aria-label={`${coins(data?.manager?.coins ?? 0)} coins`}>
+            <span className="txg-coin" aria-hidden="true" />
+            {coins(data?.manager?.coins ?? 0)}
+          </span>
+          <span className="txg-pill" aria-label={`Cash ${money(data?.manager?.cash_balance ?? 0)}, coming soon`}>
+            {money(data?.manager?.cash_balance ?? 0)}
+            <i className="db-soon">soon</i>
+          </span>
+          {live ? (
+            <Link className="db-livechip" href={`/match/${live.id}`}>
+              <span className="db-livetext">
+                <b><i className="db-livedot" aria-hidden="true" />Live now</b>
+                <span>v {live.opponent}{liveScore ? ` · ${liveScore}` : ''}</span>
+              </span>
+              <span className="txg-btn cta db-watch">Watch</span>
+            </Link>
+          ) : null}
+        </div>
+      </header>
 
-          {/* The transfer window and the league's news, scrolling (chat 42).
-              Unchanged, now in a component of its own. */}
-          <div className="tx-ticker"><TransferWindowBar news={data?.news ?? []} /></div>
+      {/* The transfer window and the league's news, scrolling (chat 42). */}
+      <div className="db-ticker"><TransferWindowBar news={data?.news ?? []} /></div>
 
-          {/* 113: THE STATEMENT, BY ITSELF, ONCE. It is above everything
-              because it is about the match he has just played, and it is a
-              statement rather than a decision, so it closes with one x. */}
-          {pending.length > 0 && (
-            <MatchFinances key={pendingKey} statements={pending} onClose={dismiss} />
-          )}
-          {pending.length === 0 && historical && (
-            <MatchFinances key={`hist-${historical.id}`} historical
-              statements={[historical]} onClose={() => setHistory(null)} />
-          )}
-          {finNote && <p className="tx-finnote">{finNote}</p>}
+      {finNote ? <p className="db-note warn" role="alert">{finNote}</p> : null}
 
-          {/* -------------------------------------------------- who I am */}
-          <header className="tx-hero">
-            <Stadium />
-            <div className="tx-identity">
-              <div className="tx-crestwrap"><Crest name={club.name} colour={club.badge_color} size={72} /></div>
-              <div className="tx-whoami">
-                {/* WHERE HE STANDS, AT A GLANCE (Ola, 10 November: "Restore
-                    it to the club header, but make it bolder and more
-                    visible than in the original design... not a small
-                    caption above the club name").
+      {/* A SQUAD ARRIVES WITH THE CLUB (chat 59). The one case left is a
+          club that was being played when he named it: his own squad lands
+          when the whistle goes, and this says so. */}
+      {club.squad_selected_at === null ? (
+        <p className="db-note">
+          Your club is in the middle of a match. Your squad will be ready
+          as soon as it finishes.
+        </p>
+      ) : welcome ? (
+        <p className="db-note">
+          Your squad is ready. Visit <Link href="/squad">Squad</Link> to
+          review your players and choose your team.
+        </p>
+      ) : null}
 
-                    It was 12px uppercase before the redesign and a figure in
-                    a grid after it; neither is a thing you see on opening
-                    the game. The position is now the second-largest number
-                    on the screen with the league beside it, and it is still
-                    said exactly once -- the season card below has given it
-                    up. */}
-                <p className="tx-standing">
-                  <b>{data?.position ? ordinal(data.position) : '—'}</b>
-                  <span>{leagueName}</span>
-                </p>
-                <h1 className="tx-club">{club.name}</h1>
-                <p className="tx-manager">
-                  <span className="tx-avatar">{initialsOf(manager).slice(0, 2)}</span>
-                  Manager <b>{manager}</b>
-                </p>
-              </div>
+      {shapeDiffers ? (
+        <p className="db-note warn">
+          You picked <b>{club.selected_formation}</b> but your eleven makes{' '}
+          <b>{data?.playingShape}</b>, and that is what your side plays.{' '}
+          <Link href="/squad">Fix the eleven</Link>
+        </p>
+      ) : null}
 
-              {/* WHAT HE HAS TO SPEND (chat 46, Ola: coins and cash were not
-                  both visible). Two balances, told apart on purpose: coins
-                  buy players and build the ground, cash is naira and is a
-                  separate thing. Nothing here is worked out -- both are read
-                  from the manager record exactly as the rest of the game
-                  reads them. */}
-              <div className="tx-purse">
-                <div className="tx-bal coin">
-                  <span>Coins</span>
-                  <b>{coins(data?.manager?.coins ?? 0)}</b>
-                </div>
-                <div className="tx-bal cash">
-                  <span>Cash <i>soon</i></span>
-                  <b>{money(data?.manager?.cash_balance ?? 0)}</b>
-                </div>
-              </div>
-            </div>
-          </header>
+      {/* Who leaves at the rollover, when, and how long he has to replace
+          them. Silent when there is nothing to say. */}
+      {ready ? <div className="db-readiness"><ReadinessPanel note={ready} /></div> : null}
 
-          {/* HOW THE SEASON IS GOING, UNDER THE BADGE (Ola, 10 November:
-              "Restore the compact Record/Form strip directly beneath the
-              club header, above the next match. Use the original
-              arrangement as the reference").
+      {/* ------------------------------------------------------ the board
+          Six cards, three across and two down, as the mock-up draws them:
+          where he stands, the match, the news; the season, the results,
+          the ground. Every figure is the one the page already showed. */}
+      <div className="db-grid">
 
-              This is the original pair of tiles, unchanged: the record with
-              its three groups spaced apart, and the five form pills beside
-              it in the wider column they need at 375px. Goals and points
-              are NOT here -- they stay in the season card, so nothing is
-              said twice. */}
-          <div className="tx-recordform">
-            <div className="tx-tile">
-              <span>Record</span>
-              {st
-                ? <b>{st.won}<i>W</i> {st.drawn}<i>D</i> {st.lost}<i>L</i></b>
-                : <b className="tx-dim">&mdash;</b>}
-            </div>
-            <div className="tx-tile tx-tileform">
-              <span>Form</span>
-              {recent.length
-                ? <Pills recent={recent} />
-                : <em className="tx-dim tx-small">No matches played</em>}
+        {/* -------------------------------------------- league position */}
+        <section className="txg-card db-pos" aria-label="League position">
+          <p className="txg-lab">{leagueName}</p>
+          <div className="db-posrow">
+            <b className="db-ord">
+              {data?.position ? (
+                <>{data.position}<span>{ordinal(data.position).replace(String(data.position), '')}</span></>
+              ) : '—'}
+            </b>
+            <div className="db-pts">
+              <div>{st ? st.points : 0} pts</div>
+              <span>{st ? `${st.played} played` : 'No games yet'}</span>
             </div>
           </div>
-
-          {/* A SQUAD ARRIVES WITH THE CLUB (chat 59), so there is nothing
-              for a manager to pick and nowhere to send him. The one case
-              left is a club that was being played when he named it:
-              replace_squad will not delete men who are on the pitch, so his
-              own squad lands when the whistle goes, a minute or two later.
-              Until then he has the side that is playing, and this says so
-              rather than leaving him wondering. */}
-          {club.squad_selected_at === null ? (
-            <p className="tx-callout">
-              Your club is in the middle of a match. Your squad will be ready
-              as soon as it finishes.
-            </p>
-          ) : welcome ? (
-            <p className="tx-callout">
-              Your squad is ready. Visit <Link href="/squad">Squad</Link> to
-              review your players and choose your team.
+          {race && (st?.played ?? 0) > 0 ? (
+            <p className="db-race">
+              <b>{race.headline}</b>{' '}
+              {race.detail ? <span>{race.detail}</span> : null}
             </p>
           ) : null}
+          <div className="db-posfoot">
+            <Pills recent={recent} />
+            <Link href="/table" className="db-more">Table</Link>
+          </div>
+        </section>
 
-          {/* ------------------------------------------- the season, in one card
-              Ola, 9 November, of the recording: "Group league position,
-              points, record, form and goals into a coherent season summary
-              instead of scattering them across separate cards."
-
-              They were in FOUR places and in two different directions of
-              reading: Record and Form sat above the match, Goals and League
-              points below it, the title race below those, and the shape and
-              squad size below that again -- so a manager answering "how is my
-              season going" scrolled past his next fixture to finish the
-              sentence. Every figure below is the one that was already being
-              shown, read from the same `st`, `race` and `data`; nothing here
-              is newly calculated and nothing has been dropped.
-
-              Position moved OUT of the club header rather than being repeated
-              here: it was the only figure that appeared twice. */}
-          <section className="tx-season">
-            <div className="tx-seasontop">
-              <span className="tx-statlabel">This season</span>
-              {st ? <em>{st.played} played</em> : null}
-            </div>
-
-            {race && (st?.played ?? 0) > 0 ? (
-              <p className="tx-seasonrace">
-                <b>{race.headline}</b>
-                {race.detail ? <span>{race.detail}</span> : null}
-              </p>
-            ) : null}
-
-            {/* GOALS AS TWO FIGURES, NOT A SCORELINE (Ola, 10 November:
-                "Remove the combined Goals 6-7 display... do not present
-                season totals as though they are a match score").
-
-                19-14 beside a fixture card reads as a result, and that is
-                exactly what it is not. This is the original dashboard own
-                arrangement, restored from it: the two goal figures each
-                labelled and divided by a rule, with the league points
-                beside them. */}
-            <div className="tx-tiles tx-tiles-b">
-              <div className="tx-tile tx-goals">
-                <span>Goals</span>
-                {st ? (
-                  <div className="tx-goalpair">
-                    <div><em>{st.goals_for}</em><u>Scored</u></div>
-                    <div><em>{st.goals_against}</em><u>Conceded</u></div>
-                  </div>
-                ) : <b className="tx-dim">&mdash;</b>}
-              </div>
-              <div className="tx-tile tx-t-points">
-                <span>League points</span>
-                <b>{st ? st.points : 0}</b>
-              </div>
-            </div>
-
-            {/* THE SHAPE THE ELEVEN MAKES, not the one in the picker (chat 42).
-                The engine reads the men on the pitch. Training sits beside the
-                squad, not with the transfers: it is about the men you have
-                (Ola, 28 October). */}
-            <div className="tx-setup">
-              <span className="tx-sum">
-                <span>{shape}</span>
-                <i />
-                <span>{club.selected_tactic ?? 'balanced'}</span>
-                <i />
-                <span>{data?.squadSize ?? 0} players</span>
-              </span>
-              {/* THE THREE ACTIONS ARE ONE GROUP (Ola, 13 November, with a
-                  screenshot: "Change" had been left stranded on a line of its
-                  own under the card). They were three loose anchors in the
-                  same flex row as the summary, held right by a margin on the
-                  first of them -- which worked while there were two of them
-                  and broke the moment the academy made it three. Grouping
-                  them means the row can only wrap in one place: between the
-                  summary and all three, never through the middle of them. */}
-              <span className="tx-acts">
-                <Link href="/squad">Change tactics</Link>
-                <Link href="/training">Training</Link>
-                <Link href="/academy">Academy</Link>
-              </span>
-            </div>
-          </section>
-
-          {shapeDiffers ? (
-            <p className="tx-warn">
-              You picked <b>{club.selected_formation}</b> but your eleven makes{' '}
-              <b>{data?.playingShape}</b>, and that is what your side plays.{' '}
-              <Link href="/squad">Fix the eleven</Link>
+        {/* ------------------------------------------------- next match */}
+        <section className={`txg-card db-match${live ? ' islive' : ''}`} aria-label={live ? 'Live match' : 'Next match'}>
+          <MatchSky />
+          <div className="db-matchin">
+            <p className="txg-lab db-matchlab">
+              {live ? (
+                <><i className="db-livedot" aria-hidden="true" />Live now{match?.round ? ` · Round ${match.round}` : ''}</>
+              ) : match ? (
+                <>
+                  Next match
+                  {/* THE NIGERIAN TIME, alone on this line (chat 91): a null
+                      zone asks matchClock for the canonical half by itself. */}
+                  {match.kickoff ? ` · ${kickoffText(match.kickoff, null, { withDay: true })}` : ''}
+                  {` · ${match.atHome ? 'Home' : 'Away'}`}
+                </>
+              ) : 'Next match'}
             </p>
-          ) : null}
-
-          {/* --------------------------------------------- squad readiness
-              Who leaves at the rollover, when, and how long he has to
-              replace them. Silent when there is nothing to say. */}
-          <ReadinessPanel note={ready} />
-
-          {/* ------------------------------------------- match preparation
-              Ola, 9 November: "Bring the next match, Team talk and opponent
-              information into one organised section."
-
-              They were three things in three places with other things in
-              between: the match card here, the team talk and the opponent
-              inside tx-column further down, and -- when the kick-off was not
-              close -- the opponent again at the very bottom of the page, in
-              tx-rest. One container, one order, and the opponent is rendered
-              in exactly one place whatever the clock says. */}
-          <section className="tx-prep">
-
-          <section className={`tx-card tx-match${live ? ' islive' : ''}`}>
-            <Stadium turf={false} />
-            <div className="tx-matchhead">
-              <span>{live ? <><i className="tx-livedot" />Live now</> : 'Next match'}</span>
-              <em>
-                {match?.round ? `Round ${match.round}` : null}
-                {match?.round && match?.kickoff ? ' · ' : null}
-                {/*
-                  THE NIGERIAN TIME STAYS ON THIS LINE, ALONE (chat 91).
-
-                  Passing a null zone is how matchClock is asked for the
-                  canonical half by itself -- the same call the server makes
-                  on the first paint -- so there is no second format string
-                  here to drift from the one every other screen uses.
-
-                  Both clocks on one line came to 2 lines at 360px and took
-                  "Next match" down with them, stacked as NEXT / MATCH, and
-                  the head grew 37px to 51. The manager's own clock is now
-                  the line below.
-                */}
-                {!live && match?.kickoff ? kickoffText(match.kickoff, null, { withDay: true }) : null}
-                {live ? 'In play' : null}
-              </em>
-            </div>
-
-            {/*
-              HIS OWN CLOCK, WHEN IT READS DIFFERENTLY (chat 91, Ola's
-              option 2). Nothing for a manager in Nigeria, nothing before
-              the device has been read, and nothing once the match is in
-              play -- there is no kick-off left to be late for.
-
-              The date comes with it only when the conversion moves it: a
-              12:00 WAT kick-off is already tomorrow in Auckland, and
-              "00:00 your time" without the day is a trap.
-            */}
+            {/* HIS OWN CLOCK, WHEN IT READS DIFFERENTLY (chat 91), with the
+                date only when the conversion moves it. */}
             {!live && clocks?.localTime ? (
-              <p className="tx-yourtime">
+              <p className="db-yourtime">
                 {clocks.localDay ? `${clocks.localDay}, ` : ''}
                 {clocks.localTime} your time
               </p>
@@ -928,287 +790,247 @@ export default function DashboardPage() {
 
             {match ? (
               <>
-                <div className="tx-versus">
-                  <span className="tx-ring" aria-hidden />
-                  <div className="tx-side">
-                    <Crest name={match.atHome ? club.name : match.opponent}
-                      colour={match.atHome ? club.badge_color : match.opponentColour} size={58} />
-                    <span>{match.atHome ? club.name : match.opponent}</span>
+                <div className="db-versus">
+                  <div className="db-side">
+                    <Crest name={homeName}
+                      colour={match.atHome ? club.badge_color : match.opponentColour} size={40} />
+                    <b>{homeName}</b>
                   </div>
-                  <div className="tx-mid">
-                    {live && match.us !== null
-                      ? <b className="tx-score">{match.atHome ? match.us : match.them}–{match.atHome ? match.them : match.us}</b>
-                      : <b className="tx-vs"><span>VS</span></b>}
-                    {!live && countdown ? <em className="tx-count">{countdown}</em> : null}
+                  <div className="db-mid">
+                    {liveScore
+                      ? <b className="db-score">{liveScore}</b>
+                      : <b className="db-vs">v</b>}
+                    {!live && countdown ? <em className="db-count">{countdown}</em> : null}
                   </div>
-                  <div className="tx-side">
-                    <Crest name={match.atHome ? match.opponent : club.name}
-                      colour={match.atHome ? match.opponentColour : club.badge_color} size={58} />
-                    <span>{match.atHome ? match.opponent : club.name}</span>
+                  <div className="db-side">
+                    <Crest name={awayName}
+                      colour={match.atHome ? match.opponentColour : club.badge_color} size={40} />
+                    <b>{awayName}</b>
                   </div>
                 </div>
 
-                {/* THE OPPONENT'S SHAPE IS SAID ONCE (Ola, 9 November: "The
-                    opponent's formation currently appears twice—show it
-                    once"). It was here as "They line up 4-3-3" and again as
-                    the note on "Their likely side" directly below. The note
-                    is the one that keeps it, because that is the thing you
-                    open to see the rest of them. */}
-                {/*
-                  BETWEEN THE COUNTDOWN AND THE HOME/AWAY LINE, which is the
-                  gap this card already had. It borrows tx-meta's dot
-                  separator and dim colour so it reads as part of the same
-                  run of small print rather than a new kind of thing.
-
-                  ONLY WHEN THERE IS A NEXT FIXTURE, and not while a match is
-                  live: during a live match this card shows the live fixture,
-                  while `next` is the one AFTER it, and a label describing a
-                  different match's sky under a live scoreline would be a lie.
-                  It is the same condition the countdown above it uses.
-                */}
+                {/* The sky over the NEXT fixture, never under a live score:
+                    during a live match `next` is the one after it. */}
                 {!live && weather ? <WeatherLine weather={weather} /> : null}
 
-                <p className="tx-meta">
-                  <b>{match.atHome ? 'Home' : 'Away'}</b>
-                  <i />
-                  {leagueName}
-                </p>
-
-                <div className="tx-actions">
+                <div className="db-actions">
                   <Link
-                    className={`tx-btn tx-primary${action.live ? ' live pulse' : ''}`}
+                    className={`txg-btn cta${action.live ? ' db-pulse' : ''}`}
                     href={action.href}
                   >
                     {action.label}
-                    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
-                      <path d="M5 12h13m-5-6 6 6-6 6" fill="none" stroke="currentColor"
-                        strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
                   </Link>
-                  <Link className="tx-btn tx-ghost" href="/fixtures">Fixtures</Link>
+                  <Link className="txg-btn" href="/fixtures">Fixtures</Link>
+                  {nearly && talkWaiting ? <a className="txg-btn quiet db-talkjump" href="#talk">Team talk</a> : null}
                 </div>
               </>
             ) : (
-              <p className="tx-dim tx-pad">No match scheduled. The next round will appear here.</p>
+              <p className="db-empty">No match scheduled. The next round will appear here.</p>
             )}
-          </section>
+          </div>
+        </section>
 
-          {/* The talk only exists inside the hour or so before kick-off; it
-              shows nothing of its own when it is not open, and it is a
-              one-line status once it has been given. */}
-          {nearly ? <TeamTalk onGiven={() => void load()} /> : null}
+        {/* ----------------------------------------------- club updates */}
+        <section className="txg-card db-news" aria-label="Club updates">
+          <div className="db-cardhead">
+            <p className="txg-lab">Club updates</p>
+            {/* ONE WAY IN, NOT TWO (Ola, 9 November): the inbox is the real
+                place for the rest, so the head link is the only link. */}
+            <Link href="/inbox" className="db-more">Inbox{unread ? ` (${unread})` : ''}</Link>
+          </div>
+          {shown.length ? (
+            <ul className="db-newslist">
+              {shown.map((n) => (
+                <li key={n.id} className={n.mine ? 'mine' : undefined}>
+                  <i className={`db-dot k-${n.kind}`} aria-hidden="true" />
+                  <span>{n.text}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="db-empty">Nothing yet. Signings, results and retirements show up here.</p>
+          )}
+        </section>
 
-          {/* FURTHER OPPONENT DETAIL, EXPANDABLE (Ola, 9 November). It used
-              to stand open in the hour before kick-off, which is the one
-              time the page is busiest: the eleven, their shape and the
-              head-to-head table came to some 450px between the Set Tactics
-              button and everything else. Shut by default now, with the
-              formation on the summary line, so the shape is still readable
-              without opening anything. */}
+        {/* ------------------------------------------------ this season
+            Ola, 9 November: "Group league position, points, record, form
+            and goals into a coherent season summary". Goals are two
+            figures, never a scoreline (10 November). */}
+        <section className="txg-card db-season" aria-label="This season">
+          <div className="db-cardhead">
+            <p className="txg-lab">This season</p>
+            {st ? <span className="txg-dim txg-small">{st.played} played</span> : null}
+          </div>
+          <div className="db-tiles">
+            <div><span>Record</span><b>{st ? `${st.won}–${st.drawn}–${st.lost}` : '—'}</b></div>
+            <div><span>Scored</span><b>{st ? st.goals_for : '—'}</b></div>
+            <div><span>Conceded</span><b>{st ? st.goals_against : '—'}</b></div>
+          </div>
+          {/* THE SHAPE THE ELEVEN MAKES, not the one in the picker (chat 42),
+              and the three ways to change the side, kept together (Ola, 13
+              November) so the row only ever wraps between the two groups. */}
+          <div className="db-setup">
+            <span className="db-sum">
+              <span>{shape}</span><i /><span>{club.selected_tactic ?? 'balanced'}</span><i /><span>{data?.squadSize ?? 0} players</span>
+            </span>
+            <span className="db-acts">
+              <Link href="/squad">Change tactics</Link>
+              <Link href="/training">Training</Link>
+              <Link href="/academy">Academy</Link>
+            </span>
+          </div>
+        </section>
+
+        {/* --------------------------------------------- recent results */}
+        <section className="txg-card db-results" aria-label="Recent results">
+          <div className="db-cardhead">
+            <p className="txg-lab">Recent results</p>
+            <Link href="/fixtures" className="db-more">All fixtures</Link>
+          </div>
+          {played.length ? (
+            <ul className="db-reslist txg-scroll">
+              {played.slice(0, 6).map((r) => (
+                <li key={r.id}>
+                  <Link href={`/match/${r.id}`}
+                    title={r.kickoff ? DAY.format(new Date(r.kickoff)) : undefined}>
+                    <b className={`txg-res ${r.outcome}`}>{r.outcome}</b>
+                    <span className="db-resvs">
+                      {r.opponent} <em>{r.atHome ? 'H' : 'A'}</em>
+                    </span>
+                    <u>{r.us}–{r.them}</u>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="db-empty">No results yet.</p>}
+        </section>
+
+        {/* ------------------------------------------------- facilities
+            Building happens here and nowhere else: the game has no /club
+            route, only /club/[id]. Same guards, same endpoints. */}
+        <section className="txg-card db-fac" aria-label="Ground and training">
+          <div className="db-factile">
+            <div className="db-cardhead"><p className="txg-lab">Stadium</p></div>
+            <b className="db-level">{ground ? `Level ${ground.level}` : '—'}</b>
+            <span className="db-facsub">
+              {ground
+                ? ground.capped
+                  ? `Holds ${ground.cap.toLocaleString('en-GB')} · as big as this division allows`
+                  : `Holds ${ground.cap.toLocaleString('en-GB')}`
+                : 'Not built'}
+            </span>
+            {ground && !ground.capped && ground.nextCost !== null ? (
+              <button className="txg-btn hi db-build" onClick={() => void build('stadium')}
+                disabled={building || !ground.canAfford}
+                title={`Build ground level ${ground.level + 1} for ${coins(ground.nextCost)} coins`}>
+                {building ? 'Building' : <>Build · {coins(ground.nextCost)}</>}
+              </button>
+            ) : (
+              <span className="db-built">{ground?.capped ? 'Win promotion to build further' : ''}</span>
+            )}
+          </div>
+          <div className="db-factile">
+            <div className="db-cardhead">
+              <p className="txg-lab">Training</p>
+              <Link className="db-more" href="/training">Open</Link>
+            </div>
+            <b className="db-level">{hub ? `Level ${hub.level}` : '—'}</b>
+            <span className="db-facsub">{hub ? `${hub.used} of ${hub.slots} on focus` : 'Not built'}</span>
+            {hub && !hub.capped && hub.nextCost !== null ? (
+              <button className="txg-btn hi db-build" onClick={() => void build('training')}
+                disabled={building || !hub.canAfford}
+                title={`Build training level ${hub.level + 1} for ${coins(hub.nextCost)} coins`}>
+                {building ? 'Building' : <>Build · {coins(hub.nextCost)}</>}
+              </button>
+            ) : (
+              <span className="db-built">{hub?.capped ? 'Fully built' : ''}</span>
+            )}
+          </div>
+          {buildError ? <p className="db-builderror" role="alert">{buildError}</p> : null}
+        </section>
+      </div>
+
+      {/* ------------------------------------------------- below the board
+          The things a manager opens rather than glances at, in two columns
+          on a wide screen: the talk and the opponent beside the money. */}
+      <div className="db-below">
+        <div className="db-col">
+          {/* The talk only exists inside the hour or so before kick-off. */}
+          {nearly ? <div id="talk" className="db-talk"><TeamTalk onGiven={() => void load()} onWaiting={setTalkWaiting} /></div> : null}
+
           {data?.opponent ? (
             <Fold title="Their likely side" note={data.opponent.formation}>
               <Them them={data.opponent} form={data.form} mine={club.name} />
             </Fold>
           ) : null}
 
-          </section>{/* tx-prep */}
+          {/* REMINDERS (chat 42/43). Nothing when there is nothing to offer. */}
+          <EnableAlerts
+            nextMatch={
+              next
+                ? { opponent: next.opponent, atHome: next.atHome, kickoff: next.kickoff }
+                : null
+            }
+          />
+        </div>
 
-          {/* REMINDERS (chat 42/43). Renders nothing when there is nothing
-              useful to offer, and nothing at all once a manager says not now. */}
-          <div className="tx-alerts">
-            <EnableAlerts
-              nextMatch={
-                next
-                  ? { opponent: next.opponent, atHome: next.atHome, kickoff: next.kickoff }
-                  : null
-              }
-            />
-          </div>
-
-          {/* ----------------------------------------------- the column that
-               sits beside the match on a wide screen. It is display:contents
-               below 1024px, so the phone keeps the order Ola chose. */}
-          <div className="tx-column">
-
-            {/* ------------------------------------------- club updates */}
-            <section className="tx-card tx-newscard">
-              <div className="tx-cardhead">
-                <h2 className="tx-h2">Club updates</h2>
-                <Link href="/inbox" className="tx-more">
-                  Inbox{data?.unreadNotifications ? ` (${data.unreadNotifications})` : ''}
-                </Link>
-              </div>
-              {/* ONE WAY IN, NOT TWO (Ola, 9 November: "the recording shows
-                  both Inbox (8) and View all (8)"). Two controls, the same
-                  number on each, one opening the inbox and the other growing
-                  the list in place -- and a manager cannot tell which from
-                  the labels. The inbox is the real place for the rest of
-                  them, so the head link is the only link, and this stays a
-                  preview of the two most recent. */}
-              {shown.length ? (
-                <ul className="tx-news">
-                  {shown.map((n) => (
-                    <li key={n.id} className={n.mine ? 'mine' : undefined}>
-                      <i className={`tx-dot k-${n.kind}`} aria-hidden />
-                      <span>{n.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="tx-dim tx-pad">Nothing yet. Signings, results and retirements show up here.</p>
-              )}
-            </section>
-
-            {/* ------------------------------------------------ wages (113)
-                NEXT TO THE GROUND AND THE TRAINING, because those are the
-                other two things a manager spends on and this is the one he
-                will be spending on every match. It is here from the day 113
-                is applied, a full season before a coin is taken, which is
-                what "shown everywhere" means. */}
-            {fin?.club && (
-              <div className="tx-admin">
-                <Fold title="Wages" open={wide}
-                  note={fin.bill > 0 ? `${coins(fin.bill)} a match` : undefined}>
-                  <WagesCard
-                    charging={fin.charging}
-                    coins={fin.coins}
-                    bill={fin.bill}
-                    squadCount={fin.squadCount}
-                    ownBill={fin.ownBill}
-                    thresholdBill={fin.thresholdBill}
-                    debt={fin.debt}
-                    protectedNow={fin.protectedNow}
-                    entryBlock={fin.entryBlock}
-                    borrowed={fin.borrowed}
-                    recent={fin.recent}
-                    onOpen={(id) => setHistory(id)}
-                  />
-                </Fold>
-              </div>
-            )}
-
-            {/* ------------------------------------------- ground and money */}
-            <div className="tx-admin">
-            <Fold title="Ground and training" open={wide}
-              note={data?.stadium ? `Level ${data.stadium.level}` : undefined}>
-              <div className="tx-two">
-                {data?.stadium ? (
-                  <div>
-                    <span className="tx-statlabel">Stadium</span>
-                    <b className="tx-statbig">Level {data.stadium.level}</b>
-                    <span className="tx-dim tx-small">Holds {data.stadium.cap.toLocaleString('en-GB')}</span>
-                    <p className="tx-dim tx-small">
-                      {data.stadium.capped
-                        ? 'Fully built.'
-                        : data.stadium.nextCost !== null
-                          ? `Next level ${coins(data.stadium.nextCost)} coins`
-                          : ''}
-                    </p>
-                  </div>
-                ) : null}
-                {data?.training ? (
-                  <div>
-                    <span className="tx-statlabel">Training</span>
-                    <b className="tx-statbig">Level {data.training.level}</b>
-                    <span className="tx-dim tx-small">{data.training.used} of {data.training.slots} on focus</span>
-                    <p className="tx-dim tx-small">
-                      {data.training.capped
-                        ? 'Fully built.'
-                        : data.training.nextCost !== null
-                          ? `Next level ${coins(data.training.nextCost)} coins`
-                          : ''}
-                    </p>
-                  </div>
-                ) : null}
-              </div>
-              {/* Building happens here and nowhere else: the game has no
-                  /club route, only /club/[id]. The old page's buttons, with
-                  the same guards and the same endpoints. */}
-              {ground && !ground.capped && ground.nextCost !== null ? (
-                <button className="tx-btn tx-build" onClick={() => void build('stadium')}
-                  disabled={building || !ground.canAfford}>
-                  {building ? 'Building' : `Build ground level ${ground.level + 1} — ${coins(ground.nextCost)} coins`}
-                </button>
-              ) : null}
-              {ground?.capped ? (
-                <p className="tx-dim tx-small">
-                  Your ground is as big as this division allows. Win promotion to build it further.
-                </p>
-              ) : null}
-              {hub && !hub.capped && hub.nextCost !== null ? (
-                <button className="tx-btn tx-build" onClick={() => void build('training')}
-                  disabled={building || !hub.canAfford}>
-                  {building ? 'Building' : `Build training level ${hub.level + 1} — ${coins(hub.nextCost)} coins`}
-                </button>
-              ) : null}
-              <p className="tx-dim tx-small">
-                Players on training focus grow faster each season. Choose them on the{' '}
-                <Link href="/squad">squad page</Link>.
-              </p>
-              {buildError ? <p className="tx-builderror" role="alert">{buildError}</p> : null}
+        <div className="db-col">
+          {/* WAGES (113), with the other two things a manager spends on. */}
+          {fin?.club && (
+            <Fold title="Wages" open={wide}
+              note={fin.bill > 0 ? `${coins(fin.bill)} a match` : undefined}>
+              <WagesCard
+                charging={fin.charging}
+                coins={fin.coins}
+                bill={fin.bill}
+                squadCount={fin.squadCount}
+                ownBill={fin.ownBill}
+                thresholdBill={fin.thresholdBill}
+                debt={fin.debt}
+                protectedNow={fin.protectedNow}
+                entryBlock={fin.entryBlock}
+                borrowed={fin.borrowed}
+                recent={fin.recent}
+                onOpen={(id) => setHistory(id)}
+              />
             </Fold>
+          )}
 
-            <Fold title="Money and transfers" open={wide}
-              note={data?.offersWaiting ? `${data.offersWaiting} offer${data.offersWaiting === 1 ? '' : 's'}` : undefined}>
-              {/* Dimmed when the coins are not there (chat 40): a call to
-                  action when you can act on it, a note of what to save for
-                  when you cannot. */}
-              {data?.target ? (
-                <Link
-                  href="/market"
-                  className={`tx-target${(data.manager?.coins ?? 0) < data.target.price ? ' outofreach' : ''}`}
-                >
-                  <span className="tx-statlabel">
-                    {data.target.star ? 'Star available' : 'Best available'}
-                  </span>
-                  <b>{data.target.name} · {data.target.rating}</b>
-                  <span className="tx-dim tx-small">
-                    {data.target.star ? 'from ' : ''}{coins(data.target.price)} coins
-                    {(data.manager?.coins ?? 0) < data.target.price
-                      ? ` · ${coins(data.target.price - (data.manager?.coins ?? 0))} more`
-                      : ''}
-                  </span>
-                </Link>
-              ) : null}
-              <div className="tx-two">
-                <Link href="/market" className="tx-btn tx-ghost">Transfer market</Link>
-                <Link href="/offers" className="tx-btn tx-ghost">
-                  Offers{data?.offersWaiting ? ` (${data.offersWaiting})` : ''}
-                </Link>
-              </div>
-            </Fold>
-            </div>{/* tx-admin */}
-          </div>{/* tx-column */}
-
-          {/* ----------------------------------------------- recent results */}
-          <section className="tx-recent">
-            <div className="tx-cardhead tx-bare">
-              <h2 className="tx-h2">Recent results</h2>
-              <Link href="/fixtures" className="tx-more">All fixtures</Link>
+          <Fold title="Money and transfers" open={wide}
+            note={data?.offersWaiting ? `${data.offersWaiting} offer${data.offersWaiting === 1 ? '' : 's'}` : undefined}>
+            {/* Dimmed when the coins are not there (chat 40). */}
+            {data?.target ? (
+              <Link
+                href="/market"
+                className={`db-target${(data.manager?.coins ?? 0) < data.target.price ? ' outofreach' : ''}`}
+              >
+                <span className="txg-lab">
+                  {data.target.star ? 'Star available' : 'Best available'}
+                </span>
+                <b>{data.target.name} · {data.target.rating}</b>
+                <span className="txg-dim txg-small">
+                  {data.target.star ? 'from ' : ''}{coins(data.target.price)} coins
+                  {(data.manager?.coins ?? 0) < data.target.price
+                    ? ` · ${coins(data.target.price - (data.manager?.coins ?? 0))} more`
+                    : ''}
+                </span>
+              </Link>
+            ) : null}
+            <div className="db-two">
+              <Link href="/market" className="txg-btn">Transfer market</Link>
+              <Link href="/offers" className="txg-btn">
+                Offers{data?.offersWaiting ? ` (${data.offersWaiting})` : ''}
+              </Link>
             </div>
-            {played.length ? (
-              <div className="tx-strip">
-                {played.slice(0, 6).map((r) => (
-                  <Link key={r.id} href={`/match/${r.id}`} className={`tx-res o-${r.outcome}`}
-                    title={r.kickoff ? DAY.format(new Date(r.kickoff)) : undefined}>
-                    <b className={`tx-pill ${r.outcome}`}>{r.outcome}</b>
-                    <Crest name={r.opponent} colour={r.opponentColour} size={30} />
-                    <u>{r.us}–{r.them}</u>
-                    <span>{r.atHome ? '' : 'away '}{r.opponent}</span>
-                    <em>{r.round ? `Round ${r.round}` : r.kickoff ? DAY.format(new Date(r.kickoff)) : ''}</em>
-                  </Link>
-                ))}
-              </div>
-            ) : <p className="tx-dim tx-pad">No results yet.</p>}
-          </section>
-
-          <footer className="tx-foot">
-            <Link href="/guide">How Tactix FM works &rarr;</Link>
-            <Link href="/account">Account settings</Link>
-            <button type="button" onClick={signOut}>Sign out</button>
-          </footer>
+          </Fold>
         </div>
       </div>
+
+      <footer className="db-foot">
+        <Link href="/guide">How Tactix FM works &rarr;</Link>
+        <Link href="/account">Account settings</Link>
+        <button type="button" onClick={signOut}>Sign out</button>
+      </footer>
     </main>
   )
 }
@@ -1341,564 +1163,276 @@ function ordinal(n: number): string {
 }
 
 const css = `
-.tx {
-  --bg:#050A08; --card:#0B1411; --raise:#121F19; --line:rgba(255,255,255,.075);
-  --line2:rgba(255,255,255,.14);
-  --green:#1F7A4D; --bright:#4BD07A; --lime:#7BE39F; --gold:#E9B44C;
-  --text:#EAF2EC; --dim:#87A296;
-  background:var(--bg); color:var(--text); min-height:100dvh;
-  font-family:'Barlow Semi Condensed', system-ui, sans-serif;
-  padding-bottom:84px; letter-spacing:.1px;
+/* ==========================================================================
+   The club page, Night, landscape (December 2026). Drawn at 1280 x 640 and
+   scaled by the root font size in app/tx.css, so every size is in rem.
+   ========================================================================== */
+main.db { display: flex; flex-direction: column; gap: .75rem; }
+main.db .txg-head { margin-bottom: 0; }
+
+/* -------------------------------------------------------------- the head */
+.db-who { display: flex; align-items: center; gap: .875rem; min-width: 0; }
+.db-crest { flex: none; display: flex; }
+.db-crest svg, .db-side svg { width: 2.75rem; height: auto; display: block; }
+.db-whotext { min-width: 0; }
+.db-club { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.db-soon {
+  font: 700 .625rem/1 var(--tx-cond); font-style: normal; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--tx-muted);
+  padding: .2rem .3rem; border-radius: .25rem; background: var(--tx-sunk);
 }
-.tx-page{max-width:1240px;margin:0 auto}
-.tx-wrap{padding:12px 13px 24px;display:flex;flex-direction:column;gap:13px}
-.tx-h2{font-size:16px;margin:0;font-weight:700;letter-spacing:.1px}
-.tx-dim{color:var(--dim)}
-.tx-small{font-size:13px}
-.tx-pad{padding:15px}
-.tx-card{background:var(--card);border:1px solid var(--line);border-radius:16px;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.045), 0 2px 14px rgba(0,0,0,.35)}
-.tx-cardhead{display:flex;justify-content:space-between;align-items:center;padding:8px 15px 4px}
-.tx-bare{padding:0 2px 4px}
-/* "Inbox" and "All fixtures" are the only way on from their sections, so
-   each is a 44px row rather than a 20px line of text (Ola, 9 November). The
-   card heads lose the padding the taller links now carry themselves. */
-.tx-more{color:var(--bright);font-size:13.5px;text-decoration:none;font-weight:600;
-  display:inline-flex;align-items:center;min-height:44px;padding:0 2px}
-.tx-crest{display:block;filter:drop-shadow(0 3px 7px rgba(0,0,0,.6))}
-
-/* ---------- the stadium: floodlights, a crowd, a pitch. All gradients ---- */
-.tx-sky{position:absolute;inset:0;overflow:hidden;pointer-events:none;border-radius:inherit}
-.tx-sky::before{
-  content:'';position:absolute;inset:0;
-  background:
-    radial-gradient(58% 62% at 16% -14%, rgba(255,247,222,.22), transparent 64%),
-    radial-gradient(58% 62% at 84% -14%, rgba(255,247,222,.18), transparent 64%),
-    radial-gradient(130% 100% at 50% 118%, rgba(0,196,102,.17), transparent 62%),
-    linear-gradient(180deg,#0C2019 0%,#091711 52%,#060F0C 100%);
+.db-livechip {
+  display: flex; align-items: center; gap: .75rem; min-height: 3rem;
+  padding: 0 .375rem 0 1rem; border-radius: .75rem;
+  background: var(--tx-panel); border: 1px solid var(--tx-rule);
+  color: var(--tx-text) !important; text-decoration: none;
 }
-/* the crowd, two speckle layers faded into a band */
-.tx-sky::after{
-  content:'';position:absolute;left:0;right:0;top:0;height:64%;
-  background-image:
-    radial-gradient(circle, rgba(255,255,255,.6) .5px, transparent .6px),
-    radial-gradient(circle, rgba(140,255,200,.4) .5px, transparent .6px);
-  background-size:6px 4px, 10px 7px;
-  background-position:0 0, 3px 2px;
-  opacity:.34;
-  -webkit-mask-image:linear-gradient(180deg,transparent 0 12%,#000 32%,#000 74%,transparent 100%);
-  mask-image:linear-gradient(180deg,transparent 0 12%,#000 32%,#000 74%,transparent 100%);
+.db-livetext { display: flex; flex-direction: column; gap: .2rem; }
+.db-livetext b {
+  display: flex; align-items: center; gap: .35rem;
+  font: 700 .6875rem/1 var(--tx-cond); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--tx-accent);
 }
-.tx-stand{position:absolute;left:-22%;right:-22%;top:-74%;height:116%;
-  border-radius:0 0 50% 50% / 0 0 26% 26%;
-  background:linear-gradient(180deg,#030C09 58%,rgba(3,12,9,.72) 86%,rgba(3,12,9,0));
-  box-shadow:0 1px 0 rgba(170,255,210,.09)}
-.tx-lamp{position:absolute;top:-28px;width:92px;height:62px;border-radius:50%;
-  background:radial-gradient(closest-side, rgba(255,250,232,.62), transparent);filter:blur(6px)}
-.tx-lamp.l{left:9%}.tx-lamp.r{right:9%}
-.tx-turf{
-  position:absolute;left:-14%;right:-14%;bottom:-8%;height:52%;
-  background:
-    repeating-linear-gradient(90deg, rgba(255,255,255,.055) 0 28px, transparent 28px 56px),
-    linear-gradient(180deg, rgba(0,165,84,.30), rgba(0,70,36,0));
-  transform:perspective(230px) rotateX(48deg);transform-origin:bottom center;
-  -webkit-mask-image:linear-gradient(180deg,transparent,#000 42%);
-  mask-image:linear-gradient(180deg,transparent,#000 42%);
+.db-livetext span { font: 600 .875rem/1 var(--tx-body); }
+.db-watch { min-height: 2.25rem; }
+.db-livedot {
+  width: .5rem; height: .5rem; border-radius: 50%; background: #F43F5E; display: inline-block;
+  box-shadow: 0 0 0 0 rgba(244, 63, 94, .6); animation: db-beat 1.6s ease-out infinite;
+}
+@keyframes db-beat { to { box-shadow: 0 0 0 .5rem rgba(244, 63, 94, 0); } }
+
+/* ------------------------------------------------- notes above the board */
+.db-ticker .ce-window { margin: 0; }
+.db-note {
+  margin: 0; padding: .6rem .9rem; border-radius: .75rem; font-size: .875rem; line-height: 1.4;
+  background: var(--tx-panel); border: 1px solid var(--tx-rule);
+  border-left: 3px solid var(--tx-accent); color: var(--tx-text);
+}
+.db-note.warn { border-left-color: var(--tx-low); }
+.db-note b { font-weight: 600; }
+
+/* ------------------------------------------------------------ the board */
+.db-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr) minmax(0, .95fr);
+  /* two rows that share what is left of the screen under the head and the
+     ticker, as the mock-up does; a list longer than its card scrolls
+     inside it, so the board always ends where the screen does */
+  grid-auto-rows: max(11.5rem, calc((100dvh - 9.9rem) / 2));
+  gap: .75rem;
+}
+.db-grid > .txg-card { display: flex; flex-direction: column; gap: .7rem; overflow: hidden; }
+.db-cardhead { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 1.25rem; }
+.db-more { font-size: .875rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.db-more:hover { text-decoration: underline; }
+.db-empty { margin: 0; color: var(--tx-muted); font-size: .875rem; }
+.db-h2 { margin: 0 0 .4rem; font: 700 1.25rem/1.1 var(--tx-cond); }
+
+/* league position */
+.db-posrow { display: flex; align-items: flex-end; gap: 1rem; }
+.db-ord { font: 700 4.5rem/.85 var(--tx-cond); letter-spacing: -.01em; }
+.db-ord span { font-size: 2rem; }
+.db-pts { padding-bottom: .25rem; }
+.db-pts div { font: 600 1.375rem/1 var(--tx-body); }
+.db-pts span { display: block; margin-top: .25rem; font-size: .875rem; color: var(--tx-muted); }
+.db-race { margin: 0; font-size: .9375rem; line-height: 1.4; }
+.db-race b { font-weight: 600; }
+.db-race span { color: var(--tx-muted); }
+.db-posfoot { display: flex; align-items: center; gap: .5rem; margin-top: auto; }
+.db-posfoot .db-more { margin-left: auto; }
+.db-pills { display: flex; gap: .375rem; }
+
+/* the match */
+.db-match { position: relative; padding: 0 !important; }
+.db-match.islive { border-color: rgba(214, 36, 110, .6); }
+.db-sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+.db-matchin {
+  position: relative; display: flex; flex-direction: column; gap: .55rem;
+  height: 100%; padding: 1rem 1.125rem;
+}
+.db-matchlab { color: var(--tx-text) !important; display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; line-height: 1.2 !important; }
+.db-yourtime { margin: -.25rem 0 0; font-size: .8125rem; color: var(--tx-muted); }
+.db-versus {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: .75rem; margin-top: auto;
+}
+.db-side { display: flex; flex-direction: column; align-items: center; gap: .35rem; text-align: center; min-width: 0; }
+.db-side svg { width: 2.5rem; }
+.db-side b {
+  max-width: 100%; font: 700 1.25rem/1.05 var(--tx-cond);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .6);
+}
+.db-mid { display: flex; flex-direction: column; align-items: center; gap: .35rem; }
+.db-vs {
+  font: 700 1.125rem/1 var(--tx-cond); padding: .5rem .75rem; border-radius: .5rem;
+  background: var(--tx-chip); color: var(--tx-chip-ink);
+}
+.db-score {
+  font: 700 1.75rem/1 var(--tx-cond); padding: .35rem .75rem; border-radius: .5rem;
+  background: var(--tx-chip); color: var(--tx-chip-ink); font-variant-numeric: tabular-nums;
+}
+.db-count {
+  font: 700 .75rem/1 var(--tx-cond); font-style: normal; letter-spacing: .06em; text-transform: uppercase;
+  padding: .3rem .5rem; border-radius: 999px; background: rgba(13, 11, 30, .75); color: var(--tx-text);
+}
+.db-match .tx-weather { text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+.db-actions { display: flex; gap: .5rem; margin-top: auto; flex-wrap: wrap; }
+.db-actions .txg-btn { min-height: 2.5rem; }
+.db-talkjump { margin-left: auto; }
+.db-pulse { animation: db-pulse 2s ease-in-out infinite; }
+@keyframes db-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(214, 36, 110, .55); }
+  50% { box-shadow: 0 0 0 .4rem rgba(214, 36, 110, 0); }
 }
 
-/* ---------- the hero ---------- */
-/* THE FIRST SCREEN OWES 125px BEFORE IT STARTS (Ola, 10 November).
-   The ticker is sticky and the bar is fixed, so of an 812px phone only
-   about 687 is ever free -- and with an urgent warning above it, the
-   bottom 20px of Set Tactics was painted over by the bar at rest. These
-   five rules give that back: 34px of air out of the club header and the
-   fixture card, none of it from a word of text or a touch target, every
-   type size and every 44px target exactly as it was. */
-.tx-hero{position:relative;overflow:hidden;border-radius:18px;padding:11px 15px 10px;
-  border:1px solid var(--line2);box-shadow:0 6px 26px rgba(0,0,0,.45)}
-/* row gap 10, column gap 14: the badge keeps its distance from the name,
-   the balances move up under it */
-.tx-identity{display:flex;gap:10px 14px;align-items:center;position:relative}
-.tx-crestwrap{position:relative;flex:0 0 auto}
-.tx-crestwrap::after{content:'';position:absolute;inset:-18%;border-radius:50%;z-index:-1;
-  background:radial-gradient(closest-side, rgba(233,180,76,.26), transparent)}
-/* A LONG CLUB NAME MUST NOT PUSH THE BADGE OFF ITS ROW (Ola, 10
-   November: "Show... a long club name").
+/* club updates */
+.db-newslist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; min-height: 0; overflow: auto; }
+.db-newslist li {
+  display: flex; gap: .625rem; align-items: center; padding: .55rem .625rem;
+  border-radius: .625rem; background: var(--tx-panel2); font-size: .875rem; line-height: 1.3;
+}
+.db-newslist li span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.db-newslist li.mine span { color: var(--tx-text); font-weight: 600; }
+.db-newslist li:not(.mine) span { color: #D4D2E6; }
+.db-dot { width: .5rem; height: .5rem; border-radius: 50%; flex: none; background: var(--tx-muted); }
+.db-dot.k-signing { background: var(--tx-accent); }
+.db-dot.k-result { background: var(--tx-good); }
+.db-dot.k-top { background: var(--tx-coin); }
+.db-dot.k-retirement { background: var(--tx-low); }
+.db-dot.k-notice { background: #F0ABFC; }
+.db-dot.k-reunion { background: #5EEAD4; }
 
-   .tx-club is one nowrap line, so this block asks for the whole name as
-   its base width; on a wrapping flex row that made it jump BELOW the
-   crest, costing 80px of header and still ellipsing the name. flex:1 1 0
-   makes it take what is left of the row instead, so the badge keeps its
-   place and the name ellipses in the space there is. */
-.tx-whoami{flex:1 1 0;min-width:0}
-/* WHERE HE STANDS (Ola, 10 November: "Give the position itself -- for
-   example, 13th -- clear visual emphasis, with the league name alongside
-   or beneath it").
+/* this season */
+.db-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.db-tiles > div { padding: .75rem; border-radius: .625rem; background: var(--tx-panel2); min-width: 0; }
+.db-tiles span { display: block; font-size: .8125rem; color: var(--tx-muted); }
+.db-tiles b { font: 600 1.375rem/1.2 var(--tx-body); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.db-setup {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .4rem .75rem; margin-top: auto; padding: .55rem .75rem; border-radius: .625rem;
+  background: var(--tx-sunk); font-size: .875rem;
+}
+.db-sum { display: flex; align-items: center; gap: .5rem; font-weight: 600; text-transform: capitalize; }
+.db-sum i { width: 3px; height: 3px; border-radius: 50%; background: var(--tx-muted); }
+.db-acts { display: flex; gap: .875rem; }
+.db-acts a { font-weight: 600; text-decoration: none; }
+.db-acts a:hover { text-decoration: underline; }
 
-   21px, gold, next to the league at 11.5px. It is the second-biggest
-   thing in the header after the club name, which keeps the size it has
-   always had. Two digits and an ordinal ("13th") is the width this is
-   drawn for; the league beside it takes what is left and ellipses, so a
-   long league name cannot push the club name down a line. */
-.tx-standing{margin:0 0 2px;display:flex;align-items:baseline;gap:8px;min-width:0}
-.tx-standing b{font-size:21px;font-weight:800;line-height:1;color:var(--gold);
-  letter-spacing:-.4px;flex:0 0 auto;font-variant-numeric:tabular-nums}
-.tx-standing span{font-size:11.5px;text-transform:uppercase;letter-spacing:1.15px;
-  color:var(--dim);font-weight:600;min-width:0;overflow:hidden;
-  text-overflow:ellipsis;white-space:nowrap}
-.tx-eyebrow{margin:0 0 1px;font-size:12px;text-transform:uppercase;letter-spacing:1.3px;
-  color:var(--dim);font-weight:600}
-.tx-eyebrow b{color:var(--gold);font-weight:700}
-.tx-club{font-size:31px;line-height:1.02;margin:0;font-weight:700;letter-spacing:-.4px;
-  text-shadow:0 2px 12px rgba(0,0,0,.5);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tx-manager{margin:7px 0 0;font-size:14px;color:var(--dim);display:flex;align-items:center;gap:7px}
-.tx-manager b{color:var(--text);font-weight:600}
-.tx-avatar{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;
-  font-size:11px;font-weight:700;color:#1A1205;letter-spacing:.3px;
-  background:linear-gradient(160deg,#F6DCA2,#E9B44C);box-shadow:0 1px 5px rgba(0,0,0,.5)}
+/* recent results */
+.db-reslist {
+  list-style: none; margin: 0; padding: 0 0 1.25rem; display: flex; flex-direction: column; gap: .5rem; flex: 1;
+  /* the list scrolls inside its card: the last row fades into the edge so
+     it reads as "more below" rather than as something cut off */
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.25rem), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 1.25rem), transparent);
+}
+.db-reslist a {
+  display: grid; grid-template-columns: 1.625rem minmax(0, 1fr) auto; gap: .75rem; align-items: center;
+  padding: .5rem .625rem; border-radius: .625rem; background: var(--tx-panel2);
+  color: var(--tx-text) !important; text-decoration: none;
+}
+.db-reslist a:hover { background: var(--tx-on); }
+.db-resvs { font-size: .9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-resvs em { font-style: normal; font-size: .8125rem; color: var(--tx-muted); }
+.db-reslist u { text-decoration: none; font: 600 1rem var(--tx-body); font-variant-numeric: tabular-nums; }
 
-/* the purse: what he has to spend. Its own line under the club on a phone,
-   beside the club in the header on a desktop. */
-.tx-identity{flex-wrap:wrap}
-.tx-purse{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1 0 100%;min-width:0}
-.tx-bal{display:flex;flex-direction:column;gap:1px;padding:9px 11px;border-radius:12px;
-  background:rgba(5,12,9,.55);border:1px solid var(--line);
-  backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);min-width:0}
-.tx-bal span{font-size:10.5px;text-transform:uppercase;letter-spacing:1.1px;
-  color:var(--dim);font-weight:600;display:flex;align-items:center;gap:5px}
-.tx-bal span i{font-style:normal;font-size:8.5px;letter-spacing:.6px;padding:1px 4px;
-  border-radius:4px;background:rgba(255,255,255,.09);color:var(--dim)}
-.tx-bal b{font-size:19px;font-weight:700;letter-spacing:-.3px;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis}
-.tx-bal.coin{border-color:rgba(233,180,76,.32)}
-.tx-bal.coin b{color:var(--gold)}
-.tx-bal.cash b{color:var(--text)}
+/* facilities */
+.db-fac { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .625rem !important; padding: .875rem !important; align-content: stretch; }
+.db-factile {
+  display: flex; flex-direction: column; gap: .375rem; min-width: 0;
+  padding: .75rem; border-radius: .75rem; background: var(--tx-panel2);
+}
+.db-level { font: 700 1.5rem/1 var(--tx-cond); }
+.db-facsub { font-size: .8125rem; color: var(--tx-muted); line-height: 1.3; }
+.db-build { margin-top: auto; min-height: 2.375rem !important; font-size: .875rem !important; padding: 0 .75rem !important; }
+.db-built { margin-top: auto; font-size: .75rem; color: var(--tx-muted); }
+.db-builderror { grid-column: 1 / -1; margin: 0; font-size: .8125rem; color: var(--tx-low); }
 
-/* The four stat plates that used to sit here -- .tx-stats, .tx-tiles,
-   .tx-tile, .tx-goalpair, .tx-tileform -- are gone with the markup that
-   used them. Their figures are in .tx-season above. */
-.tx-pills{display:flex;gap:5px}
-.tx-pill{width:25px;height:25px;border-radius:8px;display:grid;place-items:center;
-  font-size:12px;font-weight:700;background:#1B2E24;color:var(--dim)}
-.tx-pill.W{background:rgba(75,208,122,.2);color:var(--lime);box-shadow:inset 0 0 0 1px rgba(75,208,122,.3)}
-.tx-pill.D{background:rgba(233,180,76,.18);color:#F2CB85;box-shadow:inset 0 0 0 1px rgba(233,180,76,.28)}
-.tx-pill.L{background:rgba(214,88,70,.18);color:#E79585;box-shadow:inset 0 0 0 1px rgba(214,88,70,.28)}
-/* a fixture neither club could field a side for. Deliberately NOT the
-   drawn amber: nothing was won, drawn or lost in it (chat 60) */
-.tx-pill.F{background:rgba(154,143,124,.14);color:#9A8F7C;box-shadow:inset 0 0 0 1px rgba(154,143,124,.26)}
+/* --------------------------------------------------------- below the board */
+.db-below { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; align-items: start; }
+.db-col { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
+.db-col:empty { display: none; }
+.db-talk { scroll-margin-top: 1rem; }
 
-/* ---------- the match ---------- */
-.tx-match{position:relative;overflow:hidden;border-color:var(--line2)}
-.tx-match.islive{border-color:rgba(75,208,122,.45);box-shadow:0 0 0 1px rgba(75,208,122,.14),0 2px 18px rgba(0,0,0,.4)}
-.tx-matchhead{position:relative;display:flex;justify-content:space-between;align-items:center;
-  padding:9px 15px;font-size:11.5px;text-transform:uppercase;letter-spacing:1.2px;
-  font-weight:600;color:var(--dim);border-bottom:1px solid var(--line)}
-.tx-matchhead span{display:flex;align-items:center;gap:7px;color:var(--text)}
-.tx-match.islive .tx-matchhead span{color:var(--lime)}
-.tx-livedot{width:7px;height:7px;border-radius:50%;background:var(--bright);
-  box-shadow:0 0 0 3px rgba(75,208,122,.22);animation:txblink 1.6s ease-in-out infinite}
-@keyframes txblink{0%,100%{opacity:1}50%{opacity:.35}}
-.tx-matchhead em{font-style:normal;text-transform:none;letter-spacing:.2px;font-weight:500}
-/* the manager's own clock, under the head rather than beside the Nigerian
-   one: both on that line wrapped at 360px and stacked NEXT / MATCH with it
-   (chat 91). Reads as a continuation of the head, so it borrows its
-   letter-spacing and colour and sits tight under the rule. */
-/* position:relative is not decoration -- the card's first child is the
-   floodlit <Stadium>, whose .tx-stand is position:absolute over y 108-283
-   with a gradient that is SOLID #030C09 for its top 58%. Positioned
-   elements paint above in-flow ones, so a static line at 261-286 was drawn
-   and then buried: in the DOM, correct, and invisible (Ola, 29 October).
-   .tx-matchhead and .tx-versus each carry position:relative for exactly
-   this reason; this line now does too. */
-/* right-aligned, because it belongs to the kick-off on the right of the
-   head and not to the NEXT MATCH label on the left. Same 15px right
-   padding as the head, so the two sit on one edge (Ola, 29 October). */
-.tx-yourtime{position:relative;margin:0;padding:7px 15px 0;font-size:11.5px;
-  letter-spacing:.2px;font-weight:500;color:var(--dim);text-align:right}
-.tx-versus{position:relative;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;
-  align-items:start;padding:14px 12px 4px}
-.tx-ring{position:absolute;left:50%;top:48%;width:188px;height:188px;margin:-94px 0 0 -94px;
-  border:1px solid rgba(255,255,255,.05);border-radius:50%;pointer-events:none}
-.tx-ring::before{content:'';position:absolute;left:50%;top:-34px;bottom:-34px;width:1px;
-  background:rgba(255,255,255,.045)}
-.tx-side{display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;min-width:0}
-.tx-side span{font-size:13.5px;font-weight:600;line-height:1.18;max-width:11ch}
-.tx-mid{display:flex;flex-direction:column;align-items:center;gap:7px;padding-top:16px}
-.tx-vs{font-size:12px;font-weight:700;letter-spacing:1.4px;color:var(--text);
-  width:40px;height:40px;display:grid;place-items:center;
-  border:1px solid rgba(255,255,255,.26);border-radius:12px;transform:rotate(45deg);
-  background:linear-gradient(145deg,rgba(28,46,38,.95),rgba(8,16,12,.95));
-  box-shadow:0 3px 12px rgba(0,0,0,.5)}
-.tx-vs{text-indent:0}
-.tx-mid .tx-vs>*{transform:rotate(-45deg)}
-.tx-score{font-size:32px;font-weight:700;letter-spacing:-1px}
-.tx-count{font-style:normal;font-size:12px;color:var(--gold);white-space:nowrap;font-weight:600;
-  background:rgba(233,180,76,.1);border:1px solid rgba(233,180,76,.22);
-  padding:3px 9px;border-radius:999px}
-.tx-meta{position:relative;margin:9px 0 0;padding:0 15px;font-size:12.5px;color:var(--dim);
-  display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
-.tx-meta b{color:var(--text);font-weight:600}
-.tx-meta i{width:3px;height:3px;border-radius:50%;background:var(--dim);opacity:.6;display:block}
-/* THE WEATHER LINE sits between the countdown and the Home/Away line. Its
-   rules live with its markup in ./WeatherLine -- all of them, the wider-screen
-   ones included -- so that /dev/weather renders the real stylesheet and not a
-   copy that can quietly drift from it. */
+.db-fold { background: var(--tx-panel); border: 1px solid var(--tx-rule); border-radius: 1rem; }
+.db-fold > summary {
+  display: flex; align-items: center; gap: .625rem; min-height: 3rem; padding: 0 1.125rem;
+  cursor: pointer; list-style: none; font: 700 1rem var(--tx-cond);
+}
+.db-fold > summary::-webkit-details-marker { display: none; }
+.db-fold > summary span { flex: 1; }
+.db-fold > summary em { font-style: normal; font-weight: 600; font-size: .875rem; color: var(--tx-accent); }
+.db-fold > summary svg { width: 1.125rem; height: 1.125rem; color: var(--tx-muted); transition: transform .18s ease; }
+.db-fold[open] > summary svg { transform: rotate(180deg); }
+.db-foldbody { display: flex; flex-direction: column; gap: .75rem; padding: 0 1.125rem 1rem; }
+@media (prefers-reduced-motion: reduce) {
+  .db-fold > summary svg { transition: none; }
+  .db-pulse, .db-livedot { animation: none; }
+}
+
+.db-target {
+  display: flex; flex-direction: column; gap: .3rem; padding: .75rem .875rem; border-radius: .75rem;
+  background: var(--tx-panel2); color: var(--tx-text) !important; text-decoration: none;
+}
+.db-target b { font: 700 1.125rem var(--tx-cond); }
+.db-target.outofreach { opacity: .6; }
+.db-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+
+/* their likely side */
+.tx-dim { color: var(--tx-muted); }
+.tx-small { font-size: .875rem; margin: 0; }
+.tx-line { display: flex; flex-direction: column; gap: .3rem; }
+.tx-linelabel { margin: 0; font: 700 .75rem/1 var(--tx-cond); letter-spacing: .08em; text-transform: uppercase; color: var(--tx-muted); }
+.tx-xi { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .3rem; }
+.tx-xi li { display: flex; align-items: center; gap: .5rem; padding: .35rem .55rem; border-radius: .5rem; background: var(--tx-panel2); font-size: .875rem; }
+.tx-pos { font: 700 .6875rem/1 var(--tx-cond); color: var(--tx-accent); min-width: 2rem; }
+.tx-pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-xi b { font-variant-numeric: tabular-nums; }
+.tx-split { display: flex; flex-direction: column; gap: .4rem; }
+.tx-split table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.tx-split th { font: 700 .6875rem var(--tx-cond); color: var(--tx-muted); text-align: center; padding: .25rem; }
+.tx-split td { text-align: center; padding: .35rem .25rem; border-top: 1px solid var(--tx-rule); }
+.tx-split td.tx-splitwho { text-align: left; max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tx-split tr.me td { color: var(--tx-accent); font-weight: 600; }
+
+/* ------------------------------------------------------------- the foot */
+.db-foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem;
+  padding: .5rem .25rem 0; font-size: .875rem;
+}
+.db-foot a { text-decoration: none; font-weight: 600; }
+.db-foot button {
+  margin-left: auto; min-height: 2.5rem; padding: 0 1rem; border-radius: .625rem;
+  border: 1px solid var(--tx-rule); background: transparent; color: var(--tx-muted);
+  font: 600 .875rem var(--tx-body); cursor: pointer;
+}
+.db-foot button:hover { color: var(--tx-text); background: var(--tx-panel); }
+
+/* ----------------------------------------------------- loading and alone */
+.db-loading { display: flex; flex-direction: column; gap: .75rem; }
+.db-skel { border-radius: 1rem; background: linear-gradient(90deg, var(--tx-panel) 0%, var(--tx-panel2) 50%, var(--tx-panel) 100%); background-size: 200% 100%; animation: db-shim 1.4s linear infinite; }
+.db-skel-head { height: 3.25rem; }
+.db-skel-tick { height: 2.125rem; border-radius: .625rem; }
+@keyframes db-shim { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .db-skel { animation: none; } }
+.db-alone { max-width: 28rem; margin: 3rem auto; display: flex; flex-direction: column; gap: .75rem; align-items: flex-start; }
+
+/* A phone held sideways is short: each piece of news gets one line, so all
+   three fit the card without scrolling. */
+@media (max-height: 480px) {
+  .db-newslist li span { -webkit-line-clamp: 1; }
+}
+
+/* A desktop window narrower than a phone held sideways: one column, so the
+   cards stay readable. Phones themselves never get here -- they are held
+   sideways, and upright they see the turn-your-phone cover instead. */
+@media (max-width: 720px) {
+  .db-grid, .db-below { grid-template-columns: minmax(0, 1fr); }
+  .db-grid { grid-auto-rows: auto; }
+  main.db .txg-head { flex-wrap: wrap; }
+}
+
 ${weatherLineCss}
-.tx-actions{position:relative;display:grid;grid-template-columns:1.9fr 1fr;gap:9px;padding:13px}
-.tx-btn{display:flex;align-items:center;justify-content:center;gap:7px;text-align:center;
-  padding:13px 15px;border-radius:12px;background:var(--raise);color:var(--text);
-  border:1px solid var(--line);font-size:15px;font-weight:600;text-decoration:none;
-  cursor:pointer;font-family:inherit;width:100%;box-sizing:border-box}
-.tx-primary{background:linear-gradient(180deg,#45C77F,#1C8552);border-color:#55D98E;color:#04140B;
-  font-weight:700;box-shadow:0 7px 20px rgba(28,133,82,.35)}
-.tx-primary.pulse{animation:txp 2.4s ease-in-out infinite}
-@keyframes txp{0%,100%{box-shadow:0 7px 20px rgba(28,133,82,.35)}50%{box-shadow:0 7px 30px rgba(75,208,122,.55)}}
-/* A match being played is not a choice to make but a thing happening now,
-   so Watch Live is red while Set Tactics stays green (Ola, chat 55). */
-.tx-primary.live{background:linear-gradient(180deg,#E0604B,#A8321F);border-color:#F07A64;
-  color:#FFF4F1;box-shadow:0 7px 20px rgba(168,50,31,.38)}
-.tx-primary.live.pulse{animation:txlive 2.4s ease-in-out infinite}
-@keyframes txlive{0%,100%{box-shadow:0 7px 20px rgba(168,50,31,.38)}50%{box-shadow:0 7px 30px rgba(224,96,75,.6)}}
-.tx-ghost{background:rgba(255,255,255,.03)}
-
-/* ---------- news ---------- */
-.tx-news{list-style:none;margin:0;padding:3px 15px 6px;display:flex;flex-direction:column;gap:11px}
-.tx-news li{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.38;color:var(--dim)}
-.tx-news li.mine{color:var(--text);font-weight:500}
-.tx-dot{width:7px;height:7px;border-radius:50%;margin-top:6px;flex:0 0 auto;background:var(--dim)}
-.k-signing{background:var(--bright)}.k-result{background:var(--gold)}
-.k-top{background:#7AA7F0}.k-retirement{background:#E2907F}.k-notice{background:var(--dim)}
-/* a man against the club that sold him (chat 65) */
-.k-reunion{background:var(--gold);box-shadow:0 0 0 3px rgba(233,180,76,.2)}
-/* .tx-viewall went with the second link to the same place; the head link to
-   the inbox is the only way on from the preview now. */
-.tx-news{padding-bottom:14px}
-
-/* ---------- recent results, as a row of cards ---------- */
-.tx-recent{display:flex;flex-direction:column}
-.tx-strip{display:flex;gap:9px;overflow-x:auto;padding:1px 1px 5px;scrollbar-width:none}
-.tx-strip::-webkit-scrollbar{display:none}
-.tx-res{flex:0 0 118px;min-height:132px;background:var(--card);border:1px solid var(--line);border-radius:14px;
-  padding:11px 10px;display:flex;flex-direction:column;align-items:center;gap:5px;
-  text-decoration:none;color:var(--text);position:relative;overflow:hidden;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
-.tx-res::before{content:'';position:absolute;left:0;right:0;top:0;height:2px;background:var(--dim);opacity:.5}
-.tx-res.o-W::before{background:var(--bright);opacity:1}
-.tx-res.o-D::before{background:var(--gold);opacity:1}
-.tx-res.o-L::before{background:#D65846;opacity:1}
-.tx-res.o-F::before{background:#9A8F7C;opacity:1}
-.tx-res u{text-decoration:none;font-size:17px;font-weight:700;letter-spacing:-.3px}
-.tx-res span{font-size:11.5px;color:var(--dim);text-align:center;line-height:1.22;
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.tx-res em{font-style:normal;font-size:10.5px;color:var(--dim);opacity:.8}
-.tx-res .tx-pill{width:21px;height:21px;border-radius:6px;font-size:10.5px}
-
-/* ---------- folded sections ---------- */
-/* match preparation: the card, the talk and the opponent, in that order and
-   with nothing in between. The gap is tighter than the page's 13px so the
-   three read as one block rather than three neighbours. */
-.tx-prep{display:flex;flex-direction:column;gap:9px}
-.tx-column{display:contents}
-.tx-admin{display:flex;flex-direction:column;gap:13px}
-
-/* THE ORDER ON A PHONE.
-   Identity, then anything that stops him fielding a side, then the match
-   and everything that belongs to it, then the season behind it, then what
-   has happened, then the things you go looking for.
-
-   THE MATCH COMES BEFORE THE SEASON (Ola, 10 November: "At 375x812, the
-   current season card pushes Set Tactics below the first screen"). The
-   season summary answers a question a manager asks once a week; Set Tactics
-   is what he opened the page to press. The card has not shrunk and has not
-   lost a figure -- it has moved below the fixture it is the background to.
-
-   .tx-ready appears twice on purpose. A side that cannot be fielded is the
-   first thing on the page, above the match; the rollover waits until after
-   the match those men are still available for. Two classes beat one, so
-   .isurgent wins without !important. */
-.tx-ticker{order:0}
-.tx-hero{order:1}
-.tx-ready.isurgent{order:2}
-.tx-recordform{order:3}
-.tx-callout{order:4}
-.tx-warn{order:5}
-.tx-prep{order:6}
-.tx-season{order:7}
-.tx-ready{order:8}
-.tx-newscard{order:9}
-.tx-recent{order:10}
-.tx-admin{order:11}
-.tx-alerts{order:12}
-.tx-foot{order:13}
-
-/* ---------- the season, in one card ----------
-   Four plates and two loose strips became one card with one border. The
-   figures sit on a four-column grid at 375px -- Position, Points, Record,
-   Goals -- which is 4 x ~72px inside the card's padding: enough for "10W0D2L"
-   and "24-31" without wrapping. Form keeps a row of its own because five
-   25px pills do not fit a 72px column, and shrinking them is the one thing
-   Ola ruled out. */
-.tx-season{display:flex;flex-direction:column;gap:11px;padding:13px 15px;
-  border-radius:16px;background:var(--card);border:1px solid var(--line);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.045), 0 2px 14px rgba(0,0,0,.35)}
-.tx-seasontop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-.tx-seasontop em{font-style:normal;font-size:12px;color:var(--dim);font-weight:600}
-.tx-seasonrace{margin:0;display:flex;flex-direction:column;gap:2px}
-.tx-seasonrace b{font-size:14.5px;font-weight:600;color:var(--text)}
-.tx-seasonrace span{font-size:13px;color:var(--dim)}
-/* THE ORIGINAL STATISTICS TILES (Ola, 10 November: "Use the original
-   dashboard statistics layout as the reference"). Copied back from the
-   pre-redesign file rather than re-invented: goals take two thirds of the
-   row because they are two numbers, the points one. */
-.tx-tiles{position:relative;display:grid;gap:8px;align-items:stretch}
-.tx-tiles-b{grid-template-columns:2fr 1fr}
-.tx-goalpair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:1px}
-.tx-goalpair>div{display:flex;flex-direction:column;gap:1px;min-width:0}
-.tx-goalpair>div+div{padding-left:10px;border-left:1px solid var(--line)}
-.tx-goalpair em{font-style:normal;font-size:22px;font-weight:700;letter-spacing:-.3px;
-  color:var(--text);line-height:1.1}
-.tx-goalpair u{text-decoration:none;font-size:11px;font-weight:600;color:var(--dim);
-  text-transform:uppercase;letter-spacing:.7px}
-/* THE RECORD AND THE FORM, BACK UNDER THE BADGE (Ola, 10 November).
-   The original two tiles, at their original sizes: record on the left,
-   the five form pills in the wider column they need at 375px. The record
-   keeps a space between each group so 10W 3D 1L does not read as one
-   number. */
-/* NOT .tx-strip: that name was already the recent-results row, and this
-   rule was quietly turning it into a two-column grid of big cards (Ola,
-   10 November). The results row is pre-redesign code and is untouched. */
-.tx-recordform{position:relative;display:grid;grid-template-columns:1fr 1.15fr;gap:8px;
-  align-items:stretch}
-.tx-tile{background:rgba(5,12,9,.56);border:1px solid var(--line);border-radius:11px;
-  padding:8px 9px;backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);min-width:0}
-.tx-tile>span:first-child{display:block;font-size:10.5px;text-transform:uppercase;
-  letter-spacing:1.1px;color:var(--dim);font-weight:600;margin-bottom:3px}
-.tx-tile b{font-size:18px;font-weight:700;letter-spacing:-.2px;white-space:nowrap;
-  font-variant-numeric:tabular-nums}
-.tx-tile b i{font-style:normal;font-size:11.5px;color:var(--dim);font-weight:600;
-  margin:0 3px 0 1px}
-.tx-tileform .tx-pills{gap:4px}
-.tx-tileform .tx-pill{width:23px;height:23px;border-radius:7px;font-size:11.5px}
-.tx-fold{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.045)}
-.tx-fold summary{display:flex;align-items:center;gap:9px;padding:15px;cursor:pointer;
-  font-size:15px;font-weight:600;list-style:none;min-height:50px;box-sizing:border-box}
-.tx-fold summary::-webkit-details-marker{display:none}
-.tx-fold summary em{font-style:normal;color:var(--dim);font-weight:500;font-size:13px}
-.tx-fold summary svg{margin-left:auto;color:var(--dim);transition:transform .18s ease}
-.tx-fold[open] summary svg{transform:rotate(180deg)}
-.tx-foldbody{padding:0 15px 15px;display:flex;flex-direction:column;gap:12px}
-.tx-two{display:grid;grid-template-columns:1fr 1fr;gap:13px}
-.tx-two>div{display:flex;flex-direction:column;gap:2px}
-.tx-statlabel{font-size:11px;text-transform:uppercase;letter-spacing:1.1px;color:var(--dim);font-weight:600}
-.tx-statbig{font-size:21px;font-weight:700;letter-spacing:-.3px}
-.tx-xi{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
-.tx-xi li{display:flex;align-items:center;gap:10px;font-size:14px}
-.tx-pos{font-size:11px;color:var(--dim);width:36px;flex:0 0 auto;font-weight:600;letter-spacing:.4px}
-.tx-pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-/* ---------- the parts carried over from the old club page ---------- */
-.tx-ticker{margin:-2px 0 2px}
-.tx-finnote{margin:4px 0 8px;padding:8px 10px;border-radius:9px;font-size:13px;line-height:1.35;background:rgba(224,113,79,.14);color:var(--red,#e0714f)}
-.tx-callout{margin:0;padding:13px 15px;border-radius:14px;font-size:14px;
-  background:rgba(233,180,76,.1);border:1px solid rgba(233,180,76,.3);color:#F2CB85}
-.tx-callout a{color:var(--gold);font-weight:600}
-/* .tx-race lost its own card and became the line under "This season"; it is
-   styled as .tx-seasonrace up with the rest of the summary.
-
-   .tx-setup lost its card for the same reason and is now the last row inside
-   it, divided off by a rule rather than by a gap and a second border. The
-   links keep a 44px target: the row is 13.5px text on 11px of padding either
-   side of a 1px rule, and the anchors stretch to the full row height.
-
-   TWO ROWS ON A PHONE, ONE ON A DESKTOP. Three loose anchors sharing a flex
-   row with the summary wrapped wherever they ran out of width, which on a
-   375px phone left "Change" alone on a line of its own beneath everything --
-   the thing Ola photographed. The summary and the actions are now two groups,
-   so the only place the row can break is BETWEEN them. On a phone they are
-   deliberately stacked and the three actions are spread across the full
-   width, which makes the break look chosen rather than survived; from 1024px,
-   where it has always fitted, the old single line is kept exactly. */
-.tx-setup{display:flex;flex-direction:column;align-items:stretch;gap:2px;
-  padding-top:10px;border-top:1px solid var(--line);font-size:13.5px;font-weight:600}
-.tx-sum{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0;
-  padding:3px 0}
-.tx-setup i{width:3px;height:3px;border-radius:50%;background:var(--dim);opacity:.6;display:block}
-/* spread across the card, so three short words do not huddle in a corner */
-.tx-acts{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.tx-setup a{color:var(--bright);text-decoration:none;font-weight:600;
-  display:inline-flex;align-items:center;min-height:44px;padding:0 4px}
-/* the ends sit flush with the card's own edges rather than 4px inside them */
-.tx-acts a:first-child{padding-left:0}
-.tx-acts a:last-child{padding-right:0}
-
-@media (min-width:1024px){
-  /* where it already fits: the summary on the left, the three on the right,
-     exactly as the row read before the academy was added to it */
-  .tx-setup{flex-direction:row;align-items:center;gap:9px}
-  .tx-sum{flex:0 1 auto}
-  .tx-acts{margin-left:auto;justify-content:flex-end;gap:2px}
-  .tx-acts a:first-child{padding-left:4px}
-  .tx-acts a:last-child{padding-right:4px}
-}
-.tx-warn{margin:0;padding:12px 15px;border-radius:14px;font-size:13.5px;line-height:1.4;
-  background:rgba(214,88,70,.12);border:1px solid rgba(214,88,70,.3);color:#E79585}
-.tx-warn b{color:#fff}
-.tx-warn a{color:var(--bright);font-weight:600}
 ${readinessCss}
-.tx-alerts:empty{display:none}
-.tx-alerts .ce-alertnote{font-size:11.5px;opacity:.55;text-align:center;line-height:1.35}
-.tx-alerts .ce-alerts{padding:0 6px}
-.tx-build{background:linear-gradient(180deg,#2B6D49,#175635);border-color:#3C9163;color:#fff}
-.tx-build:disabled{opacity:.5;cursor:not-allowed}
-.tx-builderror{margin:0;font-size:13px;color:#E79585}
-.tx-target{display:flex;flex-direction:column;gap:2px;padding:12px 13px;border-radius:12px;
-  background:rgba(75,208,122,.08);border:1px solid rgba(75,208,122,.26);
-  text-decoration:none;color:var(--text)}
-.tx-target b{font-size:16px;font-weight:700}
-.tx-target.outofreach{background:rgba(255,255,255,.03);border-color:var(--line);opacity:.75}
-.tx-line{display:flex;flex-direction:column;gap:5px}
-.tx-linelabel{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:1.1px;
-  color:var(--dim);font-weight:600}
-.tx-split{display:flex;flex-direction:column;gap:7px}
-.tx-split table{width:100%;border-collapse:collapse;font-size:13px}
-.tx-split th{font-weight:600;color:var(--dim);font-size:11px;text-align:right;padding:2px 0}
-.tx-split td{text-align:right;padding:3px 0;color:var(--dim)}
-.tx-split tr.me td{color:var(--text);font-weight:600}
-.tx-splitwho{text-align:left!important;max-width:14ch;overflow:hidden;
-  text-overflow:ellipsis;white-space:nowrap}
-
-/* ---------- the rail: desktop only ---------- */
-.tx-rail{display:none}
-
-/* ---------- loading ---------- */
-.tx-skel{border-radius:16px;background:linear-gradient(90deg,#0B1411,#13211B,#0B1411);
-  background-size:200% 100%;animation:txs 1.3s linear infinite}
-.tx-skel-hero{height:190px}.tx-skel-card{height:230px}.tx-skel-row{height:96px}
-@keyframes txs{0%{background-position:200% 0}100%{background-position:-200% 0}}
-/* THE FOOT, AND THE BAR BELOW IT (Ola, 9 November: "Tidy the footer spacing
-   and ensure the fixed bottom navigation never obscures content or
-   actions"). Three links on one line with 4px of air above the fixed bar is
-   not spacing, it is a near miss. They each take a 44px row now, the gap
-   doubles, and .tx keeps its 84px of padding under everything so the bar --
-   64px tall and fixed -- has 20px of clear page beneath the last link. */
-.tx-foot{display:flex;align-items:center;justify-content:center;gap:6px 22px;
-  flex-wrap:wrap;color:var(--dim);font-size:13px;margin:14px 0 0;padding-top:16px;
-  border-top:1px solid var(--line)}
-.tx-foot a,.tx-foot button{display:inline-flex;align-items:center;min-height:44px;
-  padding:0 2px}
-.tx-foot a{color:var(--bright);text-decoration:none;font-weight:600}
-.tx-foot button{background:none;border:0;color:var(--dim);font-family:inherit;
-  font-size:13px;font-weight:600;cursor:pointer}
-.tx-foot button:hover{color:var(--text)}
-
-/* ================= desktop: the club's headquarters ================= */
-@media (min-width:1024px){
-  /* the bottom bar belongs to a phone. Hidden from this page only -- the
-     rule lives in this page's stylesheet, so components/Nav.tsx is not
-     touched and every other page keeps its bar. */
-  body nav.ce-nav{display:none}
-  body.ce-has-nav{padding-bottom:0}
-
-  .tx{padding-bottom:0}
-  .tx-page{display:grid;grid-template-columns:232px minmax(0,1fr);align-items:start;
-    gap:0;max-width:1340px}
-
-  .tx-rail{display:flex;flex-direction:column;gap:18px;position:sticky;top:0;
-    height:100dvh;padding:20px 14px;box-sizing:border-box;
-    border-right:1px solid var(--line);background:linear-gradient(180deg,#081310,#050A08)}
-  .tx-mark{display:flex;align-items:center;gap:9px;color:var(--bright);padding:2px 8px}
-  .tx-mark b{font-size:19px;font-weight:700;letter-spacing:.6px;color:var(--text)}
-  .tx-mark b i{font-style:normal;color:var(--bright);margin-left:4px}
-  .tx-railclub{display:flex;align-items:center;gap:11px;padding:12px 10px;
-    background:rgba(255,255,255,.028);border:1px solid var(--line);border-radius:14px}
-  .tx-railclub div{min-width:0;display:flex;flex-direction:column;gap:1px}
-  .tx-railclub strong{font-size:14.5px;font-weight:600;line-height:1.15;
-    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .tx-railclub span{font-size:12px;color:var(--gold);font-weight:500}
-  .tx-raillinks{display:flex;flex-direction:column;gap:3px}
-  .tx-raillinks a{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:11px;
-    color:var(--dim);text-decoration:none;font-size:14.5px;font-weight:600}
-  .tx-raillinks a:hover{background:rgba(255,255,255,.04);color:var(--text)}
-  .tx-raillinks a.on{background:linear-gradient(90deg,rgba(75,208,122,.18),rgba(75,208,122,.04));
-    color:var(--lime);box-shadow:inset 0 0 0 1px rgba(75,208,122,.22)}
-  .tx-railinbox{margin-top:auto;display:flex;align-items:center;justify-content:space-between;
-    padding:12px;border-radius:11px;border:1px solid var(--line);color:var(--dim);
-    text-decoration:none;font-size:14px;font-weight:600}
-  .tx-railinbox b{background:var(--bright);color:#04140B;border-radius:999px;
-    min-width:20px;height:20px;display:grid;place-items:center;font-size:12px}
-
-  .tx-wrap.tx-loading{display:flex;flex-direction:column;grid-template-areas:none}
-  .tx-wrap{
-    padding:20px 24px 30px;gap:18px;
-    display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);
-    grid-template-areas:
-      'ticker ticker' 'hero hero' 'season season' 'callout callout' 'ready ready'
-      'strip strip' 'retire retire' 'warn warn' 'prep side' 'alerts side' 'recent side'
-      'foot foot';
-    align-items:start;
-  }
-  .tx-hero{grid-area:hero;padding:62px 28px 22px;border-radius:20px}
-  .tx-identity{gap:22px}
-  .tx-club{font-size:44px;letter-spacing:-1px}
-  .tx-eyebrow{font-size:12.5px}
-  .tx-manager{font-size:15px;margin-top:9px}
-  .tx-avatar{width:27px;height:27px;font-size:12px}
-  .tx-identity{flex-wrap:nowrap}
-  .tx-purse{flex:0 0 auto;margin-left:auto;grid-template-columns:auto auto;gap:10px;
-    align-self:center}
-  .tx-bal{padding:10px 15px}
-  .tx-bal b{font-size:23px}
-  .tx-lamp{width:120px;height:74px;top:-34px}
-
-  .tx-match{grid-area:auto}
-  /* the phone's tighter head is for the phone's first screen; the desk has
-     the room it always had */
-  .tx-matchhead{padding:12px 15px}
-  .tx-versus{padding:34px 20px 10px}
-  .tx-side span{font-size:16px;max-width:15ch}
-  .tx-score{font-size:42px}
-  .tx-ring{width:250px;height:250px;margin:-125px 0 0 -125px}
-  .tx-actions{padding:16px;gap:11px}
-  .tx-meta{margin-top:18px;font-size:13px}
-
-  .tx-column{grid-area:side;display:flex;flex-direction:column;gap:18px}
-  .tx-admin{gap:18px}
-  /* grid areas place everything here, so the phone's order numbers are
-     cleared rather than left to fight the template */
-  .tx-hero,.tx-prep,.tx-newscard,.tx-recent,.tx-admin,.tx-ticker,
-  .tx-callout,.tx-season,.tx-warn,.tx-ready,.tx-ready.isurgent,.tx-ready.isfold,.tx-recordform,
-  .tx-alerts,.tx-foot{order:0}
-
-  /* the season card tucks up under the club panel, as the four plates it
-     replaces used to -- one border around the pair, so the club and its
-     season still read as one object */
-  .tx-hero{border-radius:20px 20px 0 0}
-  .tx-season{grid-area:season;margin-top:-18px;border-radius:0 0 20px 20px;
-    border:1px solid var(--line2);border-top:0;background:#070F0C;
-    padding:16px 20px;gap:13px}
-  /* room for a fifth column of air: the figures spread rather than stretch */
-  .tx-goalpair{gap:14px}
-  .tx-goalpair em{font-size:26px}
-
-  .tx-ticker{grid-area:ticker}
-  .tx-callout{grid-area:callout}
-  .tx-recordform{grid-area:strip;grid-template-columns:1fr 1fr;gap:18px}
-  /* two rows now, because the panel is two sections: the urgent one and
-     the rollover fold, which on a phone sit at opposite ends of the page */
-  .tx-ready,.tx-ready.isurgent{grid-area:ready}
-  .tx-ready.isfold{grid-area:retire}
-  .tx-warn{grid-area:warn}
-  .tx-prep{grid-area:prep;gap:18px}
-  .tx-alerts{grid-area:alerts}
-  .tx-alerts:empty{display:none}
-  .tx-recent{grid-area:recent}
-  .tx-res{flex:1 1 0;min-width:0}
-  .tx-foot{grid-area:foot}
-}
-@media (prefers-reduced-motion:reduce){
-  .tx-skel,.tx-primary.pulse,.tx-primary.live.pulse,.tx-livedot{animation:none}
-  .tx-fold summary svg{transition:none}
-}
 `

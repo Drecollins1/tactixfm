@@ -83,6 +83,8 @@ export default function InboxPage() {
   const [tab, setTab] = useState<Tab>('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  /** the message open on the right; the first one shown until another is picked */
+  const [sel, setSel] = useState<string | null>(null)
 
   const token = useCallback(async () => {
     const { data } = await supabase.auth.getSession()
@@ -133,171 +135,245 @@ export default function InboxPage() {
 
   const shown = tab === 'all' ? notes : notes.filter((n) => shelfOf(n.kind) === tab)
 
-  return (
-    <main className="ce-page">
-      <style>{css}</style>
-      <div className="ce-frame">
-        <p className="ce-top">
-          <a href="/dashboard">&larr; Back</a>
-        </p>
+  const current = shown.find((n) => n.id === sel) ?? shown[0] ?? null
 
-        <div className="ce-head">
-          <h1 className="ce-title">Inbox</h1>
+  return (
+    <main className="txg ib">
+      <style>{css}</style>
+
+      <header className="txg-head">
+        <div className="ib-headtext">
+          <h1 className="txg-title">Inbox</h1>
+          <p className="txg-sub">
+            Everything that has happened to your club. Each one links to where you act on it.
+          </p>
+        </div>
+        <div className="txg-headside">
           {unread > 0 && (
-            <button className="ce-all" onClick={() => void markRead()}>
-              Mark all as read
+            <button className="txg-btn quiet" onClick={() => void markRead()}>
+              Mark all read
             </button>
           )}
         </div>
+      </header>
 
-        <nav className="ce-tabs" role="tablist">
-          {TABS.map((t) => {
-            const n = t.id === 'all'
-              ? notes.filter((x) => x.unread).length
-              : notes.filter((x) => x.unread && shelfOf(x.kind) === t.id).length
-            return (
-              <button
-                key={t.id}
-                role="tab"
-                aria-selected={tab === t.id}
-                className={tab === t.id ? 'on' : undefined}
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-                {n > 0 && <em>{n}</em>}
-              </button>
-            )
-          })}
-        </nav>
-
-        {error && <p className="ce-err">{error}</p>}
-
-        {loading ? (
-          <p className="ce-lede">Loading&hellip;</p>
-        ) : shown.length === 0 ? (
-          <p className="ce-lede">
-            {tab === 'all'
-              ? 'Nothing yet. Challenges, transfer offers and your results will arrive here.'
-              : 'Nothing here yet.'}
-          </p>
-        ) : (
-          <ul className="ce-list">
-            {shown.map((n) => {
-              const inner = (
-                <>
-                  <span className="ce-row">
-                    <b>{n.title}</b>
-                    <i>{ago(n.at)}</i>
-                  </span>
-                  <span className="ce-body">{n.body}</span>
-                </>
-              )
+      <div className="ib-body">
+        <section className="txg-card ib-listcard" aria-label="Messages">
+          <div className="txg-seg ib-tabs" role="tablist" aria-label="Which messages">
+            {TABS.map((t) => {
+              const n = t.id === 'all'
+                ? notes.filter((x) => x.unread).length
+                : notes.filter((x) => x.unread && shelfOf(x.kind) === t.id).length
               return (
-                <li key={n.id} className={n.unread ? 'unread' : undefined}>
-                  {n.href ? (
-                    <a href={n.href} onClick={() => void markRead(n.id)}>
-                      {inner}
-                    </a>
-                  ) : (
-                    <button onClick={() => void markRead(n.id)}>{inner}</button>
-                  )}
-                </li>
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  className={tab === t.id ? 'on' : undefined}
+                  onClick={() => setTab(t.id)}
+                >
+                  {t.label}
+                  {n > 0 && <em>{n}</em>}
+                </button>
               )
             })}
-          </ul>
-        )}
+          </div>
 
-        {/*
-          Ola, item 12: the doing stays where it was. These are the two
-          screens an unread line most often points at, so they are one tap
-          away from here as well.
-        */}
-        <p className="ce-also">
-          <a href="/friendlies">Friendlies &rarr;</a>
-          <a href="/offers">Offers &rarr;</a>
-        </p>
+          {error && <p className="ib-err" role="alert">{error}</p>}
+
+          {loading ? (
+            <p className="ib-quiet">Loading&hellip;</p>
+          ) : shown.length === 0 ? (
+            <p className="ib-quiet">
+              {tab === 'all'
+                ? 'Nothing yet. Challenges, transfer offers and your results will arrive here.'
+                : 'Nothing here yet.'}
+            </p>
+          ) : (
+            <ul className="ib-list">
+              {shown.map((n) => {
+                const on = current?.id === n.id
+                const look = lookOf(n.kind)
+                return (
+                  <li key={n.id}>
+                    {/* the unread mark is a dot, not a colour on the words: a
+                        message must still read properly once it has been read */}
+                    <button
+                      className={`ib-msg${on ? ' on' : ''}${n.unread ? ' unread' : ''}`}
+                      aria-pressed={on}
+                      onClick={() => {
+                        setSel(n.id)
+                        if (n.unread) void markRead(n.id)
+                      }}
+                    >
+                      <span className={`ib-icon ib-tone ${look.tone}`} aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><path d={look.icon} /></svg>
+                      </span>
+                      <span className="ib-text">
+                        <b>{n.title}</b>
+                        <span>{n.body}</span>
+                      </span>
+                      <span className="ib-meta">
+                        <i>{ago(n.at)}</i>
+                        {n.unread && <span className="ib-dot" role="img" aria-label="Unread" />}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+
+        <article className="txg-card ib-read" aria-label="Message" aria-live="polite">
+          {current ? (
+            <>
+              <p className={`txg-lab ib-kind ib-tone ${lookOf(current.kind).tone}`}>
+                {lookOf(current.kind).label} &middot; {ago(current.at)}
+              </p>
+              <h2 className="ib-title">{current.title}</h2>
+              <p className="ib-body-text">{current.body}</p>
+              {/* ACTIONS STAY WHERE THEY ARE (Ola, item 12): the message
+                  only points at the page that can act on it */}
+            </>
+          ) : (
+            <div className="ib-none">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
+              <p>Pick a message to read it here.</p>
+            </div>
+          )}
+
+          <div className="ib-foot">
+              {current?.href && (
+                <div className="ib-acts">
+                  <a className="txg-btn cta" href={current.href} onClick={() => { if (current.unread) void markRead(current.id) }}>
+                    {actionOf(current.href)}
+                  </a>
+                </div>
+              )}
+
+          {/*
+            Ola, item 12: the doing stays where it was. These are the two
+            screens an unread line most often points at, so they are one tap
+            away from here as well.
+          */}
+          <p className="ib-also">
+            <a href="/friendlies">Friendlies &rarr;</a>
+            <a href="/offers">Offers &rarr;</a>
+          </p>
+          </div>
+        </article>
       </div>
     </main>
   )
 }
 
+/** What a message is, said on its icon and above its title. */
+function lookOf(kind: string): { label: string; tone: string; icon: string } {
+  if (kind.startsWith('friendly_')) {
+    return { label: 'Friendly', tone: 'good', icon: 'M8 12h8M12 8v8M4 12a8 8 0 1 0 16 0 8 8 0 0 0-16 0' }
+  }
+  if (kind.startsWith('offer_')) {
+    return { label: 'Offer', tone: 'coin', icon: 'M4 5h2l2.2 9.2a2 2 0 0 0 2 1.5h6.9a2 2 0 0 0 1.9-1.4L21 8H7' }
+  }
+  if (kind.startsWith('loan_')) {
+    return { label: 'Loan', tone: 'good', icon: 'M7 7h11l-3-3M17 17H6l3 3' }
+  }
+  if (kind.startsWith('match') || kind.includes('result') || kind.includes('card')) {
+    return { label: 'Match', tone: 'accent', icon: 'M4 20V10h4v10H4Zm6 0V4h4v16h-4Zm6 0v-7h4v7h-4Z' }
+  }
+  if (kind.startsWith('academy') || kind.includes('prospect')) {
+    return { label: 'Academy', tone: 'accent', icon: 'M12 4 2 9l10 5 10-5-10-5ZM6 11v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5' }
+  }
+  return { label: 'Club', tone: 'pink', icon: 'M7 4h10v5a5 5 0 0 1-10 0zM12 14v4M8 20h8' }
+}
+
+/** The button under a message names the page it opens. */
+function actionOf(href: string): string {
+  const path = href.split('?')[0]
+  if (path.startsWith('/offers')) return 'Answer on Offers'
+  if (path.startsWith('/friendlies')) return 'Open friendlies'
+  if (path.startsWith('/match/') || path.startsWith('/replay')) return 'See the match'
+  if (path.startsWith('/loans')) return 'Open loans'
+  if (path.startsWith('/market')) return 'Go to the market'
+  if (path.startsWith('/squad')) return 'See the squad'
+  if (path.startsWith('/fixtures')) return 'See fixtures'
+  if (path.startsWith('/table')) return 'See the table'
+  if (path.startsWith('/academy')) return 'Open the academy'
+  if (path.startsWith('/training')) return 'Open training'
+  if (path.startsWith('/club/')) return 'See the club'
+  if (path.startsWith('/dashboard')) return 'Go to your club'
+  return 'Open'
+}
+
 const css = `
-.ce-page {
-  --pitch:  #0B1712;
-  --raised: #132019;
-  --rule:   #26372D;
-  --cream:  #EDE7D9;
-  --muted:  #869A8D;
-  --lamp:   #E9A13B;
-  min-height: 100dvh;
-  background: var(--pitch);
-  color: var(--cream);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  padding: 1rem 1rem 5rem;
-}
-.ce-frame { max-width: 46rem; margin: 0 auto; }
-.ce-top { margin: 0 0 0.5rem; font-size: 0.9rem; }
-.ce-top a { color: var(--lamp); text-decoration: none; }
-.ce-head {
-  display: flex; align-items: baseline; justify-content: space-between;
-  gap: 1rem; margin: 0 0 0.75rem;
-}
-.ce-title {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700; font-size: 2.1rem; margin: 0; letter-spacing: 0.01em;
-}
-.ce-all {
-  background: none; border: 0; padding: 0; cursor: pointer;
-  font-family: inherit; font-size: 0.85rem; color: var(--lamp);
-  text-decoration: underline; white-space: nowrap;
-}
-.ce-tabs {
-  display: flex; gap: 0.4rem; margin: 0 0 1rem; overflow-x: auto;
-  -webkit-overflow-scrolling: touch; scrollbar-width: none;
-}
-.ce-tabs::-webkit-scrollbar { display: none; }
-.ce-tabs button {
-  display: inline-flex; align-items: center; gap: 0.35rem;
-  background: transparent; color: var(--muted);
-  border: 1px solid var(--rule); border-radius: 999px;
-  padding: 0.35rem 0.85rem; cursor: pointer; white-space: nowrap;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600; font-size: 0.9rem;
-}
-.ce-tabs button.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
-.ce-tabs button em {
-  font-style: normal; font-size: 0.72rem; font-weight: 700;
-  background: #7A1F14; color: #fff; border-radius: 999px;
-  min-width: 1.05rem; height: 1.05rem; line-height: 1.05rem; text-align: center;
-  padding: 0 0.2rem;
-}
-.ce-tabs button.on em { background: #14100A; color: var(--lamp); }
-.ce-lede { color: var(--muted); line-height: 1.5; margin: 0 0 1rem; }
-.ce-err { color: #E2725B; margin: 0 0 1rem; }
+/* ==========================================================================
+   Inbox, Night, landscape (December 2026). The messages on the left, the
+   one you picked on the right with the button to where you act on it.
+   ========================================================================== */
+main.ib { height: 100dvh; display: flex; flex-direction: column; gap: .75rem; }
+main.ib .txg-head { margin-bottom: 0; flex: none; }
+.ib-headtext { min-width: 0; }
+.ib-headtext .txg-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-body { flex: 1; min-height: 14rem; display: grid; grid-template-columns: minmax(18rem, 28.75rem) minmax(0, 1fr); gap: .75rem; }
 
-.ce-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
-.ce-list li a, .ce-list li button {
-  display: block; width: 100%; text-align: left; cursor: pointer;
-  background: var(--raised);
-  border: 1px solid var(--rule);
-  /* the unread mark is a stripe, not a colour on the words: a message must
-     still read properly once it has been read */
-  border-left: 3px solid transparent;
-  border-radius: 0.6rem; padding: 0.7rem 0.85rem;
-  color: var(--cream); text-decoration: none; font-family: inherit; font-size: 0.95rem;
+.ib-listcard { min-height: 0; display: flex; flex-direction: column; gap: .5rem; padding: .625rem; }
+.ib-tabs { flex: none; align-self: flex-start; }
+.ib-tabs > button { display: inline-flex; align-items: center; gap: .35rem; }
+.ib-tabs em {
+  font-style: normal; font-size: .6875rem; font-weight: 700; min-width: 1.1rem; height: 1.1rem; line-height: 1.1rem;
+  padding: 0 .25rem; border-radius: 999px; background: #D6246E; color: #FFFFFF; text-align: center;
 }
-.ce-list li.unread a, .ce-list li.unread button {
-  border-left-color: var(--lamp);
-  background: rgba(233, 161, 59, 0.07);
-}
-.ce-row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; }
-.ce-row b {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700; font-size: 1rem; letter-spacing: 0.01em;
-}
-.ce-row i { font-style: normal; color: var(--muted); font-size: 0.78rem; white-space: nowrap; }
-.ce-body { display: block; margin-top: 0.2rem; color: var(--cream); opacity: 0.85; line-height: 1.4; }
+.ib-err { flex: none; margin: 0; padding: .5rem .75rem; border-radius: .625rem; background: rgba(225, 29, 72, .14); border-left: 3px solid var(--tx-danger); color: #FECDD3; font-size: .875rem; }
+.ib-quiet { margin: .5rem; color: var(--tx-muted); font-size: .9375rem; line-height: 1.5; }
 
-.ce-also { display: flex; gap: 1.25rem; margin: 1.5rem 0 0; font-size: 0.9rem; }
-.ce-also a { color: var(--lamp); text-decoration: none; font-weight: 500; }
+.ib-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
+.ib-msg {
+  display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; gap: .75rem; align-items: center;
+  width: 100%; padding: .625rem .75rem; border: 0; border-radius: .75rem; background: transparent;
+  color: var(--tx-text); text-align: left; cursor: pointer; font-family: var(--tx-body);
+}
+.ib-msg:hover { background: var(--tx-panel2); }
+.ib-msg.on { background: #3A2C6B; }
+.ib-icon { width: 2.25rem; height: 2.25rem; border-radius: .625rem; background: var(--tx-sunk); display: flex; align-items: center; justify-content: center; }
+.ib-icon svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ib-tone.good { color: var(--tx-good); }
+.ib-tone.coin { color: var(--tx-coin); }
+.ib-tone.accent { color: var(--tx-accent); }
+.ib-tone.pink { color: var(--tx-pink); }
+.ib-text { min-width: 0; display: flex; flex-direction: column; gap: .2rem; }
+.ib-text b { font-size: .9375rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-msg.unread .ib-text b { font-weight: 700; }
+.ib-text span { font-size: .8125rem; color: var(--tx-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-meta { display: flex; flex-direction: column; align-items: flex-end; gap: .375rem; }
+.ib-meta i { font-style: normal; font-size: .75rem; color: var(--tx-muted); white-space: nowrap; }
+.ib-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #D6246E; }
+
+.ib-read { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1.5rem 1.75rem; display: flex; flex-direction: column; gap: .875rem; }
+.ib-kind { flex: none; }
+.ib-title { margin: 0; font: 700 2rem/1.05 var(--tx-cond); }
+.ib-body-text { margin: 0; font-size: 1.0625rem; line-height: 1.5; max-width: 35rem; color: #E2E0EE; white-space: pre-line; }
+.ib-foot { margin-top: auto; display: flex; flex-direction: column; gap: .875rem; }
+.ib-acts { display: flex; gap: .625rem; }
+.ib-acts .txg-btn { min-height: 2.875rem; padding: 0 1.25rem; text-decoration: none; display: inline-flex; align-items: center; }
+.ib-none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; color: var(--tx-muted); }
+.ib-none svg { width: 2.5rem; height: 2.5rem; fill: none; stroke: var(--tx-accent); stroke-width: 1.5; stroke-linejoin: round; }
+.ib-none p { margin: 0; }
+.ib-also { display: flex; gap: 1.25rem; margin: 0; padding-top: .75rem; border-top: 1px solid var(--tx-rule); font-size: .875rem; }
+.ib-also a { text-decoration: none; font-weight: 600; }
+
+/* A phone held sideways: the message pane reads a little smaller. */
+@media (max-height: 480px) {
+  .ib-read { padding: 1rem 1.25rem; gap: .6rem; }
+  .ib-title { font-size: 1.625rem; }
+  .ib-body-text { font-size: .9375rem; }
+}
+
+/* A desktop window narrower than a phone held sideways: one column. */
+@media (max-width: 720px) {
+  main.ib { height: auto; min-height: 100dvh; }
+  .ib-body { grid-template-columns: minmax(0, 1fr); }
+  .ib-list, .ib-read { overflow: visible; }
+  .ib-tabs { align-self: stretch; overflow-x: auto; }
+}
 `

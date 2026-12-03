@@ -1,8 +1,11 @@
 @import "tailwindcss";
 
+/* The whole game wears Night now (December 2026), whatever the phone's own
+   light or dark setting: a page that sets no colour of its own (loans) would
+   otherwise print near-black words on the Night background. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #0D0B1E;
+  --foreground: #F1F0F7;
 }
 
 @theme inline {
@@ -10,13 +13,6 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-barlow);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
@@ -43,15 +39,17 @@ body {
    Every page opened with 2rem of padding and another 2.5-3.5rem under the
    Tactix FM mark, so on a phone the first real thing on the page started a
    third of the way down. Applies to every page at once. */
-body > main.ce-page { padding-top: 1.1rem; }
+body > main.ce-page:not(.txg) { padding-top: 1.1rem; }
 body > main.ce-page .ce-mark { margin-bottom: 1.35rem; }
 
 @media (min-width: 700px) {
   body {
-    background: #05090B;
+    background: #0D0B1E;
   }
 
-  body > main.ce-page,
+  /* not for a page already redesigned for landscape (main.txg, December
+     2026): those fill the window beside the rail */
+  body > main.ce-page:not(.txg),
   body > main.ce-load {
     width: 100%;
     max-width: 30rem;
@@ -66,20 +64,5 @@ body > main.ce-page .ce-mark { margin-bottom: 1.35rem; }
      far bigger than they do on a phone. Cap them to what a phone shows. */
   body > main .ce-title {
     font-size: 2.9rem;
-  }
-
-  /* The menu belongs to the panel, not to the screen. Written as
-     body > nav.ce-nav on purpose: the menu carries its own styles inside the
-     component, which land AFTER this sheet, so a plain .ce-nav rule lost the
-     left/right and the bar ended up half off the left edge (chat 42, spotted
-     by Dare on a laptop). */
-  body > nav.ce-nav {
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-    width: 100%;
-    max-width: 30rem;
-    bottom: 1.5rem;
-    border-radius: 0 0 1.75rem 1.75rem;
   }
 }

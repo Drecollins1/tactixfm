@@ -35,10 +35,16 @@
  * the reserves still save on their own, so they are held back while the side
  * has unsaved changes rather than quietly throwing them away.
  *
+ * LANDSCAPE (December 2026). The approved Night design: the pitch drawn
+ * sideways on the left with the shape, the tactic and the one action bar,
+ * and every man in one list on the right -- the eleven, the bench, the
+ * reserves -- with the man you tapped at the top of it. The logic above the
+ * render is untouched; only where things sit has changed.
+ *
  * The one-time player pick lives at /squad/select, not here.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useManager } from '../../lib/useManager'
 import { profileByName } from '../../lib/engine/attributes'
@@ -53,7 +59,7 @@ import {
   cardChip, cardLines, cardSpoken, readCards, sanctionWords,
 } from '../../lib/discipline'
 import type { BanEntry } from '../../lib/discipline'
-import { shortName, surnameOf } from '../../lib/playerName'
+import { surnameOf } from '../../lib/playerName'
 
 interface Player {
   id: string
@@ -280,6 +286,16 @@ export default function SquadPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
+  /**
+   * The list card scrolls by itself, so the man just tapped -- or the two
+   * about to be swapped, or what Save just said -- is brought into view at
+   * the top of it rather than left above wherever the list was scrolled.
+   */
+  const sideRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!picked && !pairWith && !error && !flash) return
+    sideRef.current?.scrollTo({ top: 0 })
+  }, [picked, pairWith, error, flash])
 
   // -------------------------------------------------------------- loading
 
@@ -922,8 +938,8 @@ export default function SquadPage() {
 
   if (authLoading || loading) {
     return (
-      <main className="sq"><style>{css}</style>
-        <div className="sq-wrap"><div className="sq-skel" /><div className="sq-skel tall" /></div>
+      <main className="txg sq"><style>{css}</style>
+        <div className="sq-body" aria-busy="true"><div className="sq-skel" /><div className="sq-skel" /></div>
       </main>
     )
   }
@@ -1039,229 +1055,290 @@ export default function SquadPage() {
     )
   }
 
+  /**
+   * THE PITCH IS DRAWN SIDEWAYS (December 2026, the landscape redesign):
+   * your goal on the left, theirs on the right, as FM draws it. The slots
+   * are still worked out upright by lib/squadShape.ts -- that geometry is
+   * tested and nothing else needs to know -- and turned here, so a man's
+   * left is the top of the screen, which is where a left-back stands when
+   * a side attacks to the right.
+   */
+  const sideways = (s: { x: number; y: number }) => ({
+    left: `${(8 + (85 - s.y) * 1.05).toFixed(2)}%`,
+    top: `${(4 + s.x * 0.9).toFixed(2)}%`,
+  })
+
+  /** the eleven in the list, keeper first and then line by line */
+  const starters = [...placed].sort((p, q) => q.slot.y - p.slot.y || p.slot.x - q.slot.x)
+
+  /** what a screen reader hears for one man, the same on pitch and list */
+  const spoken = (p: Player) =>
+    `${banned(p) ? banWords(p) + ', ' : ''}${cardSpoken(cardsOf(p)) ? cardSpoken(cardsOf(p)) + ', ' : ''}${hurt(p) ? `injured for ${p.injured_for} matches` : `legs ${legs(p)} of 100`}`
+
+  /** One row of the list: the same columns for the eleven, the bench and the reserves. */
+  const listRow = (p: Player, slot: string, away: boolean, worth: number | null) => {
+    const shown = worth ?? p.overall_rating
+    const on = picked === p.id
+    return (
+      <li key={p.id}>
+        <button
+          type="button"
+          className={`sq-lrow${on ? ' on' : ''}${hurt(p) || banned(p) ? ' out' : ''}`}
+          onClick={() => tap(p.id)}
+          aria-pressed={on}
+          aria-label={`${p.name}, ${a(who(p.position))}, ${worth !== null && worth !== p.overall_rating ? `worth ${worth} here of his own ${p.overall_rating}` : `rated ${p.overall_rating}`}, ${spoken(p)}`}
+        >
+          <span className={`sq-lslot${away ? ' away' : ''}`}>{slot}</span>
+          <span className="sq-lname">
+            <span>{p.name}</span>
+            {p.retiring ? <i className="sq-tag ret">RET</i> : null}
+            {p.owner_club_id ? <i className="sq-tag loan">LOAN</i> : null}
+          </span>
+          <span className="sq-lpos">{p.position}</span>
+          <span className="sq-lage">{p.age}</span>
+          <span className={`sq-lrt ${band(shown)}`}>
+            {shown}
+            {worth !== null && worth !== p.overall_rating ? <s>{p.overall_rating}</s> : null}
+            {worth === null ? <small>{p.potential_rating}</small> : null}
+          </span>
+          <span className={`sq-legs ${legsClass(legs(p))}`} aria-hidden>
+            <i style={{ width: `${legs(p)}%` }} />
+          </span>
+          <span className="sq-lmark" aria-hidden>
+            {hurt(p) ? <span className="sq-hurt">+</span> : null}
+            {banned(p) ? <span className="sq-ban" /> : null}
+            {cardChip(cardsOf(p)) ? <span className="sq-cardchip">{cardChip(cardsOf(p))}</span> : null}
+          </span>
+        </button>
+      </li>
+    )
+  }
+
   return (
-    <main className="sq">
+    <main className="txg sq">
       <style>{css}</style>
-      <div className="sq-wrap">
 
-        <header className="sq-head">
-          <div>
-            <h1>Squad &amp; Tactics</h1>
-            <p>
-              {clubName} · {players.length} players · your eleven makes{' '}
-              <b className="sq-shape">{actual}</b>
-            </p>
-          </div>
-          {/*
-            TRAINING HAS ITS OWN PAGE NOW (Ola, 28 October). The focus
-            button below still works and is deliberately left alone, but it
-            is three taps in and shares its tap with the swap gesture, so
-            the way to it is signposted from the top instead of found.
-          */}
-          <a href="/training" className="sq-togo">Training</a>
-        </header>
-
-        {/* see the dashboard: the only reason a squad has not landed is a
-            match in play, and the men below are the ones playing it */}
-        {!squadPicked ? (
-          <p className="sq-note">
-            Your club is in the middle of a match. Your squad will be ready as
-            soon as it finishes.
+      <header className="txg-head sq-head">
+        <div className="sq-headtext">
+          <h1 className="txg-title">Squad &amp; Tactics</h1>
+          <p className="txg-sub">
+            {clubName ? `${clubName} · ` : ''}your eleven makes <b className="sq-shape">{actual}</b>
+            {' '}· tap a man, then another, and they swap. Nothing changes until you save.
           </p>
-        ) : null}
+        </div>
+        <div className="txg-headside">
+          <span className="txg-pill">{players.length} players</span>
+          {/* TRAINING HAS ITS OWN PAGE (Ola, 28 October), signposted from
+              the top rather than found three taps in. */}
+          <a href="/training" className="txg-pill sq-togo">Training</a>
+        </div>
+      </header>
 
-        <section className="sq-chips">
-          <span className="sq-lbl">FORMATION</span>
-          <div className="sq-chiprow">
-            {formations.map((f) => (
-              <button
-                key={f}
-                type="button"
-                className={`sq-chip${f === formation ? ' on' : ''}`}
-                onClick={() => chooseShape(f)}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="sq-chips">
-          <span className="sq-lbl">TACTIC</span>
-          <div className="sq-chiprow">
-            {tactics.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={`sq-chip small${t === tactic ? ' on' : ''}`}
-                onClick={() => { setTactic(t); setPicked(null); setFlash(null) }}
-              >
-                {sentence(t)}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="sq-chips">
-          <span className="sq-lbl">SELECTION</span>
-          <div className="sq-chiprow">
-            <button type="button" className="sq-chip small" disabled={busy} onClick={autoPick}>
+      <div className="sq-body">
+        {/* ------------------------------------------------ the pitch card */}
+        <section className="txg-card sq-pitchcard" aria-label="Formation and pitch">
+          <div className="sq-controls">
+            {/* wrapped, never scrolled: a shape hidden off the edge is a
+                shape nobody picks */}
+            <div className="txg-seg sq-forms" role="group" aria-label="Formation">
+              {formations.map((f) => (
+                <button key={f} type="button" aria-pressed={f === formation} onClick={() => chooseShape(f)}>
+                  {f}
+                </button>
+              ))}
+            </div>
+            <div className="txg-seg" role="group" aria-label="Tactic">
+              {tactics.map((t) => (
+                <button key={t} type="button" aria-pressed={t === tactic}
+                  onClick={() => { setTactic(t); setPicked(null); setFlash(null) }}>
+                  {sentence(t)}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="txg-btn quiet sq-auto" disabled={busy} onClick={autoPick}>
               Auto-pick best XI
             </button>
           </div>
-        </section>
 
-        {!keeperOnBench ? (
-          <p className="sq-warn">
-            No fit goalkeeper among your substitutes. If your keeper is hurt before
-            kickoff you will have nobody to bring on. Tap a reserve keeper and the
-            substitute he should replace, then <b>Swap Players</b>.
-            {' '}<b>Auto-pick best XI</b> does it for you.
-          </p>
-        ) : null}
+          <div className="sq-pitchbox">
+            <div className="sq-pitch" data-rows={rows}>
+              <svg className="sq-lines" viewBox="0 0 105 68" preserveAspectRatio="none" aria-hidden="true">
+                <rect x="0" y="0" width="105" height="68" />
+                <line x1="52.5" y1="0" x2="52.5" y2="68" />
+                <circle cx="52.5" cy="34" r="9.15" />
+                <rect x="0" y="13.84" width="16.5" height="40.32" />
+                <rect x="88.5" y="13.84" width="16.5" height="40.32" />
+                <rect x="0" y="24.84" width="5.5" height="18.32" />
+                <rect x="99.5" y="24.84" width="5.5" height="18.32" />
+              </svg>
 
-        {!canKeepPlaces ? (
-          <p className="sq-warn">
-            You can move your men about, but <b>where they stand cannot be saved
-            just now</b> — a swap of two players in the same position will be back
-            as it was next time you open this page. Everything else saves normally.
-          </p>
-        ) : null}
-
-        {autoNote ? <p className="sq-moved">{autoNote}</p> : null}
-
-        {actual !== formation ? (
-          <p className="sq-warn">
-            You picked <b className="sq-shape">{formation}</b>, your eleven makes{' '}
-            <b className="sq-shape">{actual}</b>. <b className="sq-shape">{actual}</b> is what gets played.
-          </p>
-        ) : null}
-
-        {moved.length ? (
-          <p className="sq-moved">
-            Changing to <b className="sq-shape">{formation}</b> moved {moved.length}{' '}
-            {moved.length === 1 ? 'player' : 'players'}:{' '}
-            {moved.map((m) => `${m.name} to ${role(m.to)}`).join(', ')}.
-          </p>
-        ) : null}
-
-        {error ? <p className="sq-err" role="alert">{error}</p> : null}
-        {flash && !error ? <p className="sq-flash">{flash}</p> : null}
-
-        {/*
-          WHY A SUSPENDED MAN IS STILL IN THE SIDE (Ola, 18 November).
-
-          A league ban does not take him out of the saved eleven: 095 moved
-          every refusal to the fixture, because only the fixture knows
-          whether it is a league match -- he may still play a friendly. So
-          between the dismissal and the next league kick-off his name stays
-          where the manager put it, and cover_suspensions takes him out at
-          kick-off and sends a substitute on.
-
-          That interval was silent, which is what made it look like a side
-          nobody was going to fix. It says so now, before it happens, and
-          the existing notice still says what happened afterwards.
-        */}
-        {placed.some((p) => banned(p.player as Player)) ? (
-          <p className="sq-warn">
-            {placed.filter((p) => banned(p.player as Player))
-              .map((p) => (p.player as Player).name).join(', ')}
-            {placed.filter((p) => banned(p.player as Player)).length === 1
-              ? ' is suspended and cannot play in a league match.'
-              : ' are suspended and cannot play in a league match.'}
-            {' '}Your side is left exactly as you picked it — he may still play a
-            friendly — and at league kick-off the game takes him out and sends on
-            the best fit substitute. You can pick the replacement yourself first if
-            you would rather choose.
-          </p>
-        ) : null}
-
-        <div className="sq-body">
-          <div
-            className="sq-pitch"
-            style={{
-              ['--pitch' as string]: rows >= 5 ? '480px' : '392px',
-              ['--pitchwide' as string]: rows >= 5 ? '700px' : '620px',
-            }}
-          >
-            <div className="stripes" aria-hidden />
-            <div className="circle" aria-hidden />
-            <div className="halfway" aria-hidden />
-            <div className="boxb" aria-hidden />
-            <div className="boxt" aria-hidden />
-            <div className="lamp" aria-hidden />
-
-            {placed.map((p) => {
-              const man = p.player as Player
-              const fit = fitOf(man.position, p.plays)
-              const off = fit < 1
-              /**
-               * The badge is what he is WORTH where he is standing, which is
-               * the number the match actually uses -- an 80 centre-back at
-               * striker is a 60. His own rating is struck through beside it
-               * so the cost is plain without tapping him (Ola, chat 63). The
-               * colour follows the effective figure too, so a man played out
-               * of position visibly dims.
-               */
-              const worth = Math.round(man.overall_rating * fit)
-              const on = picked === man.id
-              const lean = man.push ?? 0
-              return (
-                <button
-                  key={man.id}
-                  type="button"
-                  className={`sq-man${on ? ' on' : ''}`}
-                  style={{ left: `${p.slot.x}%`, top: `${p.slot.y}%` }}
-                  onClick={() => tap(man.id)}
-                  aria-pressed={on}
-                  aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, ${off ? `worth ${worth} here of his own ${man.overall_rating}` : `rated ${man.overall_rating}`}, ${banned(man) ? banWords(man) + ', ' : ''}${cardSpoken(cardsOf(man)) ? cardSpoken(cardsOf(man)) + ', ' : ''}${hurt(man) ? `injured for ${man.injured_for} matches` : `legs ${legs(man)} of 100`}`}
-                >
-                  <span className="sq-wrapdisc">
-                    <span className={`sq-disc ${band(worth)}${on ? ' sel' : ''}`}>
-                      {worth}
+              {placed.map((p) => {
+                const man = p.player as Player
+                const fit = fitOf(man.position, p.plays)
+                const off = fit < 1
+                /**
+                 * The badge is what he is WORTH where he is standing, which
+                 * is the number the match actually uses -- an 80 centre-back
+                 * at striker is a 60. His own rating is struck through beside
+                 * it so the cost is plain without tapping him (Ola, chat 63).
+                 */
+                const worth = Math.round(man.overall_rating * fit)
+                const on = picked === man.id
+                const lean = man.push ?? 0
+                return (
+                  <button
+                    key={man.id}
+                    type="button"
+                    className={`sq-man${on ? ' on' : ''}`}
+                    style={sideways(p.slot)}
+                    onClick={() => tap(man.id)}
+                    aria-pressed={on}
+                    aria-label={`${man.name}, ${a(who(man.position))}, playing ${role(p.plays)}, ${off ? `worth ${worth} here of his own ${man.overall_rating}` : `rated ${man.overall_rating}`}, ${spoken(man)}`}
+                  >
+                    <span className="sq-wrapdisc">
+                      <span className={`sq-disc ${band(worth)}${on ? ' sel' : ''}`}>{worth}</span>
+                      {off ? <span className="sq-was" aria-hidden>{man.overall_rating}</span> : null}
+                      {hurt(man) ? <span className="sq-hurt" aria-hidden>+</span> : null}
+                      {/* SUSPENDED, AND THE PITCH SAYS SO (Ola, 18 November) */}
+                      {banned(man) ? <span className="sq-ban" aria-hidden /> : null}
                     </span>
-                    {off ? <span className="sq-was" aria-hidden>{man.overall_rating}</span> : null}
-                    {hurt(man) ? <span className="sq-hurt" aria-hidden>+</span> : null}
-                    {/*
-                      SUSPENDED, AND THE PITCH SAYS SO (Ola, 18 November).
-                      G. Afolabi was sent off on the 18th and his saved side
-                      still showed him standing at left back with nothing
-                      beside his name -- an eleven that cannot take the field
-                      as drawn. The badge is the same shape as the injury
-                      mark, in the card's own colour.
-                    */}
-                    {banned(man) ? <span className="sq-ban" aria-hidden>|</span> : null}
-                  </span>
-                  {/* Name, position and legs hang BELOW the badge and take no
-                      taps of their own. The shirt used to be as tall as all
-                      four, which at 375px made its box overlap the row beneath
-                      by up to 16px -- a tap meant for a midfielder could land
-                      on the forward in front of him. The badge alone is the
-                      target now, 44px of it, and no two overlap. */}
-                  <span className="sq-under" aria-hidden>
-                    <span className="sq-nm">{surname(man.name)}</span>
-                    <span className={`sq-sl${p.plays !== man.position ? ' away' : ''}`}>
-                      {p.plays}{lean > 0 ? ' ↑' : lean < 0 ? ' ↓' : ''}
+                    {/* Name, place and legs hang under the badge and take no
+                        taps of their own: the badge is the target, and no two
+                        overlap. His legs are on the shirt because a side is
+                        picked on them as much as on the rating (chat 58). */}
+                    <span className="sq-under" aria-hidden>
+                      <span className="sq-nm">
+                        {surname(man.name)}
+                        <i className={p.plays !== man.position ? 'away' : undefined}>
+                          {p.plays}{lean > 0 ? '↑' : lean < 0 ? '↓' : ''}
+                        </i>
+                      </span>
+                      <span className={`sq-legs tiny ${legsClass(legs(man))}`}>
+                        <i style={{ width: `${legs(man)}%` }} />
+                      </span>
                     </span>
-                    {/* his legs, on the shirt: a side is picked on this as much
-                        as on the rating, so it cannot live behind a tap */}
-                    <span className={`sq-legs tiny ${legsClass(legs(man))}`}>
-                      <i style={{ width: `${legs(man)}%` }} />
-                    </span>
-                  </span>
-                </button>
-              )
-            })}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
-          <div className="sq-side">
-            <p className="sq-key">
-              The number on a badge is <b>what he is worth where he is standing</b>.
-              Out of his own line it drops, and his own rating is struck through
-              beside it. The tag under him is the position he will be played in,
-              not the position he is.
-            </p>
+          {/* ONE action area, never two (Ola, chat 65), and on this card so it
+              is on screen whatever the list beside it is scrolled to. A pair
+              of men selected turns it into the swap; otherwise it is Save and
+              Undo, or a word that there is nothing to save. */}
+          <div className={`sq-bar${chosen && against ? ' swapping' : ''}`}>
+            {chosen && against ? (
+              <>
+                <p className="sq-pair">
+                  <b>{chosen.name}</b> <span aria-hidden>&#8646;</span> <b>{against.name}</b>
+                  {plan && 'detail' in plan ? <i>{plan.detail}</i> : null}
+                </p>
+                <div className="act">
+                  <button type="button" className="txg-btn" onClick={clearPick}>Cancel</button>
+                  {plan && 'label' in plan ? (
+                    <button type="button" className="txg-btn cta" disabled={busy} onClick={doSwap}>
+                      &#8646; {plan.label}
+                    </button>
+                  ) : (
+                    <span className="sq-cannot">{plan && 'why' in plan ? plan.why : ''}</span>
+                  )}
+                </div>
+              </>
+            ) : dirty ? (
+              <>
+                <p className="sq-pair">
+                  {changes.length} unsaved {changes.length === 1 ? 'change' : 'changes'}
+                </p>
+                <div className="act">
+                  <button type="button" className="txg-btn" disabled={busy}
+                    onClick={() => { setPicked(null); void load() }}>
+                    Undo all
+                  </button>
+                  <button type="button" className="txg-btn cta" disabled={busy} onClick={() => void save()}>
+                    {busy ? 'Saving' : `Save ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="saved">
+                <span>Your side is as it stands on <b className="sq-shape">{formation}</b>. Nothing to save.</span>
+              </p>
+            )}
+          </div>
+        </section>
 
+        {/* ------------------------------------------------- the list card
+            Notes first, then the man you tapped (or the two you are about
+            to swap), then everyone, in one column that scrolls by itself. */}
+        <section className="txg-card sq-side" aria-label="Players" ref={sideRef}>
+          {error ? <p className="sq-err" role="alert">{error}</p> : null}
+          {flash && !error ? <p className="sq-flash">{flash}</p> : null}
+
+          {/* see the dashboard: the only reason a squad has not landed is a
+              match in play, and the men below are the ones playing it */}
+          {!squadPicked ? (
+            <p className="sq-note">
+              Your club is in the middle of a match. Your squad will be ready as
+              soon as it finishes.
+            </p>
+          ) : null}
+
+          {!keeperOnBench ? (
+            <p className="sq-warn">
+              No fit goalkeeper among your substitutes. If your keeper is hurt before
+              kickoff you will have nobody to bring on. Tap a reserve keeper and the
+              substitute he should replace, then <b>Swap Players</b>.
+              {' '}<b>Auto-pick best XI</b> does it for you.
+            </p>
+          ) : null}
+
+          {!canKeepPlaces ? (
+            <p className="sq-warn">
+              You can move your men about, but <b>where they stand cannot be saved
+              just now</b> — a swap of two players in the same position will be back
+              as it was next time you open this page. Everything else saves normally.
+            </p>
+          ) : null}
+
+          {autoNote ? <p className="sq-moved">{autoNote}</p> : null}
+
+          {actual !== formation ? (
+            <p className="sq-warn">
+              You picked <b className="sq-shape">{formation}</b>, your eleven makes{' '}
+              <b className="sq-shape">{actual}</b>. <b className="sq-shape">{actual}</b> is what gets played.
+            </p>
+          ) : null}
+
+          {moved.length ? (
+            <p className="sq-moved">
+              Changing to <b className="sq-shape">{formation}</b> moved {moved.length}{' '}
+              {moved.length === 1 ? 'player' : 'players'}:{' '}
+              {moved.map((m) => `${m.name} to ${role(m.to)}`).join(', ')}.
+            </p>
+          ) : null}
+
+          {/* WHY A SUSPENDED MAN IS STILL IN THE SIDE (Ola, 18 November):
+              the game takes him out at league kick-off, and says so first. */}
+          {placed.some((p) => banned(p.player as Player)) ? (
+            <p className="sq-warn">
+              {placed.filter((p) => banned(p.player as Player))
+                .map((p) => (p.player as Player).name).join(', ')}
+              {placed.filter((p) => banned(p.player as Player)).length === 1
+                ? ' is suspended and cannot play in a league match.'
+                : ' are suspended and cannot play in a league match.'}
+              {' '}Your side is left exactly as you picked it — he may still play a
+              friendly — and at league kick-off the game takes him out and sends on
+              the best fit substitute. You can pick the replacement yourself first if
+              you would rather choose.
+            </p>
+          ) : null}
+
+          {dirty ? (
+            <ul className="sq-diff" aria-label="Unsaved changes">
+              {changes.map((c) => <li key={`${c.kind}:${describe(c)}`}>{describe(c)}</li>)}
+            </ul>
+          ) : null}
             {chosen && against ? (
               <div className="sq-detail">
                 <div className="sq-comparehead">
@@ -1670,425 +1747,309 @@ export default function SquadPage() {
               </p>
             )}
 
-            <div className="sq-benchhead">
-              <span className="sq-lbl">SUBSTITUTES</span>
-              <span>{subs.length}</span>
-            </div>
-            <div className="sq-bench">
-              {subs.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`sq-sub${picked === p.id ? ' on' : ''}${hurt(p) ? ' hurt' : ''}`}
-                  onClick={() => tap(p.id)}
-                  aria-pressed={picked === p.id}
-                  aria-label={`${p.name}, ${a(who(p.position))}, rated ${p.overall_rating}, ${banned(p) ? banWords(p) + ', ' : ''}${cardSpoken(cardsOf(p)) ? cardSpoken(cardsOf(p)) + ', ' : ''}${hurt(p) ? `injured for ${p.injured_for} matches` : `legs ${legs(p)} of 100`}`}
-                >
-                  <span className="sq-wrapdisc">
-                    <span className={`sq-disc ${band(p.overall_rating)}`}>{p.overall_rating}</span>
-                    {hurt(p) ? <span className="sq-hurt" aria-hidden>+</span> : null}
-                    {/* The same badge the pitch carries. A suspended
-                        substitute cannot come on either, and the bench strip
-                        was the one place that did not say so. */}
-                    {banned(p) ? <span className="sq-ban" aria-hidden>|</span> : null}
-                  </span>
-                  {/* A 78px card. MEASURED on the bench at 375px before this
-                      was changed: full names wrapped to two lines as a matter
-                      of course, and the longest the pool can make --
-                      "Chukwuemeka Letsholonyane" -- took four, pushing this
-                      card from 126px to 154px while its neighbours stayed
-                      short. Nothing was ever clipped; the strip simply went
-                      uneven with the names in it. The aria-label above keeps
-                      the whole of him. */}
-                  <span className="sq-nm" title={p.name}>{shortName(p.name)}</span>
-                  <span className="sq-sl">{p.position}</span>
-                  <span className={`sq-legs tiny ${legsClass(legs(p))}`} aria-hidden>
-                    <i style={{ width: `${legs(p)}%` }} />
-                  </span>
-                </button>
-              ))}
-              {subs.length === 0 ? <p className="sq-none">Nobody on the bench.</p> : null}
-            </div>
-
-            <div className="sq-benchhead">
-              <span className="sq-lbl">RESERVES</span>
-              <span>{reserves.length}</span>
-            </div>
-            <ul className="sq-list">
-              {reserves.map((p) => (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    className={`sq-row${picked === p.id ? ' on' : ''}`}
-                    onClick={() => tap(p.id)}
-                    aria-pressed={picked === p.id}
-                  >
-                    <span className={`pos${hurt(p) ? ' hurt' : ''}`}>{p.position}</span>
-                    <span className="nm">
-                      <span>{p.name}</span>
-                      <small>
-                        {banned(p)
-                          ? banWords(p).replace('Suspended — ', 'Suspended · ')
-                          : hurt(p)
-                          ? `Injured · ${p.injured_for} ${p.injured_for === 1 ? 'match' : 'matches'}`
-                          : `${p.age} yrs · legs ${legs(p)}`}
-                        {/* BEFORE the profile, not after it. A profile is two
-                            words and the line wraps on a narrow phone; the
-                            cards are the thing a manager is scanning for, so
-                            they go where they will not be the part pushed
-                            onto the second line. */}
-                        {cardSpan(p) ? <>{' · '}{cardSpan(p)}</> : null}
-                        {p.profile ? ` · ${p.profile}` : ''}
-                      </small>
-                      <span className={`sq-legs tiny ${legsClass(legs(p))}`} aria-hidden>
-                        <i style={{ width: `${legs(p)}%` }} />
-                      </span>
-                    </span>
-                    <span className="rt">{p.overall_rating}<small>{p.potential_rating}</small></span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+          <div className="sq-lhead" aria-hidden>
+            <span>Slot</span><span>Name</span><span>Pos</span><span>Age</span><span>Rtg</span><span>Fresh</span><span />
           </div>
-        </div>
 
-        {dirty ? (
-          <ul className="sq-diff">
-            {changes.map((c) => <li key={`${c.kind}:${describe(c)}`}>{describe(c)}</li>)}
+          <p className="txg-lab sq-group">Starting eleven</p>
+          <ul className="sq-list">
+            {starters.map((p) => {
+              const man = p.player as Player
+              return listRow(man, p.plays, p.plays !== man.position,
+                Math.round(man.overall_rating * fitOf(man.position, p.plays)))
+            })}
           </ul>
-        ) : null}
 
-        {/* the list scrolls with the page; only the buttons stick, or a long
-            list of changes covers the squad it is describing */}
-        {/* ONE action area, never two. A pair of men selected turns it into
-            the swap; otherwise it is Save and Undo, or a word that there is
-            nothing to save. The button used to sit inside the comparison
-            panel, which on a phone is often below the fold -- a manager
-            could pick two men and never see it (Ola, chat 65). */}
-        <div className={`sq-bar${chosen && against ? ' swapping' : ''}`}>
-          {chosen && against ? (
-            <>
-              <p className="sq-pair">
-                <b>{chosen.name}</b> <span aria-hidden>&#8646;</span> <b>{against.name}</b>
-                {plan && 'detail' in plan ? <i>{plan.detail}</i> : null}
-              </p>
-              <div className="act">
-                <button type="button" className="sq-btn ghost" onClick={clearPick}>
-                  Cancel
-                </button>
-                {plan && 'label' in plan ? (
-                  <button type="button" className="sq-btn go" disabled={busy} onClick={doSwap}>
-                    &#8646; {plan.label}
-                  </button>
-                ) : (
-                  <span className="sq-cannot">{plan && 'why' in plan ? plan.why : ''}</span>
-                )}
-              </div>
-            </>
-          ) : dirty ? (
-            <div className="act">
-              <button type="button" className="sq-btn ghost" disabled={busy}
-                onClick={() => { setPicked(null); void load() }}>
-                Undo all
-              </button>
-              <button type="button" className="sq-btn go" disabled={busy} onClick={() => void save()}>
-                {busy ? 'Saving' : `Save ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`}
-              </button>
-            </div>
-          ) : (
-            <p className="saved">
-              Your side is as it stands on <b className="sq-shape">{formation}</b>. Nothing to save.
-            </p>
-          )}
-        </div>
+          <p className="txg-lab sq-group">Substitutes <span>{subs.length}</span></p>
+          <ul className="sq-list">
+            {subs.map((p) => listRow(p, 'SUB', false, null))}
+          </ul>
+          {subs.length === 0 ? <p className="sq-none">Nobody on the bench.</p> : null}
 
+          <p className="txg-lab sq-group">Reserves <span>{reserves.length}</span></p>
+          <ul className="sq-list">
+            {reserves.map((p) => listRow(p, 'RES', false, null))}
+          </ul>
+
+          <p className="sq-key">
+            The number on a badge is <b>what he is worth where he is standing</b>.
+            Out of his own line it drops, and his own rating is struck through
+            beside it. The tag beside his name is the position he will be played
+            in, not the position he is. Beside the bench and the reserves, the
+            small number is his potential.
+          </p>
+        </section>
       </div>
     </main>
   )
 }
 
 const css = `
-.sq{--bg:#050A08;--card:#0B1411;--line:rgba(255,255,255,.075);--line2:rgba(255,255,255,.14);
-  --bright:#4BD07A;--lime:#7BE39F;--gold:#E9B44C;--amber:#F2CB85;--text:#EAF2EC;--dim:#87A296;
-  background:var(--bg);color:var(--text);min-height:100dvh;
-  font-family:'Barlow Semi Condensed',system-ui,sans-serif}
-.sq-wrap{max-width:1340px;margin:0 auto;padding:13px 14px 20px;display:flex;flex-direction:column;gap:10px}
+/* ==========================================================================
+   Squad & Tactics, Night, landscape (December 2026). The pitch card on the
+   left and the list card on the right share the screen under the head; the
+   list scrolls inside itself and the pitch scales to whatever height is
+   left, so the save button is always on screen. Sizes are rem: the root
+   size in app/tx.css does the fitting.
+   ========================================================================== */
+main.sq { height: 100dvh; display: flex; flex-direction: column; gap: .75rem; }
+main.sq .txg-head { margin-bottom: 0; flex: none; }
+.sq-headtext { min-width: 0; }
+.sq-headtext .txg-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sq-shape { white-space: nowrap; color: var(--tx-accent); font-weight: 600; }
+.sq-togo { color: #C4B5FD !important; }
+.sq-togo:hover { background: var(--tx-panel2); }
 
-/* nowrap on the button and min-width:0 on the text: at 375px a long club
-   name used to push it onto its own line and half off the right edge.
-   .sq-shape keeps "3-5-2" in one piece -- overflow-wrap:anywhere split it
-   after the first hyphen (chat 49, screenshot 1). */
-.sq-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:nowrap}
-.sq-head>div{flex:1 1 auto;min-width:0}
-.sq-head h1{margin:0;font-size:19px;font-weight:700;line-height:1.1}
-.sq-head p{margin:2px 0 0;font-size:12px;color:var(--dim);overflow-wrap:anywhere}
-.sq-head p b{color:var(--lime)}
-/* THE WAY TO /training, AND WHY IT IS ONE WORD.
-   The header is flex-wrap:nowrap, so whatever sits here is taken straight
-   out of the club line's width. That line is 251px at its natural size and
-   the row is 338px at 360px wide: "Training →" measures 81px and pushed it
-   onto two lines, "Training" measures 63px and leaves 265px, so it stays on
-   one. The arrow cost a word's worth of nothing and a line of the manager's
-   club name. 44px tall, like every other target on these pages. */
-.sq-togo{flex:none;align-self:center;min-height:44px;display:flex;align-items:center;
-  padding:7px 10px;border:1px solid var(--line2);border-radius:9px;color:var(--bright);
-  text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
-.sq-togo:hover{border-color:var(--bright)}
-.sq-shape{white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
+.sq-body {
+  flex: 1; min-height: 18rem;
+  display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: .75rem;
+}
 
-.sq-note{margin:0;font-size:12px;color:var(--dim);background:rgba(255,255,255,.03);
-  border:1px solid var(--line);border-radius:10px;padding:8px 11px}
-.sq-note a{color:var(--lime)}
-.sq-lbl{font-size:10.5px;letter-spacing:1.1px;color:var(--dim);font-weight:600}
-/* wrapped, not scrolled: seven shapes do not fit a 375px row, and two of
-   them were hidden off the right edge where nobody would look for them */
-.sq-chiprow{display:flex;flex-wrap:wrap;gap:7px;padding:6px 0 2px}
-.sq-chip{flex:none;min-height:44px;padding:8px 15px;border-radius:11px;font-size:14.5px;font-weight:700;
-  color:var(--text);background:rgba(255,255,255,.04);border:1px solid var(--line2);cursor:pointer;
-  font-family:inherit}
-.sq-chip.on{color:#04140B;background:linear-gradient(180deg,#45C77F,#1C8552);border-color:#55D98E}
-.sq-chip.small{min-height:44px;padding:9px 14px;font-size:13.5px}
+/* ------------------------------------------------------------ pitch card */
+.sq-pitchcard { display: flex; flex-direction: column; gap: .625rem; padding: .875rem 1rem; min-height: 0; }
+.sq-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; flex: none; }
+.sq-controls .txg-seg { flex-wrap: wrap; }
+.sq-controls .txg-seg > button { min-height: 2rem; padding: 0 .625rem; font-size: .875rem; }
+.sq-auto { min-height: 2.25rem !important; font-size: .875rem !important; margin-left: auto; }
 
-.sq-warn,.sq-moved,.sq-err,.sq-flash{margin:0;padding:10px 12px;border-radius:12px;font-size:12.5px;line-height:1.35}
-.sq-warn{background:rgba(233,180,76,.11);border:1px solid rgba(233,180,76,.32);color:var(--amber)}
-.sq-warn b{color:#fff}
-.sq-moved,.sq-flash{background:rgba(75,208,122,.1);border:1px solid rgba(75,208,122,.28);color:var(--lime)}
-.sq-err{background:rgba(214,88,70,.12);border:1px solid rgba(214,88,70,.34);color:#E79585}
+/* The pitch keeps a real pitch's proportions, 105 by 68, at the largest
+   size the card leaves room for. */
+.sq-pitchbox { flex: 1; min-height: 0; container-type: size; display: flex; align-items: center; justify-content: center; }
+.sq-pitch {
+  position: relative;
+  width: min(100cqw, 100cqh * 105 / 68);
+  aspect-ratio: 105 / 68;
+  border-radius: .625rem;
+  overflow: hidden;
+  background: repeating-linear-gradient(90deg, var(--tx-pitch-a) 0 10%, var(--tx-pitch-b) 10% 20%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+}
+.sq-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sq-lines * { fill: none; stroke: #FFFFFF; stroke-opacity: .45; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 
-.sq-body{display:flex;flex-direction:column;gap:10px}
-.sq-pitch{position:relative;height:var(--pitch,384px);border-radius:16px;overflow:hidden;border:1px solid var(--line2);
-  background:linear-gradient(180deg,#0C2019,#09170F 55%,#061009)}
-.sq-pitch .stripes{position:absolute;inset:0;background:repeating-linear-gradient(180deg,rgba(255,255,255,.035) 0 32px,transparent 32px 64px)}
-.sq-pitch .circle{position:absolute;left:50%;top:50%;width:112px;height:112px;margin:-56px 0 0 -56px;border:1px solid rgba(255,255,255,.09);border-radius:50%}
-.sq-pitch .halfway{position:absolute;left:10px;right:10px;top:50%;height:1px;background:rgba(255,255,255,.09)}
-.sq-pitch .boxb{position:absolute;left:50%;bottom:-1px;width:150px;height:26px;margin-left:-75px;border:1px solid rgba(255,255,255,.09);border-bottom:0}
-.sq-pitch .boxt{position:absolute;left:50%;top:-1px;width:140px;height:40px;margin-left:-70px;border:1px solid rgba(255,255,255,.09);border-top:0}
-.sq-pitch .lamp{position:absolute;left:50%;top:-14px;width:88px;height:50px;margin-left:-44px;border-radius:50%;
-  background:radial-gradient(closest-side,rgba(255,250,232,.46),transparent);filter:blur(5px)}
+.sq-man {
+  position: absolute; transform: translate(-50%, -50%);
+  width: 2.75rem; height: 2.75rem; padding: 0; border: 0; background: none;
+  display: grid; place-items: center; cursor: pointer; color: var(--tx-text); font-family: inherit;
+  transition: left .45s ease, top .45s ease;
+}
+@media (prefers-reduced-motion: reduce) { .sq-man { transition: none; } }
+.sq-wrapdisc { position: relative; display: block; }
+.sq-disc {
+  display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%;
+  font: 700 .875rem/1 var(--tx-cond); box-shadow: 0 .15rem .4rem rgba(0, 0, 0, .45);
+}
+/* three bands, told apart by fill as well as colour */
+.b1 { background: var(--tx-hi); color: #FFFFFF; box-shadow: 0 .15rem .4rem rgba(0,0,0,.45), inset 0 0 0 2px #C4B5FD; }
+.b2 { background: var(--tx-chip); color: var(--tx-chip-ink); }
+.b3 { background: var(--tx-panel2); color: var(--tx-muted); box-shadow: 0 .15rem .4rem rgba(0,0,0,.45), inset 0 0 0 1.5px var(--tx-rule); }
+.sq-disc.sel { box-shadow: 0 0 0 .2rem var(--tx-coin), 0 0 .9rem rgba(250, 204, 21, .55); }
+.sq-man:focus-visible { outline: none; }
+.sq-man:focus-visible .sq-disc { outline: 2px solid #FFFFFF; outline-offset: 2px; }
+/* what he would be worth at home, struck through, pinned to the badge */
+.sq-was {
+  position: absolute; top: -.4rem; right: -.65rem; min-width: 1.2rem; height: 1rem; padding: 0 .2rem;
+  border-radius: .5rem; background: var(--tx-low); color: #2A1405;
+  font: 700 .625rem/1rem var(--tx-cond); text-align: center; text-decoration: line-through;
+}
+.sq-under {
+  position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+  margin-top: -.3rem; display: flex; flex-direction: column; align-items: center; gap: .1rem;
+  pointer-events: none;
+}
+.sq-nm {
+  display: flex; align-items: center; gap: .25rem; white-space: nowrap;
+  padding: .15rem .35rem; border-radius: .3rem; background: rgba(10, 9, 24, .8);
+  font: 600 .6875rem/1 var(--tx-body);
+}
+.sq-nm i { font: 700 .5625rem/1 var(--tx-cond); font-style: normal; letter-spacing: .04em; color: var(--tx-muted); }
+.sq-nm i.away { color: var(--tx-low); }
 
-/* 66px, not 62: the names went up from 11px to 12.5px and need the room.
-   Five across a 375px pitch stand 75px apart, so this still leaves a gap,
-   and the measurements in the report count the overlaps to prove it. */
-.sq-man{position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;
-  width:66px;height:44px;padding:0;background:none;border:0;cursor:pointer;color:var(--text);
-  font-family:inherit}
-.sq-under{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:2px;
-  width:66px;display:flex;flex-direction:column;align-items:center;gap:2px;pointer-events:none}
-.sq-man.on{filter:drop-shadow(0 0 10px rgba(75,208,122,.9))}
-.sq-wrapdisc{position:relative;display:block}
-.sq-disc{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;font-size:15px;font-weight:700;
-  box-shadow:0 2px 7px rgba(0,0,0,.55)}
-.b1{color:#fff;background:#1C8552;box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 2px #55D98E}
-.b2{color:var(--text);background:#1A4A36;box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 2px #3C9163}
-.b3{color:#D8E2D6;background:#2A2E24;box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 2px #6E7A64}
-.sq-disc.sel{box-shadow:0 2px 7px rgba(0,0,0,.55),inset 0 0 0 3px var(--lime)}
-.sq-dot{position:absolute;top:-1px;right:-1px;width:11px;height:11px;border-radius:50%;background:var(--gold);
-  box-shadow:0 0 0 2px #0A1A13}
-/* What he would be worth at home, struck through, pinned to the badge so it
-   costs the block no height and cannot reach the man alongside. */
-.sq-was{position:absolute;top:-6px;right:-9px;min-width:19px;height:16px;padding:0 3px;border-radius:8px;
-  background:var(--gold);color:#2A1C04;font-size:10px;font-weight:700;line-height:16px;text-align:center;
-  text-decoration:line-through;box-shadow:0 0 0 2px #0A1A13}
-.sq-dot.still{position:static;box-shadow:none;width:9px;height:9px;flex:none}
-.sq-nm{font-size:12.5px;font-weight:600;line-height:1.15;text-align:center;max-width:66px;
-  overflow-wrap:anywhere;text-shadow:0 1px 3px #000}
-.sq-sl{font-size:11px;letter-spacing:.5px;font-weight:700;color:#9FBCAD}
-.sq-sl.away{color:var(--gold)}
+/* --------------------------------------------- legs, injuries, bans, cards */
+.sq-legs { display: block; height: .3rem; border-radius: 999px; background: var(--tx-sunk); overflow: hidden; }
+.sq-legs i { display: block; height: 100%; border-radius: 999px; }
+.sq-legs.fresh i { background: var(--tx-good); }
+.sq-legs.ok i { background: #A5B4FC; }
+.sq-legs.tired i { background: var(--tx-coin); }
+.sq-legs.spent i { background: var(--tx-low); }
+.sq-legs.tiny { width: 2.1rem; height: .2rem; background: rgba(10, 9, 24, .7); }
+/* injury is its OWN mark, never a full bar (Ola, chat 59) */
+.sq-hurt {
+  display: inline-grid; place-items: center; width: .9rem; height: .9rem; border-radius: 50%;
+  background: var(--tx-danger); color: #FFFFFF; font: 700 .7rem/1 var(--tx-body);
+}
+.sq-wrapdisc .sq-hurt { position: absolute; top: -.2rem; left: -.25rem; }
+.sq-ban { display: inline-block; width: .6rem; height: .8rem; border-radius: .15rem; background: #E2564A; }
+.sq-wrapdisc .sq-ban { position: absolute; right: -.3rem; bottom: -.15rem; border: 1px solid #2A0F0C; }
+.sq-cardchip { font: 700 .6875rem/1 var(--tx-cond); color: var(--tx-coin); white-space: nowrap; }
+.sq-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.sq-side{display:flex;flex-direction:column;gap:10px;min-width:0}
-.sq-key{margin:0;font-size:12.5px;line-height:1.55;color:var(--dim)}
-.sq-key .sq-dot.still{display:inline-block;vertical-align:middle;margin:0 3px}
-.sq-key b{color:#C9D9CE;font-weight:600}
+/* -------------------------------------------------------------- the bar */
+.sq-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .5rem .75rem; flex-wrap: wrap; min-height: 2.75rem; }
+.sq-bar .act { display: flex; gap: .5rem; margin-left: auto; }
+.sq-bar .txg-btn { min-height: 2.625rem; }
+.sq-pair { margin: 0; flex: 1 1 12rem; min-width: 0; font-size: .875rem; color: var(--tx-muted); line-height: 1.3; }
+.sq-pair b { color: var(--tx-text); font-weight: 600; }
+.sq-pair i { display: block; font-style: normal; font-size: .8125rem; }
+.sq-cannot { display: flex; align-items: center; max-width: 16rem; font-size: .8125rem; line-height: 1.3; color: var(--tx-low); }
+.sq-bar .saved {
+  margin: 0; flex: 1; min-height: 2.625rem; display: flex; align-items: center; padding: 0 1rem;
+  border-radius: .625rem; background: var(--tx-sunk); color: var(--tx-muted); font-size: .9375rem; font-weight: 600;
+}
+.sq-bar.swapping { padding: .5rem .625rem; margin: 0 -.375rem; border-radius: .75rem; background: var(--tx-on); }
 
-.sq-summary{margin:0;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);min-height:22px}
-.sq-detail{padding:11px 13px;border-radius:13px;background:var(--card);border:1px solid var(--line2)}
-.sq-detail .row{display:flex;align-items:center;gap:11px}
-.sq-detail .row .sq-disc{width:40px;height:40px;font-size:16px;flex:none}
-.sq-detail .who{flex:1;min-width:0;display:flex;flex-direction:column}
-.sq-detail .who b{font-size:15px;font-weight:600;line-height:1.15}
-.sq-detail .who i{font-style:normal;font-size:12.5px;color:var(--dim);margin-top:1px}
-.sq-fit{flex:none;font-size:14px;font-weight:700;padding:4px 10px;border-radius:999px;
-  color:var(--lime);background:rgba(75,208,122,.13)}
-.sq-fit.off{color:var(--amber);background:rgba(233,180,76,.14)}
-.sq-detail p{margin:8px 0 0;font-size:13px;line-height:1.4;color:var(--amber)}
-.sq-detail p.level{color:var(--lime)}
-.sq-detail p.hint{color:var(--dim);margin-top:8px}
-.sq-facts{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:9px;font-size:12.5px;color:var(--dim)}
-.sq-facts .warnish{color:var(--amber)}
-.sq-facts .goodish{color:var(--lime)}
-.sq-legs{display:block;height:4px;border-radius:999px;background:rgba(255,255,255,.08);margin-top:7px;overflow:hidden}
-.sq-legs i{display:block;height:100%;border-radius:999px}
-.sq-legs.fresh i{background:var(--bright)}
-.sq-legs.ok i{background:#9FD17A}
-.sq-legs.tired i{background:var(--gold)}
-.sq-legs.spent i{background:#D65846}
-/* Injury is its OWN mark, never a full bar: a bar filled to 100% in red
-   read as a man at full fitness (Ola, chat 59). The bar now always shows
-   what his legs actually are; this says he cannot play. */
-.sq-ban{position:absolute;right:-6px;bottom:-4px;width:14px;height:18px;border-radius:3px;
-  background:#E2564A;color:#E2564A;font-size:0;line-height:0;border:1px solid #2A0F0C}
-.sq-hurt{position:absolute;top:-2px;left:-2px;width:14px;height:14px;border-radius:50%;
-  background:#D65846;color:#fff;font-size:11px;font-weight:700;line-height:14px;text-align:center;
-  box-shadow:0 0 0 2px #0A1A13}
-.sq-sub .sq-hurt{top:-3px;left:-3px}
-.sq-row .pos.hurt{color:#E79585}
-.sq-legstext.hurt{color:#E79585 !important}
-.sq-legstext{margin:5px 0 0 !important;font-size:12.5px;color:var(--dim) !important}
-/*
-  HIS CARDS (109). Lines, not chips: a chip row puts "×5 pending" and "×2
-  new" side by side, which is exactly the reading this is here to prevent.
-  One fact per line, at the same size as the legs line above it, so the
-  panel grows by about 34px and nothing moves sideways on a 320px phone.
-*/
-.sq-cards{margin-top:4px}
-.sq-cards p{margin:2px 0 0 !important;font-size:12.5px;color:var(--gold) !important}
-.sq-cards p.sq-cardnote{color:var(--dim) !important;font-size:11.5px;line-height:1.35}
-.sq-sanctions{list-style:none;margin:2px 0 0;padding:0}
-.sq-sanctions li{font-size:12.5px;color:#E79585}
-/* The square is a picture and the words beside it are the fact, so one of
-   the two is always hidden. Same rule as .tr-sr on the training screen. */
-.sq-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-/* The same four colours the details panel uses, shrunk to fit a shirt.
-   Stamina decides a team selection, so it belongs where the eye already
-   is -- on the pitch, on the bench and down the reserves (chat 58). */
-.sq-legs.tiny{width:34px;height:5px;margin-top:3px;background:rgba(255,255,255,.18)}
-.sq-sub .sq-legs.tiny{width:48px;height:5px;margin-top:2px}
-.sq-row .sq-legs.tiny{width:100%;max-width:140px;height:5px;margin-top:5px}
-.sq-kind{margin:9px 0 0 !important;font-size:12.5px;line-height:1.4;color:var(--dim) !important}
-.sq-kind b{color:var(--lime);margin-right:5px}
+/* ------------------------------------------------------------ list card */
+.sq-side {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: .5rem; padding: .875rem .75rem .75rem;
+  scroll-behavior: smooth;
+}
+@media (prefers-reduced-motion: reduce) { .sq-side { scroll-behavior: auto; } }
 
-/* two cards, side by side even at 375px: the whole point is reading across
-   them, so they stay in one row and the type shrinks instead of stacking */
-.sq-comparehead{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px}
-.sq-x{background:none;border:0;color:var(--lime);font-size:13.5px;font-weight:600;cursor:pointer;
-  font-family:inherit;padding:10px 6px;min-height:44px;min-width:44px}
-.sq-compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.sq-card{min-width:0;padding:9px 10px;border-radius:11px;background:rgba(255,255,255,.03);
-  border:1px solid var(--line)}
-.sq-card>b{display:block;font-size:14px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
-.sq-card .big{display:block;margin:4px 0 2px;font-size:26px;font-weight:700;line-height:1;color:var(--text)}
-.sq-card .big.better{color:var(--bright)}
-.sq-card small{display:block;font-size:12px;line-height:1.55;color:var(--dim)}
-.sq-card .sq-legs{margin-top:7px}
-.sq-card .sq-kind{margin:7px 0 0 !important}
-/* the one button on this panel, and it has to be unmissable on a phone:
-   what it does on the first line, what it will do to these two on the
-   second (Ola, chat 57) */
-/* the two men about to change places, above the button that does it */
-.sq-pair{margin:0 0 8px;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;
-  gap:4px 8px;font-size:13.5px;color:var(--dim);text-align:center}
-.sq-pair b{color:var(--text);font-weight:600}
-.sq-pair i{flex-basis:100%;font-style:normal;font-size:12px;color:var(--dim)}
-.sq-cannot{flex:1;display:flex;align-items:center;justify-content:center;min-height:46px;
-  padding:0 10px;font-size:12.5px;line-height:1.3;color:var(--amber);text-align:center}
-/* Carrying the swap it is a bar, not text floating over the pitch: solid
-   behind, edged and lifted, so the two names stay legible wherever the
-   page happens to be scrolled. */
-.sq-bar.swapping{padding:11px 12px 2px;margin:0 -12px;background:#070F0C;
-  border-top:1px solid var(--line2);border-radius:14px 14px 0 0;
-  box-shadow:0 -10px 24px rgba(0,0,0,.55)}
+.sq-warn, .sq-moved, .sq-err, .sq-flash, .sq-note {
+  margin: 0; padding: .55rem .75rem; border-radius: .625rem; font-size: .8125rem; line-height: 1.4;
+  background: var(--tx-panel2); border-left: 3px solid var(--tx-accent); color: var(--tx-text);
+}
+.sq-warn { border-left-color: var(--tx-low); }
+.sq-warn b { font-weight: 600; }
+.sq-moved, .sq-flash { border-left-color: var(--tx-good); }
+.sq-err { border-left-color: var(--tx-danger); background: rgba(225, 29, 72, .14); color: #FECDD3; }
+.sq-diff { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: .3rem; }
+.sq-diff li { font-size: .75rem; font-weight: 600; padding: .25rem .55rem; border-radius: 999px; color: #DDD6FE; background: var(--tx-on); }
 
-/* PLAYS AS: fourteen places in three rows that match the pitch -- the back
-   line, the middle, the front. Five to a row at 375px leaves each button
-   about 62px wide and 44px tall, which is a thumb; auto-fit rather than a
-   fixed five so a wider phone fills the row instead of leaving a gap.
-   The last row has four places and is deliberately left ragged: centring
-   it would put CF under CM and read as a column of related things. */
-.sq-plays{margin-top:11px}
-.sq-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-top:5px}
-.sq-pos{min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
-  padding:4px 2px;border-radius:9px;border:1px solid var(--line2);background:rgba(255,255,255,.03);
-  color:var(--text);cursor:pointer;font-family:inherit}
-.sq-pos b{font-size:12.5px;font-weight:700;letter-spacing:.3px;line-height:1}
-.sq-pos small{font-size:9.5px;line-height:1;color:var(--dim)}
-/* his own position is marked, not coloured: a wall of green said nothing */
-.sq-pos.own b{color:var(--lime)}
-.sq-pos.own small{color:var(--lime)}
-/* a place that costs him something says so in amber, and only then */
-.sq-pos.cost small{color:var(--gold)}
-.sq-pos.on{border-color:#55D98E;background:linear-gradient(180deg,#45C77F,#1C8552);opacity:1}
-.sq-pos.on b,.sq-pos.on small{color:#04140B}
-.sq-pos:disabled{cursor:default}
+.sq-summary { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: .8125rem; color: var(--tx-muted); line-height: 1.4; padding: 0 .25rem; }
+.sq-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--tx-low); flex: none; }
 
-.sq-seg{display:flex;gap:6px;margin-top:10px}
-/* the second row sits closer to the first: they are one control in two
-   halves, where he stands and what he does */
-.sq-told{margin-top:6px}
-.sq-told button{font-size:12.5px;padding:0 6px}
-.sq-seg button{flex:1;min-height:44px;border-radius:10px;font-size:13.5px;font-weight:600;cursor:pointer;
-  border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--text);font-family:inherit}
-.sq-seg button.on{border-color:#55D98E;color:#04140B;background:linear-gradient(180deg,#45C77F,#1C8552)}
-.sq-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.sq-lhead, .sq-lrow {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 2.4rem 1.8rem 2.6rem 3rem 1.6rem;
+  gap: .5rem; align-items: center;
+}
+.sq-lhead { padding: 0 .5rem; font-size: .75rem; font-weight: 600; color: var(--tx-muted); }
+.sq-group { padding: .5rem .5rem .15rem; display: flex; justify-content: space-between; }
+.sq-group span { color: var(--tx-accent); }
+.sq-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .125rem; }
+.sq-lrow {
+  width: 100%; min-height: 2.25rem; padding: .3rem .5rem; border: 0; border-radius: .5rem;
+  background: transparent; color: var(--tx-text); cursor: pointer; text-align: left;
+  font: 500 .875rem var(--tx-body);
+}
+.sq-lrow:hover { background: var(--tx-panel2); }
+.sq-lrow.on { background: var(--tx-on); box-shadow: inset 0 0 0 1px var(--tx-accent); }
+.sq-lrow.out .sq-lname > span:first-child { color: var(--tx-muted); }
+.sq-lslot { font: 700 .75rem/1 var(--tx-cond); color: var(--tx-accent); letter-spacing: .03em; }
+.sq-lslot.away { color: var(--tx-low); }
+.sq-lname { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.sq-lname > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-tag { flex: none; font: 700 .5625rem/1 var(--tx-cond); font-style: normal; letter-spacing: .05em; padding: .15rem .25rem; border-radius: .2rem; }
+.sq-tag.ret { color: #2A1405; background: var(--tx-low); }
+.sq-tag.loan { color: #04202E; background: var(--tx-good); }
+.sq-lpos, .sq-lage { font-size: .8125rem; color: var(--tx-muted); }
+.sq-lrt {
+  justify-self: start; display: inline-flex; align-items: baseline; gap: .2rem;
+  font: 700 .9375rem/1 var(--tx-body); background: none !important; box-shadow: none !important; color: var(--tx-text) !important;
+}
+.sq-lrt s, .sq-lrt small { font-size: .6875rem; font-weight: 600; color: var(--tx-muted); }
+.sq-lrt.b1 { color: #C4B5FD !important; }
+.sq-lmark { display: flex; align-items: center; gap: .2rem; justify-content: flex-end; }
+.sq-none { margin: 0; padding: 0 .5rem; font-size: .8125rem; color: var(--tx-muted); }
+.sq-key { margin: .5rem .25rem 0; font-size: .75rem; line-height: 1.5; color: var(--tx-muted); }
+.sq-key b { color: var(--tx-text); font-weight: 600; }
 
-.sq-benchhead{display:flex;align-items:baseline;justify-content:space-between;padding-top:2px}
-.sq-benchhead span:last-child{font-size:12.5px;color:var(--bright);font-weight:600}
-.sq-bench{display:flex;gap:8px;overflow-x:auto;padding:6px 0 4px}
-.sq-sub{flex:none;width:78px;min-height:44px;display:flex;flex-direction:column;align-items:center;gap:4px;
-  padding:9px 6px;border-radius:13px;background:var(--card);border:1px solid var(--line);color:var(--text);
-  cursor:pointer;font-family:inherit}
-.sq-sub.on{border-color:var(--lime)}
-.sq-sub.hurt{opacity:.55}
-.sq-sub .sq-disc{width:32px;height:32px;font-size:13.5px;box-shadow:none}
-.sq-sub .b1{box-shadow:inset 0 0 0 2px #55D98E}
-.sq-sub .b2{box-shadow:inset 0 0 0 2px #3C9163}
-.sq-sub .b3{box-shadow:inset 0 0 0 2px #6E7A64}
-.sq-none{margin:0;font-size:12px;color:var(--dim)}
+/* --------------------------------------------------- the man you tapped */
+.sq-detail { padding: .75rem .875rem; border-radius: .75rem; background: var(--tx-panel2); border: 1px solid var(--tx-rule); }
+.sq-detail .row { display: flex; align-items: center; gap: .7rem; }
+.sq-detail .row .sq-disc { width: 2.5rem; height: 2.5rem; font-size: 1rem; flex: none; box-shadow: none; }
+.sq-detail .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sq-detail .who b { font: 700 1.0625rem/1.15 var(--tx-cond); }
+.sq-detail .who i { font-style: normal; font-size: .8125rem; color: var(--tx-muted); margin-top: .1rem; }
+.sq-fit { flex: none; font: 700 .875rem/1 var(--tx-cond); padding: .3rem .6rem; border-radius: 999px; color: var(--tx-good); background: rgba(124, 196, 250, .14); }
+.sq-fit.off { color: var(--tx-low); background: rgba(251, 146, 60, .14); }
+.sq-detail p { margin: .5rem 0 0; font-size: .8125rem; line-height: 1.4; color: var(--tx-low); }
+.sq-detail p.level { color: var(--tx-good); }
+.sq-detail p.hint { color: var(--tx-muted); }
+.sq-detail p.hint a { color: #C4B5FD; }
+.sq-facts { display: flex; flex-wrap: wrap; gap: .25rem .6rem; margin-top: .55rem; font-size: .8125rem; color: var(--tx-muted); }
+.sq-facts .warnish { color: var(--tx-low); }
+.sq-facts .goodish { color: var(--tx-good); }
+.sq-detail > .sq-legs { margin-top: .45rem; }
+.sq-legstext { margin: .3rem 0 0 !important; font-size: .8125rem; color: var(--tx-muted) !important; }
+.sq-legstext.hurt { color: #FDA4AF !important; }
+.sq-cards { margin-top: .25rem; }
+.sq-cards p { margin: .125rem 0 0 !important; font-size: .8125rem; color: var(--tx-coin) !important; }
+.sq-cards p.sq-cardnote { color: var(--tx-muted) !important; font-size: .75rem; line-height: 1.35; }
+.sq-sanctions { list-style: none; margin: .125rem 0 0; padding: 0; }
+.sq-sanctions li { font-size: .8125rem; color: #FDA4AF; }
+.sq-kind { margin: .55rem 0 0 !important; font-size: .8125rem; line-height: 1.4; color: var(--tx-muted) !important; }
+.sq-kind b { color: var(--tx-accent); margin-right: .3rem; }
 
-.sq-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
-.sq-row{width:100%;min-height:52px;display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:11px;
-  background:var(--card);border:1px solid var(--line);color:var(--text);cursor:pointer;font-family:inherit;
-  text-align:left}
-.sq-row.on{border-color:var(--lime)}
-.sq-row .pos{flex:none;width:40px;font-size:12px;font-weight:700;letter-spacing:.5px;color:#9FBCAD}
-.sq-row .nm{flex:1;min-width:0;display:flex;flex-direction:column}
-.sq-row .nm span{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sq-row .nm small{font-size:12px;color:var(--dim)}
-.sq-row .rt{flex:none;font-size:15px;font-weight:700}
-.sq-row .rt small{font-size:11px;color:var(--dim);margin-left:4px;font-weight:600}
+.sq-comparehead { display: flex; align-items: center; justify-content: space-between; margin-bottom: .5rem; }
+.sq-lbl { font: 700 .75rem/1 var(--tx-cond); letter-spacing: .08em; color: var(--tx-muted); }
+.sq-x { background: none; border: 0; color: #C4B5FD; font: 600 .875rem var(--tx-body); cursor: pointer; min-height: 2.25rem; padding: 0 .4rem; }
+.sq-compare { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.sq-card { min-width: 0; padding: .6rem .7rem; border-radius: .625rem; background: var(--tx-panel); border: 1px solid var(--tx-rule); }
+.sq-card > b { display: block; font: 700 .9375rem/1.2 var(--tx-cond); overflow-wrap: anywhere; }
+.sq-card .big { display: block; margin: .25rem 0 .125rem; font: 700 1.625rem/1 var(--tx-cond); }
+.sq-card .big.better { color: var(--tx-good); }
+.sq-card small { display: block; font-size: .75rem; line-height: 1.55; color: var(--tx-muted); }
+.sq-card .sq-legs { margin-top: .45rem; }
 
-.sq-diff{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px}
-.sq-diff li{font-size:12.5px;font-weight:600;padding:5px 10px;border-radius:999px;
-  color:var(--lime);background:rgba(75,208,122,.12);border:1px solid rgba(75,208,122,.26)}
+/* PLAYS AS: fourteen places in three rows that match the pitch */
+.sq-plays { margin-top: .7rem; }
+.sq-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .3rem; margin-top: .35rem; }
+.sq-pos {
+  min-height: 2.5rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem;
+  padding: .25rem .125rem; border-radius: .5rem; border: 1px solid var(--tx-rule); background: var(--tx-panel);
+  color: var(--tx-text); cursor: pointer; font-family: inherit;
+}
+.sq-pos:hover:not(:disabled) { border-color: var(--tx-accent); }
+.sq-pos b { font: 700 .8125rem/1 var(--tx-cond); letter-spacing: .02em; }
+.sq-pos small { font-size: .625rem; line-height: 1; color: var(--tx-muted); }
+.sq-pos.own b, .sq-pos.own small { color: var(--tx-good); }
+.sq-pos.cost small { color: var(--tx-low); }
+.sq-pos.on { border-color: transparent; background: var(--tx-hi); }
+.sq-pos.on b, .sq-pos.on small { color: #FFFFFF; }
+.sq-pos:disabled { cursor: default; }
 
-/* clear of the fixed bottom navigation: at bottom:0 the buttons sat behind
-   it and the last of the changes was unreadable */
-.sq-bar{position:sticky;bottom:calc(73px + env(safe-area-inset-bottom, 0px));padding:10px 0 0;
-  background:linear-gradient(180deg,transparent,var(--bg) 22%)}
-.sq-bar .act{display:flex;gap:10px}
-.sq-btn{min-height:46px;padding:13px 16px;border-radius:12px;font-size:14.5px;font-weight:600;cursor:pointer;
-  border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--text);text-decoration:none;
-  display:inline-flex;align-items:center;justify-content:center;font-family:inherit}
-.sq-btn.sm{min-height:44px;padding:11px 14px;font-size:13.5px}
-.sq-btn.go{flex:1;border-color:#55D98E;background:linear-gradient(180deg,#45C77F,#1C8552);color:#04140B;font-weight:700;font-size:15px}
-/* a tap that is about to turn bids down says so before it does (108) */
-.sq-btn.warn{border-color:var(--amber);color:var(--amber)}
-.sq-btn:disabled{opacity:.5;cursor:default}
-.sq-bar .saved{margin:0;text-align:center;font-size:13px;color:var(--dim);min-height:46px;display:flex;
-  align-items:center;justify-content:center}
+.sq-seg { display: flex; gap: .25rem; margin-top: .6rem; padding: .2rem; border-radius: .625rem; background: var(--tx-sunk); }
+.sq-told { margin-top: .35rem; }
+.sq-seg button {
+  flex: 1; min-height: 2.25rem; border: 0; border-radius: .5rem; background: transparent; color: var(--tx-text);
+  font: 600 .8125rem var(--tx-body); cursor: pointer; padding: 0 .3rem;
+}
+.sq-seg button.on { background: var(--tx-hi); color: #FFFFFF; }
+.sq-seg button:disabled { opacity: .5; cursor: default; }
+.sq-acts { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .55rem; }
+.sq-btn {
+  min-height: 2.25rem; padding: 0 .75rem; border-radius: .5rem; border: 1px solid var(--tx-rule);
+  background: var(--tx-panel); color: var(--tx-text); font: 600 .8125rem var(--tx-body); cursor: pointer;
+}
+.sq-btn:hover:not(:disabled) { background: var(--tx-on); }
+.sq-btn.warn { border-color: var(--tx-low); color: var(--tx-low); }
+.sq-btn:disabled { opacity: .5; cursor: default; }
 
-.sq-skel{height:120px;border-radius:14px;background:linear-gradient(90deg,#0B1411,#13211B,#0B1411);
-  background-size:200% 100%;animation:sqs 1.3s linear infinite}
-.sq-skel.tall{height:360px}
-@keyframes sqs{0%{background-position:200% 0}100%{background-position:-200% 0}}
+/* --------------------------------------------------------------- loading */
+.sq-skel { border-radius: 1rem; background: linear-gradient(90deg, var(--tx-panel), var(--tx-panel2), var(--tx-panel)); background-size: 200% 100%; animation: sqs 1.3s linear infinite; }
+@keyframes sqs { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .sq-skel { animation: none; } }
 
-@media (min-width:1024px){
-  .sq-wrap{padding:20px 24px 28px;gap:12px}
-  .sq-head h1{font-size:26px}
-  .sq-head p{font-size:13px}
-  .sq-body{flex-direction:row;align-items:flex-start;gap:16px}
-  .sq-pitch{flex:1 1 0;min-width:0;height:var(--pitchwide,620px);border-radius:18px;position:sticky;top:16px}
-  .sq-pitch .circle{width:168px;height:168px;margin:-84px 0 0 -84px}
-  .sq-man{width:100px;height:52px}
-  .sq-under{width:100px}
-  .sq-man .sq-disc{width:46px;height:46px;font-size:18px}
-  .sq-nm{font-size:14px;max-width:100px}
-  .sq-sl{font-size:12px}
-  .sq-side{flex:none;width:380px}
-  .sq-bench{flex-wrap:wrap;overflow:visible}
-  /* static here: a sticky bar is pinned to the foot of a tall page, which on
-     a wide screen means pinned on top of the substitutes beside the pitch */
-  .sq-bar{position:static;background:none;padding-top:4px}
-  .sq-bar .act{justify-content:flex-end}
-  .sq-btn.go{flex:none;padding:13px 26px}
+/* A phone held sideways: the pitch is under 200px tall, so the men are
+   drawn a size smaller and five in a line still clear one another. */
+@media (max-height: 480px) {
+  .sq-disc { width: 1.75rem; height: 1.75rem; font-size: .8125rem; }
+  .sq-nm { font-size: .625rem; padding: .1rem .3rem; }
+  .sq-nm i { font-size: .5rem; }
+  .sq-legs.tiny { width: 1.8rem; height: .18rem; }
+  .sq-controls .txg-seg > button { min-height: 1.85rem; }
+}
+
+/* A desktop window narrower than a phone held sideways: one column, the
+   pitch at full width and the page scrolling as a whole. */
+@media (max-width: 720px) {
+  main.sq { height: auto; min-height: 100dvh; }
+  .sq-body { grid-template-columns: minmax(0, 1fr); }
+  .sq-pitchbox { container-type: inline-size; }
+  .sq-pitch { width: 100%; }
+  .sq-side { overflow: visible; }
 }
 `

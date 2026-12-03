@@ -116,282 +116,330 @@ export default function AcademyScreen({
   const focusFull = focusUsed >= slots
   const busy = busyId !== null
 
+  /** which boy's swap drawer is open (113): one at a time, under his row */
+  const [swapOpen, setSwapOpen] = useState<string | null>(null)
+
   return (
-    <main className="ac">
+    <main className="txg ac">
       <style>{css}</style>
-      <p className="ac-top">
-        <a href="/dashboard">&larr; Back to your club</a>
-      </p>
 
-      <h1 className="ac-title">Academy</h1>
-      <p className="ac-sub">{clubName}</p>
+      <header className="txg-head">
+        <div className="ac-headtext">
+          <h1 className="txg-title">Academy</h1>
+          <p className="txg-sub">{clubName} &middot; Your boys: who they are now and what they might become.</p>
+        </div>
+        <div className="txg-headside ac-stats">
+          <span className="txg-pill">
+            <span><b>{prospects.length}</b> / {ACADEMY_CAP} places</span>
+          </span>
+          <span className="txg-pill">
+            <span>Focus <b>{focusUsed}</b> / {slots}</span>
+          </span>
+          <span className={`txg-pill${squadFull ? ' warn' : ''}`}>
+            <span>Senior squad <b>{squad}</b> / {squadCap}</span>
+          </span>
+        </div>
+      </header>
 
-      <div className="ac-stats">
-        <span>
-          <b>
-            {prospects.length}
-            <i>/{ACADEMY_CAP}</i>
-          </b>
-          <small>places</small>
-        </span>
-        <span>
-          <b>
-            {focusUsed}
-            <i>/{slots}</i>
-          </b>
-          <small>focus</small>
-        </span>
-        <span className={squadFull ? 'warn' : ''}>
-          <b>
-            {squad}
-            <i>/{squadCap}</i>
-          </b>
-          <small>senior squad</small>
-        </span>
-      </div>
+      <section className={`txg-card ac-card${outgoing.length > 0 ? ' swaps' : ''}`} aria-label="Academy players">
+        {banner && <p className="ac-banner">{banner}</p>}
+        {error && <p className="ac-err" role="alert">{error}</p>}
+        {flash && <p className="ac-flash" role="status">{flash}</p>}
 
-      {banner && <p className="ac-banner">{banner}</p>}
-      {error && <p className="ac-err">{error}</p>}
-      {flash && <p className="ac-flash">{flash}</p>}
-
-      {loading ? (
-        <p className="ac-empty">Reading your academy…</p>
-      ) : prospects.length === 0 ? (
-        <p className="ac-empty">
-          Nobody is in your academy yet. {INTAKE} prospects arrive at every rollover, while
-          there is room for them{nextIntakeAt ? `, so yours are due ${whenIntake(nextIntakeAt)}` : ''}.
-        </p>
-      ) : (
-        <ul className="ac-list">
-          {prospects.map((p) => {
-            const last = inFinalSeason(p.age)
-            const on = Boolean(p.training_focus)
-            const thisBusy = busyId === p.id
-            const armed = armedRelease === p.id
-            return (
-              <li key={p.id} className={`ac-row${on ? ' on' : ''}`}>
-                <div className="ac-rowtop">
-                  <span className={`ac-pos${on ? ' on' : ''}`}>{p.position}</span>
-                  <span className="ac-who">
-                    <span className="ac-nm">{p.name}</span>
-                    <small className="ac-dim">
-                      {p.age ?? '—'} yrs{p.profile ? ` · ${p.profile}` : ''}
-                    </small>
-                  </span>
-                  <span className="ac-rate">
-                    <b>
-                      {p.overall_rating}
-                      <i>OVR</i>
-                    </b>
-                    <b className="pot">
-                      {p.potential_rating ?? p.overall_rating}
-                      <i>POT</i>
-                    </b>
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={on}
-                    aria-label={`Training focus for ${p.name}`}
-                    className={`ac-sw${on ? ' on' : ''}${thisBusy ? ' saving' : ''}`}
-                    disabled={busy || (!on && focusFull)}
-                    onClick={() => {
-                      setArmedRelease(null)
-                      onFocus(p.id, !on)
-                    }}
-                  >
-                    <i />
-                  </button>
-                </div>
-
-                {last && (
-                  <p className="ac-warn">
-                    Last season here. He leaves at {LEAVE_AT_AGE} unless you promote him.
-                  </p>
-                )}
-
-                <div className="ac-acts">
-                  <button
-                    type="button"
-                    className="ac-btn up"
-                    disabled={busy || squadFull}
-                    onClick={() => {
-                      setArmedRelease(null)
-                      onPromote(p.id)
-                    }}
-                  >
-                    {thisBusy ? 'Working…' : squadFull ? 'Squad full' : 'Promote'}
-                  </button>
-                  <button
-                    type="button"
-                    className={`ac-btn out${armed ? ' armed' : ''}`}
-                    disabled={busy}
-                    onClick={() => {
-                      if (armed) {
-                        setArmedRelease(null)
-                        onRelease(p.id)
-                      } else {
-                        setArmedRelease(p.id)
-                      }
-                    }}
-                  >
-                    {armed ? 'Release him?' : 'Release'}
-                  </button>
-                </div>
-
-                {/**
-                  * SWAP HIM IN FOR SOMEBODY (113).
-                  *
-                  * One out, one in, one transaction. It is here rather than
-                  * beside Promote because it is the answer to a different
-                  * question: Promote asks "is there room?", and at 18
-                  * players or at 28 there is not — but a SWAP keeps the
-                  * number exactly where it is, which is why a club at the
-                  * floor can do this and cannot sell first and promote
-                  * after.
-                  */}
-                {outgoing.length > 0 && (
-                  <div className="ac-swap">
-                    <label htmlFor={`swap-${p.id}`}>Or swap him in for</label>
-                    <div className="ac-swaprow">
-                      <select
-                        id={`swap-${p.id}`}
-                        className="ac-sel"
-                        disabled={busy}
-                        value={swapFor[p.id] ?? ''}
-                        onChange={(e) =>
-                          setSwapFor({ ...swapFor, [p.id]: e.target.value })}
-                      >
-                        <option value="">choose a player…</option>
-                        {outgoing.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.name} · {o.position} · {o.overall_rating}
-                          </option>
-                        ))}
-                      </select>
+        {loading ? (
+          <p className="ac-empty">Reading your academy…</p>
+        ) : prospects.length === 0 ? (
+          <div className="ac-none">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2 9l10 5 10-5-10-5ZM6 11v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5" /></svg>
+            <p className="ac-empty">
+              Nobody is in your academy yet. {INTAKE} prospects arrive at every rollover, while
+              there is room for them{nextIntakeAt ? `, so yours are due ${whenIntake(nextIntakeAt)}` : ''}.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="ac-row ac-th" aria-hidden="true">
+              <span>Player</span><span>Pos</span><span>Age</span><span>Now &rarr; potential</span><span>Training place</span><span />
+            </div>
+            <ul className="ac-list">
+              {prospects.map((p) => {
+                const last = inFinalSeason(p.age)
+                const on = Boolean(p.training_focus)
+                const thisBusy = busyId === p.id
+                const armed = armedRelease === p.id
+                const open = swapOpen === p.id
+                const pot = p.potential_rating ?? p.overall_rating
+                // the bar runs from the engine's floor of 40 to his ceiling
+                const nowW = pot > 40 ? Math.max(4, Math.min(100, ((p.overall_rating - 40) / (pot - 40)) * 100)) : 100
+                return (
+                  <li key={p.id} className={`ac-item${on ? ' on' : ''}${armed ? ' armed' : ''}`}>
+                    <div className="ac-row">
+                      <span className="ac-who">
+                        <span className="ac-nm">
+                          <span className="ac-name">{p.name}</span>
+                          {/* about the BOY: he ages out at the next rollover */}
+                          {last && <span className="ac-last">Last season here</span>}
+                        </span>
+                        <small>
+                          {last
+                            ? `He leaves at ${LEAVE_AT_AGE} unless you promote him.`
+                            : p.profile ?? 'Prospect'}
+                        </small>
+                      </span>
+                      <span className="ac-pos">{p.position}</span>
+                      <span className="ac-age">{p.age ?? '—'}</span>
+                      <span className="ac-rate" aria-label={`${p.overall_rating} now, potential ${pot}`}>
+                        <b>{p.overall_rating}</b>
+                        <span className="ac-bar"><i style={{ width: `${nowW.toFixed(0)}%` }} /></span>
+                        <span className="ac-pot">{pot}</span>
+                      </span>
                       <button
                         type="button"
-                        className="ac-btn swap"
-                        disabled={busy || !swapFor[p.id]}
+                        role="switch"
+                        aria-checked={on}
+                        aria-label={`Training focus for ${p.name}`}
+                        className={`ac-fb${on ? ' on' : ''}${thisBusy ? ' saving' : ''}`}
+                        disabled={busy || (!on && focusFull)}
                         onClick={() => {
-                          const out = swapFor[p.id]
-                          if (!out) return
                           setArmedRelease(null)
-                          onReplace?.(p.id, out)
+                          onFocus(p.id, !on)
                         }}
                       >
-                        Swap
+                        {on ? 'On a focus place' : focusFull ? 'No place free' : 'Put on focus'}
                       </button>
+                      <span className="ac-acts">
+                        <button
+                          type="button"
+                          className="ac-btn up"
+                          disabled={busy || squadFull}
+                          onClick={() => {
+                            setArmedRelease(null)
+                            onPromote(p.id)
+                          }}
+                        >
+                          {thisBusy ? 'Working…' : squadFull ? 'Squad full' : 'Promote'}
+                        </button>
+                        {/* RELEASE ASKS TWICE: one tap arms it, the next does it */}
+                        <button
+                          type="button"
+                          className={`ac-btn out${armed ? ' armed' : ''}`}
+                          disabled={busy}
+                          onClick={() => {
+                            if (armed) {
+                              setArmedRelease(null)
+                              onRelease(p.id)
+                            } else {
+                              setArmedRelease(p.id)
+                            }
+                          }}
+                        >
+                          {armed ? 'Release him?' : 'Release'}
+                        </button>
+                        {outgoing.length > 0 && (
+                          <button
+                            type="button"
+                            className={`ac-btn more${open ? ' on' : ''}`}
+                            aria-expanded={open}
+                            aria-controls={`swapbox-${p.id}`}
+                            aria-label={`Swap ${p.name} in for a senior player`}
+                            title="Swap him in for a senior player"
+                            disabled={busy}
+                            onClick={() => {
+                              setArmedRelease(null)
+                              setSwapOpen(open ? null : p.id)
+                            }}
+                          >
+                            &#8644;
+                          </button>
+                        )}
+                      </span>
                     </div>
-                    <p className="ac-swapnote">
-                      The player you choose goes to the market for his value,
-                      and {p.name} takes his place. Your squad stays the same
-                      size.
-                    </p>
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
 
-      {nextIntakeAt && prospects.length > 0 && (
-        <p className="ac-next">
-          Your next {INTAKE} arrive {whenIntake(nextIntakeAt)}
-          {prospects.length >= ACADEMY_CAP
-            ? ' \u2014 but your academy is full, so none of them will join unless you make room.'
-            : prospects.length + INTAKE > ACADEMY_CAP
-              ? ` \u2014 and only ${ACADEMY_CAP - prospects.length} of them will fit.`
-              : '.'}
-        </p>
-      )}
+                    {/**
+                      * SWAP HIM IN FOR SOMEBODY (113).
+                      *
+                      * One out, one in, one transaction. Promote asks "is there
+                      * room?", and at 18 players or at 28 there is not -- but a
+                      * SWAP keeps the number exactly where it is, which is why a
+                      * club at the floor can do this and cannot sell first and
+                      * promote after. It opens under the row it belongs to.
+                      */}
+                    {outgoing.length > 0 && open && (
+                      <div className="ac-swap" id={`swapbox-${p.id}`}>
+                        <label htmlFor={`swap-${p.id}`}>Or swap him in for</label>
+                        <select
+                          id={`swap-${p.id}`}
+                          className="ac-sel"
+                          disabled={busy}
+                          value={swapFor[p.id] ?? ''}
+                          onChange={(e) => setSwapFor({ ...swapFor, [p.id]: e.target.value })}
+                        >
+                          <option value="">choose a player…</option>
+                          {outgoing.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.name} · {o.position} · {o.overall_rating}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="ac-btn swap"
+                          disabled={busy || !swapFor[p.id]}
+                          onClick={() => {
+                            const out = swapFor[p.id]
+                            if (!out) return
+                            setArmedRelease(null)
+                            onReplace?.(p.id, out)
+                          }}
+                        >
+                          Swap
+                        </button>
+                        <p className="ac-swapnote">
+                          The player you choose goes to the market for his value, and {p.name} takes
+                          his place. Your squad stays the same size.
+                        </p>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </>
+        )}
 
-      <p className="ac-foot">
-        A promoted player joins your senior squad as a reserve and is worth nothing to sell until
-        he has played and seen out a full season with you. A boy who is not promoted leaves at{' '}
-        {LEAVE_AT_AGE}; his last season here is the one at {FINAL_SEASON_AGE}. Prospects share your
-        club&rsquo;s training-focus places with the first team.
-      </p>
+        <div className="ac-footer">
+          {nextIntakeAt && prospects.length > 0 && (
+            <p className="ac-next">
+              Your next {INTAKE} arrive {whenIntake(nextIntakeAt)}
+              {prospects.length >= ACADEMY_CAP
+                ? ' — but your academy is full, so none of them will join unless you make room.'
+                : prospects.length + INTAKE > ACADEMY_CAP
+                  ? ` — and only ${ACADEMY_CAP - prospects.length} of them will fit.`
+                  : '.'}
+            </p>
+          )}
+          <p className="ac-foot">
+            Release asks twice: it removes the boy for good. Promotion is refused once the senior
+            squad has {squadCap}. A promoted player joins your senior squad as a reserve and is worth
+            nothing to sell until he has played and seen out a full season with you. A boy who is not
+            promoted leaves at {LEAVE_AT_AGE}; his last season here is the one at {FINAL_SEASON_AGE}.
+            Prospects share your club&rsquo;s training-focus places with the first team.
+          </p>
+        </div>
+      </section>
     </main>
   )
 }
 
 const css = `
-.ac{--bg:#050A08;--card:#0B1411;--line:rgba(255,255,255,.075);--line2:rgba(255,255,255,.14);
-  --bright:#4BD07A;--lime:#7BE39F;--gold:#E9B44C;--amber:#F2CB85;--red:#E0714F;
-  --text:#EAF2EC;--dim:#87A296;
-  max-width:560px;margin:0 auto;padding:12px 14px 40px;background:var(--bg);color:var(--text);
-  font-family:'Barlow Semi Condensed',system-ui,Arial,sans-serif;min-height:100vh}
+/* ==========================================================================
+   Academy, Night, landscape (December 2026). One card: the boys in a table,
+   now against potential, their training place, and promote or release on
+   the row. A swap opens under the row it belongs to.
+   ========================================================================== */
+main.ac { height: 100dvh; display: flex; flex-direction: column; gap: .75rem; }
+main.ac .txg-head { margin-bottom: 0; flex: none; }
+.ac-headtext { min-width: 0; }
+.ac-headtext .txg-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-stats { flex: none; flex-wrap: nowrap; }
+.ac-stats .txg-pill { white-space: nowrap; }
+.ac-stats .txg-pill b { font-weight: 700; }
+.ac-stats .txg-pill.warn { color: var(--tx-low); border-color: rgba(251, 146, 60, .5); }
 
-.ac-top{margin:0 0 14px;font-size:14px}
-.ac-top a{color:var(--dim);text-decoration:none}
+.ac-card { --ac-acts: 14rem; }
+.ac-card.swaps { --ac-acts: 17rem; }
+.ac-card { flex: 1; min-height: 14rem; display: flex; flex-direction: column; padding: .625rem .625rem .5rem; }
+.ac-banner, .ac-err, .ac-flash { flex: none; margin: 0 .25rem .5rem; padding: .45rem .75rem; border-radius: .625rem; font-size: .8125rem; line-height: 1.4; }
+.ac-banner { background: rgba(250, 204, 21, .08); border-left: 3px solid var(--tx-coin); color: #FDE68A; }
+.ac-err { background: rgba(225, 29, 72, .14); border-left: 3px solid var(--tx-danger); color: #FECDD3; }
+.ac-flash { background: rgba(124, 196, 250, .12); border-left: 3px solid var(--tx-good); color: #D6ECFD; }
+.ac-empty { margin: .5rem; color: var(--tx-muted); font-size: .9375rem; line-height: 1.45; }
+.ac-none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; max-width: 30rem; margin: 0 auto; }
+.ac-none svg { width: 2.75rem; height: 2.75rem; fill: none; stroke: var(--tx-accent); stroke-width: 1.5; stroke-linejoin: round; }
 
-.ac-title{font-size:30px;line-height:1;margin:0 0 2px;font-weight:700;letter-spacing:.01em}
-.ac-sub{margin:0 0 14px;color:var(--dim);font-size:14px}
+.ac-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 2.75rem 2.25rem 9rem 8.5rem var(--ac-acts);
+  gap: .75rem; align-items: center; padding: .55rem .75rem; font-size: .9375rem;
+}
+.ac-th { flex: none; padding-top: .2rem; padding-bottom: .25rem; font-size: .75rem; font-weight: 600; color: var(--tx-muted); }
+.ac-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
+.ac-item { border-radius: .75rem; }
+.ac-item:nth-child(odd) { background: var(--tx-panel2); }
+.ac-item.on { background: #2E2452; }
+.ac-item.armed { background: #3A1424; }
+.ac-who { min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
+.ac-nm { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.ac-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-who small { font-size: .75rem; color: var(--tx-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-last {
+  flex: none; font: 700 .6875rem/1 var(--tx-cond); letter-spacing: .05em; text-transform: uppercase;
+  padding: .25rem .375rem; border-radius: .25rem; background: var(--tx-low); color: #1A0E04;
+}
+.ac-pos, .ac-age { font-size: .875rem; color: var(--tx-muted); }
+.ac-rate { display: flex; align-items: center; gap: .5rem; }
+.ac-rate b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.ac-bar { flex: 1; height: .375rem; border-radius: .2rem; background: var(--tx-sunk); overflow: hidden; }
+.ac-bar i { display: block; height: 100%; background: var(--tx-accent); border-radius: .2rem; }
+.ac-pot { color: var(--tx-good); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ac-fb {
+  justify-self: start; min-height: 2.25rem; padding: 0 .75rem; border-radius: 999px; border: 1px solid #4A4870;
+  background: transparent; color: var(--tx-text); font: 700 .8125rem var(--tx-body); cursor: pointer; white-space: nowrap;
+}
+.ac-fb:hover:not(:disabled) { border-color: var(--tx-accent); }
+.ac-fb.on { background: rgba(124, 196, 250, .14); border-color: rgba(124, 196, 250, .55); color: var(--tx-good); }
+.ac-fb:disabled { color: var(--tx-muted); cursor: default; }
+.ac-fb.on:disabled { color: var(--tx-good); opacity: .7; }
+.ac-fb.saving { opacity: .6; }
 
-.ac-stats{display:flex;gap:8px;margin:0 0 16px}
-.ac-stats span{flex:1;background:var(--card);border:1px solid var(--line);border-radius:10px;
-  padding:8px 10px;display:flex;flex-direction:column;gap:2px}
-.ac-stats b{font-size:19px;font-weight:700;line-height:1}
-.ac-stats b i{font-style:normal;font-size:12px;color:var(--dim);font-weight:600}
-.ac-stats small{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
-.ac-stats .warn b{color:var(--amber)}
+.ac-acts { display: flex; gap: .5rem; justify-content: flex-end; }
+.ac-btn {
+  min-height: 2.375rem; padding: 0 .875rem; border-radius: .625rem; border: 1px solid transparent;
+  font: 700 .875rem var(--tx-body); cursor: pointer; white-space: nowrap;
+}
+.ac-btn.up { background: var(--tx-hi); color: #FFFFFF; }
+.ac-btn.up:disabled { background: var(--tx-sunk); color: var(--tx-muted); cursor: default; }
+.ac-btn.out { background: transparent; color: var(--tx-text); border-color: #4A4870; }
+.ac-btn.out:hover:not(:disabled) { border-color: var(--tx-danger); }
+.ac-btn.out.armed { background: var(--tx-danger); border-color: var(--tx-danger); color: #FFFFFF; }
+.ac-btn.more { width: 2.375rem; padding: 0; background: transparent; color: var(--tx-text); border-color: #4A4870; font-size: 1.05rem; }
+.ac-btn.more.on { background: var(--tx-on); border-color: var(--tx-accent); color: var(--tx-accent); }
+.ac-btn.swap { background: var(--tx-hi); color: #FFFFFF; }
+.ac-btn:disabled { opacity: .55; cursor: default; }
+.ac-btn.up:disabled { opacity: 1; }
 
-.ac-banner{background:rgba(233,180,76,.1);border:1px dashed rgba(233,180,76,.45);
-  color:var(--amber);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.45;
-  margin:0 0 12px}
+.ac-swap {
+  display: grid; grid-template-columns: auto minmax(0, 16rem) auto minmax(0, 1fr); gap: .5rem .75rem; align-items: center;
+  justify-content: start; margin: 0 .75rem .6rem; padding: .55rem .75rem; border-radius: .625rem; background: var(--tx-sunk);
+}
+.ac-swap label { font-size: .8125rem; font-weight: 600; color: var(--tx-text); }
+.ac-sel {
+  min-height: 2.375rem; padding: 0 .6rem; border-radius: .5rem; border: 1px solid var(--tx-rule);
+  background: var(--tx-panel); color: var(--tx-text); font: 600 .8125rem var(--tx-body);
+}
+.ac-swapnote { margin: 0; font-size: .75rem; line-height: 1.4; color: var(--tx-muted); }
 
-.ac-err{background:rgba(224,113,79,.12);border:1px solid rgba(224,113,79,.4);color:#F3B9A5;
-  border-radius:8px;padding:8px 10px;font-size:14px;margin:0 0 12px}
-.ac-flash{background:rgba(75,208,122,.1);border:1px solid rgba(75,208,122,.35);color:var(--lime);
-  border-radius:8px;padding:8px 10px;font-size:14px;margin:0 0 12px}
-.ac-empty{color:var(--dim);font-size:15px;line-height:1.5;margin:18px 0}
+.ac-footer { flex: none; padding: .5rem .75rem 0; display: flex; flex-direction: column; gap: .25rem; }
+.ac-next { margin: 0; font-size: .8125rem; font-weight: 600; color: var(--tx-accent); }
+.ac-foot { margin: 0; font-size: .75rem; line-height: 1.45; color: var(--tx-muted); }
 
-.ac-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
-.ac-row{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 11px}
-.ac-row.on{border-color:rgba(75,208,122,.4)}
+/* A phone held sideways: the narrow columns give up a little. */
+@media (max-width: 1000px) {
+  .ac-row { grid-template-columns: minmax(0, 1fr) 2.25rem 1.75rem 7.5rem 7.75rem var(--ac-acts); gap: .6rem; }
+  .ac-swap { grid-template-columns: auto minmax(0, 14rem) auto; }
+  .ac-swapnote { grid-column: 1 / -1; }
+  .ac-headtext .txg-sub { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
 
-.ac-rowtop{display:flex;align-items:center;gap:9px}
-.ac-pos{flex:0 0 38px;text-align:center;font-size:12px;font-weight:700;letter-spacing:.04em;
-  border:1px solid var(--line2);border-radius:6px;padding:3px 0;color:var(--dim)}
-.ac-pos.on{color:var(--bright);border-color:rgba(75,208,122,.5)}
-.ac-who{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
-.ac-nm{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ac-dim{color:var(--dim);font-size:12px}
-
-.ac-rate{display:flex;flex-direction:column;align-items:flex-end;gap:1px;flex:0 0 auto}
-.ac-rate b{font-size:16px;font-weight:700;line-height:1.05}
-.ac-rate b i{font-style:normal;font-size:9px;color:var(--dim);margin-left:3px;letter-spacing:.06em}
-.ac-rate .pot{color:var(--gold);font-size:13px}
-
-.ac-sw{flex:0 0 auto;width:42px;height:24px;border-radius:999px;border:1px solid var(--line2);
-  background:#121C18;position:relative;cursor:pointer;padding:0}
-.ac-sw i{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
-  background:var(--dim);transition:left .13s ease,background .13s ease}
-.ac-sw.on{border-color:rgba(75,208,122,.6);background:rgba(75,208,122,.18)}
-.ac-sw.on i{left:21px;background:var(--bright)}
-.ac-sw:disabled{opacity:.45;cursor:default}
-.ac-sw.saving i{background:var(--amber)}
-
-.ac-warn{margin:8px 0 0;font-size:13px;color:var(--amber);line-height:1.4}
-
-.ac-acts{display:flex;gap:8px;margin:9px 0 0}
-.ac-btn{flex:1;padding:9px 0;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;
-  font-family:inherit;border:1px solid var(--line2);background:#121C18;color:var(--text)}
-.ac-btn.up{border-color:rgba(75,208,122,.5);color:var(--lime)}
-.ac-btn.out{color:var(--dim)}
-.ac-btn.out.armed{border-color:rgba(224,113,79,.65);color:var(--red);background:rgba(224,113,79,.12)}
-.ac-btn:disabled{opacity:.45;cursor:default}
-.ac-swap{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
-.ac-swap label{display:block;font-size:12px;color:var(--dim);margin-bottom:5px}
-.ac-swaprow{display:flex;gap:7px;align-items:stretch}
-.ac-sel{flex:1;min-width:0;min-height:40px;padding:0 8px;border-radius:8px;
-  border:1px solid var(--line);background:var(--card);color:inherit;font-size:14px}
-.ac-btn.swap{flex:0 0 auto;padding:0 16px;min-height:40px}
-.ac-swapnote{margin:6px 0 0;font-size:11.5px;line-height:1.35;color:var(--dim)}
-
-.ac-next{margin:14px 0 0;font-size:13px;line-height:1.5;color:var(--lime)}
-
-.ac-foot{margin:20px 0 0;font-size:13px;line-height:1.5;color:var(--dim)}
+/* A desktop window narrower than a phone held sideways: rows stack. */
+@media (max-width: 720px) {
+  main.ac { height: auto; min-height: 100dvh; }
+  main.ac .txg-head { flex-wrap: wrap; }
+  .ac-stats { flex-wrap: wrap; }
+  .ac-list { overflow: visible; }
+  .ac-th { display: none; }
+  .ac-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .ac-pos, .ac-age { display: none; }
+  .ac-acts { grid-column: 1 / -1; justify-content: flex-start; }
+  .ac-swap { grid-template-columns: minmax(0, 1fr); }
+}
 `

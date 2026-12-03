@@ -59,12 +59,12 @@ const CSS = `
   width: 100%; max-width: 21rem;
   max-height: calc(100dvh - 2rem);
   overflow: hidden;
-  background: #132019;
-  border: 1px solid #26372D;
-  border-top: 3px solid #E9A13B;
+  background: #1B1A2E;
+  border: 1px solid #34334D;
+  border-top: 3px solid #A78BFA;
   border-radius: 10px;
   box-shadow: 0 18px 50px rgba(0,0,0,0.55);
-  color: #EDE7D9;
+  color: #F1F0F7;
   font-family: 'Barlow', system-ui, sans-serif;
 }
 .ce-adp-head {
@@ -79,7 +79,7 @@ const CSS = `
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-size: 0.6rem; font-weight: 700; letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: #0B1712; background: #E9A13B;
+  color: #0D0B1E; background: #A78BFA;
   border-radius: 3px; padding: 0.1rem 0.35rem;
 }
 .ce-adp-name {
@@ -87,7 +87,7 @@ const CSS = `
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-size: 1.3rem; font-weight: 700; line-height: 1.1;
 }
-.ce-adp-where { margin: 0; font-size: 0.72rem; color: #869A8D; }
+.ce-adp-where { margin: 0; font-size: 0.72rem; color: #ABA9C3; }
 /*
   THE WHOLE ADVERT, NOT A CROP OF IT. The board crops artwork to fit a
   hoarding; in here there is room to show all of it, which is most of the
@@ -99,41 +99,41 @@ const CSS = `
 .ce-adp-art {
   display: block; width: 100%; height: auto;
   max-height: 46dvh; object-fit: contain;
-  background: #0B1712;
-  border-top: 1px solid #26372D; border-bottom: 1px solid #26372D;
+  background: #0D0B1E;
+  border-top: 1px solid #34334D; border-bottom: 1px solid #34334D;
 }
 .ce-adp-flat {
   display: flex; align-items: center; justify-content: center;
   min-height: 7.5rem; padding: 1.2rem 1rem; text-align: center;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-size: 1.15rem; font-weight: 700; line-height: 1.2;
-  border-top: 1px solid #26372D; border-bottom: 1px solid #26372D;
+  border-top: 1px solid #34334D; border-bottom: 1px solid #34334D;
 }
-.ce-adp-words { margin: 0; padding: 0.85rem 1rem 0; font-size: 0.85rem; color: #C9CFC6; }
+.ce-adp-words { margin: 0; padding: 0.85rem 1rem 0; font-size: 0.85rem; color: #D4D2E2; }
 .ce-adp-go {
   display: block; width: 100%;
   box-sizing: border-box;
   text-align: center; text-decoration: none;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-size: 1rem; font-weight: 700; letter-spacing: 0.02em;
-  color: #0B1712; background: #E9A13B;
+  color: #0D0B1E; background: #A78BFA;
   border: 0; border-radius: 6px;
   padding: 0.7rem 0.9rem;
 }
-.ce-adp-go:hover { background: #F2B458; }
-.ce-adp-go:focus-visible { outline: 3px solid #EDE7D9; outline-offset: 2px; }
-.ce-adp-note { margin: 0.6rem 0 0; font-size: 0.68rem; color: #869A8D; }
+.ce-adp-go:hover { background: #C4B5FD; }
+.ce-adp-go:focus-visible { outline: 3px solid #F1F0F7; outline-offset: 2px; }
+.ce-adp-note { margin: 0.6rem 0 0; font-size: 0.68rem; color: #ABA9C3; }
 .ce-adp-x {
   position: absolute; top: 0.45rem; right: 0.45rem;
   width: 2rem; height: 2rem;
   display: flex; align-items: center; justify-content: center;
   font-size: 1.15rem; line-height: 1;
-  color: #EDE7D9; background: rgba(11,23,18,0.8);
-  border: 1px solid #26372D; border-radius: 999px;
+  color: #F1F0F7; background: rgba(13,11,30,0.8);
+  border: 1px solid #34334D; border-radius: 999px;
   cursor: pointer;
 }
-.ce-adp-x:hover { border-color: #E9A13B; color: #E9A13B; }
-.ce-adp-x:focus-visible { outline: 3px solid #E9A13B; outline-offset: 2px; }
+.ce-adp-x:hover { border-color: #A78BFA; color: #A78BFA; }
+.ce-adp-x:focus-visible { outline: 3px solid #A78BFA; outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
   .ce-adp { animation: ce-adp-in 140ms ease-out; }
 }
@@ -219,7 +219,7 @@ export default function AdvertPanel({
             ) : (
               <div
                 className="ce-adp-flat"
-                style={{ background: ad.bg || '#0B1712', color: ad.fg || '#EDE7D9' }}
+                style={{ background: ad.bg || '#0D0B1E', color: ad.fg || '#F1F0F7' }}
               >
                 {ad.body || nameOf(ad)}
               </div>

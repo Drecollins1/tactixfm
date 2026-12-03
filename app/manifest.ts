@@ -9,8 +9,12 @@ import type { MetadataRoute } from 'next'
  * Android will, but an installed app is still what gets opened.
  *
  * `display: standalone` drops the browser chrome, which matters more here than
- * in most web apps -- the game is phone-first and already draws itself at
- * phone width even on a laptop.
+ * in most web apps.
+ *
+ * `orientation: landscape` (December 2026): the game is played sideways, the
+ * way FM Touch is. An installed Android app opens turned; components/
+ * OrientationGate.tsx does the rest, including letting login and signup turn
+ * upright again. iOS ignores this key entirely, which is why the gate exists.
  */
 export default function manifest(): MetadataRoute.Manifest {
   return {
@@ -19,11 +23,11 @@ export default function manifest(): MetadataRoute.Manifest {
     description: 'Take over a club and build an empire.',
     start_url: '/dashboard',
     display: 'standalone',
-    orientation: 'portrait',
+    orientation: 'landscape',
     // the backdrop the game already uses on a wide screen, so the splash
     // screen and the app do not flash white at each other on opening
-    background_color: '#05090B',
-    theme_color: '#1F7A4D',
+    background_color: '#0D0B1E',
+    theme_color: '#0D0B1E',
     icons: [
       { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
       { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },

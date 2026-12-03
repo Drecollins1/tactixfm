@@ -55,7 +55,7 @@ export function whenBack(iso: string | null): string {
 }
 
 export const loanCss = `
-.ln-page { padding: 0 16px 48px; max-width: 48rem; margin: 0 auto; }
+.ln-page { padding: 0 16px 48px; max-width: 48rem; margin: 0 auto; color: var(--tx-text, #F1F0F7); }
 .ln-back { margin: 12px 0 0; font-size: 0.85rem; }
 .ln-title { margin: 8px 0 2px; font-size: 1.5rem; }
 .ln-lede { margin: 0 0 14px; opacity: 0.75; font-size: 0.9rem; line-height: 1.45; }
@@ -81,7 +81,7 @@ button.ln-card:disabled { cursor: default; opacity: 0.5; }
 .ln-btn { flex: 1 1 auto; min-height: 44px; padding: 10px 12px; border-radius: 9px;
   border: 0; background: rgba(255,255,255,0.16); color: inherit; font: inherit;
   font-weight: 600; cursor: pointer; }
-.ln-btn.go { background: #1f7a3f; color: #fff; }
+.ln-btn.go { background: var(--tx-hi, #7C3AED); color: #fff; }
 .ln-btn:disabled { opacity: 0.5; cursor: default; }
 /* thin is narrower and lighter, NOT shorter: it stays 44px tall, because one
    of these sends a borrowed player home and a 38px target on a phone is a
@@ -91,7 +91,7 @@ button.ln-card:disabled { cursor: default; opacity: 0.5; }
 .ln-sheet { position: fixed; inset: 0; display: flex; align-items: flex-end;
   justify-content: center; background: rgba(0,0,0,0.55); z-index: 40; }
 .ln-sheet .box { width: 100%; max-width: 30rem; padding: 16px 16px 24px;
-  border-radius: 14px 14px 0 0; background: #15181d;
+  border-radius: 14px 14px 0 0; background: var(--tx-panel, #1B1A2E);
   max-height: 88vh; overflow-y: auto; }
 .ln-sheet h3 { margin: 0 0 2px; font-size: 1.15rem; }
 .ln-facts { margin: 10px 0 0; padding: 0; list-style: none;
@@ -110,23 +110,16 @@ button.ln-card:disabled { cursor: default; opacity: 0.5; }
 .ln-chip { flex: 1 1 0; min-height: 44px; padding: 8px 10px; border-radius: 999px;
   border: 1px solid rgba(255,255,255,0.18); background: transparent; color: inherit;
   font: inherit; font-size: 0.85rem; cursor: pointer; }
-.ln-chip.on { border-color: rgba(75,208,122,0.45); background: rgba(75,208,122,0.14);
+.ln-chip.on { border-color: rgba(167,139,250,0.55); background: rgba(167,139,250,0.16);
   font-weight: 700; }
 /* 112: he is advertised. On the badge's own line so it never competes with
    the rating for the right-hand edge on a narrow phone. */
 .ln-tag { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 999px;
-  font-size: 0.7rem; letter-spacing: 0.02em; background: rgba(75,208,122,0.18);
-  color: #cdebd6; }
+  font-size: 0.7rem; letter-spacing: 0.02em; background: rgba(167,139,250,0.18);
+  color: #DDD6FE; }
 /* only /dev/loans uses this, to separate its two boards */
 .ln-rule { border: 0; border-top: 1px solid rgba(255,255,255,0.14); margin: 26px 0 14px; }
-@media (prefers-color-scheme: light) {
-  .ln-card, .ln-badge, .ln-btn, .ln-said { background: rgba(0,0,0,0.06); }
-  .ln-btn.go { background: #1f7a3f; color: #fff; }
-  .ln-sheet .box { background: #fff; }
-  .ln-fee input { background: #fff; border-color: rgba(0,0,0,0.2); }
-  .ln-chip { border-color: rgba(0,0,0,0.18); }
-  .ln-tag { background: rgba(31,122,63,0.14); color: #14532a; }
-}
+/* Night only now (December 2026): the light-mode block went with the light theme. */
 `
 
 export interface LoanBoardProps {

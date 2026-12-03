@@ -452,51 +452,48 @@ const tickerCss = `
 
   Two characters, 72px tall where it should be 38.
 */
+/*
+  NIGHT (December 2026, the landscape redesign). One quiet bar in the sunk
+  colour, as the mock-up draws it; what the bar is saying is told by the
+  colour of its tag rather than by repainting the whole strip, so it sits
+  under the club header instead of shouting over it. The closing half hour
+  still pulses.
+*/
 .ce-window {
   position: sticky;
   top: 0;
   z-index: 5;
   display: flex;
   align-items: stretch;
-  gap: 0;
-  margin: 0 0 0.9rem;
-  border-radius: 10px;
+  min-height: 2.125rem;
+  margin: 0;
+  border-radius: 0.625rem;
   overflow: hidden;
-  background: linear-gradient(90deg, #12315C, #1D4E8F);
+  background: var(--tx-sunk, #141327);
+  border: 1px solid var(--tx-rule, #34334D);
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  --ce-wtag: var(--tx-muted, #ABA9C3);
 }
 
-.ce-window.open { background: linear-gradient(90deg, #14532D, #2E9E5B); }
-
-/* the league's news takes its turn in the same bar */
-.ce-window.news { background: linear-gradient(90deg, #14251D, #1F3A2C); }
-
-/* the game speaking for itself: a new rule, or an apology */
-.ce-window.notice { background: linear-gradient(90deg, #3B1D6B, #7B3FBF); }
-
-/* an announcement, while it is new: teal, and the whole bar is a link */
-.ce-window.announce { background: linear-gradient(90deg, #0E3B3A, #1C8F86); }
-
-.ce-window.ce-wlink { text-decoration: none; cursor: pointer; }
-/* a link has to show where it goes on a keyboard as well as under a thumb */
-.ce-window.ce-wlink:focus-visible { outline: 3px solid #7BE39F; outline-offset: 2px; }
-
-/* a title, and the clubs going up: gold, and it says so */
-.ce-window.champions {
-  background: linear-gradient(90deg, #6B4A0E, #E9A13B);
-}
-.ce-window.champions .ce-wtag { color: #14100A; background: rgba(255, 255, 255, 0.45); }
-.ce-window.champions .ce-wtext { color: #14100A; }
-
-/* the last half hour */
+.ce-window.open { --ce-wtag: var(--tx-good, #7CC4FA); }
+.ce-window.news { --ce-wtag: var(--tx-accent, #A78BFA); }
+.ce-window.notice { --ce-wtag: #F0ABFC; }
+.ce-window.announce { --ce-wtag: #5EEAD4; }
+.ce-window.champions { --ce-wtag: var(--tx-coin, #FACC15); }
 .ce-window.closing {
-  background: linear-gradient(90deg, #7A1F14, #C43A22);
+  --ce-wtag: var(--tx-low, #FB923C);
+  border-color: rgba(251, 146, 60, 0.55);
   animation: ce-urgent 2s ease-in-out infinite;
 }
 
+.ce-window.ce-wlink { text-decoration: none; cursor: pointer; }
+.ce-window.ce-wlink:hover { background: var(--tx-panel, #1B1A2E); }
+/* a link has to show where it goes on a keyboard as well as under a thumb */
+.ce-window.ce-wlink:focus-visible { outline: 2px solid var(--tx-accent, #A78BFA); outline-offset: 2px; }
+
 @keyframes ce-urgent {
-  0%, 100% { filter: brightness(1); }
-  50%      { filter: brightness(1.28); }
+  0%, 100% { background: var(--tx-sunk, #141327); }
+  50%      { background: #2A1A2A; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -507,12 +504,12 @@ const tickerCss = `
   flex: none;
   display: flex;
   align-items: center;
-  padding: 0.5rem 0.7rem;
-  background: rgba(0, 0, 0, 0.32);
-  color: #FFFFFF;
+  padding: 0 0.875rem;
+  color: var(--ce-wtag);
   font-weight: 700;
-  font-size: 0.78rem;
-  letter-spacing: 0.08em;
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  border-right: 1px solid var(--tx-rule, #34334D);
 }
 
 .ce-wtrack {
@@ -521,19 +518,19 @@ const tickerCss = `
   overflow: hidden;
   display: flex;
   align-items: center;
-  padding: 0.5rem 0;
 }
 
 .ce-wtext {
   display: inline-block;
   white-space: nowrap;
-  color: #FFFFFF;
-  font-weight: 700;
-  font-size: 0.9rem;
-  letter-spacing: 0.04em;
+  color: var(--tx-muted, #ABA9C3);
+  font-weight: 600;
+  font-size: 0.875rem;
+  letter-spacing: 0.03em;
   padding-left: 100%;
   animation: ce-crawl 16s linear infinite;
 }
+.ce-window.champions .ce-wtext { color: var(--tx-text, #F1F0F7); }
 
 @keyframes ce-crawl {
   from { transform: translateX(0); }
@@ -542,7 +539,7 @@ const tickerCss = `
 
 /* a phone that asks for less movement gets the words, standing still */
 @media (prefers-reduced-motion: reduce) {
-  .ce-wtext { animation: none; padding-left: 0.7rem; }
+  .ce-wtext { animation: none; padding-left: 0.875rem; }
 }
 
 `

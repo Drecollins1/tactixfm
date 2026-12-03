@@ -178,54 +178,46 @@ export default function WagesCard(p: WagesCardProps) {
         <a href="/guide#wages">How wages work</a>
       </p>
 
+      {/* Night, December 2026: the game is dark everywhere now, so the
+          light-scheme variant has gone with the old palette. */}
       <style>{`
-.wg-card { padding: 14px 14px 12px; border-radius: 14px; background: #141924;
-  color: #eef1f6; }
-.wg-h { margin: 0 0 8px; font-size: 1rem; letter-spacing: .01em; }
-.wg-banner { margin: 0 0 10px; padding: 9px 11px; border-radius: 10px;
-  background: #1d2a3d; color: #cfe0f7; font-size: .85rem; line-height: 1.35; }
+.wg-card { padding: .875rem .875rem .75rem; border-radius: .875rem; background: var(--tx-sunk, #141327);
+  color: var(--tx-text, #F1F0F7); }
+.wg-h { margin: 0 0 .5rem; font: 700 .8125rem/1 'Barlow Semi Condensed', system-ui, sans-serif;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--tx-muted, #ABA9C3); }
+.wg-banner { margin: 0 0 .625rem; padding: .55rem .7rem; border-radius: .625rem;
+  background: var(--tx-on, #2E2452); color: #DDD6FE; font-size: .85rem; line-height: 1.35; }
 .wg-rows { margin: 0; display: grid; gap: 1px; }
-.wg-rows > div { display: flex; justify-content: space-between; gap: 10px;
-  padding: 7px 0; border-bottom: 1px solid #1e2533; }
+.wg-rows > div { display: flex; justify-content: space-between; gap: .625rem;
+  padding: .45rem 0; border-bottom: 1px solid var(--tx-rule, #34334D); }
 .wg-rows > div:last-child { border-bottom: 0; }
-.wg-rows dt { margin: 0; font-size: .86rem; color: #b8c2d2; }
+.wg-rows dt { margin: 0; font-size: .86rem; color: var(--tx-muted, #ABA9C3); }
 .wg-rows dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-.wg-rows .wg-owed dt, .wg-rows .wg-owed dd { color: #ffb4b4; }
-.wg-note { margin: 11px 0 0; padding: 10px 11px; border-radius: 10px;
+.wg-rows .wg-owed dt, .wg-rows .wg-owed dd { color: var(--tx-low, #FB923C); }
+.wg-note { margin: .7rem 0 0; padding: .625rem .7rem; border-radius: .625rem;
   font-size: .84rem; line-height: 1.4; }
-.wg-note.help { background: #16301f; color: #c9efd6; }
-.wg-note.warn { background: #33231f; color: #f6d7cf; }
-.wg-note strong { display: block; margin-bottom: 3px; }
-.wg-btn { display: block; margin: 10px 0 6px; min-height: 44px;
-  padding: 0 16px; border: 0; border-radius: 10px; background: #2f6df6;
+.wg-note.help { background: rgba(124, 196, 250, .12); color: #BFE3FD; }
+.wg-note.warn { background: rgba(251, 146, 60, .12); color: #FED7AA; }
+.wg-note strong { display: block; margin-bottom: .2rem; }
+.wg-btn { display: block; margin: .625rem 0 .4rem; min-height: 2.75rem;
+  padding: 0 1rem; border: 0; border-radius: .625rem; background: var(--tx-hi, #7C3AED);
   color: #fff; font-size: .9rem; font-weight: 600; cursor: pointer; }
 .wg-small { display: block; font-size: .76rem; opacity: .75; }
-.wg-hist { margin-top: 12px; padding-top: 10px; border-top: 1px solid #1e2533; }
-.wg-h3 { margin: 0 0 6px; font-size: .84rem; color: #93a0b4; font-weight: 600; }
+.wg-hist { margin-top: .75rem; padding-top: .625rem; border-top: 1px solid var(--tx-rule, #34334D); }
+.wg-h3 { margin: 0 0 .4rem; font-size: .84rem; color: var(--tx-muted, #ABA9C3); font-weight: 600; }
 .wg-hist ul { list-style: none; margin: 0; padding: 0; }
 .wg-histrow { width: 100%; display: flex; justify-content: space-between;
-  gap: 10px; align-items: center; min-height: 40px; padding: 0; border: 0;
-  background: transparent; color: inherit; font: inherit; cursor: pointer;
+  gap: .625rem; align-items: center; min-height: 2.5rem; padding: 0 .25rem; border: 0;
+  border-radius: .5rem; background: transparent; color: inherit; font: inherit; cursor: pointer;
   text-align: left; }
-.wg-histrow:focus-visible { outline: 2px solid #7aa7ff; outline-offset: 2px; }
+.wg-histrow:hover { background: var(--tx-panel2, #25243B); }
+.wg-histrow:focus-visible { outline: 2px solid var(--tx-accent, #A78BFA); outline-offset: 2px; }
 .wg-hw { font-size: .85rem; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
 .wg-hd { font-size: .85rem; font-variant-numeric: tabular-nums;
-  color: #b8c2d2; white-space: nowrap; }
-.wg-link { margin: 10px 0 0; font-size: .82rem; }
-.wg-link a { color: #9ab6ef; }
-@media (prefers-color-scheme: light) {
-  .wg-card { background: #fff; color: #10141c;
-    box-shadow: 0 1px 3px rgba(16,20,28,.1); }
-  .wg-rows > div { border-bottom-color: #e6e9ef; }
-  .wg-rows dt { color: #4b5566; }
-  .wg-rows .wg-owed dt, .wg-rows .wg-owed dd { color: #a01d24; }
-  .wg-banner { background: #e8f0ff; color: #1b3a6b; }
-  .wg-note.help { background: #e7f6ec; color: #16452a; }
-  .wg-note.warn { background: #fdeee9; color: #7a2a18; }
-  .wg-hist { border-top-color: #e6e9ef; }
-  .wg-hd { color: #4b5566; }
-}
+  color: var(--tx-muted, #ABA9C3); white-space: nowrap; }
+.wg-link { margin: .625rem 0 0; font-size: .82rem; }
+.wg-link a { color: #C4B5FD; }
       `}</style>
     </section>
   )

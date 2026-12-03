@@ -13,6 +13,10 @@
  * the manager's own club picked out, and the kickoff time -- which now matters,
  * since matches within a round are spread across the hour.
  *
+ * LANDSCAPE (December 2026). The approved Night design: the matches by
+ * day in one card that scrolls, and beside it the next match, what else is
+ * live, the friendlies and the season so far. Same data, same polling.
+ *
  * The Play button is a recovery path, not a feature. Matches kick off on their
  * own; it only appears if one is more than five minutes overdue, which would
  * mean the scheduler had stalled.
@@ -421,283 +425,109 @@ export default function FixturesPage() {
     bucket.games.push(f)
   }
 
+  /** the season so far, league matches only: a friendly is not a record */
+  const record = played.filter((f) => !f.friendly)
+  const won = record.filter((f) => f.outcome === 'W').length
+  const drawn = record.filter((f) => f.outcome === 'D').length
+  const lost = record.filter((f) => f.outcome === 'L').length
+  const nextLocal = next?.kickoff ? clocksFor(next.kickoff, zone) : null
+
   return (
-    <main className="fx-page">
+    <main className="txg fx">
       <style>{css}</style>
 
-      <div className="ce-frame">
-        <p className="ce-mark">Tactix FM</p>
-
-        {authLoading || loading ? (
-          <p className="ce-lede">Loading your fixtures.</p>
-        ) : error ? (
-          <>
-            <h1 className="ce-title">Something is wrong.</h1>
-            <p className="ce-lede">{error}</p>
-          </>
-        ) : fixtures.length === 0 ? (
-          <>
-            <h1 className="ce-title">No fixtures.</h1>
-            <p className="ce-lede">
-              Your club has no matches scheduled yet.
-            </p>
-          </>
-        ) : (
-          <>
-            <h1 className="ce-title">Fixtures</h1>
-            <p className="ce-lede">
-              {clubName} &middot; {fixtures.length} matches.{' '}
-              {/*
-                The schedule is Nigerian and says so. A manager reading it on
-                a clock that disagrees is told which is which, rather than
-                left to find out when his match kicks off an hour early
-                (chat 88, Ola's round 37).
-              */}
-              {fixtures.some((f) => f.kickoff && showsTwoClocks(f.kickoff, zone))
-                ? 'Kick-offs are WAT, with your own clock beside them.'
-                : 'All times WAT.'}
-            </p>
-
-            {/*
-              WHEN THE SEASON TURNS (chat 88, Ola).
-
-              It appeared on no screen in the game. A manager could not find
-              out when his season ended, and this week the answer moved for
-              anyone in Britain -- 22:00 WAT has been 21:00 their time since
-              the clocks went back this morning, having been 22:00 a week
-              ago. The same line that labels a kick-off labels this.
-
-              The moment comes from the server, which takes it from
-              rolloverGate() -- the function /api/rollover actually gates on
-              -- so the screen cannot drift from the scheduler.
-            */}
-            {rolloverAt ? (
-              <p className="ce-rollover">
-                Season rollover: {kickoffText(rolloverAt, zone, { withDay: true })}
-                <small>
-                  The new season starts at or after this time, once all matches have
-                  been completed.
-                </small>
+      {authLoading || loading ? (
+        <div className="fx-alone"><p className="txg-dim">Loading your fixtures.</p></div>
+      ) : error && fixtures.length === 0 ? (
+        <div className="fx-alone txg-card">
+          <h1 className="txg-title">Something is wrong.</h1>
+          <p className="txg-dim">{error}</p>
+        </div>
+      ) : fixtures.length === 0 ? (
+        <div className="fx-alone txg-card">
+          <h1 className="txg-title">No fixtures.</h1>
+          <p className="txg-dim">Your club has no matches scheduled yet.</p>
+        </div>
+      ) : (
+        <>
+          <header className="txg-head fx-head">
+            <div className="fx-headtext">
+              <h1 className="txg-title">Fixtures</h1>
+              <p className="txg-sub">
+                {clubName} · {record.length} of {fixtures.filter((f) => !f.friendly).length} played ·{' '}
+                {/* The schedule is Nigerian and says so (chat 88). */}
+                {fixtures.some((f) => f.kickoff && showsTwoClocks(f.kickoff, zone))
+                  ? 'kick-offs are WAT, with your own clock beside them'
+                  : 'all times WAT'}
               </p>
-            ) : null}
-
-            {/*
-              TWO COLUMNS ONCE THERE IS ROOM (chat 85). The rail comes
-              FIRST in the markup so a phone, which has no columns, still
-              reads next match, then live, then friendlies, then the list --
-              the order the page already had. On a desktop CSS order puts
-              the rail on the right.
-            */}
-            <div className="ce-split">
-            <div className="ce-rail">
-            {/*
-              THE NEXT MATCH (chat 85). The one question this page exists to
-              answer, answered before anything is scrolled.
-            */}
-            {next && (
-              <div className="ce-next">
-                <div className="ce-nexttop">
-                  <span className="ce-nextmark">
-                    {next.status === 'live' ? 'PLAYING NOW' : 'NEXT MATCH'}
-                  </span>
-                  <span>
-                    Round {next.round} &middot; {next.atHome ? 'home' : 'away'}
-                  </span>
-                </div>
-                <div className="ce-nextbody">
-                  <div className="ce-nextwho">
-                    <p className="ce-nextopp">{next.opponent}</p>
-                    {lastMeeting && (
-                      <p className="ce-nextlast">
-                        Last time:{' '}
-                        {lastMeeting.outcome === 'W'
-                          ? 'you won'
-                          : lastMeeting.outcome === 'L'
-                            ? 'you lost'
-                            : 'drew'}{' '}
-                        {lastMeeting.us}&ndash;{lastMeeting.them}{' '}
-                        {lastMeeting.atHome ? 'at home' : 'away'}
-                      </p>
-                    )}
-                  </div>
-                  <div className="ce-nextwhen">
-                    {next.status === 'live' ? (
-                      <a className="ce-watch" href={`/match/${next.id}`}>
-                        Watch &rarr;
-                      </a>
-                    ) : (
-                      <>
-                        <p className="ce-nexttime">
-                          {next.kickoff ? `${TIME_FORMAT.format(new Date(next.kickoff))} WAT` : '--:--'}
-                        </p>
-                        {/*
-                          The hero figure stays the Nigerian one, big, because
-                          that is the fixture's real time. A manager whose own
-                          clock reads differently gets it underneath rather
-                          than squeezed onto the same line (chat 88).
-                        */}
-                        {next.kickoff && clocksFor(next.kickoff, zone).localTime ? (
-                          <p className="ce-nextlocal">
-                            {clocksFor(next.kickoff, zone).localDay
-                              ? `${clocksFor(next.kickoff, zone).localDay}, `
-                              : ''}
-                            {clocksFor(next.kickoff, zone).localTime} your time
-                          </p>
-                        ) : null}
-                        <p className="ce-nextin">
-                          {next.kickoff ? timeUntil(next.kickoff, now) : 'To be confirmed'}
-                        </p>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/*
-              WHAT ELSE IS ON (chat 86). Drawn only when something actually
-              is: an empty strip saying "no live matches" is the mistake the
-              old league tab made every morning.
-            */}
-            {liveElsewhere.length > 0 && (
-              <section className="ce-livenow">
-                <h2 className="ce-liveh">Live in {leagueName ?? 'your league'}</h2>
-                <ul>
-                  {liveElsewhere.map((m) => (
-                    <li key={m.id}>
-                      <a href={`/match/${m.id}`}>
-                        <span className="ce-livetag">LIVE</span>
-                        <span className="ce-livetie">
-                          {m.home} {m.homeScore}&ndash;{m.awayScore} {m.away}
-                        </span>
-                        <span className="ce-livego">Watch &rarr;</span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
-            {/*
-              FRIENDLIES LIVE HERE TOO (chat 44).
-              Clearing the dashboard's top row left the inbox as the only way
-              to reach them, and an inbox is for things that have happened --
-              a manager with nothing in it could answer a challenge but never
-              send one. This is where he comes looking for matches, so this
-              is where arranging one belongs.
-            */}
-            <a className="ce-elsewhere" href="/friendlies">
-              Friendlies &mdash; arrange a match against another manager &rarr;
-            </a>
-
-            </div>{/* end of the rail */}
-
-            <div className="ce-season">
-
-            <div className="ce-tabs" role="tablist">
+            </div>
+            <div className="txg-seg fx-tabs" role="tablist" aria-label="Show">
               {([
                 ['all', 'All'],
                 ['upcoming', 'Upcoming'],
                 ['results', 'Results'],
                 ['league', 'League'],
               ] as [Tab, string][]).map(([key, label]) => (
-                <button
-                  key={key}
-                  role="tab"
-                  aria-selected={tab === key}
-                  className={tab === key ? 'on' : ''}
-                  onClick={() => setTab(key)}
-                >
+                <button key={key} type="button" role="tab" aria-selected={tab === key}
+                  className={tab === key ? 'on' : undefined} onClick={() => setTab(key)}>
                   {label}
                 </button>
               ))}
             </div>
+          </header>
 
-            {error && (
-              <p className="ce-error" role="alert">
-                {error}
-              </p>
-            )}
+          <div className="fx-body">
+            {/* ------------------------------------------------- the list */}
+            <section className="txg-card fx-list" aria-label="Matches">
+              {error && <p className="fx-error" role="alert">{error}</p>}
 
-            {tab === 'league' ? (
-              <section className="ce-today">
-                {loadingToday && today === null ? (
-                  <p className="ce-lede">Loading the results.</p>
+              {tab === 'league' ? (
+                loadingToday && today === null ? (
+                  <p className="fx-empty">Loading the results.</p>
                 ) : rounds.length === 0 ? (
-                  <p className="ce-lede">No matches have been played yet.</p>
+                  <p className="fx-empty">No matches have been played yet.</p>
                 ) : (
                   <>
-                    <h2 className="ce-h2">
-                      {leagueName ?? 'Your league'}
-                      <span className="ce-count">
-                        {(today ?? []).length}{' '}
+                    <div className="fx-leaguehead">
+                      <p className="txg-lab">
+                        {leagueName ?? 'Your league'} · {(today ?? []).length}{' '}
                         {(today ?? []).length === 1 ? 'match' : 'matches'}
-                      </span>
-                    </h2>
-
-                    {/*
-                      The season only appears once there is more than one to
-                      choose between. A picker with a single entry is furniture.
-                    */}
-                    {seasons.length > 1 && (
-                      <label className="ce-roundpick">
-                        <span>Season</span>
-                        <select
-                          value={season ?? ''}
-                          disabled={loadingToday}
-                          onChange={(e) => void loadToday({ season: e.target.value })}
-                        >
-                          {seasons.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {`Season ${s.number ?? '?'}${s.league ? ` · ${s.league}` : ''}${
-                                s.current ? ' · now' : ''
-                              }`}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-
-                    {/* every round played that season, newest first */}
-                    <label className="ce-roundpick">
-                      <span>Round</span>
-                      <select
-                        value={round ?? ''}
-                        disabled={loadingToday}
-                        onChange={(e) =>
-                          void loadToday({
-                            season: season ?? undefined,
-                            round: Number(e.target.value),
-                          })
-                        }
-                      >
-                        {rounds.map((r) => (
-                          <option key={r.round} value={r.round}>
-                            {`Round ${r.round}${
-                              r.played ? ` · ${DAY_FORMAT.format(new Date(r.played))}` : ''
-                            }`}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {/*
-                      Ten rows of time, round, two clubs and a score: there
-                      is no room for a second clock on each one. So the
-                      column is labelled once, and a manager on another clock
-                      is told the difference once (chat 88).
-                    */}
+                      </p>
+                      <div className="fx-picks">
+                        {/* a picker with a single entry is furniture */}
+                        {seasons.length > 1 && (
+                          <label className="fx-pick">
+                            <span>Season</span>
+                            <select value={season ?? ''} disabled={loadingToday}
+                              onChange={(e) => void loadToday({ season: e.target.value })}>
+                              {seasons.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {`Season ${s.number ?? '?'}${s.league ? ` · ${s.league}` : ''}${s.current ? ' · now' : ''}`}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        {/* every round played that season, newest first */}
+                        <label className="fx-pick">
+                          <span>Round</span>
+                          <select value={round ?? ''} disabled={loadingToday}
+                            onChange={(e) => void loadToday({ season: season ?? undefined, round: Number(e.target.value) })}>
+                            {rounds.map((r) => (
+                              <option key={r.round} value={r.round}>
+                                {`Round ${r.round}${r.played ? ` · ${DAY_FORMAT.format(new Date(r.played))}` : ''}`}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+                    {/* the column is labelled once, and a manager on another
+                        clock is told the difference once (chat 88) */}
                     {(today ?? []).length > 0 ? (
-                      <p className="ce-todaynote">
+                      <p className="fx-note">
                         Times WAT
                         {(() => {
-                          /*
-                            Every match in the list, not just the first: a
-                            single conversion printed over rows that do not
-                            share one would be confidently wrong for some of
-                            them. sharedOffsetNote returns null when they
-                            disagree, and then the heading says nothing
-                            numeric and the rows speak for themselves.
-                          */
                           const note = sharedOffsetNote(
                             (today ?? []).map((m) => m.kickoff).filter(Boolean) as string[],
                             zone,
@@ -706,34 +536,24 @@ export default function FixturesPage() {
                         })()}
                       </p>
                     ) : null}
-                    <ul className="ce-todaylist">
+                    <ul className="fx-rows">
                       {(today ?? []).map((m) => (
                         <li key={m.id} className={m.mine ? 'mine' : undefined}>
-                          <span className="ce-todaywhen">
+                          <span className="fx-when">
                             {m.kickoff ? TIME_FORMAT.format(new Date(m.kickoff)) : ''}
                             <small>R{m.round ?? '?'}</small>
                           </span>
-                          <span className="ce-todayside home">{m.home}</span>
-                          <span className="ce-todayscore">
-                            {/*
-                              THE AWARD IS THE RESULT, which is what the score
-                              column is for -- the same choice the manager's own
-                              fixture row makes. For every ordinary match these
-                              are the same two numbers.
-                            */}
+                          <span className="fx-side home">{m.home}</span>
+                          {/* THE AWARD IS THE RESULT, which is what the score
+                              column is for */}
+                          <span className="fx-mid">
                             {m.awardedHome ?? m.homeScore}&ndash;{m.awardedAway ?? m.awayScore}
                           </span>
-                          <span className="ce-todayside">{m.away}</span>
-                          {/*
-                            AND WHY (Ola, 10 November: league-wide results
-                            should identify awarded and abandoned matches,
-                            archived ones included). A 3-0 with no goalscorers
-                            behind it is the most confusing thing this policy
-                            can show, and it was showing it here: the table
-                            marked an F and this list read it as a score.
-                          */}
+                          <span className="fx-side">{m.away}</span>
+                          <span />
+                          {/* AND WHY (Ola, 10 November) */}
                           {m.forfeit && (
-                            <small className="ce-forfeitnote ce-todaynote">
+                            <small className="fx-forfeit">
                               {leagueForfeitNote(
                                 m.forfeit,
                                 { home: m.homeScore, away: m.awayScore },
@@ -747,702 +567,280 @@ export default function FixturesPage() {
                       ))}
                     </ul>
                   </>
-                )}
-              </section>
-            ) : null}
-
-            {tab !== 'league' && days.length === 0 && (
-              <p className="ce-lede">
-                {tab === 'results'
-                  ? 'No matches played yet.'
-                  : 'No matches left this season.'}
-              </p>
-            )}
-
-            {tab !== 'league' && days.map((day) => (
-              <section key={day.key}>
-                <h2 className="ce-h2">
-                  {day.label}
-                  <span className="ce-count">
-                    {day.games.length} {day.games.length === 1 ? 'match' : 'matches'}
-                  </span>
-                </h2>
-                <ul className="ce-list">
-                  {day.games.map((f) => (
-                    <li key={f.id} className={f.outcome ? 'played' : ''}>
-                      <span className="ce-when">
-                        {f.friendly ? (
-                          <b className="fr">F</b>
-                        ) : (
-                          <b>R{f.round}</b>
-                        )}
+                )
+              ) : days.length === 0 ? (
+                <p className="fx-empty">
+                  {tab === 'results' ? 'No matches played yet.' : 'No matches left this season.'}
+                </p>
+              ) : (
+                days.map((day) => (
+                  <section key={day.key} className="fx-day">
+                    <div className="fx-dayhead">
+                      <p className={`txg-lab${day.games.some((g) => g.status === 'live') ? ' live' : ''}`}>{day.label}</p>
+                      <span className="fx-rule" />
+                      <span className="fx-count">
+                        {day.games.length} {day.games.length === 1 ? 'match' : 'matches'}
                       </span>
-
-                      <span className="ce-tie">
-                        <span className="ce-teams">
-                          <b className={f.atHome ? 'mine' : undefined}>
-                            {f.atHome ? clubName : f.opponent}
-                          </b>
-                          <i>v</i>
-                          <b className={f.atHome ? undefined : 'mine'}>
-                            {f.atHome ? f.opponent : clubName}
-                          </b>
-                        </span>
-                        <small>
-                          {f.atHome ? 'Home' : 'Away'}
-                          {f.kickoff && ` · ${kickoffText(f.kickoff, zone)}`}
-                        </small>
-                        {/*
-                          WHY THERE IS A SCORE WITH NOTHING BEHIND IT
-                          (chat 60). A 3-0 and a W, and no goalscorers on
-                          the match page, is the single most confusing
-                          thing this policy can put in front of a manager.
-                          So the row says it in words, under the clubs,
-                          where he is already looking.
-                        */}
-                        {f.forfeit && (
-                          <small className="ce-forfeitnote">
-                            {forfeitNote(
-                              f.forfeit,
-                              f.atHome,
-                              f.atHome
-                                ? { home: f.us ?? 0, away: f.them ?? 0 }
-                                : { home: f.them ?? 0, away: f.us ?? 0 },
-                              f.abandonedAt ?? null,
+                    </div>
+                    <ul className="fx-rows">
+                      {day.games.map((f) => {
+                        const local = f.kickoff ? clocksFor(f.kickoff, zone) : null
+                        const home = f.atHome ? clubName : f.opponent
+                        const away = f.atHome ? f.opponent : clubName
+                        return (
+                          <li key={f.id} className={`${f.outcome ? 'played' : ''}${f.status === 'live' ? ' live' : ''}`}>
+                            <span className="fx-when">
+                              {f.kickoff ? TIME_FORMAT.format(new Date(f.kickoff)) : '--:--'}
+                              <small>{f.friendly ? 'Friendly' : `R${f.round}`}</small>
+                            </span>
+                            <span className={`fx-side home${f.atHome ? ' mine' : ''}`}>{home}</span>
+                            {f.outcome || f.status === 'live' ? (
+                              <a className="fx-mid" href={`/match/${f.id}`}>
+                                {f.outcome ? (() => {
+                                  /* The row reads home then away, so the score
+                                     must too (chat 40); and THE AWARD IS THE
+                                     RESULT, so the award is what it shows. */
+                                  const u = f.awardedUs ?? f.us
+                                  const t = f.awardedThem ?? f.them
+                                  return <>{f.atHome ? u : t}&ndash;{f.atHome ? t : u}</>
+                                })() : 'v'}
+                              </a>
+                            ) : (
+                              <span className="fx-mid">v</span>
                             )}
-                          </small>
-                        )}
+                            <span className={`fx-side${f.atHome ? '' : ' mine'}`}>{away}</span>
+                            {f.status === 'live' ? (
+                              <a className="fx-live" href={`/match/${f.id}`}>LIVE</a>
+                            ) : f.outcome ? (
+                              <a className={`txg-res ${f.outcome}`} href={`/match/${f.id}`}
+                                aria-label={`Result: ${f.outcome}`}>{f.outcome}</a>
+                            ) : f.status === 'scheduled' &&
+                              f.kickoff &&
+                              new Date(f.kickoff).getTime() + OVERDUE_MS <= now ? (
+                              /* a recovery path, not a feature: only if the
+                                 scheduler has stalled */
+                              <button className="fx-play" onClick={() => play(f.id)} disabled={playing !== null}
+                                title="This match is overdue. Only needed if the scheduler has stalled.">
+                                {playing === f.id ? 'Playing' : 'Play'}
+                              </button>
+                            ) : (
+                              <span className="fx-status">{statusLabel(f)}</span>
+                            )}
+                            {/* his own clock, when it reads differently, and
+                                why a score has nothing behind it (chat 60) */}
+                            {(!f.outcome && local?.localTime) || f.forfeit ? (
+                              <small className="fx-forfeit">
+                                {!f.outcome && local?.localTime
+                                  ? `${local.localDay ? `${local.localDay}, ` : ''}${local.localTime} your time`
+                                  : null}
+                                {f.forfeit
+                                  ? forfeitNote(
+                                    f.forfeit,
+                                    f.atHome,
+                                    f.atHome
+                                      ? { home: f.us ?? 0, away: f.them ?? 0 }
+                                      : { home: f.them ?? 0, away: f.us ?? 0 },
+                                    f.abandonedAt ?? null,
+                                  )
+                                  : null}
+                              </small>
+                            ) : null}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </section>
+                ))
+              )}
+            </section>
+
+            {/* ------------------------------------------------ the rail */}
+            <aside className="fx-aside">
+              {/* THE NEXT MATCH (chat 85): the one question this page
+                  exists to answer, answered before anything is scrolled */}
+              {next && (
+                <section className={`txg-card fx-next${next.status === 'live' ? ' islive' : ''}`} aria-label="Next match">
+                  <p className="txg-lab">
+                    {next.status === 'live' ? 'Playing now' : 'Next match'} · Round {next.round} · {next.atHome ? 'home' : 'away'}
+                  </p>
+                  <div className="fx-nextrow">
+                    <b className="fx-nextopp">{next.opponent}</b>
+                    {next.status !== 'live' ? (
+                      <span className="fx-nexttime">
+                        {next.kickoff ? `${TIME_FORMAT.format(new Date(next.kickoff))}` : '--:--'}
+                        <small>WAT</small>
                       </span>
+                    ) : null}
+                  </div>
+                  {next.status !== 'live' ? (
+                    <p className="fx-nextin">
+                      {next.kickoff ? timeUntil(next.kickoff, now) : 'To be confirmed'}
+                      {nextLocal?.localTime
+                        ? ` · ${nextLocal.localDay ? `${nextLocal.localDay}, ` : ''}${nextLocal.localTime} your time`
+                        : ''}
+                    </p>
+                  ) : null}
+                  {lastMeeting && (
+                    <p className="fx-nextlast">
+                      Last time:{' '}
+                      {lastMeeting.outcome === 'W' ? 'you won' : lastMeeting.outcome === 'L' ? 'you lost' : 'drew'}{' '}
+                      {lastMeeting.us}&ndash;{lastMeeting.them}{' '}
+                      {lastMeeting.atHome ? 'at home' : 'away'}
+                    </p>
+                  )}
+                  {next.status === 'live' ? (
+                    <a className="txg-btn cta" href={`/match/${next.id}`}>Watch the match</a>
+                  ) : null}
+                </section>
+              )}
 
-                      {f.status === 'live' ? (
-                        <a className="ce-result" href={`/match/${f.id}`}>
-                          <span className="ce-live">LIVE</span>
+              {/* WHAT ELSE IS ON (chat 86): only when something is */}
+              {liveElsewhere.length > 0 && (
+                <section className="txg-card fx-livenow" aria-label="Live now">
+                  <p className="txg-lab live">Live in {leagueName ?? 'your league'}</p>
+                  <ul>
+                    {liveElsewhere.map((m) => (
+                      <li key={m.id}>
+                        <a href={`/match/${m.id}`}>
+                          <span>{m.home}</span>
+                          <b>{m.homeScore}&ndash;{m.awayScore}</b>
+                          <span>{m.away}</span>
                         </a>
-                      ) : f.outcome ? (
-                        <a className="ce-result" href={`/match/${f.id}`}>
-                          {/* The row reads home then away, so the score must
-                              too. Printing the manager's own goals first read
-                              backwards on away days: "Dakar Pillars v Da
-                              Newbreed FC, 2-1" beside a W (chat 40). */}
-                          {/* THE AWARD IS THE RESULT, so the award is what
-                              the row shows. The played score is in the
-                              note underneath where it differs. */}
-                          {(() => {
-                            const u = f.awardedUs ?? f.us
-                            const t = f.awardedThem ?? f.them
-                            return <>{f.atHome ? u : t}&ndash;{f.atHome ? t : u}</>
-                          })()}
-                          <span className={`ce-outcome ${f.outcome}`}>
-                            {f.outcome}
-                          </span>
-                        </a>
-                      ) : f.status === 'scheduled' &&
-                        f.kickoff &&
-                        new Date(f.kickoff).getTime() + OVERDUE_MS <= now ? (
-                        <button
-                          className="ce-play"
-                          onClick={() => play(f.id)}
-                          disabled={playing !== null}
-                          title="This match is overdue. Only needed if the scheduler has stalled."
-                        >
-                          {playing === f.id ? 'Playing' : 'Play'}
-                        </button>
-                      ) : (
-                        <span className="ce-time">{statusLabel(f)}</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {/* FRIENDLIES LIVE HERE TOO (chat 44): this is where he comes
+                  looking for matches */}
+              <section className="txg-card fx-friend" aria-label="Friendlies">
+                <p className="txg-lab">Friendlies</p>
+                <p>Arrange a match against another manager.</p>
+                <a href="/friendlies">Challenge a club &rarr;</a>
               </section>
-            ))}
 
-            </div>{/* end of the season column */}
-            </div>{/* end of the split */}
-          </>
-        )}
-      </div>
+              <section className="txg-card fx-season" aria-label="Season so far">
+                <div><span>Won</span><b>{won}</b></div>
+                <div><span>Drawn</span><b>{drawn}</b></div>
+                <div><span>Lost</span><b>{lost}</b></div>
+              </section>
+
+              {/* WHEN THE SEASON TURNS (chat 88), from the same gate the
+                  scheduler uses */}
+              {rolloverAt ? (
+                <p className="fx-rollover">
+                  <b>Season rollover: {kickoffText(rolloverAt, zone, { withDay: true })}</b>
+                  The new season starts at or after this time, once all matches have
+                  been completed.
+                </p>
+              ) : null}
+            </aside>
+          </div>
+        </>
+      )}
     </main>
   )
 }
 
 const css = `
+/* ==========================================================================
+   Fixtures, Night, landscape (December 2026). The matches by day on the
+   left, scrolling inside their card; the next match, what else is on, the
+   friendlies and the season on the right.
+   ========================================================================== */
+main.fx { height: 100dvh; display: flex; flex-direction: column; gap: .75rem; }
+main.fx .txg-head { margin-bottom: 0; flex: none; }
+.fx-headtext { min-width: 0; }
+.fx-headtext .txg-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-tabs { flex: none; }
+.fx-body { flex: 1; min-height: 16rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 20.5rem); gap: .75rem; }
 
-/*
-  OUT OF THE PHONE PANEL (chat 89).
+.fx-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: .875rem 1rem; }
+.fx-error { margin: 0 0 .75rem; padding: .55rem .75rem; border-radius: .625rem; background: rgba(225, 29, 72, .14); border-left: 3px solid var(--tx-danger); color: #FECDD3; font-size: .875rem; }
+.fx-empty { margin: .5rem 0; color: var(--tx-muted); font-size: .9375rem; }
+.fx-day { margin-bottom: .875rem; }
+.fx-dayhead { display: flex; align-items: center; gap: .625rem; margin: 0 0 .4rem; }
+.fx-dayhead .txg-lab.live, .txg-lab.live { color: var(--tx-pink); }
+.fx-rule { flex: 1; height: 1px; background: var(--tx-rule); }
+.fx-count { font-size: .75rem; color: var(--tx-muted); }
 
-  app/globals.css caps body > main.ce-page at 30rem above 700px on purpose:
-  the game sits in a rounded panel of phone width on a dark backdrop. That is
-  right for most screens and wrong for a season of fixtures beside a next-match card, and the page
-  cannot widen itself out of it -- the cap is on the PARENT, so a max-width
-  here loses. At 1280px this page measured 448px wide with a media query that
-  looked like it was working.
-
-  Dashboard (tx), Squad (sq), Market (mk) and Offers (of-page) each left the
-  panel with a wrapper of their own. This is the fixtures one. Everything inside
-  is unchanged: only the root class differs, and the custom properties come
-  with it.
-*/
-.fx-page {
-  --pitch:  #0B1712;
-  --raised: #132019;
-  --rule:   #26372D;
-  --cream:  #EDE7D9;
-  --muted:  #869A8D;
-  --lamp:   #E9A13B;
-
-  min-height: 100dvh;
-  background: var(--pitch);
-  color: var(--cream);
-  font-family: 'Barlow', system-ui, sans-serif;
-  display: flex;
-  justify-content: center;
-  padding: 2rem 1.25rem 3rem;
+.fx-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .2rem; }
+.fx-rows > li {
+  display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) 3.5rem minmax(0, 1fr) 4.75rem;
+  align-items: center; gap: .3rem .75rem; padding: .45rem .6rem; border-radius: .625rem;
 }
-
-/*
-  THE COLUMN COMES OFF ON A DESKTOP (chat 85).
-
-  This page was 30rem wide on a 27-inch monitor, which is what Market,
-  Squad and Offers each stopped doing in turn. The cap is still the right
-  thing on a phone -- it is where the measure comes from -- so it only
-  lifts once there is room, and the two-column layout only above that.
-*/
-.ce-frame { width: 100%; max-width: 30rem; }
-
-@media (min-width: 60rem) {
-  .ce-frame { max-width: 72rem; }
-  .ce-split { display: flex; align-items: flex-start; gap: 1.75rem; flex-wrap: wrap; }
-  .ce-season { flex: 999 1 34rem; min-width: 0; order: 1; }
-  .ce-rail { flex: 1 1 20rem; min-width: 18rem; order: 2; position: sticky; top: 2rem; }
-  .ce-title { font-size: 2.6rem; }
+.fx-rows > li:hover { background: var(--tx-panel2); }
+.fx-rows > li.live { background: rgba(214, 36, 110, .12); }
+.fx-rows > li.mine { background: var(--tx-on); }
+.fx-when { display: flex; flex-direction: column; font: 600 .875rem/1.1 var(--tx-body); color: var(--tx-text); }
+.fx-when small { font-size: .6875rem; font-weight: 600; color: var(--tx-muted); margin-top: .1rem; }
+.fx-side { min-width: 0; font-size: .9375rem; color: #D4D2E6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-side.home { text-align: right; }
+.fx-side.mine { color: var(--tx-text); font-weight: 700; }
+.fx-mid {
+  text-align: center; padding: .4rem 0; border-radius: .4rem; background: var(--tx-sunk);
+  font: 700 1rem/1 var(--tx-body); color: var(--tx-text) !important; text-decoration: none;
+  font-variant-numeric: tabular-nums;
 }
-
-/* ---- the next match ------------------------------------------------- */
-
-.ce-next {
-  border: 1px solid var(--lamp);
-  border-radius: 4px;
-  background: var(--raised);
-  padding: 0.9rem 1rem;
-  margin: 0 0 0.9rem;
+a.fx-mid:hover { background: var(--tx-on); }
+.fx-rows .txg-res { justify-self: end; text-decoration: none; }
+.fx-live {
+  justify-self: end; font: 700 .6875rem/1 var(--tx-cond); letter-spacing: .06em; color: #FFFFFF !important;
+  background: #D6246E; padding: .35rem .5rem; border-radius: .3rem; text-decoration: none;
 }
-
-.ce-nexttop {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.75rem;
-  margin-bottom: 0.65rem;
-  font-size: 0.78rem;
-  color: var(--muted);
+.fx-status { justify-self: end; font-size: .78rem; color: var(--tx-muted); text-align: right; }
+.fx-play {
+  justify-self: end; min-height: 2.25rem; padding: 0 .75rem; border-radius: .5rem; border: 0;
+  background: var(--tx-hi); color: #FFFFFF; font: 700 .8125rem var(--tx-body); cursor: pointer;
 }
+.fx-play:disabled { opacity: .5; }
+.fx-forfeit { grid-column: 2 / -1; font-size: .75rem; line-height: 1.35; color: var(--tx-muted); }
 
-.ce-nextmark {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  color: var(--lamp);
+.fx-leaguehead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+.fx-picks { display: flex; gap: .5rem; flex-wrap: wrap; }
+.fx-pick { display: flex; align-items: center; gap: .4rem; font-size: .8125rem; color: var(--tx-muted); }
+.fx-pick select {
+  min-height: 2.25rem; padding: 0 .6rem; border-radius: .5rem; border: 1px solid var(--tx-rule);
+  background: var(--tx-sunk); color: var(--tx-text); font: 600 .8125rem var(--tx-body);
 }
+.fx-note { margin: 0 0 .4rem; font-size: .75rem; color: var(--tx-muted); }
 
-.ce-nextbody { display: flex; align-items: center; gap: 0.75rem; }
-
-.ce-nextwho { flex: 1; min-width: 0; }
-
-.ce-nextopp {
-  margin: 0;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.5rem;
-  line-height: 1.1;
+/* ------------------------------------------------------------- the rail */
+.fx-aside { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: .75rem; }
+.fx-aside > .txg-card { display: flex; flex-direction: column; gap: .55rem; flex: none; }
+.fx-next.islive { border-color: rgba(214, 36, 110, .6); }
+.fx-next.islive .txg-lab { color: var(--tx-pink); }
+.fx-nextrow { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }
+.fx-nextopp { font: 700 1.5rem/1.05 var(--tx-cond); min-width: 0; overflow-wrap: anywhere; }
+.fx-nexttime { flex: none; font: 700 1.5rem/1 var(--tx-body); font-variant-numeric: tabular-nums; }
+.fx-nexttime small { font-size: .6875rem; color: var(--tx-muted); margin-left: .2rem; }
+.fx-nextin { margin: 0; font-size: .875rem; color: var(--tx-accent); font-weight: 600; }
+.fx-nextlast { margin: 0; font-size: .8125rem; color: var(--tx-muted); }
+.fx-livenow ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
+.fx-livenow a {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: .5rem; align-items: center;
+  padding: .4rem .5rem; border-radius: .5rem; background: var(--tx-panel2); color: var(--tx-text) !important;
+  text-decoration: none; font-size: .8125rem;
 }
+.fx-livenow a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-livenow a span:first-child { text-align: right; }
+.fx-livenow a b { font-variant-numeric: tabular-nums; padding: .15rem .4rem; border-radius: .3rem; background: var(--tx-chip); color: var(--tx-chip-ink); }
+.fx-friend p:not(.txg-lab) { margin: 0; font-size: .9375rem; line-height: 1.4; }
+.fx-friend a { font-size: .875rem; font-weight: 600; text-decoration: none; }
+.fx-season { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem !important; }
+.fx-season span { display: block; font-size: .8125rem; color: var(--tx-muted); }
+.fx-season b { font: 600 1.375rem/1.2 var(--tx-body); }
+.fx-rollover { margin: 0; padding: 0 .25rem; font-size: .75rem; line-height: 1.45; color: var(--tx-muted); }
+.fx-rollover b { display: block; color: var(--tx-text); font-weight: 600; font-size: .8125rem; }
 
-.ce-nextlast { margin: 0.25rem 0 0; font-size: 0.8rem; color: var(--muted); }
+.fx-alone { max-width: 28rem; margin: 3rem auto; display: flex; flex-direction: column; gap: .5rem; }
 
-.ce-nextwhen { flex: 0 0 auto; text-align: right; }
-
-.ce-nexttime {
-  margin: 0;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.35rem;
-  color: var(--lamp);
+/* A desktop window narrower than a phone held sideways: one column. */
+@media (max-width: 720px) {
+  main.fx { height: auto; min-height: 100dvh; }
+  .fx-body { grid-template-columns: minmax(0, 1fr); }
+  .fx-list, .fx-aside { overflow: visible; }
+  .fx-aside { order: -1; }
 }
-
-.ce-nextin { margin: 0.1rem 0 0; font-size: 0.78rem; color: var(--muted); }
-
-.ce-watch {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 0.9rem;
-  border-radius: 3px;
-  background: var(--lamp);
-  color: var(--pitch);
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  text-decoration: none;
-}
-
-/* ---- live elsewhere in the league ----------------------------------- */
-
-.ce-livenow { margin: 0 0 1.1rem; }
-
-.ce-liveh {
-  margin: 0 0 0.45rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.8rem;
-  letter-spacing: 0.05em;
-  color: var(--muted);
-}
-
-.ce-livenow ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-
-.ce-livenow a {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  min-height: 44px;
-  padding: 0.5rem 0.7rem;
-  background: var(--raised);
-  border-left: 2px solid #C0563E;
-  border-radius: 3px;
-  color: var(--cream);
-  text-decoration: none;
-}
-
-.ce-livetie { flex: 1; min-width: 0; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.ce-livego { flex: 0 0 auto; font-size: 0.82rem; color: var(--lamp); }
-
-.ce-livetag {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  color: var(--pitch);
-  background: #C0563E;
-  padding: 0.15rem 0.4rem;
-  border-radius: 2px;
-  flex: 0 0 auto;
-}
-
-.ce-mark {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  color: var(--muted);
-  margin: 0 0 2.5rem;
-}
-
-.ce-title {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: clamp(2.2rem, 10vw, 3rem);
-  line-height: 1;
-  margin: 0 0 0.4rem;
-}
-
-/* a standing way through to a related screen (chat 44) */
-.ce-elsewhere {
-  display: block;
-  margin: 0 0 1.25rem;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--lamp);
-  border-radius: 0.6rem;
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--cream);
-  text-decoration: none;
-  font-size: 0.92rem;
-}
-.ce-elsewhere:active { background: rgba(233, 161, 59, 0.1); }
-
-.ce-lede { font-size: 0.95rem; color: var(--muted); margin: 0 0 2rem; }
-
-.ce-h2 {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.75rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1rem;
-  color: var(--lamp);
-  margin: 0 0 0.4rem;
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid var(--rule);
-}
-
-.ce-count {
-  font-weight: 500;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-
-/* All / Upcoming / Results (chat 40) */
-.ce-tabs {
-  display: flex;
-  gap: 0.35rem;
-  margin: -1rem 0 1.75rem;
-  padding: 0.25rem;
-  background: var(--raised);
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-}
-
-.ce-tabs button {
-  flex: 1;
-  background: transparent;
-  border: 0;
-  border-radius: 999px;
-  /* 44px, the tap target this game holds itself to; padding alone left
-     these at 39 (chat 89) */
-  min-height: 44px;
-  padding: 0.5rem 0.75rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.95rem;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.ce-tabs button.on { background: var(--cream); color: #14100A; font-weight: 700; }
-
-/* which round you are looking at (chat 43) */
-.ce-roundpick {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin: 0 0 0.9rem;
-}
-
-.ce-roundpick span {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.8rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.ce-roundpick select {
-  flex: 1;
-  min-width: 0;
-  background: var(--raised);
-  color: var(--cream);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  padding: 0.5rem 0.6rem;
-  font-family: 'Barlow', system-ui, sans-serif;
-  font-size: 0.95rem;
-}
-
-.ce-roundpick select:disabled { opacity: 0.55; }
-
-/* the league's results, round by round (chat 42, then 43) */
-.ce-rollover {
-  margin: -1.25rem 0 2rem; padding: .6rem .75rem;
-  border: 1px solid var(--rule); border-radius: .5rem;
-  background: var(--raised); font-size: .9rem;
-}
-.ce-rollover small { display: block; margin-top: .15rem; font-size: .75rem; color: var(--muted); }
-.ce-todaynote { margin: 0 0 .5rem; font-size: .75rem; color: var(--muted); }
-.ce-nextlocal { margin: .15rem 0 0; font-size: .8rem; opacity: .8; }
-.ce-todaylist { list-style: none; margin: 0 0 1.5rem; padding: 0; }
-
-.ce-todaylist li {
-  display: flex;
-  align-items: center;
-  /*
-    SO THE NOTE GETS A LINE OF ITS OWN. This is a flex row of four fixed
-    things -- time, home, score, away -- and a fifth child would have taken
-    its width out of the club names. That is the same mistake the F column
-    nearly made in the league table, where an extra column did not widen the
-    table and simply packed the others tighter; it is cheaper to avoid it here
-    than to measure it afterwards.
-  */
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.6rem 0.4rem;
-  border-bottom: 1px solid #1C2A22;
-  border-radius: 10px;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-size: 0.95rem;
-}
-
-.ce-todaylist li.mine {
-  background: linear-gradient(90deg, #3A2B1233, var(--raised));
-  border-bottom-color: #E9A13B33;
-}
-
-.ce-todaywhen {
-  flex: none;
-  width: 3.1rem;
-  color: var(--muted);
-  font-size: 0.8rem;
-  line-height: 1.1;
-}
-
-.ce-todaywhen small { display: block; font-size: 0.7rem; opacity: 0.8; }
-
-.ce-todayside { flex: 1; min-width: 0; font-weight: 600; }
-.ce-todayside.home { text-align: right; }
-
-.ce-todayscore {
-  flex: none;
-  font-weight: 700;
-  color: var(--lamp);
-  background: var(--raised);
-  border-radius: 999px;
-  padding: 0.15rem 0.5rem;
-}
-.ce-tabs button:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
-
-/* the round and the date, down the left (chat 40) */
-.ce-when {
-  flex: none;
-  width: 2.4rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-}
-.ce-when b { font-weight: 700; font-size: 0.9rem; color: var(--lamp); }
-
-/* a friendly instead of a round number: no league, no points, said so */
-.ce-when b.fr {
-  color: var(--lamp);
-  border: 1px solid var(--lamp);
-  border-radius: 3px;
-  padding: 0 0.25rem;
-  font-size: 0.72rem;
-}
-
-.ce-tie { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
-
-.ce-teams {
-  display: flex;
-  align-items: baseline;
-  gap: 0.4rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 1rem;
-  min-width: 0;
-}
-/*
-  A club name is one word as far as wrapping goes (chat 89). Two long
-  names on a 390px phone used to break mid-name -- "Da Newbreed FC v
-  Kumasi / Warriors" -- which reads as a different club. The row still
-  wraps when it must; it now wraps BETWEEN the names.
-*/
-.ce-teams { flex-wrap: wrap; }
-.ce-teams b { font-weight: 600; color: var(--muted); min-width: 0; white-space: nowrap; }
-.ce-teams b.mine { color: var(--cream); font-weight: 700; }
-.ce-teams i { font-style: normal; font-size: 0.8rem; color: var(--muted); flex: none; }
-
-.ce-tie small { font-size: 0.75rem; color: var(--muted); }
-
-.ce-list { list-style: none; margin: 0 0 2rem; padding: 0; }
-
-.ce-list li {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 0.65rem 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.ce-list li.played { opacity: 0.75; }
-
-.ce-round {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.85rem;
-  color: var(--muted);
-  width: 1.5rem;
-  flex: none;
-  text-align: right;
-}
-
-.ce-where {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.8rem;
-  color: var(--lamp);
-  border: 1px solid var(--rule);
-  padding: 0.05rem 0.35rem;
-  border-radius: 2px;
-  flex: none;
-}
-
-.ce-opp {
-  flex: 1;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.1rem;
-}
-
-.ce-time {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 600;
-  font-size: 0.95rem;
-  color: var(--muted);
-  flex: none;
-}
-
-.ce-result {
-  color: var(--cream);
-  text-decoration: none;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.45rem;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 1.05rem;
-  flex: none;
-  /* the score opens the match: 44px, like everything else you can tap
-     (chat 89 -- it was 26, which is a thumb-width miss on a phone) */
-  min-height: 44px;
-}
-
-.ce-outcome {
-  font-size: 0.85rem;
-  width: 1.5rem;
-  height: 1.5rem;
-  display: grid;
-  place-items: center;
-  border-radius: 4px;
-  background: var(--rule);
-  color: #F3F7F4;
-}
-
-.ce-play {
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.95rem;
-  background: var(--lamp);
-  color: #14100A;
-  border: 0;
-  border-radius: 2px;
-  padding: 0.4rem 0.85rem;
-  cursor: pointer;
-  flex: none;
-}
-
-.ce-play:disabled { opacity: 0.4; cursor: default; }
-
-.ce-play:focus-visible { outline: 2px solid var(--cream); outline-offset: 2px; }
-
-.ce-error {
-  margin: -1rem 0 1.5rem;
-  padding: 0.7rem 0.85rem;
-  background: var(--raised);
-  border-left: 2px solid #D4674A;
-  font-size: 0.95rem;
-  line-height: 1.45;
-}
-
-.ce-outcome.W { background: #2E7D52; }
-.ce-outcome.D { background: #4A5A50; }
-.ce-outcome.L { background: #7A3B2E; }
-/* NOT the drawn grey and not a result colour at all: nothing was won,
-   drawn or lost in a fixture neither club could field a side for (chat 60) */
-.ce-outcome.F { background: #2A2621; color: #9A8F7C; }
-
-/* the line that says why a score has nothing behind it */
-.ce-forfeitnote {
-  display: block;
-  margin-top: 0.2rem;
-  color: var(--lamp);
-  font-size: 0.8rem;
-  line-height: 1.35;
-  /* it wraps rather than pushing the score off the row on a phone */
-  white-space: normal;
-  max-width: 24rem;
-}
-
-/*
-  the same note in the league results list: a whole line under the tie,
-  indented past the time column so it reads as belonging to that fixture
-*/
-.ce-todaynote {
-  /*
-    THE BASIS HAS TO PAY FOR THE INDENT. A basis of 100% with a 3.6rem left
-    margin is 100% PLUS the margin, because a margin sits outside the basis --
-    measured at 375px it pushed the page 32px wider than the screen and gave
-    the whole fixtures list a sideways scroll. Taking the indent out of the
-    basis is the fix.
-  */
-  flex: 1 1 calc(100% - 3.6rem);
-  min-width: 0;
-  margin-top: 0;
-  margin-left: 3.6rem;
-  max-width: none;
-  overflow-wrap: anywhere;
-}
-
-a.ce-result:hover .ce-outcome,
-a.ce-result:focus-visible .ce-outcome { outline: 1px solid var(--lamp); }
-
-a.ce-result:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px; }
-
-.ce-live {
-  background: #C0392B;
-  color: #fff;
-  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
-  font-weight: 700;
-  font-size: 0.8rem;
-  letter-spacing: 0.06em;
-  padding: 0.15rem 0.45rem;
-  border-radius: 2px;
-}
-
-/* ===========================================================================
-   POLISH (chat 42)
-   Fixtures read as a long grey list. The round is a chip, each match sits on
-   its own soft row, the result badge is a round W / D / L, and the next match
-   to be played is the one lit up. Colour only: the order (upcoming first,
-   then played newest first, Ola's rule from chat 41) is untouched.
-=========================================================================== */
-.ce-list li {
-  padding: 0.65rem 0.55rem;
-  border-bottom: 1px solid #1C2A22;
-  border-radius: 12px;
-}
-
-.ce-list li.played { opacity: 0.68; }
-
-/* the next one to come: the row a manager is looking for */
-.ce-list li:not(.played):first-child {
-  background: linear-gradient(90deg, #3A2B1233, var(--raised));
-  border-bottom-color: #E9A13B33;
-}
-
-.ce-when { width: auto; }
-.ce-when b {
-  display: inline-block;
-  min-width: 2.2rem;
-  text-align: center;
-  font-size: 0.75rem;
-  padding: 0.2rem 0.35rem;
-  border-radius: 999px;
-  background: var(--raised);
-  border: 1px solid var(--rule);
-  color: var(--muted);
-}
-
-.ce-list li:not(.played):first-child .ce-when b {
-  border-color: #E9A13B66;
-  color: var(--lamp);
-}
-
-.ce-outcome { border-radius: 999px; width: 1.6rem; height: 1.6rem; font-weight: 700; }
-.ce-outcome.W { background: #2E7D52; }
-.ce-outcome.D { background: #3A2E17; color: var(--lamp); }
-.ce-outcome.L { background: #7A3B2E; }
-.ce-outcome.F { background: #2A2621; color: #9A8F7C; }
-
-.ce-live { border-radius: 999px; padding: 0.2rem 0.55rem; }
-.ce-play { border-radius: 999px; padding: 0.4rem 1rem; }
 `

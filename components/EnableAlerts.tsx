@@ -418,16 +418,17 @@ export default function EnableAlerts({
 }
 
 const css = `
-.ce-alerts { margin-top: 0.75rem; }
+.ce-alerts { margin-top: 0; }
 
-/* the ask, while it is still a question (chat 43) */
+/* the ask, while it is still a question (chat 43). Night, December 2026:
+   a violet edge where it was gold, and the game's one gradient on "yes". */
 .ce-askcard {
-  border: 1px solid rgba(233, 161, 59, 0.45);
-  border-left: 3px solid #E9A13B;
-  border-radius: 0.6rem;
-  background: rgba(233, 161, 59, 0.09);
-  padding: 0.85rem 0.9rem;
-  margin: 0 0 1rem;
+  border: 1px solid var(--tx-rule, #34334D);
+  border-left: 3px solid var(--tx-accent, #A78BFA);
+  border-radius: 0.75rem;
+  background: var(--tx-panel, #1B1A2E);
+  padding: 0.85rem 0.95rem;
+  margin: 0;
 }
 .ce-askcard h3 {
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
@@ -435,44 +436,45 @@ const css = `
   font-size: 1rem;
   letter-spacing: 0.02em;
   margin: 0 0 0.3rem;
-  color: #E9A13B;
+  color: var(--tx-accent, #A78BFA);
 }
-.ce-askcard p { margin: 0 0 0.7rem; font-size: 0.83rem; line-height: 1.45; opacity: 0.92; }
+.ce-askcard p { margin: 0 0 0.7rem; font-size: 0.875rem; line-height: 1.45; color: var(--tx-muted, #ABA9C3); }
 .ce-askcard p:last-of-type { margin-bottom: 0.7rem; }
 .ce-askrow { display: flex; gap: 0.5rem; }
 .ce-askyes {
   flex: 1;
-  min-height: 44px;
+  min-height: 2.75rem;
   border: 0;
-  border-radius: 0.5rem;
-  background: #E9A13B;
-  color: #14100A;
+  border-radius: 0.625rem;
+  background: linear-gradient(90deg, #D6246E, #8B3DF0);
+  color: #FFFFFF;
   font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
   font-weight: 700;
   font-size: 0.95rem;
   cursor: pointer;
 }
 .ce-askno {
-  min-height: 44px;
+  min-height: 2.75rem;
   padding: 0 0.9rem;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 0.5rem;
-  background: none;
-  color: inherit;
-  font-size: 0.83rem;
-  opacity: 0.75;
+  border: 1px solid var(--tx-rule, #34334D);
+  border-radius: 0.625rem;
+  background: var(--tx-panel2, #25243B);
+  color: var(--tx-text, #F1F0F7);
+  font-family: 'Barlow Semi Condensed', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.875rem;
   cursor: pointer;
 }
 .ce-askyes:disabled, .ce-askno:disabled { opacity: 0.55; }
-.ce-alertnote { margin: 0; font-size: 0.78rem; opacity: 0.8; line-height: 1.4; }
+.ce-alertnote { margin: 0; font-size: 0.8125rem; color: var(--tx-muted, #ABA9C3); line-height: 1.4; }
 .ce-alertlink {
   background: none;
   border: 0;
   padding: 0;
-  color: inherit;
+  color: var(--tx-accent, #A78BFA);
   text-decoration: underline;
   font: inherit;
   cursor: pointer;
 }
-.ce-alerterr { margin: 0.4rem 0 0; font-size: 0.76rem; color: #ffb4a8; }
+.ce-alerterr { margin: 0.4rem 0 0; font-size: 0.8rem; color: var(--tx-low, #FB923C); }
 `

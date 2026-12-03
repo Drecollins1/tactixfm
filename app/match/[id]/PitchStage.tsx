@@ -1661,20 +1661,20 @@ export default function PitchStage({
 
       // ---- the stoppage ------------------------------------------------
       if (L.pausedFor !== null) {
-        ctx.fillStyle = 'rgba(11,23,18,0.55)'
+        ctx.fillStyle = 'rgba(13,11,30,0.55)'
         ctx.fillRect(0, 0, STAGE_W, STAGE_H)
-        ctx.fillStyle = 'rgba(11,23,18,0.95)'
-        ctx.strokeStyle = '#E9A13B'
+        ctx.fillStyle = 'rgba(13,11,30,0.95)'
+        ctx.strokeStyle = '#A78BFA'
         ctx.lineWidth = 2
         ctx.beginPath()
         ctx.roundRect(STAGE_W / 2 - 165, STAGE_H / 2 - 34, 330, 68, 4)
         ctx.fill()
         ctx.stroke()
-        ctx.fillStyle = '#E9A13B'
+        ctx.fillStyle = '#A78BFA'
         ctx.textAlign = 'center'
         ctx.font = "700 26px 'Barlow Semi Condensed', system-ui, sans-serif"
         ctx.fillText('STOPPAGE', STAGE_W / 2, STAGE_H / 2 - 4)
-        ctx.fillStyle = '#EDE7D9'
+        ctx.fillStyle = '#F1F0F7'
         ctx.font = "500 18px 'Barlow Semi Condensed', system-ui, sans-serif"
         ctx.fillText(`Play resumes in ${L.pausedFor}s`, STAGE_W / 2, STAGE_H / 2 + 22)
       }

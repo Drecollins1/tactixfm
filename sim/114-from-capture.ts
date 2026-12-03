@@ -249,3 +249,6 @@ const out = outAt >= 0 ? rest[outAt + 1]
 
 const n = mode === 'check' ? check(csv) : rollback(csv, out)
 process.exit(n === 0 ? 0 : 1)
+
+
+

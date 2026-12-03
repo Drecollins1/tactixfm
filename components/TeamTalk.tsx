@@ -23,7 +23,7 @@
  * far more than reading it wrong, but a misread is never punished.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
 type Choice = 'calm' | 'rally' | 'demand'
@@ -54,7 +54,17 @@ interface TalkState {
   alreadyGiven?: { choice: Choice; bonus: number } | null
 }
 
-export default function TeamTalk({ onGiven }: { onGiven?: () => void }) {
+/**
+ * `onWaiting` tells the page whether there is a talk still to give, so the
+ * landscape club page can offer a "Team talk" button on the match card only
+ * when pressing it leads somewhere (December 2026).
+ */
+export default function TeamTalk({ onGiven, onWaiting }: {
+  onGiven?: () => void
+  onWaiting?: (waiting: boolean) => void
+}) {
+  const waitingRef = useRef(onWaiting)
+  useEffect(() => { waitingRef.current = onWaiting }, [onWaiting])
   const [state, setState] = useState<TalkState | null>(null)
   const [sending, setSending] = useState<Choice | null>(null)
   const [said, setSaid] = useState<string | null>(null)
@@ -66,7 +76,9 @@ export default function TeamTalk({ onGiven }: { onGiven?: () => void }) {
       const token = session.session?.access_token
       if (!token) return
       const res = await fetch('/api/talk', { headers: { Authorization: `Bearer ${token}` } })
-      setState(await res.json())
+      const body: TalkState = await res.json()
+      setState(body)
+      waitingRef.current?.(Boolean(body?.ok && body.match && body.open && !body.alreadyGiven))
     } catch {
       // a talk that cannot be read must never break the dashboard
     }
@@ -175,10 +187,10 @@ const css = `
         .ce-talk {
           margin-top: 0;
           padding: 0.85rem 0.95rem;
-          border: 1px solid rgba(255, 255, 255, 0.075);
-          border-radius: 16px;
-          background: #0B1411;
-          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+          border: 1px solid var(--tx-rule, #34334D);
+          border-radius: 1rem;
+          background: var(--tx-panel, #1B1A2E);
+          color: var(--tx-text, #F1F0F7);
         }
         /* ONCE IT HAS BEEN SAID (Ola, 9 November: "A completed team talk
            should become a compact status").
@@ -198,10 +210,10 @@ const css = `
           margin-top: 0;
           padding: 0.7rem 0.9rem;
           border-top: 0;
-          border: 1px solid rgba(255, 255, 255, 0.075);
-          border-radius: 14px;
-          background: #0B1411;
-          min-height: 44px;
+          border: 1px solid var(--tx-rule, #34334D);
+          border-radius: 0.875rem;
+          background: var(--tx-panel, #1B1A2E);
+          min-height: 2.75rem;
           box-sizing: border-box;
         }
         .ce-talk.isdone .ce-talkhead {
@@ -224,8 +236,15 @@ const css = `
           font-size: 0.82rem;
           margin-bottom: 0.45rem;
         }
+        .ce-talkhead strong {
+          font: 700 0.8125rem/1 'Barlow Semi Condensed', system-ui, sans-serif;
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
+          color: var(--tx-muted, #ABA9C3);
+        }
         .ce-talkhead span {
-          opacity: 0.7;
+          color: var(--tx-accent, #A78BFA);
+          font-weight: 600;
         }
         .ce-talkread {
           margin: 0 0 0.55rem;
@@ -251,13 +270,18 @@ const css = `
           flex-direction: column;
           gap: 0.15rem;
           padding: 0.5rem 0.4rem;
-          border: 1px solid rgba(255, 255, 255, 0.18);
-          border-radius: 0.5rem;
-          background: rgba(255, 255, 255, 0.05);
+          border: 1px solid var(--tx-rule, #34334D);
+          border-radius: 0.625rem;
+          background: var(--tx-panel2, #25243B);
           color: inherit;
           text-align: left;
           cursor: pointer;
-          min-height: 44px;
+          min-height: 2.75rem;
+          font-family: inherit;
+        }
+        .ce-talkbtn:hover:not(:disabled) {
+          background: var(--tx-on, #2E2452);
+          border-color: var(--tx-accent, #A78BFA);
         }
         .ce-talkbtn:disabled {
           opacity: 0.55;
@@ -278,7 +302,7 @@ const css = `
         .ce-talkerr {
           margin: 0.45rem 0 0;
           font-size: 0.78rem;
-          color: #ffb4a8;
+          color: var(--tx-low, #FB923C);
         }
         /* three buttons do not fit a narrow phone; stack them (chat 42) */
         @media (max-width: 380px) {

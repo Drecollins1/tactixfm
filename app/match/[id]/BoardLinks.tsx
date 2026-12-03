@@ -73,13 +73,13 @@ const CSS = `
   pointer-events: auto;
   padding: 0; border: 0; background: transparent;
   cursor: pointer;
-  -webkit-tap-highlight-color: rgba(233,161,59,0.35);
+  -webkit-tap-highlight-color: rgba(167,139,250,0.35);
 }
-.ce-board.ad:hover { outline: 2px solid rgba(233,161,59,0.85); outline-offset: 1px; }
+.ce-board.ad:hover { outline: 2px solid rgba(167,139,250,0.85); outline-offset: 1px; }
 .ce-board.ad:focus-visible {
-  outline: 3px solid #E9A13B;
+  outline: 3px solid #A78BFA;
   outline-offset: 2px;
-  background: rgba(233,161,59,0.14);
+  background: rgba(167,139,250,0.14);
 }
 .ce-board.vacant { pointer-events: none; }
 .ce-sr {

@@ -144,45 +144,49 @@ export function ReadinessPanel({ note }: { note: ReadinessNote | null }) {
 
 /** Interpolated into the dashboard's own stylesheet, and into /dev/readiness. */
 export const readinessCss = `
-.tx-ready{display:flex;flex-direction:column;gap:7px;margin:0;padding:13px 15px;
-  border-radius:14px;font-size:13px;line-height:1.45;
-  background:rgba(224,168,74,.1);border:1px solid rgba(224,168,74,.28);color:#E3BE86}
-.tx-ready.isurgent{background:rgba(214,88,70,.12);border-color:rgba(214,88,70,.3);color:#E79585}
-.tx-ready b{color:#fff;font-size:13.5px}
+/* Night, December 2026. Sizes in rem so the panel scales with the page.
+   A rollover a week away is a quiet panel with an orange edge; a side that
+   cannot be fielded is the one loud thing on the page. */
+.tx-ready{display:flex;flex-direction:column;gap:.45rem;margin:0;padding:.8rem .95rem;
+  border-radius:.875rem;font-size:.875rem;line-height:1.45;
+  background:var(--tx-panel);border:1px solid var(--tx-rule);
+  border-left:3px solid var(--tx-low);color:var(--tx-muted)}
+.tx-ready.isurgent{background:rgba(225,29,72,.14);border-color:rgba(225,29,72,.45);
+  border-left-color:var(--tx-danger);color:#FDA4AF}
+.tx-ready b{color:var(--tx-text);font-size:.9rem}
 
 /* ---- the summary that opens -------------------------------------------
    A <details> cannot be display:flex and still fold, so the foldable one
    drops the flex and lets the body carry the column instead. Padding moves
-   onto the summary and the body so the whole closed row is the hit target:
-   48px of it, which is the touch size the rest of the page uses. */
+   onto the summary and the body so the whole closed row is the hit target. */
 .tx-ready.isfold{display:block;padding:0}
-.tx-ready.isfold>summary{display:flex;align-items:center;gap:10px;
-  padding:14px 15px;min-height:48px;box-sizing:border-box;cursor:pointer;
+.tx-ready.isfold>summary{display:flex;align-items:center;gap:.625rem;
+  padding:.75rem .95rem;min-height:2.75rem;box-sizing:border-box;cursor:pointer;
   list-style:none}
 .tx-ready.isfold>summary::-webkit-details-marker{display:none}
-.tx-ready.isfold>summary b{flex:1;min-width:0;font-size:13.5px;line-height:1.35}
-.tx-ready.isfold>summary em{font-style:normal;font-weight:600;color:var(--bright);
-  font-size:13px;white-space:nowrap}
-.tx-ready.isfold>summary svg{flex:0 0 auto;color:var(--bright);
+.tx-ready.isfold>summary b{flex:1;min-width:0;line-height:1.35}
+.tx-ready.isfold>summary em{font-style:normal;font-weight:600;color:var(--tx-accent);
+  font-size:.875rem;white-space:nowrap}
+.tx-ready.isfold>summary svg{flex:0 0 auto;width:1.05rem;height:1.05rem;color:var(--tx-accent);
   transition:transform .18s ease}
 .tx-ready.isfold[open]>summary svg{transform:rotate(180deg)}
-.tx-ready.isfold[open]>summary{padding-bottom:4px}
-.tx-readybody{display:flex;flex-direction:column;gap:7px;padding:4px 15px 14px}
+.tx-ready.isfold[open]>summary{padding-bottom:.25rem}
+.tx-readybody{display:flex;flex-direction:column;gap:.45rem;padding:.25rem .95rem .85rem}
 @media (prefers-reduced-motion: reduce){
   .tx-ready.isfold>summary svg{transition:none}
 }
-.tx-leaving{list-style:none;margin:2px 0 0;padding:0;display:flex;
-  flex-direction:column;gap:5px}
-.tx-leaving li{display:flex;align-items:center;gap:8px;font-size:12.5px;
-  padding:6px 9px;border-radius:10px;background:rgba(0,0,0,.18);color:#fff}
-.tx-leaving em{font-style:normal;font-weight:700;font-size:10.5px;letter-spacing:.04em;
-  min-width:34px;opacity:.72}
-.tx-leaving i{font-style:normal;margin-left:auto;opacity:.6;font-size:11.5px}
+.tx-leaving{list-style:none;margin:.125rem 0 0;padding:0;display:flex;
+  flex-direction:column;gap:.3rem}
+.tx-leaving li{display:flex;align-items:center;gap:.5rem;font-size:.85rem;
+  padding:.4rem .6rem;border-radius:.625rem;background:var(--tx-panel2);color:var(--tx-text)}
+.tx-leaving em{font-style:normal;font-weight:700;font-size:.7rem;letter-spacing:.04em;
+  min-width:2.1rem;color:var(--tx-muted)}
+.tx-leaving i{font-style:normal;margin-left:auto;color:var(--tx-muted);font-size:.78rem}
 .tx-leaving i::after{content:' yrs'}
 .tx-leaving u{text-decoration:none;font-weight:700;font-variant-numeric:tabular-nums}
-.tx-leaving s{text-decoration:none;font-size:10.5px;opacity:.72;white-space:nowrap}
-/* the two things to DO about it, so each gets a 44px row (Ola, 9 November) */
-.tx-readyacts{display:flex;gap:18px;margin-top:0;flex-wrap:wrap}
-.tx-readyacts a{color:var(--bright);font-weight:600;display:inline-flex;
-  align-items:center;min-height:44px;padding:0 2px}
+.tx-leaving s{text-decoration:none;font-size:.7rem;color:var(--tx-accent);white-space:nowrap}
+/* the two things to DO about it, so each gets a full-height row (Ola, 9 November) */
+.tx-readyacts{display:flex;gap:1.1rem;margin-top:0;flex-wrap:wrap}
+.tx-readyacts a{color:#C4B5FD;font-weight:600;display:inline-flex;
+  align-items:center;min-height:2.75rem;padding:0 .125rem}
 `

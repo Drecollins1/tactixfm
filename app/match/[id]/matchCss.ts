@@ -12,12 +12,14 @@
 export const css = `
 
 .ce-page {
-  --pitch:  #0B1712;
-  --raised: #132019;
-  --rule:   #26372D;
-  --cream:  #EDE7D9;
-  --muted:  #869A8D;
-  --lamp:   #E9A13B;
+  /* Night (December 2026): the same six names, the design system's values */
+  --pitch:  #0D0B1E;
+  --raised: #1B1A2E;
+  --rule:   #34334D;
+  --cream:  #F1F0F7;
+  --muted:  #ABA9C3;
+  --lamp:   #A78BFA;
+  --lampbg: #7C3AED;
 
   min-height: 100dvh;
   background: var(--pitch);
@@ -79,10 +81,10 @@ export const css = `
   max-width: 7rem;
 }
 .ce-legs i { display: block; height: 100%; border-radius: 2px; }
-.ce-legs.fresh i  { background: #2E7D52; }
+.ce-legs.fresh i  { background: #7CC4FA; }
 .ce-legs.tiring i { background: var(--lamp); }
-.ce-legs.spent i  { background: #C0563E; }
-.ce-legs.hurtbar i { background: #7A3B2E; }
+.ce-legs.spent i  { background: #FB923C; }
+.ce-legs.hurtbar i { background: #7A2E3B; }
 
 /* positions and instructions during a match (chat 41) */
 .ce-orders { margin: 0.9rem 0 0.4rem; }
@@ -148,7 +150,7 @@ export const css = `
   font-size: 1rem;
   cursor: pointer;
 }
-.ce-pushpick button.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
+.ce-pushpick button.on { background: var(--lampbg); color: #FFFFFF; border-color: var(--lampbg); }
 .ce-pushpick button:disabled:not(.on) { opacity: 0.5; cursor: default; }
 
 .ce-frame.live { padding-top: 0.25rem; }
@@ -303,7 +305,7 @@ export const css = `
 }
 
 .ce-livetag {
-  background: #C0392B;
+  background: #E11D48;
   color: #fff;
   font-size: 0.8rem;
   letter-spacing: 0.06em;
@@ -402,7 +404,7 @@ export const css = `
   text-align: center;
   padding: 0.35rem 0.8rem;
   border-radius: 4px;
-  background: rgba(30, 142, 78, 0.92);
+  background: rgba(124, 58, 237, 0.94);
   color: #fff;
   font-size: 0.9rem;
   animation: ce-goal-in 3.5s ease-out forwards;
@@ -490,7 +492,7 @@ export const css = `
   margin: 0;
   padding: 0.6rem 0.8rem;
   background: var(--raised);
-  border-left: 2px solid #2E7D52;
+  border-left: 2px solid #7CC4FA;
   font-weight: 500;
 }
 .ce-bench { margin: 0 0 1.5rem; }
@@ -586,7 +588,7 @@ export const css = `
   z-index: 7;
   margin: 0;
   padding: 0.75rem 0 0.25rem;
-  background: linear-gradient(to bottom, rgba(11,23,18,0), var(--pitch) 45%);
+  background: linear-gradient(to bottom, rgba(13,11,30,0), var(--pitch) 45%);
 }
 
 .ce-donebar .ce-go { margin: 0; }
@@ -611,9 +613,9 @@ export const css = `
 }
 
 .ce-choice.on {
-  background: var(--lamp);
-  color: #14100A;
-  border-color: var(--lamp);
+  background: var(--lampbg);
+  color: #FFFFFF;
+  border-color: var(--lampbg);
 }
 
 .ce-choice:disabled:not(.on) { opacity: 0.45; cursor: default; }
@@ -622,9 +624,9 @@ export const css = `
 
 .ce-choice.done {
   width: 100%;
-  background: var(--lamp);
-  color: #14100A;
-  border-color: var(--lamp);
+  background: var(--lampbg);
+  color: #FFFFFF;
+  border-color: var(--lampbg);
   font-size: 1.15rem;
   padding: 1rem;
 }
@@ -652,7 +654,7 @@ export const css = `
   cursor: pointer;
 }
 
-.ce-pill.on { background: var(--lamp); color: #14100A; border-color: var(--lamp); }
+.ce-pill.on { background: var(--lampbg); color: #FFFFFF; border-color: var(--lampbg); }
 
 .ce-pill:disabled:not(.on) { opacity: 0.45; cursor: default; }
 
@@ -748,8 +750,8 @@ export const css = `
   text-align: center;
 }
 
-.ce-arrow.off { color: #D4674A; }
-.ce-arrow.on { color: #2E7D52; }
+.ce-arrow.off { color: #FB923C; }
+.ce-arrow.on { color: #7CC4FA; }
 
 .ce-swapactions { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
 
@@ -970,7 +972,7 @@ export const css = `
   line-height: 1.4;
 }
 
-.ce-planlist li.no { border-left-color: #D4674A; }
+.ce-planlist li.no { border-left-color: #FB923C; }
 
 .ce-planlist li > span:nth-child(2) { flex: 1; min-width: 0; }
 
@@ -982,8 +984,8 @@ export const css = `
   color: var(--lamp);
 }
 
-.ce-planlist li.ok .ce-planmark { color: #2E7D52; }
-.ce-planlist li.no .ce-planmark { color: #D4674A; }
+.ce-planlist li.ok .ce-planmark { color: #7CC4FA; }
+.ce-planlist li.no .ce-planmark { color: #FB923C; }
 
 /* 44px, the tap target this game holds itself to */
 .ce-planx {
@@ -1018,7 +1020,7 @@ export const css = `
   font-size: 0.7rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #C0563E;
+  color: #FB923C;
   margin-top: 0.15rem;
 }
 
@@ -1089,8 +1091,8 @@ export const css = `
   height: var(--tph, 23rem);
   border-radius: 10px;
   overflow: hidden;
-  border: 1px solid #27402F;
-  background: linear-gradient(#1B3A26, #122A1B);
+  border: 1px solid #2B7A52;
+  background: linear-gradient(#1D6A44, #1A623F);
 }
 .ce-tpitch .stripes {
   position: absolute; inset: 0;
@@ -1142,34 +1144,34 @@ export const css = `
   font-size: 14px; font-weight: 700;
   box-shadow: 0 2px 7px rgba(0, 0, 0, 0.55);
 }
-.w1 { color: #fff; background: #1C8552; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #55D98E; }
-.w2 { color: var(--cream); background: #1A4A36; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #3C9163; }
-.w3 { color: #D8E2D6; background: #2A2E24; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #6E7A64; }
+.w1 { color: #fff; background: #7C3AED; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #C4B5FD; }
+.w2 { color: var(--cream); background: #3A2C6B; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #7C6BC4; }
+.w3 { color: #D4D2E6; background: #25243B; box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #6B6987; }
 .ce-tpman.picked .ce-tpdisc { box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 3px var(--lamp); }
-.ce-tpman.arriving .ce-tpdisc { box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #E9A13B; }
+.ce-tpman.arriving .ce-tpdisc { box-shadow: 0 2px 7px rgba(0,0,0,.55), inset 0 0 0 2px #A78BFA; }
 
 /* what he would be worth at home, struck through, pinned to the badge */
 .ce-tpwas {
   position: absolute; top: -6px; right: -9px;
   min-width: 18px; height: 15px; padding: 0 3px; border-radius: 8px;
-  background: var(--lamp); color: #2A1C04;
+  background: var(--lamp); color: #14122A;
   font-size: 9px; font-weight: 700; line-height: 15px; text-align: center;
   text-decoration: line-through;
-  box-shadow: 0 0 0 2px #0B1712;
+  box-shadow: 0 0 0 2px #0D0B1E;
 }
 .ce-tpin {
   position: absolute; top: -6px; left: -10px;
   padding: 0 4px; height: 15px; border-radius: 8px;
-  background: #1C8552; color: #fff;
+  background: #7C3AED; color: #fff;
   font-size: 9px; font-weight: 700; line-height: 15px; letter-spacing: 0.04em;
-  box-shadow: 0 0 0 2px #0B1712;
+  box-shadow: 0 0 0 2px #0D0B1E;
 }
 .ce-tphurt {
   position: absolute; bottom: -4px; right: -6px;
   width: 15px; height: 15px; border-radius: 50%;
-  background: #C0563E; color: #fff;
+  background: #FB923C; color: #fff;
   font-size: 11px; font-weight: 700; line-height: 15px; text-align: center;
-  box-shadow: 0 0 0 2px #0B1712;
+  box-shadow: 0 0 0 2px #0D0B1E;
 }
 
 .ce-tpunder {
@@ -1201,8 +1203,8 @@ export const css = `
 .ce-tpsubs {
   margin-top: 0.6rem;
   padding: 0.5rem 0.6rem;
-  background: rgba(233, 161, 59, 0.07);
-  border: 1px solid rgba(233, 161, 59, 0.3);
+  background: rgba(167, 139, 250, 0.07);
+  border: 1px solid rgba(167, 139, 250, 0.3);
   border-radius: 4px;
 }
 .ce-tpswap {
@@ -1212,8 +1214,8 @@ export const css = `
   font-size: 0.78rem;
 }
 .ce-tpswap:last-of-type { border-bottom: 0; }
-.ce-tpswap .off { color: #C0563E; }
-.ce-tpswap .on { color: #7FB97A; }
+.ce-tpswap .off { color: #FB923C; }
+.ce-tpswap .on { color: #7CC4FA; }
 .ce-tpswap i { font-style: normal; color: var(--muted); }
 
 .ce-tpnotes { margin: 0.55rem 0 0; padding: 0; list-style: none; }
@@ -1223,7 +1225,7 @@ export const css = `
   border-left: 2px solid var(--rule);
   margin-bottom: 0.25rem;
 }
-.ce-tpnotes li.hard { border-left-color: var(--lamp); color: #C9BFA8; }
+.ce-tpnotes li.hard { border-left-color: var(--lamp); color: #D4D2E6; }
 .ce-tpnotes strong { color: var(--cream); }
 
 .ce-tpbench { margin-top: 0.6rem; }
@@ -1237,7 +1239,7 @@ export const css = `
   padding: 0.3rem 0.35rem; text-align: center;
   display: flex; flex-direction: column; gap: 0.1rem;
 }
-.ce-tpsub.arriving { border-color: #1C8552; background: rgba(28, 133, 82, 0.12); }
+.ce-tpsub.arriving { border-color: #7C3AED; background: rgba(124, 196, 250, 0.12); }
 /*
   A SUBSTITUTE YOU CAN TAP (Ola, 10 November). The chip becomes a button once
   a man in the side is picked, so it has to lose the button chrome and keep
@@ -1246,9 +1248,9 @@ export const css = `
 */
 button.ce-tpsub { font: inherit; color: inherit; cursor: pointer; }
 .ce-tpsub.pickable { border-color: var(--lamp); }
-.ce-tpsub.pickable:active { background: rgba(233, 180, 76, 0.14); }
+.ce-tpsub.pickable:active { background: rgba(167, 139, 250, 0.14); }
 
-.ce-pill.now { border-color: #3C5244; color: var(--cream); }
+.ce-pill.now { border-color: #4A4870; color: var(--cream); }
 
 .ce-tpdo { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
 .ce-tpdo .ce-pill { flex: 1; min-height: 46px; }
@@ -1329,7 +1331,7 @@ button.ce-tpsub { font: inherit; color: inherit; cursor: pointer; }
 }
 
 .ce-pendchip .ce-link { min-height: 44px; padding: 0 0.2rem; }
-.ce-pill.go { background: var(--lamp); color: #14100A; border-color: var(--lamp); font-weight: 700; }
+.ce-pill.go { background: var(--lampbg); color: #FFFFFF; border-color: var(--lampbg); font-weight: 700; }
 
 .ce-tpfoot {
   margin: 0.45rem 0 0;
@@ -1356,7 +1358,7 @@ button.ce-tpsub { font: inherit; color: inherit; cursor: pointer; }
   border-bottom: 1px solid var(--rule);
 }
 .ce-pendrow:last-of-type { border-bottom: 0; }
-.ce-pendrow.broken { background: rgba(192, 86, 62, 0.08); }
+.ce-pendrow.broken { background: rgba(251, 146, 60, 0.08); }
 
 .ce-pendwhat { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.12rem; }
 .ce-pendkind {
@@ -1377,8 +1379,8 @@ button.ce-tpsub { font: inherit; color: inherit; cursor: pointer; }
   text-transform: uppercase;
   font-weight: 700;
 }
-.ce-pendoff b { color: #C0563E; }
-.ce-pendon b { color: #7FB97A; }
+.ce-pendoff b { color: #FB923C; }
+.ce-pendon b { color: #7CC4FA; }
 .ce-pendoff i, .ce-pendon i { font-style: normal; color: var(--muted); }
 .ce-pendwhen { font-size: 0.72rem; color: var(--muted); line-height: 1.3; }
 
@@ -1394,7 +1396,7 @@ button.ce-tpsub { font: inherit; color: inherit; cursor: pointer; }
   min-height: 44px;
   cursor: pointer;
 }
-.ce-link.warn { color: #C0563E; }
+.ce-link.warn { color: #FB923C; }
 .ce-link:disabled { opacity: 0.45; cursor: default; }
 
 .ce-pendsums {

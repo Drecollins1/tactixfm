@@ -49,17 +49,12 @@ export function WeatherLine({ weather }: { weather: Weather }) {
   tight.
 */
 export const weatherLineCss = `
-.tx-weather{position:relative;margin:10px 0 0;padding:0 15px;font-size:12.5px;color:var(--dim);
-  display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:center;line-height:1}
-.tx-weather b{color:var(--text);font-weight:600}
-.tx-weather i{width:3px;height:3px;border-radius:50%;background:var(--dim);opacity:.6;
+.tx-weather{position:relative;margin:0;padding:0;font-size:.8125rem;color:var(--tx-muted);
+  display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;justify-content:center;line-height:1}
+.tx-weather b{color:var(--tx-text);font-weight:600}
+.tx-weather i{width:3px;height:3px;border-radius:50%;background:var(--tx-muted);opacity:.6;
   display:block;flex:none}
 /* the glyph carries its own colour; keeping it near the text size stops it
    towering over the words on Android, where the emoji font runs large */
-.tx-wicon{font-size:13px;line-height:1}
-/* the dashboard's own desktop breakpoint, carried here with the rest of the
-   line's rules so nothing about it is left behind in another file */
-@media (min-width:1024px){
-  .tx-weather{margin-top:16px;font-size:13px}
-}
+.tx-wicon{font-size:.85rem;line-height:1}
 `

@@ -73,6 +73,7 @@ import {
 } from '../../../lib/subQueue'
 import { SubPicker, SwapBox, SubPlanner, PlanOutcome } from '../../../components/SubPlanner'
 import { css } from './matchCss'
+import { landscapeCss } from './landscapeCss'
 
 const TICK_MS = 5000
 
@@ -288,7 +289,8 @@ export default function MatchPage() {
   const [homeTactic, setHomeTactic] = useState<string | null>(null)
   const [awayTactic, setAwayTactic] = useState<string | null>(null)
   const [awayShape, setAwayShape] = useState({ def: 4, mid: 4, fwd: 2 })
-  const [showAll, setShowAll] = useState(false)
+  /** the side panel while live: the dugout, or every word of the commentary */
+  const [panel, setPanel] = useState<'dugout' | 'feed'>('dugout')
   const [places, setPlaces] = useState<{ id: string; name: string; pos: number; pts: number }[]>([])
   const [hint, setHint] = useState<{ team: 'home' | 'away' | null; at: number } | null>(null)
   const [msPerMinute, setMsPerMinute] = useState(DEFAULT_MS_PER_MINUTE)
@@ -1470,7 +1472,11 @@ export default function MatchPage() {
     }
     if (scrolledFor.current === until) return
     scrolledFor.current = until
-    dugout.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // 'start', not 'center' (landscape, December 2026): the dugout lives in
+    // the side panel and is already on screen, so centring it only scrolled
+    // the panel past its first lines -- the stoppage clock and the half-time
+    // talk. Its top is what a manager needs to see when the whistle goes.
+    dugout.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }, [control?.pausedUntil])
 
   useEffect(() => {
@@ -1873,74 +1879,114 @@ export default function MatchPage() {
     setPickedOn(null)
   }
 
-  /* The production score block, lifted out word for word so it can be
-     rendered in one of two places -- loose on the page before kickoff and
-     after full time, inside the pinned head while the match is live. Not a
-     single class, element or value is different from what is on main. */
-  const scoreBlock = (
-    <div className="ce-score">
-      <span className={mine === 'home' ? 'ce-side mine' : 'ce-side'}>{homeName}</span>
-      <span className="ce-nums">
-        {isLive || isOver ? (
-          <>
-            {showHome}
-            <em>&ndash;</em>
-            {showAway}
-          </>
-        ) : (
-          <em className="ce-vs">v</em>
-        )}
+  /* ---------------------------------------------------------------------
+     LANDSCAPE (December 2026). The live match is one screen held sideways,
+     the way the canvas mock-up draws it: the scoreboard and clock along the
+     top, the pitch filling the middle with the dugout beside it, the latest
+     moment in a bar under the pitch, and the manager's situation -- subs,
+     pauses, tactic, cards -- along the foot. Every control the portrait
+     page had is still here and still does what it did; the dugout block
+     below is the same JSX, moved into the side panel.
+     --------------------------------------------------------------------- */
+  const progress = Math.max(0, Math.min(100, (liveMinute / 90) * 100))
+  const panelNow: 'dugout' | 'feed' = control?.mine && (control.paused || panel === 'dugout') ? 'dugout' : 'feed'
+  const myBooked = control?.mine
+    ? squad.filter((p) => bookingFor(p.id).yellows > 0 && !bookingFor(p.id).sentOff).length
+    : 0
+  const mySentOff = control?.mine ? squad.filter((p) => bookingFor(p.id).sentOff).length : 0
+  const subsMade = control?.mine ? MAX_SUBS - (control.subsLeft ?? MAX_SUBS) : 0
+  const latestLine = recent.length > 0 ? recent[recent.length - 1] : null
+  const lineTeam = latestLine ? clubOf(latestLine) : null
+  const lineKit = latestLine?.team === 'home' ? homeKit : latestLine?.team === 'away' ? awayKit : null
+
+  /** The scoreboard chip: names, kit stripes, and the score or "v". */
+  const scoreChip = (
+    <div className="mx-score" aria-label={isLive || isOver ? `${homeName} ${showHome}, ${awayName} ${showAway}` : `${homeName} v ${awayName}`}>
+      <span className={mine === 'home' ? 'mx-team mine' : 'mx-team'}>{homeName}</span>
+      <span className="mx-kit" style={{ background: homeKit }} aria-hidden="true" />
+      <span className="mx-nums">
+        {isLive || isOver ? <>{showHome}&nbsp;&ndash;&nbsp;{showAway}</> : 'v'}
       </span>
-      <span className={mine === 'away' ? 'ce-side mine' : 'ce-side'}>{awayName}</span>
+      <span className="mx-kit" style={{ background: awayKit }} aria-hidden="true" />
+      <span className={mine === 'away' ? 'mx-team mine' : 'mx-team'}>{awayName}</span>
+    </div>
+  )
+
+  /** The stage: the drawn match and the boards over it. */
+  const stage = (
+    <div className="mx-pitch" aria-label="Pitch">
+      <span className="mx-endname left" aria-hidden="true">{halfTimeGone ? awayName : homeName}</span>
+      <span className="mx-endname right" aria-hidden="true">{halfTimeGone ? homeName : awayName}</span>
+      <div className="ce-stage mx-stage">
+        <PitchStage
+          prev={latest}
+          next={nextEvent}
+          prevAt={prevAt}
+          nextAt={nextAt}
+          now={now}
+          restartUntil={banner ? banner.at + 3000 : 0}
+          scored={banner
+            ? { team: banner.ev.team, at: banner.at, who: banner.ev.player, club: clubOf(banner.ev) }
+            : null}
+          ticker={ticker}
+          pausedFor={isLive && control?.paused ? secondsLeft : null}
+          homeShape={homeOnPitch}
+          awayShape={awayOnPitch}
+          homeColor={homeKit}
+          awayColor={awayKit}
+          swapped={halfTimeGone}
+          adverts={adverts}
+          adPlaylists={sampleAds}
+          mode="sim"
+          playAccount={stage2}
+          homeLineup={homeLineup}
+          awayLineup={awayLineup}
+          homeTactic={homeTactic}
+          awayTactic={awayTactic}
+          weather={weather}
+          sceneSeed={matchId}
+        />
+        <BoardLinks adverts={adverts} playlists={sampleAds} />
+      </div>
+    </div>
+  )
+
+  /** The bar under the pitch: the last thing that was said, in the colour of the side it was about. */
+  const lineBar = (
+    <div
+      className={`mx-line${lineKit ? ' kit' : ''}`}
+      role="status"
+      aria-live="polite"
+      style={lineKit ? { boxShadow: `inset 0.375rem 0 0 ${lineKit}` } : undefined}
+    >
+      {/*
+        LATEST EVENT, NOT THIS MOMENT (chat 95). This is the last thing that
+        was said, which stays until the next thing is, so its minute is
+        printed with it.
+      */}
+      {latestLine ? (
+        <>
+          <span className="mx-linemin">{clockOf(Number(latestLine.minute), added, halfTimeGone)}&rsquo;</span>
+          {lineTeam && <span className="mx-lineteam">{lineTeam}</span>}
+          <span className="mx-linetext">{say(latestLine)}</span>
+        </>
+      ) : (
+        <span className="mx-linetext quiet">{shown.length === 0 ? 'The teams are coming out.' : 'Latest event'}</span>
+      )}
     </div>
   )
 
   return (
-    <main className="ce-page">
+    <main className={`txg ce-page mx${isLive ? ' live' : ''}`}>
       <style>{css}</style>
+      <style>{landscapeCss}</style>
 
-      {/* The pitch now shouts GOAL! over its own middle, so this is no longer
-          the celebration -- but it stays, small, because it is what a screen
-          reader announces and a canvas announces nothing to one (chat 45).
-          Two of them at full size would be shouting the same thing twice. */}
-      {/*
-        AND IT KEEPS OFF THE CONTROLS (chat 96, from the 5 November review:
-        "a goal notification around 54' overlaps the Done -- Restart Play
-        area").
-
-        It did. .ce-goal sits at bottom: 5.5rem and the Done bar stands
-        between 4.6rem and 9.41rem, so measured at 360x640 the line landed at
-        y=552 against a Done bar at 489-566 -- straight across the button a
-        manager is reaching for. It never BLOCKED it, because .ce-goal is
-        pointer-events: none, but it hid it for three and a half seconds at
-        the one moment it is wanted.
-
-        A goal and a stoppage arrive together -- a goal IS a stoppage -- so
-        this is not a rare collision, it is what happens every time somebody
-        scores while the dugout is open.
-
-        The slot it moves to is the one the foot of the screen already has
-        open, and that depends on what is pinned, exactly as stickyFoot
-        decides for the Confirm bar:
-
-          a stoppage alone      Done reaches 9.41rem  -> 9.75rem
-          a shape proposed too  Confirm reaches 13.79 -> 14.25rem
-
-        In ordinary play nothing is pinned and the line stays where chat 45
-        put it. The animation and the 3.5s timing are untouched: this moves
-        one element's resting place, nothing else.
-      */}
+      {/* The pitch shouts GOAL! over its own middle; this line is what a
+          screen reader announces, because a canvas announces nothing (chat
+          45). In landscape it sits over the top of the pitch, clear of the
+          dugout's buttons (chat 96). */}
       {banner && (
-        <div
-          className={control?.paused
-            ? (showPitch && proposal && !(pickedOff && pickedOn)
-              ? 'ce-goal above-confirm'
-              : 'ce-goal above-done')
-            : 'ce-goal'}
-          key={`${banner.at}`}
-          role="status"
-          aria-live="assertive"
-        >
+        <div className="ce-goal mx-goal" key={`${banner.at}`} role="status" aria-live="assertive">
           <strong>GOAL!</strong>{' '}
           <span>
             {banner.ev.player ? `${banner.ev.player} · ` : ''}
@@ -1949,133 +1995,107 @@ export default function MatchPage() {
         </div>
       )}
 
-      <div className={isLive ? 'ce-frame live' : 'ce-frame'}>
-        {/* A phone screen is small and a live match needs all of it. The
-            wordmark goes while the match is on (chat 40).
-
-            The way back comes with it (chat 41, from Dare's test): tapping a
-            score to read the stats left him stranded, having to go out to
-            Fixtures and back in again. This returns him wherever he came
-            from -- fixtures, the club page, the table -- rather than guessing
-            at one of them. */}
-        {!isLive && (
-          <div className="ce-top">
-            <button className="ce-back" onClick={() => router.back()}>
-              &larr; Back
-            </button>
-            <p className="ce-mark">Tactix FM</p>
-          </div>
-        )}
-
-        {authLoading || loading ? (
-          <p className="ce-lede">Loading the match.</p>
-        ) : error ? (
-          <>
-            <h1 className="ce-title">Something is wrong.</h1>
-            <p className="ce-lede">{error}</p>
-          </>
-        ) : (
-          <>
-            <p className="ce-meta">
-              Round {round} &middot;{' '}
-              {kickoff ? kickoffText(kickoff, zone, { withDay: true }) : 'Date to be confirmed'}
-            </p>
-
-            {!isLive && scoreBlock}
-
-            {isLive ? (
-              <>
-                {/*
-                  THE ONLY STRUCTURAL CHANGE: one wrapper, so the score,
-                  the live bar and the pitch can be pinned together
-                  (Ola: "pin the existing club names, scoreboard and
-                  animated pitch"). Nothing inside it is altered -- the
-                  same score block, the same live bar, the same
-                  PitchStage with the same props. It is sticky only
-                  while the match is live; before kickoff and after full
-                  time the page is exactly as it was.
-                */}
-                {/*
-                  MORE ROOM TO WORK (chat 95, from Ola's recording).
-
-                  At 360x640 this head holds 336px -- 52.5% of the screen --
-                  and with Confirm, Done and the menu pinned below it during a
-                  stoppage, 557 of 640px is furniture and about 83px of page
-                  shows. Team Management is where a manager reads his eleven,
-                  and while it is open the animated pitch is the one part of
-                  the head he is not looking at: the panel already shows every
-                  man and where he will stand.
-
-                  So the canvas stands aside while the panel is open, and the
-                  scoreboard, the clock and LIVE stay. It is hidden in CSS
-                  rather than unmounted, so the animation keeps its place and
-                  comes back exactly where it was the moment he closes it --
-                  and nothing pinned moves, because the head is in the flow
-                  above them, not among them.
-                */}
-                <div className={showPitch ? 'ce-livehead managing' : 'ce-livehead'}>
-                {scoreBlock}
-
-                <div className="ce-livebar">
-                  <span className="ce-livetag">LIVE</span>
-                  <span>{clockOf(liveMinute, added, halfTimeGone)}&rsquo;</span>
-                  <button className={sound ? 'ce-sound on' : 'ce-sound'} onClick={toggleSound}>
-                    {sound ? 'Sound on' : 'Sound off'}
+      {authLoading || loading ? (
+        <section className="txg-card mx-alone"><p className="mx-quiet">Loading the match.</p></section>
+      ) : error ? (
+        <section className="txg-card mx-alone">
+          <h1 className="txg-title">Something is wrong.</h1>
+          <p className="mx-quiet">{error}</p>
+          <p className="mx-quiet"><a href="/fixtures">Back to fixtures</a></p>
+        </section>
+      ) : (
+        <>
+          <header className="mx-head">
+            <div className="mx-headleft">
+              {/* the way back (chat 41): wherever he came from */}
+              <button className="mx-ib" onClick={() => router.back()} aria-label="Back" title="Back">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+              </button>
+              {(isLive || replaying) && (
+                <div className="mx-clock" aria-label={`Minute ${clockOf(liveMinute, added, halfTimeGone)}`}>
+                  <span>{isLive ? `${clockOf(liveMinute, added, halfTimeGone)}’` : `${shown.length}/${events.length}`}</span>
+                  <i style={{ width: `${isLive ? progress : events.length > 0 ? (shown.length / events.length) * 100 : 0}%` }} />
+                </div>
+              )}
+              {scoreChip}
+            </div>
+            <div className="mx-headright">
+              {isLive ? (
+                <>
+                  <span className="mx-livetag">LIVE</span>
+                  <button className={sound ? 'mx-btn on' : 'mx-btn'} onClick={toggleSound} aria-pressed={sound}>
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 10v4h4l6 5V5L7 10z" />
+                      {sound ? <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" /> : <path d="M17 9l5 6M22 9l-5 6" />}
+                    </svg>
+                    <span>{sound ? 'Sound on' : 'Sound off'}</span>
                   </button>
-                </div>
-
-                <div className="ce-stage">
-                <PitchStage
-                  prev={latest}
-                  next={nextEvent}
-                  prevAt={prevAt}
-                  nextAt={nextAt}
-                  now={now}
-                  restartUntil={banner ? banner.at + 3000 : 0}
-                  scored={banner
-                    ? { team: banner.ev.team, at: banner.at, who: banner.ev.player, club: clubOf(banner.ev) }
-                    : null}
-                  ticker={ticker}
-                  pausedFor={control?.paused ? secondsLeft : null}
-                  homeShape={homeOnPitch}
-                  awayShape={awayOnPitch}
-                  homeColor={homeKit}
-                  awayColor={awayKit}
-                  swapped={halfTimeGone}
-                  adverts={adverts}
-                  adPlaylists={sampleAds}
-                  mode="sim"
-                  playAccount={stage2}
-                  homeLineup={homeLineup}
-                  awayLineup={awayLineup}
-                  homeTactic={homeTactic}
-                  awayTactic={awayTactic}
-                  weather={weather}
-                  sceneSeed={matchId}
-                />
-                <BoardLinks adverts={adverts} playlists={sampleAds} />
-                </div>
-                </div>
-
-                {/*
-                  LATEST EVENT, NOT THIS MOMENT (chat 95, from Ola's recording).
-
-                  This is `spoken.slice(-1)` -- the last thing that was said,
-                  which stays on screen until the next thing is. The engine
-                  fills quiet minutes with idle moments that say nothing, so a
-                  line genuinely outlives its minute and sat there reading like
-                  a description of whatever the pitch was animating.
-
-                  The minute was always there, in .ce-min. What was missing was
-                  the word for what it is.
-                */}
-                {recent.length > 0 && (
-                  <div className="ce-latest">
-                    <p className="ce-latestlab">Latest event</p>
-                    <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
+                </>
+              ) : isOver ? (
+                <>
+                  {replaying ? (
+                    <button className="mx-btn" onClick={stopReplay}>Skip to the end</button>
+                  ) : (
+                    <button className="mx-btn hi" onClick={startReplay}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>
+                      <span>Watch it back</span>
+                    </button>
+                  )}
+                  <div className="txg-seg mx-speeds" role="group" aria-label="Replay speed">
+                    {SPEEDS.map((x) => (
+                      <button key={x} className={speed === x ? 'on' : ''} onClick={() => changeSpeed(x)} aria-pressed={speed === x}>
+                        {x}&times;
+                      </button>
+                    ))}
                   </div>
-                )}
+                </>
+              ) : null}
+              <a className="mx-ib" href="/dashboard" aria-label="Back to your club" title="Back to your club">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6.5v5c0 4.4 3.2 8.2 8 9.5 4.8-1.3 8-5.1 8-9.5v-5L12 3Z" /></svg>
+              </a>
+            </div>
+          </header>
 
+          {isLive ? (
+            <>
+              <div className={`mx-body${control?.mine ? '' : ' watching'}`}>
+                {/*
+                  MORE ROOM TO WORK (chat 95). On a portrait phone the canvas
+                  stood aside while Team Management was open; held sideways
+                  there is room for both, so it stays.
+                */}
+                <div className={showPitch ? 'ce-livehead managing mx-stagewrap' : 'ce-livehead mx-stagewrap'}>
+                  {stage}
+                </div>
+
+                <aside className="mx-panel" aria-label="Match information">
+                  <div className="mx-panelhead">
+                    <h2>{panelNow === 'dugout' ? (control?.paused ? 'Stoppage' : 'Dugout') : 'Commentary'}</h2>
+                    {control?.mine && (
+                      <div className="txg-seg mx-tabs" role="tablist" aria-label="Panel">
+                        <button
+                          role="tab"
+                          aria-selected={panelNow === 'dugout'}
+                          className={panelNow === 'dugout' ? 'on' : ''}
+                          onClick={() => setPanel('dugout')}
+                        >
+                          Dugout
+                        </button>
+                        <button
+                          role="tab"
+                          aria-selected={panelNow === 'feed'}
+                          className={panelNow === 'feed' ? 'on' : ''}
+                          disabled={Boolean(control.paused)}
+                          onClick={() => setPanel('feed')}
+                        >
+                          Commentary
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="mx-panelbody">
+                    {panelNow === 'dugout' ? (
+                      <>
                 {control?.mine && (
                   <section className="ce-bench" ref={dugout}>
                     {!control.paused && (
@@ -2709,150 +2729,150 @@ export default function MatchPage() {
                   </section>
                 )}
 
-                {shown.length === 0 && <p className="ce-lede">The teams are coming out.</p>}
+                      </>
+                    ) : shown.length === 0 ? (
+                      <p className="mx-quiet">The teams are coming out.</p>
+                    ) : (
+                      <>
+                        {feed()}
+                        <p className="mx-quiet">Stats appear at full time.</p>
+                      </>
+                    )}
+                  </div>
+                </aside>
+              </div>
 
-                {shown.length > 0 && (
-                  <button className="ce-ghost ce-all" onClick={() => setShowAll((v) => !v)}>
-                    {showAll ? 'Hide commentary' : 'Show all commentary'}
-                  </button>
+              {lineBar}
+
+              <footer className="mx-foot">
+                {control?.mine ? (
+                  <>
+                    <span className="mx-chip" aria-label={`Substitutions: ${subsMade} of ${MAX_SUBS} used, ${control.subsLeft} left`}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4" /></svg>
+                      <span className="mx-chipstack">
+                        <span>{control.subsLeft}/{MAX_SUBS} subs left</span>
+                        <span className="mx-pips" aria-hidden="true">
+                          {Array.from({ length: MAX_SUBS }, (_, i) => <i key={i} className={i < subsMade ? '' : 'on'} />)}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="mx-chip">
+                      <b>{control.pausesLeft}</b> pause{control.pausesLeft === 1 ? '' : 's'} left
+                    </span>
+                    <span className="mx-chip">
+                      <span className="mx-dim">Tactic</span> <b className="cap">{control.tactic}</b>
+                    </span>
+                    <span className="mx-chip">
+                      <span className="mx-dim">Shape</span> <b>{control.playingNow ?? control.formation}</b>
+                    </span>
+                    {(myBooked > 0 || mySentOff > 0) && (
+                      <span className="mx-chip" aria-label={`${myBooked} booked, ${mySentOff} sent off`}>
+                        {myBooked > 0 && <><span className="mx-card yellow" aria-hidden="true" /><b>{myBooked}</b></>}
+                        {mySentOff > 0 && <><span className="mx-card red" aria-hidden="true" /><b>{mySentOff}</b></>}
+                      </span>
+                    )}
+                    <span className="mx-chip grow">
+                      {control.paused
+                        ? `Stoppage · ${secondsLeft}s`
+                        : control.waiting[control.mine]
+                          ? (control.halfTimeBooked ? 'Team talk booked for half time' : 'Waiting for the ball to go out')
+                          : `Round ${round ?? ''}`}
+                    </span>
+                  </>
+                ) : (
+                  <span className="mx-chip grow">
+                    Round {round} &middot; {kickoff ? kickoffText(kickoff, zone, { withDay: true }) : 'Date to be confirmed'}
+                  </span>
                 )}
-
-                {showAll && feed()}
-
-                <p className="ce-lede">
-                  Stats appear at full time.
-                </p>
-              </>
-            ) : isOver ? (
-              <>
-                <div className="ce-controls">
-                  {replaying ? (
-                    <button className="ce-ghost" onClick={stopReplay}>
-                      Skip to the end
-                    </button>
-                  ) : (
-                    <button className="ce-ghost" onClick={startReplay}>
-                      Watch it back
-                    </button>
-                  )}
-                  {SPEEDS.map((x) => (
-                    <button
-                      key={x}
-                      className={speed === x ? 'ce-speed on' : 'ce-speed'}
-                      onClick={() => changeSpeed(x)}
-                      aria-pressed={speed === x}
-                    >
-                      {x}&times;
-                    </button>
-                  ))}
-                </div>
-
-                {!replaying && (
-                  <div className="ce-after">
+              </footer>
+            </>
+          ) : isOver ? (
+            <>
+              <div className="mx-body">
+                {replaying ? (
+                  <div className="mx-stagewrap">{stage}</div>
+                ) : (
+                  <section className="txg-card mx-ft" aria-label="Full time">
+                    <p className="txg-lab">
+                      Full time &middot; Round {round}
+                      {kickoff ? ` · ${kickoffText(kickoff, zone, { withDay: true })}` : ''}
+                    </p>
+                    <div className="mx-ftscore">
+                      <span className={mine === 'home' ? 'mine' : ''}>{homeName}</span>
+                      <b>{showHome}&nbsp;&ndash;&nbsp;{showAway}</b>
+                      <span className={mine === 'away' ? 'mine' : ''}>{awayName}</span>
+                    </div>
                     {status === 'completed' && places.length > 0 ? (
-                      <div className="ce-places">
+                      <div className="mx-places">
                         {places.map((c) => (
-                          <div key={c.id} className={club?.id === c.id ? 'ce-place ours' : 'ce-place'}>
-                            <span className="ce-place-name">{c.name}</span>
+                          <div key={c.id} className={club?.id === c.id ? 'mx-place ours' : 'mx-place'}>
+                            <span>{c.name}</span>
                             <b>{ordinal(c.pos)}</b>
-                            <span className="ce-place-pts">{c.pts} pts</span>
+                            <small>{c.pts} pts</small>
                           </div>
                         ))}
                       </div>
                     ) : status === 'live' ? (
-                      <p className="ce-note">Updating the league table&hellip;</p>
+                      <p className="mx-quiet">Updating the league table&hellip;</p>
                     ) : null}
                     {earned !== null && (
-                      <p className={earned > 0 ? 'ce-earned' : 'ce-note'}>
+                      <p className={earned > 0 ? 'mx-earned' : 'mx-quiet'}>
                         {earned > 0 ? `+${earned.toLocaleString('en-GB')} coins earned` : 'No coins for a loss.'}
                       </p>
                     )}
-                  </div>
-                )}
-
-                {replaying && (
-                  <>
-                    <div className="ce-stage">
-                    <PitchStage
-                      prev={latest}
-                      next={nextEvent}
-                      prevAt={prevAt}
-                      nextAt={nextAt}
-                      now={now}
-                      restartUntil={banner ? banner.at + 3000 : 0}
-                      scored={banner
-                    ? { team: banner.ev.team, at: banner.at, who: banner.ev.player, club: clubOf(banner.ev) }
-                    : null}
-                      ticker={ticker}
-                      pausedFor={null}
-                      homeShape={homeOnPitch}
-                      awayShape={awayOnPitch}
-                      homeColor={homeKit}
-                      awayColor={awayKit}
-                      swapped={halfTimeGone}
-                      adverts={adverts}
-                      adPlaylists={sampleAds}
-                      mode="sim"
-                      playAccount={stage2}
-                      homeLineup={homeLineup}
-                  awayLineup={awayLineup}
-                  homeTactic={homeTactic}
-                      awayTactic={awayTactic}
-                      weather={weather}
-                      sceneSeed={matchId}
-                    />
-                    <BoardLinks adverts={adverts} playlists={sampleAds} />
-                    </div>
-                    {recent.length > 0 && (
-                      <div className="ce-latest">
-                        <p className="ce-latestlab">Latest event</p>
-                        <ul className="ce-feed ce-recent">{recent.map((e, i) => item(e, `r-${i}`))}</ul>
+                    {events.length > 0 && (
+                      <div className="mx-stats" aria-label="Match stats">
+                        {STAT_ROWS.map((row) => {
+                          const h = Number(homeTally[row.key]) || 0
+                          const a = Number(awayTally[row.key]) || 0
+                          const share = h + a > 0 ? (h / (h + a)) * 100 : 50
+                          return (
+                            <div key={row.key} className="mx-stat">
+                              <span className="mx-statnum">{homeTally[row.key]}</span>
+                              <span className="mx-statmid">
+                                <span className="mx-statlab">{row.label}</span>
+                                <span className="mx-statbar" aria-hidden="true">
+                                  <i style={{ width: `${share}%`, background: homeKit }} />
+                                  <i style={{ background: awayKit }} />
+                                </span>
+                              </span>
+                              <span className="mx-statnum right">{awayTally[row.key]}</span>
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
-                    <p className="ce-lede">
-                      {shown.length} of {events.length} moments.
-                    </p>
-                  </>
+                  </section>
                 )}
 
-                {events.length > 0 && !replaying && (
-                  <>
-                    <h2 className="ce-h2">Match stats</h2>
-                    <table className="ce-stats">
-                      <tbody>
-                        {STAT_ROWS.map((row) => (
-                          <tr key={row.key}>
-                            <td className="num">{homeTally[row.key]}</td>
-                            <th>{row.label}</th>
-                            <td className="num">{awayTally[row.key]}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </>
-                )}
-
-                {!replaying && events.length > 0 && (
-                  <>
-                    <button className="ce-ghost ce-all" onClick={() => setShowAll((v) => !v)}>
-                      {showAll ? 'Hide commentary' : 'Commentary'}
-                    </button>
-                    {showAll && feed()}
-                  </>
-                )}
-              </>
-            ) : awaitingKickoff ? (
-              <p className="ce-lede">Kicking off. This page will update by itself.</p>
-            ) : (
-              <p className="ce-lede">This match has not been played yet.</p>
-            )}
-
-            <p className="ce-note">
-              <a href="/fixtures">Back to fixtures</a>
-            </p>
-          </>
-        )}
-      </div>
+                <aside className="mx-panel" aria-label="Commentary">
+                  <div className="mx-panelhead"><h2>Commentary</h2></div>
+                  <div className="mx-panelbody">
+                    {events.length === 0 ? (
+                      <p className="mx-quiet">No commentary for this match.</p>
+                    ) : feed()}
+                  </div>
+                </aside>
+              </div>
+              {replaying ? (
+                lineBar
+              ) : (
+                <p className="mx-backline"><a href="/fixtures">Back to fixtures</a></p>
+              )}
+            </>
+          ) : (
+            <section className="txg-card mx-alone">
+              <p className="txg-lab">
+                Round {round} &middot; {kickoff ? kickoffText(kickoff, zone, { withDay: true }) : 'Date to be confirmed'}
+              </p>
+              <p className="mx-quiet">
+                {awaitingKickoff ? 'Kicking off. This page will update by itself.' : 'This match has not been played yet.'}
+              </p>
+              <p className="mx-quiet"><a href="/fixtures">Back to fixtures</a></p>
+            </section>
+          )}
+        </>
+      )}
     </main>
   )
 }
